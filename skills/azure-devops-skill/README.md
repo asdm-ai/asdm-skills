@@ -28,7 +28,7 @@ skills/azure-devops-skill/bin/ado --help
 npx skills add asdm-ai/asdm-skills --skill azure-devops-skill
 ```
 
-See the [repository README](../../README.md) for npm and plugin marketplaces.
+See the [repository README](../../README.md) for npm and plugin marketplaces, and the [user guide](../../docs/user-guide.md) for every installation channel, configuration, and the commands by task.
 
 ## Configure
 

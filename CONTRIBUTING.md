@@ -37,6 +37,48 @@ npm run check:dco     # 检查提交是否带签署声明 / check commits for a 
 - 任何真实的凭据：令牌、密码、私钥。配置只提交占位用的模板文件。/ Real credentials of any kind — tokens, passwords, private keys. Commit templates with placeholders only.
 - 与项目无关的内部信息：内部地址、组织或项目的名称、真实的编号、人员姓名。示例与测试数据一律使用虚构内容。/ Internal information that is not part of the project: internal addresses, organization or project names, real identifiers, personal names. Use fictitious data in examples and tests.
 
+## 发布流程 / Release process
+
+发布由仓库的 GitHub 流程 `release.yml` 完成：手动触发，只在 `main` 上运行，一次只发布一个 skill。/ A release is made by the GitHub workflow `release.yml` of this repository. It is started by hand, runs on `main` only and releases one skill at a time.
+
+### 发版之前 / Before the release
+
+1. 把这个版本的变化写在该 skill 的 `CHANGELOG.md` 的「未发布 / Unreleased」标题下。找不到这个标题时流程会停止。根目录的 `CHANGELOG.md` 只记录仓库整体的变化（新增或下线 skill）。/ Describe the changes of the version under the "Unreleased / 未发布" heading of the skill's `CHANGELOG.md`; the workflow stops when the heading is missing. The root `CHANGELOG.md` records repository-wide changes only (a skill added or retired).
+2. 相关的合并请求已合入，`main` 上的测试、规范校验与疑似凭据检查都通过。/ The pull requests are merged and the tests, the validation and the secret scan pass on `main`.
+3. 版本号的形式是 `主版本.次版本.日期-序号`，例如 `0.1.20261216-1`。日期是构建当天的 UTC 日期；序号是该 skill 当天已有的标签数加一。标签是 `<skill>/v<版本号>`，每个 skill 各自编号；`azure-devops-skill` 从 `0.1` 开始，主次版本在触发时指定。/ A version has the form `<major>.<minor>.<yyyymmdd>-<n>`, for example `0.1.20261216-1`. The date is the UTC date of the build, and `n` is the number of tags the skill already has for that date, plus one. The tag is `<skill>/v<version>`; each skill is numbered on its own. `azure-devops-skill` starts at `0.1`; the major and minor parts are stated when the workflow is started.
+4. 可以先预览版本号，不修改任何文件：`node scripts/release/version.mjs --skill <名称> --base <主.次> --dry-run`。/ The version can be previewed without modifying any file: `node scripts/release/version.mjs --skill <name> --base <major.minor> --dry-run`.
+
+### 发布到 npm 的令牌 / The npm token for the release
+
+npm 包 `@asdm-ai/asdm-skills` 由流程用仓库的机密 `NPM_TOKEN` 发布。第一次发布之前登记一次，令牌更换后重新登记：在本机用 `npm login` 登录（令牌随后保存在 `~/.npmrc` 里登录令牌的那一行），把令牌的取值放进 shell 变量 `TOKEN`（不回显），再经管道交给 GitHub 命令行，用完立即清除变量。/ The npm package `@asdm-ai/asdm-skills` is published by the workflow with the repository secret `NPM_TOKEN`. Register it once before the first release, and again after the token is rotated: log in with `npm login` on your machine (the token is then stored in the login-token line of `~/.npmrc`), put the token into the shell variable `TOKEN` without echoing it, and pass it to the GitHub command line through a pipe; unset the variable right afterwards.
+
+```bash
+printf %s "$TOKEN" | gh secret set NPM_TOKEN --repo asdm-ai/asdm-skills
+gh secret list --repo asdm-ai/asdm-skills     # 只显示机密的名称 / shows the names of the secrets only
+```
+
+### 触发发布流程 / Starting the release workflow
+
+```bash
+gh workflow run release.yml --repo asdm-ai/asdm-skills --ref main -f skill=<名称> -f base=<主.次>
+```
+
+流程依次完成：把版本号写进该 skill 的 `SKILL.md`（`metadata.version`）与 `CHANGELOG.md`（「未发布」标题改为版本号与日期），以及 `package.json` 和两个插件清单目录里的 `plugin.json`、`marketplace.json`；在回写后的内容上运行全部测试与疑似凭据检查；以 `github-actions[bot]` 的身份带签署地提交；打标签并推送到 `main`；从该 skill 的变更记录里取出这个版本的一段作为发布说明；创建 GitHub 发布；发布到 npm。由流程推送到 `main` 的提交不会再触发持续集成，所以流程自己运行测试。/ The workflow, in this order: records the version in the `SKILL.md` (`metadata.version`) and the `CHANGELOG.md` of the skill (the "Unreleased" heading becomes the version and its date), in `package.json` and in the `plugin.json` and `marketplace.json` of both plugin manifest directories; runs every test and the secret scan on the recorded content; commits with a sign-off as `github-actions[bot]`; tags the commit and pushes both to `main`; takes the section of the version from the skill's changelog as the release notes; creates the GitHub release; publishes to npm. A commit the workflow pushes to `main` does not start continuous integration, which is why the workflow runs the tests itself.
+
+### 发布之后 / After the release
+
+每个版本发布后，验证四个渠道都能安装，装到临时目录里，验证完删除：通用安装（带标签）、npm 同步、CodeBuddy 与 Claude Code 两个插件市场。/ After every release, verify that all four channels install — the generic installer with the tag, the npm sync, and the CodeBuddy and Claude Code plugin marketplaces — into a temporary directory, and delete it afterwards.
+
+```bash
+npx skills add asdm-ai/asdm-skills@<skill>/v<version> --skill <skill> -a codebuddy -y
+npm install @asdm-ai/asdm-skills && npx skills sync -y
+codebuddy plugin marketplace add asdm-ai/asdm-skills && codebuddy plugin install asdm-skills@asdm-skills
+```
+
+### 发布流程失败时 / When the release workflow fails
+
+先看标签 `<skill>/v<版本号>` 有没有推送到远端。标签还不存在：修正原因后重新触发，序号不变。标签已经存在而发布说明或 npm 包还缺：不要重新触发——回写模式找不到「未发布」标题，会停止；改为在本地检出这个标签，补做剩下的步骤（`gh release create`、`npm publish`），补完后按上面的办法验证。/ First look whether the tag `<skill>/v<version>` has been pushed. When it has not: fix the cause and start the workflow again; the sequence number stays the same. When the tag exists but the release notes or the npm package are missing: do not start it again — the write mode stops because the "Unreleased" heading is gone; check the tag out locally and do the remaining steps by hand (`gh release create`, `npm publish`), then verify as above.
+
 ## 报告问题 / Reporting problems
 
 - 安全问题请按[安全政策](SECURITY.md)报告。/ Report security problems as described in the [security policy](SECURITY.md).

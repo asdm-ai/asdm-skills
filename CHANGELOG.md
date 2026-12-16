@@ -7,6 +7,11 @@ Each skill is versioned on its own; a skill's changes are listed in the `CHANGEL
 
 ## [Unreleased]
 
+### Added
+
+- A release workflow that records the version of a skill, tags the commit, writes the release notes and publishes the npm package; the release process is documented in the contribution guide.
+- A user guide in English and Chinese, and the README in English with a Chinese counterpart.
+
 ## [0.1.0-dev] - 2026-12-16
 
 ### Added
