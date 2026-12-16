@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [中文](zh-CN/evidence-and-output.md)]
+English | [中文](../zh-CN/evidence-and-output.md)]
 
 Commands print their result on stdout and everything else on stderr. This page explains the formats and what to keep in mind when a result is archived as evidence.
 

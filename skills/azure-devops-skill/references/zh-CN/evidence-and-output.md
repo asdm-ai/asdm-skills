@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../evidence-and-output.md) | 中文
+[English](../en-US/evidence-and-output.md) | 中文
 
 命令把结果打印到标准输出，其余信息到标准错误。本页说明输出格式，以及把结果作为证据归档时要注意的事项。
 

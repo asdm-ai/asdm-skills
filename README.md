@@ -50,7 +50,7 @@ The official collection of agent skills published by asdm.ai. Each skill is a di
 
 ## Documentation
 
-The [user guide](docs/user-guide.md) holds everything else: every installation channel, pinning a version, all environment variables and where they may be stored, the first read and write commands, commands by task, output and exit codes, the differences between the cloud and a server, and answers to common questions. The [skill's own README](skills/azure-devops-skill/README.md) points to the reference document of every command.
+The [user guide](docs/en-US/user-guide.md) holds everything else: every installation channel, pinning a version, all environment variables and where they may be stored, the first read and write commands, commands by task, output and exit codes, the differences between the cloud and a server, and answers to common questions. The [skill's own README](skills/azure-devops-skill/README.md) points to the reference document of every command.
 
 ## Contributing
 

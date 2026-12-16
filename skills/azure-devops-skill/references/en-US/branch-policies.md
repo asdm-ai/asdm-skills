@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [中文](zh-CN/branch-policies.md)
+English | [中文](../zh-CN/branch-policies.md)
 
 A branch policy is a rule for completing pull requests into a branch: a pipeline has to pass, a number of reviewers has to approve, and so on. This page shows how to create and keep them. The commands are listed in [commands](commands.md).
 

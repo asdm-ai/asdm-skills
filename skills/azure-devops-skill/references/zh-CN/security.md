@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../security.md) | 中文
+[English](../en-US/security.md) | 中文
 
 这些规则保护 skill 使用的凭据。大多数规则由 skill 自己执行，其余由运行它的人负责。
 

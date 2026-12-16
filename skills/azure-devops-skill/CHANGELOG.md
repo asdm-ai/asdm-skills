@@ -13,6 +13,11 @@ Notable changes of `azure-devops-skill`. The format is based on [Keep a Changelo
 - The command line ran nothing — exit code `0`, no message, no output — when its path held a symbolic link: through the `ado` command of the npm package (`npx ado`), through the links `skills sync` creates by default, or from a directory such as a macOS temporary folder. Links are now resolved before the entry decides that it was run directly.
   当路径里有符号链接时，命令行什么都不执行——退出码 `0`，没有消息也没有输出：npm 包的 `ado` 命令（`npx ado`）、`skills sync` 默认建立的链接、或 macOS 的临时目录等都属于这种情况。现在入口在判断自己被直接运行之前先解析链接。
 
+### Changed / 变更
+
+- The English reference documents moved from `references/` to `references/en-US/`, so that every English document and its Chinese counterpart sit at the same depth (`en-US/` beside `zh-CN/`). Links inside `SKILL.md` and the README files follow.
+  英文参考文档从 `references/` 移到 `references/en-US/`，每份英文文档与其中文对照位于同一深度（`en-US/` 与 `zh-CN/` 并列）。`SKILL.md` 与 README 里的链接随之更新。
+
 ## [0.1.20261216-1] - 2026-12-16
 
 ### Added / 新增

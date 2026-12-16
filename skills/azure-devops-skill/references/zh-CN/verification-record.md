@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../verification-record.md) | 中文
+[English](../en-US/verification-record.md) | 中文
 
 **2026-12-16** 在真实目标上运行了各条命令：Azure DevOps Services（云端）上的一个沙箱项目，以及 Azure DevOps Server 上的一个沙箱项目。可选的实测脚本（`tests/integration/sandbox-matrix.mjs`）在每个目标上的操作全部通过，实测之后两个项目里的对象与实测之前相同。
 

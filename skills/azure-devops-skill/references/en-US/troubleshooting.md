@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [中文](zh-CN/troubleshooting.md)]
+English | [中文](../zh-CN/troubleshooting.md)]
 
 Every error ends the command with a message and, where it helps, a hint. The exit code says what kind of problem it is. [Evidence and output](evidence-and-output.md) lists the codes.
 
