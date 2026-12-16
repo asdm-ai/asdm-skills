@@ -159,7 +159,8 @@ export const policyBuildCreateCommand = command({
       manualQueueOnly: false,
       displayName: null,
       validDuration: minutes(client.values['valid-duration'], 'valid-duration'),
-      filenamePatterns: { pattern: client.values['filename-pattern'] ?? [] },
+      // The patterns are a list of paths.
+      filenamePatterns: client.values['filename-pattern'] ?? [],
     }, client.values);
   },
 });

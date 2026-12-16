@@ -60,6 +60,15 @@ export function dialectFor(target) {
     identityBase: identityBase(target.apiBase),
     /** Only the cloud can destroy a work item for good. */
     supportsWorkItemDestroy: cloud,
+    /**
+     * Whether an address may receive the credential: the target itself, and on the
+     * cloud the other hosts of the service (artifacts are kept below *.visualstudio.com).
+     * A download redirected to any other host, such as a store with a signed address, goes without it.
+     */
+    trustsAddress(address, apiBase) {
+      const host = new URL(address).hostname.toLowerCase();
+      return host === new URL(apiBase).hostname.toLowerCase() || (cloud && /\.visualstudio\.com$/i.test(host));
+    },
     /** A server runs a new pipeline only after it was authorized for its agent queue; `pipeline create` authorizes it on both targets. */
     authorizeBeforeFirstRun: !cloud,
     /**

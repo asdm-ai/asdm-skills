@@ -36,6 +36,13 @@ test('the dialect of a target states the identity address and what only the clou
   assert.equal(server.identityBase, 'https://server.example.invalid/DefaultCollection');
   assert.equal(cloud.supportsWorkItemDestroy, true);
   assert.equal(server.supportsWorkItemDestroy, false);
+  // The credential follows a download to the target and, on the cloud, to the hosts of the service; nowhere else.
+  assert.equal(cloud.trustsAddress('https://dev.azure.com/fabrikam/_apis/x', 'https://dev.azure.com/fabrikam/'), true);
+  assert.equal(cloud.trustsAddress('https://artprodsea1.artifacts.visualstudio.com/Abc/_apis/artifact/xyz/content?format=zip', 'https://dev.azure.com/fabrikam/'), true);
+  assert.equal(cloud.trustsAddress('https://fabrikam.blob.core.windows.net/abc/drop.zip?sig=1', 'https://dev.azure.com/fabrikam/'), false);
+  assert.equal(cloud.trustsAddress('https://artifacts.visualstudio.com.example.invalid/x', 'https://dev.azure.com/fabrikam/'), false);
+  assert.equal(server.trustsAddress('https://server.example.invalid/tfs/DefaultCollection/_apis/x', 'https://server.example.invalid/DefaultCollection'), true);
+  assert.equal(server.trustsAddress('https://artprodsea1.artifacts.visualstudio.com/x', 'https://server.example.invalid/DefaultCollection'), false);
   assert.equal(cloud.version, '7.1');
   assert.equal(cloud.versions.policyEvaluations, '7.1-preview.1');
   assert.deepEqual(POLICY_TYPE_IDS, {

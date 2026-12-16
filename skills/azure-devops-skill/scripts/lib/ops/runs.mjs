@@ -106,7 +106,7 @@ export const pipelineTimelineCommand = command({
       result: record.result ?? null,
       startTime: record.startTime ?? null,
       finishTime: record.finishTime ?? null,
-      logId: record.logId?.id ?? null,
+      logId: record.log?.id ?? null,
       issues: Array.isArray(record.issues) ? record.issues.length : 0,
     })));
   },
@@ -141,8 +141,9 @@ export const pipelineLogsGetCommand = command({
       number = client.numericId(log, '--log');
     } else {
       const record = (await taskRecords(client, id)).find((entry) => String(entry.name ?? '').toLowerCase() === task.toLowerCase());
-      if (record?.logId?.id === undefined) throw invalidArguments(`no log found for the task "${task}"`);
-      number = record.logId.id;
+      // A task record names its log under "log".
+      if (record?.log?.id === undefined) throw invalidArguments(`no log found for the task "${task}"`);
+      number = record.log.id;
     }
     const result = await client.request({
       url: apiUrl({ base: client.base, project: client.project(), path: `_apis/build/builds/${client.numericId(id)}/logs/${number}`, version: client.version }),
@@ -201,6 +202,16 @@ export const pipelineTestSummaryCommand = command({
 
 // ---- write commands ----
 
+/** Parses a JSON string; anything that is not one resolves with `fallback`. */
+function safeJson(text, fallback = undefined) {
+  if (typeof text !== 'string') return fallback;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+}
+
 const WAIT = { type: 'boolean', help: 'read until the run completes; exits with code 1 unless the run succeeds' };
 
 function waitSettings(client) {
@@ -235,7 +246,8 @@ export const pipelineRunCommand = command({
     const branch = client.values.branch ?? await defaultBranch(client, await readPipeline(client, definitionId));
     const queued = await queueRun(client, { definitionId, branch, commit: client.values.commit, templateParameters, variables });
     if (queued.dryRun) return;
-    const build = queued.body;
+    // The run is reported as the build it is, in the shape every run is reported in.
+    const build = await readBuild(client, queued.body.id);
     if (!client.values.wait) {
       client.print(describeBuild(build));
       return EXIT_CODES.ok;
@@ -279,14 +291,18 @@ export const pipelineRerunCommand = command({
     required(client.values, 'id');
     const id = client.numericId(client.values.id);
     const original = await readBuild(client, id);
+    // The queue-time variables of the old run are stored as plain values.
+    const stored = safeJson(original.parameters) ?? {};
+    const variables = Object.fromEntries(Object.entries(stored.variables ?? stored).map(([key, value]) => [key, { value: value?.value ?? value }]));
     const queued = await queueRun(client, {
       definitionId: original.definition?.id,
       branch: original.sourceBranch,
       commit: original.sourceVersion,
-      parameters: original.parameters,
+      templateParameters: original.templateParameters,
+      variables,
     });
     if (queued.dryRun) return;
-    const build = queued.body;
+    const build = await readBuild(client, queued.body.id);
     if (!client.values.wait) {
       client.print({ ...describeBuild(build), rerunOf: id });
       return EXIT_CODES.ok;
@@ -308,11 +324,19 @@ export const pipelineArtifactDownloadCommand = command({
     const id = client.numericId(client.values.id);
     const artifacts = await client.list({ project: client.project(), path: `_apis/build/builds/${id}/artifacts` });
     const artifact = artifacts.find((entry) => entry.name === client.values.name);
-    const downloadUrl = artifact?.resource?.downloadUrl;
-    if (!downloadUrl) throw new AdoError(`run ${id} has no artifact named "${client.values.name}"`, { hint: 'List the artifacts with "ado pipeline artifacts".' });
-    // The download address often is outside the target: the credential goes with it only when both share a host.
-    const auth = new URL(downloadUrl).origin === new URL(client.base).origin;
-    const response = await client.request({ url: downloadUrl, auth, headers: { Accept: 'application/octet-stream' } });
+    if (!artifact) throw new AdoError(`run ${id} has no artifact named "${client.values.name}"`, { hint: 'List the artifacts with "ado pipeline artifacts".' });
+    // The zip is asked for by the name of the artifact: the download address a published artifact carries is its raw content.
+    const endpoint = apiUrl({ base: client.base, project: client.project(), path: `_apis/build/builds/${id}/artifacts`, version: client.version, query: { artifactName: artifact.name, $format: 'zip' } });
+    const headers = { Accept: 'application/octet-stream' };
+    // The service answers with redirects; the credential follows only to the hosts the target trusts.
+    let address = endpoint;
+    let response;
+    for (let hop = 0; ; hop += 1) {
+      response = await client.request({ url: address, headers, auth: client.dialect.trustsAddress(address, client.base) });
+      const location = response.headers.location;
+      if (response.status < 300 || response.status >= 400 || !location || hop === 3) break;
+      address = new URL(location, address).toString();
+    }
     const files = extractZip(response.buffer, client.values.path);
     client.print({ artifact: artifact.name, directory: resolve(client.values.path), files: files.map((file) => ({ name: file.name, bytes: file.bytes })) });
   },

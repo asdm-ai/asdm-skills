@@ -54,6 +54,13 @@ export function errorMessage(status, body) {
     const typeName = typeof body.typeName === 'string' && body.typeName ? ` (${body.typeName.split('.').pop()})` : '';
     return [`HTTP ${status}: ${body.message}${typeName}`, ...details.map((detail) => `  - ${detail}`)].join('\n');
   }
+  if (body && typeof body === 'object') {
+    // A rejected request arrives as { count, value: { Message } }; any other object is shown as it came.
+    const inner = body.value?.Message ?? body.value?.message;
+    if (typeof inner === 'string') return `HTTP ${status}: ${inner}`;
+    const json = JSON.stringify(body);
+    return `HTTP ${status}${json ? `: ${json.slice(0, 200)}` : ''}`;
+  }
   const text = String(body ?? '').trim();
   const title = /<title[^>]*>([^<]*)<\/title>/i.exec(text);
   if (title) return `HTTP ${status}: ${title[1].trim()}`;

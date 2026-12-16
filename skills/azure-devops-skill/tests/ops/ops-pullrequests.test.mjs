@@ -7,7 +7,7 @@ import { ado, apiRequests } from '../helpers/ado-cli.mjs';
 import { fakeAdo, queryOf } from '../helpers/fake-ado.mjs';
 import { startMockServer } from '../helpers/mock-server.mjs';
 
-const repository = { id: 'r1', name: 'App' };
+const repository = { id: 'r1', name: 'App', project: { id: 'p1' } };
 const pullRequest = {
   pullRequestId: 7,
   status: 'active',
@@ -86,11 +86,16 @@ test('pr show addresses the repository when it is given, and reads through the p
   });
 });
 
-test('pr policy list uses the preview version of the API and reports the status and the run of each evaluation', async () => {
-  await withServer([['GET', /^\/One\/_apis\/git\/repositories\/r1\/pullRequests\/7\/policyEvaluations\?/, { value: [
-    { evaluationId: 'e1', configurationId: 5, configuration: { type: { displayName: 'Minimum number of reviewers' }, isBlocking: true }, status: 'approved', completedDate: '2026-01-02T04:00:00Z' },
-    { evaluationId: 'e2', configurationId: 9, configuration: { type: { displayName: 'Build validation' }, isBlocking: true }, status: 'running', context: { buildId: 55 }, settings: { buildDefinitionId: 3 } },
-  ] }], ['GET', /^\/One\/_apis\/git\/pullRequests\/7\?/, pullRequest], ['GET', /^\/One\/_apis\/git\/repositories\/App\/pullRequests\/7\/policyEvaluations\?/, { value: [] }]], async (server) => {
+test('pr policy list names the pull request by its project through the preview policy API and reports the status and the run of each evaluation', async () => {
+  await withServer([
+    // The record of the real API: the configuration carries its ID, its type and the pipeline.
+    ['GET', /^\/One\/_apis\/policy\/evaluations\?/, { value: [
+      { evaluationId: 'e1', configuration: { id: 5, type: { displayName: 'Minimum number of reviewers' }, isBlocking: true }, status: 'approved', completedDate: '2026-01-02T04:00:00Z' },
+      { evaluationId: 'e2', configuration: { id: 9, type: { displayName: 'Build validation' }, isBlocking: true, settings: { buildDefinitionId: 3 } }, status: 'running', context: { buildId: 55 } },
+    ] }],
+    ['GET', /^\/One\/_apis\/git\/pullRequests\/7\?/, pullRequest],
+    ['GET', /policyEvaluations/, { status: 404, body: { message: 'The controller for the path was not found.' } }],
+  ], async (server) => {
     const result = await ado(server, ['pr', 'policy', 'list', '--project', 'One', '--id', '7']);
     assert.equal(result.code, 0);
     assert.deepEqual(result.json(), [
@@ -98,11 +103,15 @@ test('pr policy list uses the preview version of the API and reports the status 
       { evaluationId: 'e2', configurationId: 9, type: 'Build validation', status: 'running', blocking: true, buildId: 55, pipelineId: 3, completedDate: null },
     ]);
     assert.match(apiRequests(server)[0].url, /^\/One\/_apis\/git\/pullRequests\/7\?api-version=7\.1$/);
-    assert.equal(apiRequests(server)[1].url, '/One/_apis/git/repositories/r1/pullRequests/7/policyEvaluations?api-version=7.1-preview.1');
+    const listed = apiRequests(server)[1].url;
+    assert.match(listed, /^\/One\/_apis\/policy\/evaluations\?/);
+    assert.equal(queryOf(listed)['api-version'], '7.1-preview.1');
+    assert.equal(queryOf(listed).artifactId, 'vstfs:///CodeReview/CodeReviewId/p1/7');
+    // The repository is not needed: the pull request is named by its project and its ID.
     const withRepository = await ado(server, ['pr', 'policy', 'list', '--project', 'One', '--id', '7', '--repo', 'App']);
     assert.equal(withRepository.code, 0);
-    assert.equal(apiRequests(server).length, 3);
-    assert.match(apiRequests(server)[2].url, /^\/One\/_apis\/git\/repositories\/App\/pullRequests\/7\/policyEvaluations\?api-version=7\.1-preview\.1$/);
+    assert.equal(apiRequests(server).length, 4);
+    assert.equal(apiRequests(server).some((request) => request.url.includes('policyEvaluations')), false);
   });
 });
 

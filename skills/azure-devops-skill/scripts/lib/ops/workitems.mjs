@@ -97,8 +97,9 @@ export const workitemCreateCommand = command({
     const type = client.dialect.workItemType(await workItemTypes(client), client.values.type);
     if (!type) throw invalidArguments(`the project has no work item type named "${client.values.type}"`);
     const result = await client.api({
-      // The work item APIs live at the collection or organization level, with no project in the path.
-      path: `_apis/wit/workitems/$/${encodeURIComponent(type.referenceName ?? type.name)}`,
+      // The type follows the dollar sign directly, below the project: the organization-level address answers 404.
+      project: client.project(),
+      path: `_apis/wit/workitems/$${encodeURIComponent(type.referenceName ?? type.name)}`,
       method: 'POST',
       headers: PATCH_HEADERS,
       body: [setField('System.Title', client.values.title), ...Object.entries(client.pairs(client.values.field, 'field')).map(([name, value]) => setField(name, value))],

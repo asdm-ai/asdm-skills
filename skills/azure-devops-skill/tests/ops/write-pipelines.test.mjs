@@ -26,15 +26,22 @@ async function withServer(routes, run) {
   const server = await startMockServer(fakeAdo([
     ...routes,
     ['GET', /^\/One\/_apis\/git\/repositories\/App\?/, { id: 'r1', name: 'App', defaultBranch: 'refs/heads/main' }],
-    ['GET', /^\/_apis\/distributedtask\/queues\?/, { value: [{ id: 9, name: 'Default', pool: { id: 5, name: 'Default' } }] }],
+    // The queues API needs a project.
+    ['GET', /^\/One\/_apis\/distributedtask\/queues\?/, { value: [{ id: 9, name: 'Default', pool: { id: 5, name: 'Default' } }] }],
+    ['GET', /^\/_apis\/distributedtask\/queues\?/, { status: 400, body: { message: 'The guid specified for parameter ProjectId must not be Guid.Empty.\r\nParameter name: ProjectId', typeName: 'System.ArgumentException, mscorlib' } }],
     ['GET', /^\/One\/_apis\/build\/definitions\?/, { value: [definition, { id: 2, name: 'Docs' }] }],
     ['GET', /^\/One\/_apis\/build\/definitions\/1\?/, definition],
     ['POST', /^\/One\/_apis\/build\/definitions\?/, (received) => ({ body: { ...received.body, id: 7 } })],
     ['PUT', /^\/One\/_apis\/build\/definitions\/1\?/, (received) => ({ body: received.body })],
     ['DELETE', /^\/One\/_apis\/build\/definitions\/1\?/, {}],
     ['PATCH', /^\/One\/_apis\/build\/authorizedresources\?/, {}],
-    ['GET', /^\/One\/_apis\/build\/authorizedresources\?/, { value: [{ id: 5, name: 'Default', type: 'queue', authorized: true }] }],
-    ['POST', /^\/One\/_apis\/build\/builds\?/, (received) => ({ body: { id: 55, status: 'notStarted', definition: received.body.definition, sourceBranch: received.body.sourceBranch } })],
+    // The authorization API is asked for the kind of a resource, never for "definition".
+    ['GET', /^\/One\/_apis\/build\/authorizedresources\?/, (received) => (queryOf(received.url).type === 'queue'
+      ? { body: { value: [{ id: 5, name: 'Default', type: 'queue', authorized: true }] } }
+      : { status: 400, body: { message: 'Invalid resource type name "definition".\r\nParameter name: type\r\nActual value was definition.', typeName: 'System.ArgumentOutOfRangeException, mscorlib' } })],
+    // The pipelines API starts the run; the build API reports it.
+    ['POST', /^\/One\/_apis\/pipelines\/7\/runs\?/, () => ({ body: { id: 55, _links: { web: { href: 'https://example.invalid/One/_build/results?buildId=55' } } } })],
+    ['GET', /^\/One\/_apis\/build\/builds\/55\?/, { id: 55, status: 'notStarted', result: null, definition: { id: 7, name: 'Deploy' }, _links: { web: { href: 'https://example.invalid/One/_build/results?buildId=55' } } }],
   ]));
   try {
     return await run(server);
@@ -52,15 +59,17 @@ test('pipeline create sends a YAML definition with no branch filter of its own',
     assert.equal(result.json().id, 7);
     assert.equal(result.json().yamlPath, '/azure-pipelines.yml');
     const body = writes(server)[0].body;
+    // The queue goes into the definition as its ID.
     assert.deepEqual(body, {
       name: 'Deploy',
       type: 2,
-      queueName: 'Default',
+      queue: { id: 9 },
       process: { type: 2, yamlFilename: '/azure-pipelines.yml' },
       repository: { id: 'r1', type: 'TfsGit' },
     });
     assert.equal(Object.hasOwn(body, 'triggers'), false);
-    assert.equal(queryOf(apiRequests(server).find((request) => request.url.includes('distributedtask/queues')).url).queueName, 'Default');
+    const queueLookup = apiRequests(server).find((request) => request.url.includes('distributedtask/queues')).url;
+    assert.equal(queueLookup, '/One/_apis/distributedtask/queues?queueName=Default&api-version=7.1');
   });
 });
 
@@ -69,23 +78,23 @@ test('pipeline create authorizes the new pipeline for its agent queue right afte
     const result = await ado(server, ['pipeline', 'create', '--project', 'One', '--name', 'Deploy', '--repo', 'App', '--yaml-path', 'azure-pipelines.yml', '--queue', 'Default']);
     assert.equal(result.code, 0);
     assert.equal(result.json().authorized, true);
-    assert.deepEqual(result.json().run, { id: 55, webUrl: null });
+    assert.deepEqual(result.json().run, { id: 55, webUrl: 'https://example.invalid/One/_build/results?buildId=55' });
     const requests = writes(server);
     assert.deepEqual(requests.map((request) => `${request.method} ${request.url}`), [
       'POST /One/_apis/build/definitions?api-version=7.1',
       `PATCH /One/_apis/build/authorizedresources?api-version=5.1-preview.1`,
-      'POST /One/_apis/build/builds?api-version=7.1',
+      'POST /One/_apis/pipelines/7/runs?api-version=7.1',
     ]);
     assert.deepEqual(requests[1].body, { allPipelines: false, pipelines: [{ id: 7 }], resource: { id: 5, type: 'queue' }, authorized: true });
-    assert.deepEqual(queryOf(apiRequests(server).find((request) => request.method === 'GET' && request.url.includes('authorizedresources')).url), { type: 'definition', id: '7', 'api-version': '5.1-preview.1' });
-    assert.deepEqual(requests[2].body, { definition: { id: 7 }, sourceBranch: 'refs/heads/main' });
+    assert.deepEqual(queryOf(apiRequests(server).find((request) => request.method === 'GET' && request.url.includes('authorizedresources')).url), { type: 'queue', id: '7', 'api-version': '5.1-preview.1' });
+    assert.deepEqual(requests[2].body, { resources: { repositories: { self: { refName: 'refs/heads/main' } } } });
   });
 });
 
 test('pipeline create --branch names the branch of the first run, and the required options are enforced', async () => {
   await withServer([], async (server) => {
     const result = await ado(server, ['pipeline', 'create', '--project', 'One', '--name', 'Deploy', '--repo', 'App', '--yaml-path', '/azure-pipelines.yml', '--queue', 'Default', '--branch', 'feature/x']);
-    assert.equal(writes(server).at(-1).body.sourceBranch, 'refs/heads/feature/x');
+    assert.equal(writes(server).at(-1).body.resources.repositories.self.refName, 'refs/heads/feature/x');
     const missing = await ado(server, ['pipeline', 'create', '--project', 'One', '--name', 'Deploy', '--repo', 'App']);
     assert.equal(missing.code, EXIT_CODES.invalidArguments);
     assert.equal(writes(server).length, 3);
@@ -110,7 +119,7 @@ test('pipeline update changes the name, the queue and the folder; an update with
     const result = await ado(server, ['pipeline', 'update', '--project', 'One', '--id', '1', '--name', 'CI v2', '--queue', 'Azure Pipelines', '--folder', '\\Release']);
     assert.equal(result.code, 0);
     assert.equal(writes(server)[0].body.name, 'CI v2');
-    assert.equal(writes(server)[0].body.queueName, 'Azure Pipelines');
+    assert.deepEqual(writes(server)[0].body.queue, { id: 9 });
     assert.equal(writes(server)[0].body.path, '\\Release');
     const empty = await ado(server, ['pipeline', 'update', '--project', 'One', '--id', '1']);
     assert.equal(empty.code, EXIT_CODES.invalidArguments);

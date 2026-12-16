@@ -9,7 +9,8 @@ import { startMockServer } from '../helpers/mock-server.mjs';
 
 const SOURCE = { refName: 'refs/heads/feature/x', commitId: 'c7', url: 'https://example.invalid/commit/c7' };
 const ada = { id: 'guid-ada', providerDisplayName: 'Ada Lovelace', properties: { 'Mail$a': { Value: { $value: 'ada@example.invalid' } } } };
-const evaluation = (evaluationId, status) => ({ evaluationId, configurationId: 9, configuration: { type: { displayName: 'Build validation' }, isBlocking: true }, status });
+const evaluation = (evaluationId, status) => ({ evaluationId, configuration: { id: 9, type: { displayName: 'Build validation' }, isBlocking: true }, status });
+const ARTIFACT = 'vstfs:///CodeReview/CodeReviewId/p1/7';
 
 /**
  * A pull request 7 in the repository r1 whose state changes with the requests.
@@ -25,7 +26,7 @@ async function withPullRequest(routes, run) {
     sourceRefName: 'refs/heads/feature/x',
     targetRefName: 'refs/heads/main',
     lastMergeSourceCommit: SOURCE,
-    repository: { id: 'r1', name: 'App' },
+    repository: { id: 'r1', name: 'App', project: { id: 'p1' } },
   };
   const state = { patches: [], reads: 0, completing: false };
   const read = () => {
@@ -151,16 +152,19 @@ test('--dry-run shows the requests of pr create and pr update without sending an
   });
 });
 
-test('pr policy queue runs one evaluation again with the preview version of the API', async () => {
+test('pr policy queue updates the evaluation through the preview policy API so that it runs again', async () => {
   await withPullRequest([
-    ['POST', /^\/One\/_apis\/git\/repositories\/r1\/pullRequests\/7\/policyEvaluations\/e2\?/, () => ({ body: evaluation('e2', 'queued') })],
+    // The policy API runs an evaluation again when it is updated; it answers 405 to POST.
+    ['PATCH', /^\/One\/_apis\/policy\/evaluations\/e2\?/, () => ({ body: evaluation('e2', 'queued') })],
+    ['POST', /^\/One\/_apis\/policy\/evaluations\?/, { status: 405, body: { message: 'The requested resource does not support http method POST.' } }],
   ], async ({ server }) => {
     const result = await ado(server, ['pr', 'policy', 'queue', '--project', 'One', '--id', '7', '--evaluation', 'e2']);
     assert.equal(result.code, 0);
     assert.equal(result.json().status, 'queued');
     assert.equal(result.json().type, 'Build validation');
     const [request] = writes(server);
-    assert.equal(request.url, '/One/_apis/git/repositories/r1/pullRequests/7/policyEvaluations/e2?api-version=7.1-preview.1');
+    assert.equal(request.method, 'PATCH');
+    assert.equal(request.url, '/One/_apis/policy/evaluations/e2?artifactId=vstfs%3A%2F%2F%2FCodeReview%2FCodeReviewId%2Fp1%2F7&api-version=7.1-preview.1');
     assert.equal(request.body, undefined);
   });
 });
@@ -168,7 +172,7 @@ test('pr policy queue runs one evaluation again with the preview version of the 
 test('pr policy wait polls until every evaluation has a result and lists them', async () => {
   let polls = 0;
   await withPullRequest([
-    ['GET', /^\/One\/_apis\/git\/repositories\/r1\/pullRequests\/7\/policyEvaluations\?/, () => {
+    ['GET', /^\/One\/_apis\/policy\/evaluations\?/, () => {
       polls += 1;
       return { body: { value: [evaluation('e1', 'approved'), evaluation('e2', polls >= 2 ? 'approved' : 'running')] } };
     }],
@@ -177,14 +181,15 @@ test('pr policy wait polls until every evaluation has a result and lists them', 
     assert.equal(result.code, 0);
     assert.deepEqual(result.json().map((item) => [item.evaluationId, item.status]), [['e1', 'approved'], ['e2', 'approved']]);
     assert.equal(polls, 2);
-    const polled = apiRequests(server).find((request) => request.url.includes('/policyEvaluations?'));
+    const polled = apiRequests(server).find((request) => request.url.includes('/_apis/policy/evaluations?'));
     assert.equal(queryOf(polled.url)['api-version'], '7.1-preview.1');
+    assert.equal(queryOf(polled.url).artifactId, ARTIFACT);
   });
 });
 
 test('pr policy wait exits with code 5 when the evaluations do not settle in time', async () => {
   await withPullRequest([
-    ['GET', /^\/One\/_apis\/git\/repositories\/r1\/pullRequests\/7\/policyEvaluations\?/, { value: [evaluation('e1', 'approved'), evaluation('e2', 'running')] }],
+    ['GET', /^\/One\/_apis\/policy\/evaluations\?/, { value: [evaluation('e1', 'approved'), evaluation('e2', 'running')] }],
   ], async ({ server }) => {
     const result = await ado(server, ['pr', 'policy', 'wait', '--project', 'One', '--id', '7'], { env: { ADO_POLL_INTERVAL: '0.01', ADO_POLL_TIMEOUT: '1' } });
     assert.equal(result.code, EXIT_CODES.waitTimedOut);
@@ -194,7 +199,7 @@ test('pr policy wait exits with code 5 when the evaluations do not settle in tim
 
 test('pr policy wait exits with code 1 when an evaluation is not approved', async () => {
   await withPullRequest([
-    ['GET', /^\/One\/_apis\/git\/repositories\/r1\/pullRequests\/7\/policyEvaluations\?/, { value: [evaluation('e1', 'approved'), evaluation('e2', 'rejected')] }],
+    ['GET', /^\/One\/_apis\/policy\/evaluations\?/, { value: [evaluation('e1', 'approved'), evaluation('e2', 'rejected')] }],
   ], async ({ server }) => {
     const result = await ado(server, ['pr', 'policy', 'wait', '--project', 'One', '--id', '7']);
     assert.equal(result.code, EXIT_CODES.operationFailed);

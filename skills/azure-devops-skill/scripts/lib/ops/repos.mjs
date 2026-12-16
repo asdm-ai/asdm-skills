@@ -145,10 +145,26 @@ export const repoDeleteCommand = command({
   options: { repo: REPO },
   async run(client) {
     required(client.values, 'repo');
-    const result = await client.api({ project: client.project(), path: repositoryPath(client.values.repo, ''), method: 'DELETE' });
+    // A repository is deleted by its ID: given by its name, the API answers 400.
+    const repository = (await client.api({ project: client.project(), path: repositoryPath(client.values.repo, '') })).body;
+    const result = await client.api({ project: client.project(), path: repositoryPath(repository.id, ''), method: 'DELETE' });
     if (!result.dryRun) client.print({ repository: client.values.repo, deleted: true });
   },
 });
+
+/**
+ * Updates references through the "update refs" API. The body is the list of
+ * updates itself; the API answers 400 when it is wrapped in an object.
+ */
+async function updateRefs(client, repository, refUpdates) {
+  const result = await client.api({ project: client.project(), path: repositoryPath(repository, '/refs'), method: 'POST', body: refUpdates });
+  const update = Array.isArray(result.body) ? result.body[0] : undefined;
+  // The API answers 200 also for an update it could not make.
+  if (!result.dryRun && update?.success === false) {
+    throw new AdoError(`the reference "${refUpdates[0].name}" was not updated (${update.updateStatus ?? 'failure'})`, { hint: update.failureMessage ?? undefined });
+  }
+  return result;
+}
 
 export const branchCreateCommand = command({
   name: 'branch create',
@@ -165,13 +181,8 @@ export const branchCreateCommand = command({
     const from = String(client.values.from ?? defaultBranch ?? 'main').replace(/^refs\/heads\//, '');
     const { objectId, exists } = await branchObjectId(client, repo, from);
     if (!exists) throw new AdoError(`the branch "${from}" does not exist in the repository "${repo}"`);
-    const result = await client.api({
-      project: client.project(),
-      path: repositoryPath(repo, '/refs'),
-      method: 'POST',
-      body: { refUpdates: [{ name: `refs/heads/${name}`, oldObjectId: NULL_COMMIT, newObjectId: objectId }] },
-    });
-    if (!result.dryRun) client.print({ repository: repo, name, objectId, created: true });
+    await updateRefs(client, repo, [{ name: `refs/heads/${name}`, oldObjectId: NULL_COMMIT, newObjectId: objectId }]);
+    if (!client.dryRun) client.print({ repository: repo, name, objectId, created: true });
   },
 });
 
@@ -184,13 +195,8 @@ export const branchDeleteCommand = command({
     const { repo, name } = client.values;
     const { objectId, exists } = await branchObjectId(client, repo, name);
     if (!exists) throw new AdoError(`the branch "${name}" does not exist in the repository "${repo}"`);
-    const result = await client.api({
-      project: client.project(),
-      path: repositoryPath(repo, '/refs'),
-      method: 'POST',
-      body: { refUpdates: [{ name: `refs/heads/${name}`, oldObjectId: objectId, newObjectId: NULL_COMMIT }] },
-    });
-    if (!result.dryRun) client.print({ repository: repo, name, deleted: true });
+    await updateRefs(client, repo, [{ name: `refs/heads/${name}`, oldObjectId: objectId, newObjectId: NULL_COMMIT }]);
+    if (!client.dryRun) client.print({ repository: repo, name, deleted: true });
   },
 });
 

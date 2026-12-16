@@ -15,11 +15,20 @@ async function withServer(routes, run) {
   const server = await startMockServer(fakeAdo([
     ...routes,
     ['GET', /^\/One\/_apis\/wit\/workitemtypes\?/, types],
-    ['POST', /^\/_apis\/wit\/workitems\/\$\/[^?]+\?/, (received) => ({ body: fieldsOf(received.body, { 'System.WorkItemType': '任务' }) })],
+    // The type follows the dollar sign directly, below the project; both the slash between them and the
+    // address without a project are what the real API answers 404.
+    ['POST', /^\/One\/_apis\/wit\/workitems\/\$[^/][^?]*\?/, (received) => ({ body: fieldsOf(received.body, { 'System.WorkItemType': '任务' }) })],
+    ['POST', /^\/(?:One\/)?_apis\/wit\/workitems\/\$\/[^?]+\?/, { status: 404, body: { message: 'The controller for path was not found or does not implement IController.' } }],
+    ['POST', /^\/_apis\/wit\/workitems\/\$[^/][^?]*\?/, { status: 404, body: '<html><head><title>404 - Page not found</title></head></html>' }],
     ['PATCH', /^\/_apis\/wit\/workitems\/100\?/, (received) => ({ body: { ...fieldsOf(received.body, { 'System.Title': 'Fix it' }), rev: 2 } })],
     ['DELETE', /^\/_apis\/wit\/workitems\/100\?/, {}],
     ['GET', /^\/_apis\/projects\/One\?/, { id: 'p1', name: 'One' }],
-    ['POST', /^\/One\/_apis\/serviceendpoint\/endpoints\?/, (received) => ({ body: { ...received.body, id: 'e9' } })],
+    // The real API refuses a connection without an authorization, and an authorization without a single parameter.
+    ['POST', /^\/One\/_apis\/serviceendpoint\/endpoints\?/, (received) => {
+      if (received.body.authorization === undefined) return { status: 400, body: { message: 'Service Connection Authorization cannot be null.', typeName: 'Microsoft.VisualStudio.Services.Common.VssPropertyValidationException, Microsoft.VisualStudio.Services.Common' } };
+      if (Object.keys(received.body.authorization.parameters ?? {}).length === 0) return { status: 400, body: { message: 'The collection must contain at least one element.\r\nParameter name: endpoint.Authorization.Parameters', typeName: 'System.ArgumentException, mscorlib' } };
+      return { body: { ...received.body, id: 'e9' } };
+    }],
     ['DELETE', /^\/One\/_apis\/serviceendpoint\/endpoints\/e9\?/, {}],
     ['POST', /^\/_apis\/distributedtask\/pools\?/, (received) => ({ body: { ...received.body, id: 12, isHosted: false, poolType: 1 } })],
     ['GET', /^\/_apis\/distributedtask\/pools\/12\?/, { id: 12, name: 'Probe' }],
@@ -42,7 +51,7 @@ test('workitem create matches the type against the types of the project and send
     assert.equal(result.json().id, 100);
     assert.equal(result.json().title, 'Write the docs');
     const [request] = writes(server);
-    assert.equal(request.url, '/_apis/wit/workitems/$/Microsoft.VSTS.WorkItemTypes.Task?api-version=7.1');
+    assert.equal(request.url, '/One/_apis/wit/workitems/$Microsoft.VSTS.WorkItemTypes.Task?api-version=7.1');
     assert.equal(request.headers['content-type'], 'application/json-patch+json');
     assert.deepEqual(request.body, [
       { op: 'add', path: '/fields/System.Title', value: 'Write the docs' },
@@ -56,7 +65,7 @@ test('workitem create accepts the reference name and ignores case; an unknown ty
   await withServer([], async (server) => {
     const byReference = await ado(server, ['workitem', 'create', '--project', 'One', '--type', 'bug', '--title', 'Crash']);
     assert.equal(byReference.code, 0, byReference.stderr);
-    assert.match(writes(server)[0].url, /^\/_apis\/wit\/workitems\/\$\/Microsoft\.VSTS\.WorkItemTypes\.Bug\?api-version=7\.1$/);
+    assert.match(writes(server)[0].url, /^\/One\/_apis\/wit\/workitems\/\$Microsoft\.VSTS\.WorkItemTypes\.Bug\?api-version=7\.1$/);
     const unknown = await ado(server, ['workitem', 'create', '--project', 'One', '--type', 'Epic', '--title', 'No such type']);
     assert.equal(unknown.code, EXIT_CODES.invalidArguments);
     assert.match(unknown.stderr, /no work item type named "Epic"/);
@@ -113,6 +122,10 @@ test('endpoint create sends the connection with the project reference and its au
         data: {},
         serviceEndpointProjectReferences: [{ name: 'GitHub', projectReference: { id: 'p1', name: 'One' } }],
       });
+      // A connection that needs no authentication still needs an authorization with a parameter.
+      const plain = await ado(server, ['endpoint', 'create', '--project', 'One', '--name', 'Anything', '--type', 'generic', '--url', 'https://example.invalid', '--auth-scheme', 'None']);
+      assert.equal(plain.code, 0, plain.stderr);
+      assert.deepEqual(writes(server)[1].body.authorization, { scheme: 'None', parameters: { authentication: 'none' } });
     });
   } finally {
     delete process.env.ENDPOINT_PASSWORD;
@@ -154,7 +167,10 @@ async function withRefs(refsRoutes, run) {
     ...refsRoutes,
     ['GET', /^\/_apis\/projects\/Example\?/, { id: 'p1', name: 'Example' }],
     ['GET', /^\/Example\/_apis\/git\/repositories\/App\/refs\?/, { value: [{ name: 'refs/heads/main', objectId: '111' }] }],
-    ['POST', /^\/Example\/_apis\/git\/repositories\/App\/refs\?/, (received) => ({ body: received.body })],
+    // "Update refs" takes the list of updates as the body itself.
+    ['POST', /^\/Example\/_apis\/git\/repositories\/App\/refs\?/, (received) => (Array.isArray(received.body)
+      ? { body: received.body.map((update) => ({ ...update, success: true, updateStatus: 'succeeded' })) }
+      : { status: 400, body: { message: 'Value cannot be null.\r\nParameter name: refUpdates', typeName: 'System.ArgumentNullException, mscorlib' } })],
   ]));
   try {
     return await run(server);
@@ -171,7 +187,7 @@ test('doctor --probe creates and deletes a branch in the sandbox repository and 
     assert.equal(probe.check, 'probe');
     assert.equal(probe.status, 'ok');
     assert.match(probe.detail, /created the branch refs\/heads\/ado-probe-\d+ in "App" and deleted it again/);
-    const updates = writes(server).map((request) => request.body.refUpdates[0]);
+    const updates = writes(server).map((request) => request.body[0]);
     assert.equal(updates[0].name, updates[1].name);
     assert.match(updates[0].name, /^refs\/heads\/ado-probe-\d+$/);
     assert.equal(updates[0].oldObjectId, '0'.repeat(40));

@@ -19,7 +19,9 @@ async function withServer(routes, run) {
       { id: 11, name: 'agent-linux-1', enabled: true, status: 'online', systemCapabilities: { 'Agent.OS': 'Linux', 'Agent.OSArchitecture': 'x64' }, version: '4.250.1' },
       { id: 12, name: 'agent-off', enabled: false, status: 'offline' },
     ] }],
-    ['GET', /^\/_apis\/distributedtask\/queues\?/, { value: [{ id: 3, name: 'Default', pool: { id: 5, name: 'Default' } }, { id: 4, name: 'Azure Pipelines', pool: { id: 1, isHosted: true } }] }],
+    // The queues API needs a project: below no project it answers 400.
+    ['GET', /^\/One\/_apis\/distributedtask\/queues\?/, { value: [{ id: 3, name: 'Default', pool: { id: 5, name: 'Default' } }, { id: 4, name: 'Azure Pipelines', pool: { id: 1, isHosted: true } }] }],
+    ['GET', /^\/_apis\/distributedtask\/queues\?/, { status: 400, body: { $id: '1', innerException: null, message: 'The guid specified for parameter ProjectId must not be Guid.Empty.\r\nParameter name: ProjectId', typeName: 'System.ArgumentException, mscorlib' } }],
   ]));
   try {
     return await run(server);
@@ -74,13 +76,16 @@ test('agent list lists the agents of a pool given by name or by ID, with their o
   });
 });
 
-test('queue list reports the queues with the pool each one uses', async () => {
+test('queue list reports the queues of the project with the pool each one uses', async () => {
   await withServer([], async (server) => {
-    const result = await ado(server, ['queue', 'list']);
+    const result = await ado(server, ['queue', 'list', '--project', 'One']);
     assert.equal(result.code, 0);
     assert.deepEqual(result.json(), [
       { id: 3, name: 'Default', poolId: 5, pool: 'Default' },
       { id: 4, name: 'Azure Pipelines', poolId: 1, pool: null },
     ]);
+    assert.equal(apiRequests(server)[0].url, '/One/_apis/distributedtask/queues?api-version=7.1');
+    const withoutProject = await ado(server, ['queue', 'list']);
+    assert.equal(withoutProject.code, EXIT_CODES.invalidArguments);
   });
 });

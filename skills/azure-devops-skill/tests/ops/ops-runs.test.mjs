@@ -25,10 +25,11 @@ const run = {
   requestedFor: { displayName: 'Ada Lovelace' },
   _links: { web: { href: 'https://example.invalid/One/_build/results?buildId=55' } },
 };
+// A task record of the real timeline names its log under "log".
 const tasks = [
   { type: 'Stage', name: 'Build', result: 'succeeded' },
-  { type: 'Task', name: 'Checkout', state: 'completed', result: 'succeeded', startTime: '2026-01-16T01:00:06Z', finishTime: '2026-01-16T01:00:08Z', logId: { id: 2 }, issues: [] },
-  { type: 'Task', name: 'Test', state: 'completed', result: 'failed', logId: { id: 3 }, issues: [{ message: 'x' }, { message: 'y' }] },
+  { type: 'Task', name: 'Checkout', state: 'completed', result: 'succeeded', startTime: '2026-01-16T01:00:06Z', finishTime: '2026-01-16T01:00:08Z', log: { id: 2, type: 'Container' }, issues: [] },
+  { type: 'Task', name: 'Test', state: 'completed', result: 'failed', log: { id: 3, type: 'Container' }, issues: [{ message: 'x' }, { message: 'y' }] },
 ];
 
 async function withServer(routes, run_) {

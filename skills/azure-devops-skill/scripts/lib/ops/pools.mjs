@@ -75,9 +75,10 @@ export const agentListCommand = command({
 
 export const queueListCommand = command({
   name: 'queue list',
-  description: 'Lists the agent queues of the organization or collection with the pool each one uses.',
+  description: 'Lists the agent queues of the project with the pool each one uses.',
   async run(client) {
-    const queues = await client.list({ path: '_apis/distributedtask/queues' });
+    // The queues API needs a project: below the organization or collection alone it answers 400.
+    const queues = await client.list({ project: client.project(), path: '_apis/distributedtask/queues' });
     client.print(queues.map((queue) => ({ id: queue.id, name: queue.name ?? null, poolId: queue.pool?.id ?? null, pool: queue.pool?.name ?? null })));
   },
 });

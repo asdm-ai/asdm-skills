@@ -60,14 +60,32 @@ async function getPullRequest(client, id, repository) {
 export function describeEvaluation(evaluation) {
   return {
     evaluationId: evaluation.evaluationId,
-    configurationId: evaluation.configurationId ?? null,
+    configurationId: evaluation.configuration?.id ?? null,
     type: evaluation.configuration?.type?.displayName ?? null,
     status: evaluation.status,
     blocking: evaluation.configuration?.isBlocking ?? null,
     buildId: evaluation.context?.buildId ?? null,
-    pipelineId: evaluation.settings?.buildDefinitionId ?? null,
+    pipelineId: evaluation.configuration?.settings?.buildDefinitionId ?? null,
     completedDate: evaluation.completedDate ?? null,
   };
+}
+
+/**
+ * The artifact the policy evaluations of a pull request belong to. The policy
+ * API names a pull request by the ID of its project and its own ID; the project
+ * ID is read from the pull request, through the project-level address.
+ */
+async function evaluationArtifact(client, id) {
+  const result = await client.api({ project: client.project(), path: `_apis/git/pullRequests/${encodeURIComponent(String(id))}` });
+  const projectId = result.body.repository?.project?.id;
+  if (!projectId) throw invalidArguments('the pull request has no project ID; its policies cannot be addressed');
+  return `vstfs:///CodeReview/CodeReviewId/${projectId}/${id}`;
+}
+
+/** Lists the policy evaluations of a pull request (see `evaluationArtifact`). */
+async function listEvaluations(client, id) {
+  const artifactId = await evaluationArtifact(client, id);
+  return client.list({ project: client.project(), path: '_apis/policy/evaluations', version: client.dialect.evaluationVersion, query: { artifactId } });
 }
 
 export const prShowCommand = command({
@@ -113,14 +131,7 @@ export const prPolicyListCommand = command({
   options: { id: ID, repo: REPO },
   async run(client) {
     required(client.values, 'id');
-    const { id } = client.values;
-    const repository = await pullRequestRepository(client, id, client.values.repo);
-    const evaluations = await client.list({
-      project: client.project(),
-      path: pullRequestPath(repository, id, '/policyEvaluations'),
-      version: client.dialect.versions.policyEvaluations,
-    });
-    client.print(evaluations.map(describeEvaluation));
+    client.print((await listEvaluations(client, client.values.id)).map(describeEvaluation));
   },
 });
 
@@ -261,12 +272,13 @@ export const prPolicyQueueCommand = command({
   async run(client) {
     required(client.values, 'id', 'evaluation');
     const { id, evaluation } = client.values;
-    const repository = await pullRequestRepository(client, id, client.values.repo);
+    // The evaluation is updated in place to run again; the policy API answers 405 to POST.
     const result = await client.api({
       project: client.project(),
-      path: `${pullRequestPath(repository, id)}/policyEvaluations/${encodeURIComponent(evaluation)}`,
+      path: `_apis/policy/evaluations/${encodeURIComponent(evaluation)}`,
       version: client.dialect.evaluationVersion,
-      method: 'POST',
+      query: { artifactId: await evaluationArtifact(client, id) },
+      method: 'PATCH',
     });
     if (!result.dryRun) client.print(describeEvaluation(result.body));
   },
@@ -279,10 +291,10 @@ export const prPolicyWaitCommand = command({
   async run(client) {
     required(client.values, 'id');
     const { id } = client.values;
-    const repository = await pullRequestRepository(client, id, client.values.repo);
     const { pollIntervalSeconds, pollTimeoutSeconds } = client.target.settings;
     const evaluations = await waitFor({
-      probe: () => client.list({ project: client.project(), path: pullRequestPath(repository, id, '/policyEvaluations'), version: client.dialect.evaluationVersion }),
+      // The pull request is read first for its project ID; every later poll lists the evaluations.
+      probe: () => listEvaluations(client, id),
       isDone: evaluationsSettled,
       intervalMs: pollIntervalSeconds * 1000,
       timeoutMs: (client.count(client.values.timeout, 'timeout') ?? pollTimeoutSeconds) * 1000,

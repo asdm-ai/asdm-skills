@@ -11,6 +11,9 @@ import { startMockServer } from '../helpers/mock-server.mjs';
 
 const repository = { id: 'r1', name: 'App', defaultBranch: 'refs/heads/main', project: { name: 'One' } };
 const refs = { value: [{ name: 'refs/heads/main', objectId: '111' }, { name: 'refs/heads/main-2', objectId: '333' }, { name: 'refs/heads/feature/x', objectId: '222' }] };
+// What the real APIs answer to a request of the wrong shape.
+const REF_UPDATES_MISSING = { $id: '1', innerException: null, message: 'Value cannot be null.\r\nParameter name: refUpdates', typeName: 'System.ArgumentNullException, mscorlib' };
+const REQUEST_INVALID = { count: 1, value: { Message: 'The request is invalid.' } };
 
 async function withServer(routes, run) {
   const server = await startMockServer(fakeAdo([
@@ -18,8 +21,12 @@ async function withServer(routes, run) {
     ['GET', /^\/One\/_apis\/git\/repositories\/App\?/, repository],
     ['GET', /^\/One\/_apis\/git\/repositories\/App\/refs\?/, refs],
     ['POST', /^\/One\/_apis\/git\/repositories\?/, (received) => ({ body: { id: 'r9', name: received.body.name, defaultBranch: null, project: { name: 'One' } } })],
-    ['DELETE', /^\/One\/_apis\/git\/repositories\/App\?/, {}],
-    ['POST', /^\/One\/_apis\/git\/repositories\/App\/refs\?/, (received) => ({ body: received.body })],
+    // A repository is deleted by its ID; "update refs" takes the list of updates as the body itself.
+    ['DELETE', /^\/One\/_apis\/git\/repositories\/r1\?/, { status: 204 }],
+    ['DELETE', /^\/One\/_apis\/git\/repositories\/App\?/, { status: 400, body: REQUEST_INVALID }],
+    ['POST', /^\/One\/_apis\/git\/repositories\/App\/refs\?/, (received) => (Array.isArray(received.body)
+      ? { body: received.body.map((update) => ({ ...update, repositoryId: 'r1', success: true, updateStatus: 'succeeded' })) }
+      : { status: 400, body: REF_UPDATES_MISSING })],
     ['POST', /^\/One\/_apis\/git\/repositories\/App\/pushes\?/, () => ({ body: { commits: [{ commitId: 'c99', remoteUrl: 'https://example.invalid/One/_git/App/commit/c99' }] } })],
   ]));
   try {
@@ -46,12 +53,15 @@ test('repo create sends the name below the project and reports the new repositor
   });
 });
 
-test('repo delete deletes the repository by its name or ID', async () => {
+test('repo delete finds the ID of the repository, the only form the API deletes by', async () => {
   await withServer([], async (server) => {
     const result = await ado(server, ['repo', 'delete', '--project', 'One', '--repo', 'App']);
     assert.equal(result.code, 0);
     assert.deepEqual(result.json(), { repository: 'App', deleted: true });
-    assert.deepEqual(apiRequests(server).map((request) => `${request.method} ${request.url}`), ['DELETE /One/_apis/git/repositories/App?api-version=7.1']);
+    assert.deepEqual(apiRequests(server).map((request) => `${request.method} ${request.url}`), [
+      'GET /One/_apis/git/repositories/App?api-version=7.1',
+      'DELETE /One/_apis/git/repositories/r1?api-version=7.1',
+    ]);
   });
 });
 
@@ -62,7 +72,8 @@ test('branch create starts a new branch at the tip of another one, by default th
     assert.deepEqual(byDefault.json(), { repository: 'App', name: 'release/1.0', objectId: '111', created: true });
     const [request] = writes(server);
     assert.equal(request.url, '/One/_apis/git/repositories/App/refs?api-version=7.1');
-    assert.deepEqual(request.body, { refUpdates: [{ name: 'refs/heads/release/1.0', oldObjectId: '0'.repeat(40), newObjectId: '111' }] });
+    // The list of updates is the body itself.
+    assert.deepEqual(request.body, [{ name: 'refs/heads/release/1.0', oldObjectId: '0'.repeat(40), newObjectId: '111' }]);
     const fromFeature = await ado(server, ['branch', 'create', '--project', 'One', '--repo', 'App', '--name', 'copy', '--from', 'feature/x']);
     assert.equal(fromFeature.json().objectId, '222');
     const missing = await ado(server, ['branch', 'create', '--project', 'One', '--repo', 'App', '--name', 'copy', '--from', 'nowhere']);
@@ -71,12 +82,20 @@ test('branch create starts a new branch at the tip of another one, by default th
   });
 });
 
+test('an update the API could not make is reported, although it answers 200', async () => {
+  await withServer([['POST', /^\/One\/_apis\/git\/repositories\/App\/refs\?/, () => ({ body: [{ name: 'refs/heads/feature/x', success: false, updateStatus: 'failureReason', failureMessage: 'stale old object ID' }] })]], async (server) => {
+    const result = await ado(server, ['branch', 'delete', '--project', 'One', '--repo', 'App', '--name', 'feature/x']);
+    assert.equal(result.code, EXIT_CODES.operationFailed);
+    assert.match(result.stderr, /was not updated \(failureReason\)/);
+  });
+});
+
 test('branch delete sends the commit the branch points to as its old end; a missing branch is reported', async () => {
   await withServer([], async (server) => {
     const result = await ado(server, ['branch', 'delete', '--project', 'One', '--repo', 'App', '--name', 'feature/x']);
     assert.equal(result.code, 0);
     assert.deepEqual(result.json(), { repository: 'App', name: 'feature/x', deleted: true });
-    assert.deepEqual(writes(server)[0].body, { refUpdates: [{ name: 'refs/heads/feature/x', oldObjectId: '222', newObjectId: '0'.repeat(40) }] });
+    assert.deepEqual(writes(server)[0].body, [{ name: 'refs/heads/feature/x', oldObjectId: '222', newObjectId: '0'.repeat(40) }]);
     const missing = await ado(server, ['branch', 'delete', '--project', 'One', '--repo', 'App', '--name', 'nowhere']);
     assert.equal(missing.code, EXIT_CODES.operationFailed);
     assert.equal(writes(server).length, 1);
@@ -146,7 +165,7 @@ test('--dry-run shows each request without sending it', async () => {
     assert.deepEqual(create.json(), { method: 'POST', url: `${server.origin}/One/_apis/git/repositories?api-version=7.1`, body: { name: 'New' } });
     const branch = await ado(server, ['branch', 'delete', '--project', 'One', '--repo', 'App', '--name', 'feature/x', '--dry-run']);
     assert.equal(branch.code, 0);
-    assert.equal(branch.json().body.refUpdates[0].newObjectId, '0'.repeat(40));
+    assert.equal(branch.json().body[0].newObjectId, '0'.repeat(40));
     assert.equal(writes(server).length, 0);
     assert.ok(apiRequests(server).length > 0);
   });

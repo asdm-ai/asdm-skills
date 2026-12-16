@@ -34,9 +34,11 @@ export function zipEntries(buffer) {
       throw new Error('the zip archive uses a layout this reader does not support (zip64)');
     }
     const nameLength = buffer.readUInt16LE(offset + 28);
+    const name = buffer.subarray(offset + 46, offset + 46 + nameLength).toString('utf8');
     entries.push({
-      name: buffer.subarray(offset + 46, offset + 46 + nameLength).toString('utf8'),
-      directory: (buffer.readUInt8(offset + 38) & 0x10) !== 0,
+      name,
+      // A folder is marked as one, or named with a trailing slash: the build artifacts of a server do the latter only.
+      directory: (buffer.readUInt8(offset + 38) & 0x10) !== 0 || name.endsWith('/'),
       method: buffer.readUInt16LE(offset + 10),
       crc: buffer.readUInt32LE(offset + 16),
       compressedSize,
@@ -86,7 +88,13 @@ export function readZip(buffer) {
 /** Extracts the files of a zip archive below `directory`; resolves with [{ name, path, bytes }]. */
 export function extractZip(buffer, directory) {
   const root = resolve(directory);
-  return readZip(buffer).map(({ name, data }) => {
+  const files = readZip(buffer);
+  // Some archives, such as the build artifacts of a server, name a folder as an entry of its own
+  // without marking it as one: it is the folder of other entries here, not a file.
+  const folders = new Set(files
+    .filter((file) => file.data.length === 0 && files.some((other) => other.name.startsWith(`${file.name}/`)))
+    .map((file) => file.name));
+  return files.filter((file) => !folders.has(file.name)).map(({ name, data }) => {
     const target = resolve(root, name);
     if (target !== root && !target.startsWith(`${root}${sep}`)) throw new Error(`the zip entry "${name}" leaves the target directory`);
     mkdirSync(dirname(target), { recursive: true });

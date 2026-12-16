@@ -97,7 +97,8 @@ async function probePermissions(client) {
   const tip = (await client.api({ project, path, query: { filter: `heads/${branch}` } })).body?.value?.find((ref) => ref.name === `refs/heads/${branch}`);
   if (!tip) throw new AdoError(`the branch "${branch}" does not exist in the repository "${repository}"`);
   const probe = `refs/heads/ado-probe-${Date.now()}`;
-  const update = (refUpdates) => client.api({ project, path, method: 'POST', body: { refUpdates } });
+  // The body of "update refs" is the list of updates itself.
+  const update = (refUpdates) => client.api({ project, path, method: 'POST', body: refUpdates });
   try {
     await update([{ name: probe, oldObjectId: NULL_COMMIT, newObjectId: tip.objectId }]);
   } catch (error) {

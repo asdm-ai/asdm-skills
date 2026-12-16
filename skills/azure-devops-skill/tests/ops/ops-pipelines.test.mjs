@@ -104,16 +104,25 @@ test('pipeline variable list reports the variables; the values of secrets are hi
   });
 });
 
-test('pipeline resource list uses the preview version of the authorization API and reports what is authorized', async () => {
+test('pipeline resource list asks for each kind of resource of the preview authorization API and reports what is authorized', async () => {
   await withServer([['GET', /^\/One\/_apis\/build\/authorizedresources\?/, (received) => {
-    assert.deepEqual(queryOf(received.url), { type: 'definition', id: '1', 'api-version': '5.1-preview.1' });
-    return { body: { value: [{ id: 5, name: 'Azure Pipelines', type: 'queue', authorized: true }, { id: 9, name: 'Default', type: 'queue', authorized: false }] } };
+    const { type } = queryOf(received.url);
+    // The type is the kind of the resource; "definition" is refused by the real API.
+    if (type === 'definition') return { status: 400, body: { message: 'Invalid resource type name "definition".\r\nParameter name: type\r\nActual value was definition.', typeName: 'System.ArgumentOutOfRangeException, mscorlib' } };
+    const resource = { queue: { id: 5, name: 'Azure Pipelines', type: 'queue', authorized: true }, endpoint: { id: 9, name: 'registry', type: 'endpoint', authorized: false }, variablegroup: { id: 4, name: 'release', type: 'variablegroup', authorized: true } };
+    return { body: { value: [resource[type]] } };
   }]], async (server) => {
     const result = await ado(server, ['pipeline', 'resource', 'list', '--project', 'One', '--id', '1']);
     assert.equal(result.code, 0);
     assert.deepEqual(result.json(), [
       { id: 5, name: 'Azure Pipelines', type: 'queue', authorized: true },
-      { id: 9, name: 'Default', type: 'queue', authorized: false },
+      { id: 9, name: 'registry', type: 'endpoint', authorized: false },
+      { id: 4, name: 'release', type: 'variablegroup', authorized: true },
+    ]);
+    assert.deepEqual(apiRequests(server).map((request) => request.url), [
+      '/One/_apis/build/authorizedresources?type=queue&id=1&api-version=5.1-preview.1',
+      '/One/_apis/build/authorizedresources?type=endpoint&id=1&api-version=5.1-preview.1',
+      '/One/_apis/build/authorizedresources?type=variablegroup&id=1&api-version=5.1-preview.1',
     ]);
   });
 });

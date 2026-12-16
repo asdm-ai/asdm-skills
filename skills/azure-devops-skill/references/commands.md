@@ -128,7 +128,7 @@ Agent pools and queues belong to the organization or collection, not to a projec
 | `pool create` | `--name NAME`, `--auto-provision`, `--auto-update` | Creates an agent pool. |
 | `pool delete` | `--id ID` or `--name NAME` | Deletes an agent pool. |
 | `agent list` | `--pool NAME\|ID` | Lists the agents of a pool with their operating system. |
-| `queue list` | — | Lists the agent queues with the pool each one uses. |
+| `queue list` | — | Lists the agent queues of the project with the pool each one uses. The queues exist below a project only. |
 
 ## Work items
 

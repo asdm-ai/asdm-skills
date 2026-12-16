@@ -95,19 +95,31 @@ export const pipelineVariableListCommand = command({
   },
 });
 
+/** The kinds of resources the authorization API lists; it answers 400 for any other type. */
+const RESOURCE_TYPES = ['queue', 'endpoint', 'variablegroup'];
+
+/** The resources of the given kinds a pipeline may use, each with its authorization. */
+async function authorizedResources(client, pipelineId, types) {
+  const resources = [];
+  for (const type of types) {
+    resources.push(...await client.list({
+      project: client.project(),
+      path: '_apis/build/authorizedresources',
+      version: client.dialect.versions.authorizedResources,
+      // The type is the kind of the resource; the pipeline is named by its ID.
+      query: { type, id: pipelineId },
+    }));
+  }
+  return resources;
+}
+
 export const pipelineResourceListCommand = command({
   name: 'pipeline resource list',
   description: 'Lists the resources a pipeline is authorized to use, such as the agent queues.',
   options: { id: { ...PIPELINE_ID, required: true } },
   async run(client) {
     required(client.values, 'id');
-    const id = client.numericId(client.values.id);
-    const resources = await client.list({
-      project: client.project(),
-      path: '_apis/build/authorizedresources',
-      version: client.dialect.versions.authorizedResources,
-      query: { type: 'definition', id },
-    });
+    const resources = await authorizedResources(client, client.numericId(client.values.id), RESOURCE_TYPES);
     client.print(resources.map((resource) => ({ id: resource.id, name: resource.name ?? null, type: resource.type ?? null, authorized: resource.authorized === true })));
   },
 });
@@ -116,7 +128,7 @@ export const pipelineResourceListCommand = command({
 
 /** Resolves an agent queue by its name: { id, name, pool: { id, name } }. */
 export async function findQueue(client, name) {
-  const result = await client.api({ path: '_apis/distributedtask/queues', query: { queueName: name } });
+  const result = await client.api({ project: client.project(), path: '_apis/distributedtask/queues', query: { queueName: name } });
   const queues = result.body?.value ?? [];
   const queue = queues.find((entry) => entry.name === name) ?? queues[0];
   if (!queue?.id) throw new AdoError(`no agent queue is named "${name}"`);
@@ -131,23 +143,26 @@ export async function authorizeQueue(client, pipelineId, queue) {
   const request = { project: client.project(), path: '_apis/build/authorizedresources', version: client.dialect.authorizationVersion };
   await client.api({ ...request, method: 'PATCH', body: { allPipelines: false, pipelines: [{ id: pipelineId }], resource: { id: queue.pool?.id ?? queue.id, type: 'queue' }, authorized: true } });
   if (client.dryRun) return;
-  const resources = await client.list({ ...request, query: { type: 'definition', id: pipelineId } });
+  // A queue the pipeline was refused is listed once it asked for it; nothing listed means nothing refused.
+  const resources = await authorizedResources(client, pipelineId, ['queue']);
   const entry = resources.find((resource) => resource.type === 'queue' && (resource.name === queue.name || resource.id === queue.pool?.id));
   if (entry && entry.authorized !== true) {
     throw new AdoError(`pipeline ${pipelineId} is still not authorized for the queue "${queue.name}"`, { hint: 'Run "ado pipeline authorize" on its own and read the result with "ado pipeline resource list".' });
   }
 }
 
-/** Queues a run of a pipeline; resolves with the response of the build API. Template parameters and queue-time variables go into one JSON string, under different keys. */
-export async function queueRun(client, { definitionId, branch, commit, templateParameters, variables, parameters }) {
-  const overrides = {};
-  if (templateParameters && Object.keys(templateParameters).length > 0) overrides.templateParameters = templateParameters;
-  if (variables && Object.keys(variables).length > 0) overrides.variables = variables;
-  const body = { definition: { id: definitionId }, sourceBranch: client.refName(branch) };
-  if (commit !== undefined) body.sourceVersion = commit;
-  if (parameters !== undefined) body.parameters = parameters;
-  else if (Object.keys(overrides).length > 0) body.parameters = JSON.stringify(overrides);
-  return client.api({ project: client.project(), path: '_apis/build/builds', method: 'POST', body });
+/**
+ * Starts a run through the pipelines API and resolves with the run it reports.
+ * Template parameters and queue-time variables are fields of the request there;
+ * the build API takes them as one JSON string and refuses them with an internal error.
+ */
+export async function queueRun(client, { definitionId, branch, commit, templateParameters, variables }) {
+  const source = { refName: client.refName(branch) };
+  if (commit !== undefined) source.version = commit;
+  const body = { resources: { repositories: { self: source } } };
+  if (templateParameters && Object.keys(templateParameters).length > 0) body.templateParameters = templateParameters;
+  if (variables && Object.keys(variables).length > 0) body.variables = variables;
+  return client.api({ project: client.project(), path: `_apis/pipelines/${client.numericId(definitionId)}/runs`, method: 'POST', body });
 }
 
 /** The branch a run starts from when none is stated: the default branch of the repository of the pipeline. */
@@ -189,11 +204,12 @@ export const pipelineCreateCommand = command({
     const repository = (await client.api({ project, path: `_apis/git/repositories/${encodeSegment(repo)}` })).body;
     const queue = await findQueue(client, client.values.queue);
     // No "triggers" in the definition: a branch filter on the definition would override the triggers in the YAML.
+    // The queue goes into the definition as its ID: a queueName alone is not taken over.
     const created = await client.api({
       project,
       path: '_apis/build/definitions',
       method: 'POST',
-      body: { name, type: 2, queueName: queue.name, process: { type: 2, yamlFilename: yamlPath }, repository: { id: repository.id, type: 'TfsGit' } },
+      body: { name, type: 2, queue: { id: queue.id }, process: { type: 2, yamlFilename: yamlPath }, repository: { id: repository.id, type: 'TfsGit' } },
     });
     const id = created.body?.id ?? null;
     await authorizeQueue(client, id, queue);
@@ -227,7 +243,7 @@ export const pipelineUpdateCommand = command({
     definition.variables = keepHiddenSecrets(definition.variables);
     if (name !== undefined) definition.name = name;
     if (yamlPath !== undefined) definition.process = { ...(definition.process ?? { type: 2 }), yamlFilename: `/${String(yamlPath).replace(/^\/+/, '')}` };
-    if (queue !== undefined) definition.queueName = queue;
+    if (queue !== undefined) definition.queue = { id: (await findQueue(client, queue)).id };
     if (folder !== undefined) definition.path = folder;
     const saved = await client.api({ project: client.project(), path: `_apis/build/definitions/${id}`, method: 'PUT', body: definition });
     if (!saved.dryRun) client.print(describePipeline(saved.body));

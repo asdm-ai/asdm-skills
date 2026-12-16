@@ -128,7 +128,7 @@
 | `pool create` | `--name NAME`、`--auto-provision`、`--auto-update` | 创建代理池。 |
 | `pool delete` | `--id ID` 或 `--name NAME` | 删除代理池。 |
 | `agent list` | `--pool NAME\|ID` | 列出代理池里的代理及其操作系统。 |
-| `queue list` | 无 | 列出代理队列及各自使用的代理池。 |
+| `queue list` | 无 | 列出项目的代理队列及各自使用的代理池。代理队列只存在于项目之下。 |
 
 ## 工作项
 

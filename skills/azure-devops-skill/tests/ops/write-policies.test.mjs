@@ -28,7 +28,10 @@ async function withServer(routes, run) {
     ...routes,
     ['GET', /^\/One\/_apis\/git\/repositories\/App\?/, { id: 'r1', name: 'App' }],
     ['GET', /^\/One\/_apis\/build\/definitions\?/, { value: [{ id: 3, name: 'CI' }, { id: 4, name: 'Nightly' }] }],
-    ['POST', /^\/One\/_apis\/policy\/configurations\?/, (received) => ({ body: { ...received.body, id: 21 } })],
+    // The file name patterns are a list; an object in their place is what the real API refuses.
+    ['POST', /^\/One\/_apis\/policy\/configurations\?/, (received) => (received.body.settings?.filenamePatterns !== undefined && !Array.isArray(received.body.settings.filenamePatterns)
+      ? { status: 400, body: { message: 'TF402457: The settings for this policy are not correctly formatted.', typeName: 'Microsoft.TeamFoundation.Policy.WebApi.PolicyValidationException, Microsoft.TeamFoundation.Policy.WebApi' } }
+      : { body: { ...received.body, id: 21 } })],
     ['GET', /^\/One\/_apis\/policy\/configurations\/11\?/, existing],
     ['PUT', /^\/One\/_apis\/policy\/configurations\/11\?/, (received) => ({ body: { ...existing, ...received.body } })],
     ['DELETE', /^\/One\/_apis\/policy\/configurations\/11\?/, {}],
@@ -59,7 +62,7 @@ test('policy build create sends the build type, the scope of the branch and the 
         manualQueueOnly: false,
         displayName: null,
         validDuration: 0,
-        filenamePatterns: { pattern: [] },
+        filenamePatterns: [],
       },
     });
     assert.equal(writes(server)[0].url, '/One/_apis/policy/configurations?api-version=7.1');
@@ -79,7 +82,7 @@ test('policy build create resolves a pipeline given by name and honours the swit
       isBlocking: false,
       buildDefinitionId: 4,
       validDuration: 720,
-      patterns: { pattern: ['src/*', '!docs/*'] },
+      patterns: ['src/*', '!docs/*'],
       scope: [{ repositoryId: 'r1', refName: 'refs/heads/release', matchKind: 'Exact' }],
     });
     const wrong = await ado(server, ['policy', 'build', 'create', '--project', 'One', '--repo', 'App', '--branch', 'main', '--pipeline', 'Nope']);

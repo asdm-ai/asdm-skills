@@ -63,6 +63,9 @@ export const endpointCreateCommand = command({
     const projectReference = (await client.api({ path: `_apis/projects/${encodeSegment(project)}` })).body;
     const parameters = { ...client.pairs(client.values.param, 'param'), ...client.pairs(client.values['secret-param'], 'secret-param') };
     const scheme = client.values['auth-scheme'];
+    // The API refuses an authorization without a single parameter: a connection that needs no
+    // authentication gets an inert one, and a connection without any authorization is refused as well.
+    if (scheme === 'None' && Object.keys(parameters).length === 0) parameters.authentication = 'none';
     const result = await client.api({
       project,
       path: '_apis/serviceendpoint/endpoints',
