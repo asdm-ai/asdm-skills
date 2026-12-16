@@ -1,0 +1,30 @@
+# Changelog / 变更记录
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright (c) 2026 asdm.ai -->
+
+Notable changes of `azure-devops-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+`azure-devops-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
+
+## [Unreleased / 未发布]
+
+### Added / 新增
+
+- One command line for Azure DevOps Services (the cloud) and Azure DevOps Server (on-premises) that calls the REST APIs directly and needs nothing but Node.js 20 or later.
+  一套命令行，同时操作 Azure DevOps Services（云端）与 Azure DevOps Server（本地部署），直接调用 REST 接口，只依赖 Node.js 20 或更高版本。
+- Identity and configuration: `env`, `whoami`, `doctor` (with `--probe` for a write probe in a sandbox repository), and `rest` for any API.
+  身份与配置：`env`、`whoami`、`doctor`（`--probe` 可在沙箱仓库里做写入探测），以及调用任意接口的 `rest`。
+- Projects, repositories, branches and files: `project`, `repo`, `branch`, `file push`, `item get`, `commit list`.
+  项目、仓库、分支与文件：`project`、`repo`、`branch`、`file push`、`item get`、`commit list`。
+- Pull requests: create, show, list and update (including completion with `--wait`), policy evaluations with their runs, re-queueing an evaluation and waiting for all of them, reviewers, votes and comment threads.
+  拉取请求：创建、查看、列出与修改（含带 `--wait` 的完成合并），策略评估及其触发的运行，重新触发评估并等待全部评估，审阅人、投票与评论线程。
+- Branch policies: list, show, types, build validation, minimum reviewer count, update by sending the whole configuration back, delete, and creation of any type from a JSON file.
+  分支策略：列出、查看、类型、生成验证、最少审阅人数、整体发回配置的修改、删除，以及按 JSON 文件创建任意类型。
+- Pipelines: create (authorizing the agent queue, as a server requires), update, delete, authorize, variables, runs with template parameters and queue-time variables, wait, cancel, re-run, timeline, logs by task, artifacts and their download, and the test summary.
+  流水线：创建（并为代理队列授权，服务器上必须如此）、修改、删除、授权、变量，带模板参数与排队时覆盖变量的运行，等待、取消、重新运行、时间线、按任务读取日志、制品及其下载，以及测试汇总。
+- Work items (types matched in any language), WIQL queries, service connections and agent pools.
+  工作项（类型名按任意语言匹配）、WIQL 查询、服务连接与代理池。
+- Output as JSON, tab-separated values or a table, with `--query` in the JMESPath syntax; `--dry-run` for every write command; secret values passed by the name of an environment variable (`@env:NAME`) and masked in dry-run output.
+  JSON、制表符分隔或表格三种输出，`--query` 采用 JMESPath 写法；每条写命令都支持 `--dry-run`；机密取值按环境变量名（`@env:NAME`）传递，并在演练输出里被替换。
+- Reference documentation in English and Chinese.
+  中英两种语言的参考文档。
