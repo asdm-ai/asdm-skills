@@ -29,8 +29,13 @@ test('--help lists the command groups', () => {
   }
 });
 
-test('a command that is not implemented yet exits with code 2 once the target is known', () => {
-  const result = run(['pr', 'create', '--repository', 'example'], {
+test('a command that is not implemented yet exits with code 2 once the target is known', (t) => {
+  const [planned] = PLANNED_COMMANDS;
+  if (planned === undefined) {
+    t.skip('every command of the skill is implemented');
+    return;
+  }
+  const result = run([...planned.split(' '), '--help'], {
     ADO_TARGET: 'cloud',
     ADO_CLOUD_PAT: 'fictitious-token',
     ADO_CLOUD_ORG_URL: 'https://example.invalid',
@@ -40,8 +45,10 @@ test('a command that is not implemented yet exits with code 2 once the target is
   assert.match(result.stderr, /not available in this version/);
 });
 
-test('the target is checked before a command runs', () => {
-  const result = run(['pr', 'create']);
+test('the target is checked before an unimplemented command reports itself', () => {
+  const [planned] = PLANNED_COMMANDS;
+  const args = planned === undefined ? ['pipeline', 'create'] : planned.split(' ');
+  const result = run(args);
   assert.equal(result.status, 3);
   assert.match(result.stderr, /ADO_TARGET/);
 });

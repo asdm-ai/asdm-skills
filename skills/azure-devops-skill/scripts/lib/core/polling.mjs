@@ -19,3 +19,19 @@ export async function waitFor({ probe, isDone, intervalMs = 5000, timeoutMs = 90
     await sleep(intervalMs);
   }
 }
+
+/** Conditions for the waits of the commands: a run that has finished, a pull request in a stated status, settled policy evaluations. */
+export function buildFinished(build) {
+  return build?.status === 'completed';
+}
+
+export function pullRequestIn(status) {
+  return (pullRequest) => pullRequest?.status === status;
+}
+
+const RUNNING_EVALUATIONS = new Set(['queued', 'running', 'inProgress']);
+
+/** True once at least one evaluation exists and none of them is still queued or running. */
+export function evaluationsSettled(evaluations) {
+  return Array.isArray(evaluations) && evaluations.length > 0 && evaluations.every((evaluation) => !RUNNING_EVALUATIONS.has(evaluation.status));
+}

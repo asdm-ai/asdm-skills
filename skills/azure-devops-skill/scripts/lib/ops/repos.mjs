@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The repository commands: `repo list`, `repo show`, `branch list`, `item get` and `commit list`.
+// The repository commands: `repo list`, `repo show`, `branch list`, `item get`, `commit list`,
+// and the write commands `repo create`, `repo delete`, `branch create`, `branch delete` and `file push`.
+import { readFileSync, realpathSync } from 'node:fs';
+import { relative } from 'node:path';
 import { command, required } from '../core/client.mjs';
-import { invalidArguments } from '../core/errors.mjs';
+import { AdoError, invalidArguments } from '../core/errors.mjs';
 import { encodeSegment } from '../core/urls.mjs';
 
 /** A repository as the commands report it. */
@@ -110,5 +113,131 @@ export const commitListCommand = command({
       author: commit.author?.name ?? null,
       date: commit.author?.date ?? null,
     })));
+  },
+});
+
+// ---- write commands ----
+
+/** The ID of a commit that does not exist: the old end of a new reference. */
+const NULL_COMMIT = '0'.repeat(40);
+
+/** The commit a branch points to, and whether the branch exists. */
+export async function branchObjectId(client, repository, branch) {
+  const result = await client.api({ project: client.project(), path: repositoryPath(repository, '/refs'), query: { filter: `heads/${branch}` } });
+  const ref = (result.body?.value ?? []).find((entry) => entry.name === `refs/heads/${branch}`);
+  return { objectId: ref?.objectId ?? NULL_COMMIT, exists: Boolean(ref) };
+}
+
+export const repoCreateCommand = command({
+  name: 'repo create',
+  description: 'Creates an empty Git repository in the project.',
+  options: { name: { type: 'string', required: true, help: 'name of the new repository' } },
+  async run(client) {
+    required(client.values, 'name');
+    const result = await client.api({ project: client.project(), path: '_apis/git/repositories', method: 'POST', body: { name: client.values.name } });
+    if (!result.dryRun) client.print(describeRepository(result.body));
+  },
+});
+
+export const repoDeleteCommand = command({
+  name: 'repo delete',
+  description: 'Deletes a repository together with its history. It cannot be undone.',
+  options: { repo: REPO },
+  async run(client) {
+    required(client.values, 'repo');
+    const result = await client.api({ project: client.project(), path: repositoryPath(client.values.repo, ''), method: 'DELETE' });
+    if (!result.dryRun) client.print({ repository: client.values.repo, deleted: true });
+  },
+});
+
+export const branchCreateCommand = command({
+  name: 'branch create',
+  description: 'Creates a branch at the tip of another branch.',
+  options: {
+    repo: REPO,
+    name: { type: 'string', required: true, help: 'name of the new branch' },
+    from: { type: 'string', help: 'the branch to start from; default: the default branch of the repository' },
+  },
+  async run(client) {
+    required(client.values, 'repo', 'name');
+    const { repo, name } = client.values;
+    const defaultBranch = (await client.api({ project: client.project(), path: repositoryPath(repo, '') })).body.defaultBranch;
+    const from = String(client.values.from ?? defaultBranch ?? 'main').replace(/^refs\/heads\//, '');
+    const { objectId, exists } = await branchObjectId(client, repo, from);
+    if (!exists) throw new AdoError(`the branch "${from}" does not exist in the repository "${repo}"`);
+    const result = await client.api({
+      project: client.project(),
+      path: repositoryPath(repo, '/refs'),
+      method: 'POST',
+      body: { refUpdates: [{ name: `refs/heads/${name}`, oldObjectId: NULL_COMMIT, newObjectId: objectId }] },
+    });
+    if (!result.dryRun) client.print({ repository: repo, name, objectId, created: true });
+  },
+});
+
+export const branchDeleteCommand = command({
+  name: 'branch delete',
+  description: 'Deletes a branch.',
+  options: { repo: REPO, name: { type: 'string', required: true, help: 'name of the branch' } },
+  async run(client) {
+    required(client.values, 'repo', 'name');
+    const { repo, name } = client.values;
+    const { objectId, exists } = await branchObjectId(client, repo, name);
+    if (!exists) throw new AdoError(`the branch "${name}" does not exist in the repository "${repo}"`);
+    const result = await client.api({
+      project: client.project(),
+      path: repositoryPath(repo, '/refs'),
+      method: 'POST',
+      body: { refUpdates: [{ name: `refs/heads/${name}`, oldObjectId: objectId, newObjectId: NULL_COMMIT }] },
+    });
+    if (!result.dryRun) client.print({ repository: repo, name, deleted: true });
+  },
+});
+
+/** A local file as a change of a push. Its path in the repository is its real path below the working directory; binary files travel as base64. */
+function fileChange(changeType, path) {
+  let content;
+  let below;
+  try {
+    content = readFileSync(path);
+    below = relative(process.cwd(), realpathSync(path)).replaceAll('\\', '/');
+  } catch (error) {
+    throw new AdoError(`cannot read the file "${path}": ${error.message}`);
+  }
+  const binary = content.subarray(0, 8000).includes(0);
+  return {
+    changeType,
+    item: { path: `/${below}` },
+    newContent: binary
+      ? { content: content.toString('base64'), contentType: 'base64encoded' }
+      : { content: content.toString('utf8'), contentType: 'rawtext' },
+  };
+}
+
+export const filePushCommand = command({
+  name: 'file push',
+  description: 'Commits local files to a branch in one push. --add creates a file or replaces it, --edit changes a file that exists on the branch.',
+  options: {
+    repo: REPO,
+    branch: { type: 'string', required: true, help: 'the branch to push to; it is created when it does not exist' },
+    message: { type: 'string', required: true, help: 'the commit message' },
+    add: { type: 'string', multiple: true, help: 'local path of a file to add; repeat the option for several files' },
+    edit: { type: 'string', multiple: true, help: 'local path of a file to change; repeat the option for several files' },
+  },
+  async run(client) {
+    required(client.values, 'repo', 'branch', 'message');
+    const { repo, branch, message } = client.values;
+    const changes = [...(client.values.add ?? []).map((path) => fileChange('add', path)), ...(client.values.edit ?? []).map((path) => fileChange('edit', path))];
+    if (changes.length === 0) throw invalidArguments('pass --add or --edit at least once');
+    const { objectId } = await branchObjectId(client, repo, branch);
+    const result = await client.api({
+      project: client.project(),
+      path: repositoryPath(repo, '/pushes'),
+      method: 'POST',
+      body: { refUpdates: [{ name: `refs/heads/${branch}`, oldObjectId: objectId }], commits: [{ comment: message, changes }] },
+    });
+    if (result.dryRun) return;
+    const commit = (result.body?.commits ?? [])[0] ?? {};
+    client.print({ repository: repo, branch, commitId: commit.commitId ?? null, webUrl: commit.remoteUrl ?? null, files: changes.length });
   },
 });

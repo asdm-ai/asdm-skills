@@ -11,10 +11,10 @@ import { envCommand } from '../ops/env.mjs';
 import { doctorCommand, whoamiCommand } from '../ops/identity.mjs';
 import { projectListCommand, projectShowCommand, restCommand } from '../ops/generic.mjs';
 import { pipelineListCommand, pipelineResourceListCommand, pipelineShowCommand, pipelineVariableListCommand } from '../ops/pipelines.mjs';
-import { policyListCommand, policyShowCommand, policyTypesCommand } from '../ops/policies.mjs';
+import { policyBuildCreateCommand, policyCreateCommand, policyDeleteCommand, policyListCommand, policyReviewersCreateCommand, policyShowCommand, policyTypesCommand, policyUpdateCommand } from '../ops/policies.mjs';
 import { agentListCommand, poolListCommand, poolShowCommand, queueListCommand } from '../ops/pools.mjs';
-import { prListCommand, prPolicyListCommand, prReviewerListCommand, prShowCommand, prThreadListCommand } from '../ops/pullrequests.mjs';
-import { branchListCommand, commitListCommand, itemGetCommand, repoListCommand, repoShowCommand } from '../ops/repos.mjs';
+import { prCreateCommand, prListCommand, prPolicyListCommand, prPolicyQueueCommand, prPolicyWaitCommand, prReviewerAddCommand, prReviewerListCommand, prReviewerRemoveCommand, prShowCommand, prThreadListCommand, prUpdateCommand, prVoteCommand } from '../ops/pullrequests.mjs';
+import { branchCreateCommand, branchDeleteCommand, branchListCommand, commitListCommand, filePushCommand, itemGetCommand, repoCreateCommand, repoDeleteCommand, repoListCommand, repoShowCommand } from '../ops/repos.mjs';
 import { pipelineArtifactsCommand, pipelineLogsGetCommand, pipelineLogsListCommand, pipelineRunsListCommand, pipelineRunsShowCommand, pipelineTestSummaryCommand, pipelineTimelineCommand } from '../ops/runs.mjs';
 import { boardsQueryCommand, workitemShowCommand, workitemTypesCommand } from '../ops/workitems.mjs';
 
@@ -27,17 +27,34 @@ export const COMMANDS = new Map(Object.entries({
   'project show': projectShowCommand,
   'repo list': repoListCommand,
   'repo show': repoShowCommand,
+  'repo create': repoCreateCommand,
+  'repo delete': repoDeleteCommand,
   'branch list': branchListCommand,
+  'branch create': branchCreateCommand,
+  'branch delete': branchDeleteCommand,
+  'file push': filePushCommand,
   'item get': itemGetCommand,
   'commit list': commitListCommand,
   'pr show': prShowCommand,
   'pr list': prListCommand,
+  'pr create': prCreateCommand,
+  'pr update': prUpdateCommand,
   'pr policy list': prPolicyListCommand,
+  'pr policy queue': prPolicyQueueCommand,
+  'pr policy wait': prPolicyWaitCommand,
   'pr reviewer list': prReviewerListCommand,
+  'pr reviewer add': prReviewerAddCommand,
+  'pr reviewer remove': prReviewerRemoveCommand,
+  'pr vote': prVoteCommand,
   'pr thread list': prThreadListCommand,
   'policy list': policyListCommand,
   'policy show': policyShowCommand,
   'policy types': policyTypesCommand,
+  'policy build create': policyBuildCreateCommand,
+  'policy reviewers create': policyReviewersCreateCommand,
+  'policy update': policyUpdateCommand,
+  'policy delete': policyDeleteCommand,
+  'policy create': policyCreateCommand,
   'pipeline list': pipelineListCommand,
   'pipeline show': pipelineShowCommand,
   'pipeline variable list': pipelineVariableListCommand,
@@ -62,9 +79,6 @@ export const COMMANDS = new Map(Object.entries({
 
 /** The commands of the complete skill that this version does not implement yet. */
 export const PLANNED_COMMANDS = new Set([
-  'repo create', 'repo delete', 'branch create', 'branch delete', 'file push',
-  'pr create', 'pr update', 'pr policy queue', 'pr policy wait', 'pr reviewer add', 'pr reviewer remove', 'pr vote',
-  'policy build create', 'policy reviewers create', 'policy update', 'policy delete', 'policy create',
   'pipeline create', 'pipeline update', 'pipeline delete', 'pipeline authorize', 'pipeline variable set', 'pipeline variable delete',
   'pipeline run', 'pipeline wait', 'pipeline cancel', 'pipeline rerun', 'pipeline artifact download',
   'pool create', 'pool delete',

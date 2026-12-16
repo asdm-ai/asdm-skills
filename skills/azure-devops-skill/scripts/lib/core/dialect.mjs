@@ -32,6 +32,21 @@ export function identityBase(apiBase) {
   return `${url.protocol}//${hostname}${url.port ? `:${url.port}` : ''}${url.pathname.replace(/\/+$/, '')}`;
 }
 
+/**
+ * The body that completes a pull request. It carries only the status and the
+ * commit to merge — sending the whole pull request back, or the target commit,
+ * is refused — plus the completion options when they are asked for. The
+ * completion is asynchronous: read the pull request again to see it finish.
+ */
+export function completePullRequest(pullRequest, { deleteSourceBranch = false } = {}) {
+  const source = pullRequest.lastMergeSourceCommit ?? {};
+  return {
+    status: 'completed',
+    lastMergeSourceCommit: { refName: source.refName, commitId: source.commitId },
+    ...(deleteSourceBranch ? { completionOptions: { deleteSourceBranch: true } } : {}),
+  };
+}
+
 /** The rules of the target `target` (the resolved target of the environment layer). */
 export function dialectFor(target) {
   const cloud = target.name === 'cloud';
@@ -39,8 +54,13 @@ export function dialectFor(target) {
     isCloud: cloud,
     version: API_VERSIONS.default,
     versions: API_VERSIONS,
+    /** The API version of policy evaluations and of the resources a pipeline is authorized to use. */
+    evaluationVersion: API_VERSIONS.policyEvaluations,
+    authorizationVersion: API_VERSIONS.authorizedResources,
     identityBase: identityBase(target.apiBase),
     /** Only the cloud can destroy a work item for good. */
     supportsWorkItemDestroy: cloud,
+    /** The body that completes a pull request (see `completePullRequest`). */
+    completePullRequest,
   });
 }
