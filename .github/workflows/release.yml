@@ -1,0 +1,119 @@
+name: Release
+
+# Publishes a skill: records the version in the files, tags the commit, writes the release notes and
+# publishes the npm package. Start it on `main` with the skill and the major.minor part of its version.
+# The npm token is the repository secret NPM_TOKEN. See CONTRIBUTING.md, "发布流程 / Release process".
+
+on:
+  workflow_dispatch:
+    inputs:
+      skill:
+        description: Skill to release (the directory name under skills/)
+        required: true
+        type: string
+      base:
+        description: Major.minor part of the version, for example 0.1
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# One release at a time: the sequence number depends on the tags an earlier release created.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release ${{ inputs.skill }}
+    runs-on: ubuntu-latest
+    env:
+      SKILL: ${{ inputs.skill }}
+      BASE: ${{ inputs.base }}
+    steps:
+      - name: Release from the default branch only
+        if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        run: |
+          echo "::error::release.yml runs on the default branch only; it was started on ${GITHUB_REF}"
+          exit 1
+
+      - name: Check out the whole history with every tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Record the version
+        id: version
+        run: |
+          version="$(node scripts/release/version.mjs --skill "$SKILL" --base "$BASE" --write)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$SKILL/v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Test the recorded version
+        run: |
+          npm test
+          npm run check:secrets
+
+      - name: Extract the release notes from the changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { SKILL, VERSION } = process.env;
+            const text = fs.readFileSync(`skills/${SKILL}/CHANGELOG.md`, "utf8");
+            const start = text.indexOf(`\n## [${VERSION}]`);
+            if (start < 0) {
+              console.error(`release notes: the changelog of ${SKILL} has no section for ${VERSION}`);
+              process.exit(1);
+            }
+            const rest = text.slice(start + 1);
+            const next = rest.indexOf("\n## ");
+            const section = next < 0 ? rest : rest.slice(0, next);
+            const notes = section.replace(/^## \[[^\]]*\][^\n]*\n/, "").trim();
+            if (!notes) {
+              console.error(`release notes: the section of ${VERSION} in the changelog of ${SKILL} is empty`);
+              process.exit(1);
+            }
+            fs.writeFileSync("release-notes.md", `${notes}\n`);
+          '
+
+      - name: Commit, tag and push
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --signoff --message "release($SKILL): v$VERSION"
+          git tag "$TAG"
+          git push origin "HEAD:${GITHUB_REF_NAME}" "$TAG"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$TAG" \
+            --title "$SKILL v$VERSION" \
+            --notes-file release-notes.md \
+            --verify-tag
+
+      - name: Set up Node.js for the npm registry
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Publish to npm
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
