@@ -9,7 +9,7 @@
       "name": "asdm-skills",
       "source": "./",
       "description": "Every agent skill published by asdm.ai.",
-      "version": "0.1.20261216-1"
+      "version": "0.1.20261216-2"
     }
   ]
 }
