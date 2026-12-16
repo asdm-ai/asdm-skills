@@ -2,6 +2,9 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS, PLANNED_COMMANDS, usage } from '../scripts/lib/cli/main.mjs';
@@ -19,6 +22,43 @@ test('--version prints the version from SKILL.md', () => {
   const result = run(['--version']);
   assert.equal(result.status, 0);
   assert.equal(result.stdout.trim(), skillVersion());
+});
+
+/**
+ * Two links in a temporary directory: one to the entry file, as the bin of the npm
+ * package is, and one to the skill directory, as `skills sync` and a temporary folder have it.
+ * Resolves with undefined when the system does not allow symbolic links.
+ */
+function links(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'ado-entry-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = join(directory, 'ado');
+  const folder = join(directory, 'linked-skill');
+  try {
+    symlinkSync(entry, file, 'file');
+    symlinkSync(join(entry, '..', '..'), folder, 'dir');
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP', 'EUNKNOWN'].includes(error.code)) throw error;
+    t.skip(`symbolic links cannot be created on this system: ${error.code}`);
+    return undefined;
+  }
+  return { file, folder };
+}
+
+function versionThrough(path) {
+  const result = spawnSync(process.execPath, [path, '--version'], { encoding: 'utf8', cwd: repositoryRoot, env: isolatedEnv() });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), skillVersion());
+}
+
+test('--version is printed when the entry is run through a link to the file, as the bin of the npm package is', (t) => {
+  const file = links(t)?.file;
+  if (file) versionThrough(file);
+});
+
+test('--version is printed when the entry is run through a linked directory, as skills sync and a temporary folder have it', (t) => {
+  const folder = links(t)?.folder;
+  if (folder) versionThrough(join(folder, 'scripts', 'ado.mjs'));
 });
 
 test('--help lists the command groups', () => {
