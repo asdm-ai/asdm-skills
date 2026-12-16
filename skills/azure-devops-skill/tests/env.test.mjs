@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
+import { basename } from 'node:path';
 import test from 'node:test';
 import { DEFAULTS, getValue, LAYER, loadEnvironment } from '../scripts/lib/core/env.mjs';
 import { isolatedEnv, tempDir } from './helpers/fixtures.mjs';
@@ -9,7 +10,7 @@ function load({ env = {}, files = {}, ...rest } = {}) {
   const root = tempDir();
   const readFile = (path) => {
     for (const [name, content] of Object.entries(files)) {
-      if (path.endsWith(`/${name}`)) return new Map(Object.entries(content));
+      if (basename(path) === name) return new Map(Object.entries(content));
     }
     return new Map();
   };
