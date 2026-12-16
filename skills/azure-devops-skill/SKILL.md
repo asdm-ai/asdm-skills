@@ -63,8 +63,8 @@ Every command with its options is listed in [commands](references/commands.md) /
    **拉取请求默认只查询和等待。** 只有用户明确要求时才执行合并：`pr update --status completed --wait`。
 4. **An unknown outcome is not retried blindly.** When a write command fails with a network error (exit code `6`), check the current state with a read command before sending it again.
    **结果未知时不盲目重发。** 写命令遇到网络错误（退出码 `6`）时，先用读取命令确认现状。
-5. **The two targets are not guessed about.** The skill applies the rules that are the same on both and handles the three differences itself; read [cloud and server](references/cloud-vs-server.md) when a result surprises you.
-   **两个目标的差别由 skill 处理。** 两端相同的规则和三处差异都已落实在代码里；结果出乎意料时读[云端与服务器](references/zh-CN/cloud-vs-server.md)。
+5. **The two targets are not guessed about.** The skill applies the rules that are the same on both and handles their differences itself; read [cloud and server](references/cloud-vs-server.md) when a result surprises you, and the [verification record](references/verification-record.md) for what was run on real targets.
+   **两个目标的差别由 skill 处理。** 两端相同的规则和两端的差异都已落实在代码里；结果出乎意料时读[云端与服务器](references/zh-CN/cloud-vs-server.md)，在真实目标上运行过什么见[验证记录](references/zh-CN/verification-record.md)。
 6. **Keep evidence as it was produced.** Archive the stdout of a command with its exit code; use `--query` and `-o tsv` to keep the columns that matter. See [evidence and output](references/evidence-and-output.md).
    **按原样保存证据。** 归档命令的标准输出与退出码；用 `--query` 和 `-o tsv` 只留要紧的列。见[证据与输出](references/zh-CN/evidence-and-output.md).
 
