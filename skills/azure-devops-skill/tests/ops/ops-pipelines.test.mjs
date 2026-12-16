@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { EXIT_CODES } from '../../scripts/lib/core/errors.mjs';
+import { ado, apiRequests } from '../helpers/ado-cli.mjs';
+import { fakeAdo, queryOf } from '../helpers/fake-ado.mjs';
+import { startMockServer } from '../helpers/mock-server.mjs';
+
+const definition = { id: 1, name: 'CI', path: '\\', queueName: 'Azure Pipelines', revision: 4, repository: { id: 'r1', name: 'App', type: 'TfsGit' }, url: 'https://example.invalid/One/_apis/build/definitions/1' };
+const other = { id: 2, name: 'Docs', path: '\\', repository: { id: 'r2', name: 'Docs', type: 'TfsGit' } };
+const detail = {
+  ...definition,
+  process: { type: 2, yamlFilename: '/azure-pipelines.yml' },
+  variables: { BuildConfiguration: { value: 'release', isSecret: false, allowOverride: true }, Token: { value: null, isSecret: true } },
+};
+
+async function withServer(routes, run) {
+  const server = await startMockServer(fakeAdo([
+    ...routes,
+    ['GET', /^\/One\/_apis\/git\/repositories\/App\?/, { id: 'r1', name: 'App' }],
+    ['GET', /^\/One\/_apis\/build\/definitions\?/, { value: [definition, other] }],
+    ['GET', /^\/One\/_apis\/build\/definitions\/1\?/, detail],
+  ]));
+  try {
+    return await run(server);
+  } finally {
+    await server.close();
+  }
+}
+
+test('pipeline list reports the definitions of the project; --repo keeps the ones of a repository', async () => {
+  await withServer([], async (server) => {
+    const all = await ado(server, ['pipeline', 'list', '--project', 'One']);
+    assert.equal(all.code, 0);
+    assert.deepEqual(all.json(), [
+      { id: 1, name: 'CI', queueName: 'Azure Pipelines', folder: '\\', revision: 4, repository: { name: 'App', type: 'TfsGit', id: 'r1' }, url: 'https://example.invalid/One/_apis/build/definitions/1' },
+      { id: 2, name: 'Docs', queueName: null, folder: '\\', revision: null, repository: { name: 'Docs', type: 'TfsGit', id: 'r2' }, url: null },
+    ]);
+    assert.equal(Object.hasOwn(all.json()[0], 'yamlPath'), false);
+    const ofRepository = await ado(server, ['pipeline', 'list', '--project', 'One', '--repo', 'App']);
+    assert.deepEqual(ofRepository.json().map((pipeline) => pipeline.name), ['CI']);
+    assert.deepEqual(apiRequests(server).map((request) => request.url), [
+      '/One/_apis/build/definitions?api-version=7.1',
+      '/One/_apis/build/definitions?api-version=7.1',
+      '/One/_apis/git/repositories/App?api-version=7.1',
+    ]);
+  });
+});
+
+test('pipeline show reads one definition with the path of its YAML file, by ID or by a unique name', async () => {
+  await withServer([], async (server) => {
+    const byId = await ado(server, ['pipeline', 'show', '--project', 'One', '--id', '1']);
+    assert.equal(byId.code, 0);
+    assert.equal(byId.json().yamlPath, '/azure-pipelines.yml');
+    assert.equal(byId.json().repository.id, 'r1');
+    const byName = await ado(server, ['pipeline', 'show', '--project', 'One', '--name', 'ci']);
+    assert.equal(byName.code, 0);
+    assert.equal(byName.json().id, 1);
+    assert.equal(apiRequests(server).at(-1).url, '/One/_apis/build/definitions/1?api-version=7.1');
+    const neither = await ado(server, ['pipeline', 'show', '--project', 'One']);
+    assert.equal(neither.code, EXIT_CODES.invalidArguments);
+    const unknown = await ado(server, ['pipeline', 'show', '--project', 'One', '--name', 'Nope']);
+    assert.equal(unknown.code, EXIT_CODES.operationFailed);
+    assert.match(unknown.stderr, /0 pipelines are named "Nope"/);
+  });
+});
+
+test('a name shared by several pipelines is rejected', async () => {
+  await withServer([['GET', /^\/One\/_apis\/build\/definitions\?/, { value: [definition, { ...definition, id: 3 }] }]], async (server) => {
+    const result = await ado(server, ['pipeline', 'show', '--project', 'One', '--name', 'CI']);
+    assert.equal(result.code, EXIT_CODES.operationFailed);
+    assert.match(result.stderr, /2 pipelines are named "CI"/);
+  });
+});
+
+test('pipeline variable list reports the variables; the values of secrets are hidden by the server', async () => {
+  await withServer([], async (server) => {
+    const result = await ado(server, ['pipeline', 'variable', 'list', '--project', 'One', '--id', '1']);
+    assert.equal(result.code, 0);
+    assert.deepEqual(result.json(), [
+      { name: 'BuildConfiguration', value: 'release', isSecret: false, allowOverride: true },
+      { name: 'Token', value: null, isSecret: true, allowOverride: false },
+    ]);
+    const missing = await ado(server, ['pipeline', 'variable', 'list', '--project', 'One']);
+    assert.equal(missing.code, EXIT_CODES.invalidArguments);
+  });
+});
+
+test('pipeline resource list uses the preview version of the authorization API and reports what is authorized', async () => {
+  await withServer([['GET', /^\/One\/_apis\/build\/authorizedresources\?/, (received) => {
+    assert.deepEqual(queryOf(received.url), { type: 'definition', id: '1', 'api-version': '5.1-preview.1' });
+    return { body: { value: [{ id: 5, name: 'Azure Pipelines', type: 'queue', authorized: true }, { id: 9, name: 'Default', type: 'queue', authorized: false }] } };
+  }]], async (server) => {
+    const result = await ado(server, ['pipeline', 'resource', 'list', '--project', 'One', '--id', '1']);
+    assert.equal(result.code, 0);
+    assert.deepEqual(result.json(), [
+      { id: 5, name: 'Azure Pipelines', type: 'queue', authorized: true },
+      { id: 9, name: 'Default', type: 'queue', authorized: false },
+    ]);
+  });
+});
