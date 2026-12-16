@@ -53,16 +53,15 @@ export const pipelineListCommand = command({
   async run(client) {
     const { repo } = client.values;
     const project = client.project();
-    const definitions = await client.list({ project, path: '_apis/build/definitions' });
-    let repository;
-    if (repo !== undefined) {
-      repository = (await client.api({ project, path: `_apis/git/repositories/${encodeSegment(repo)}` })).body;
+    let definitions;
+    if (repo === undefined) {
+      definitions = await client.list({ project, path: '_apis/build/definitions' });
+    } else {
+      // The listing carries no repository: the server has to filter, and it needs the ID and the type together.
+      const repository = (await client.api({ project, path: `_apis/git/repositories/${encodeSegment(repo)}` })).body;
+      definitions = await client.list({ project, path: '_apis/build/definitions', query: { repositoryId: repository.id, repositoryType: 'TfsGit' } });
     }
-    client.print(definitions
-      .filter((definition) => repository === undefined
-        || definition.repository?.id === repository.id
-        || String(definition.repository?.name ?? '').toLowerCase() === String(repository.name).toLowerCase())
-      .map((definition) => ({ ...describePipeline(definition), yamlPath: undefined })));
+    client.print(definitions.map((definition) => ({ ...describePipeline(definition), yamlPath: undefined })));
   },
 });
 
