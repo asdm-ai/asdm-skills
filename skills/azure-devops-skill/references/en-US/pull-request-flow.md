@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [中文](zh-CN/pull-request-flow.md)
+English | [中文](../zh-CN/pull-request-flow.md)
 
 This page is the usual order of commands for a change that goes through a pull request, and the rules the skill follows.
 

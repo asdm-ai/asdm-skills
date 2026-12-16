@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [中文](zh-CN/verification-record.md)
+English | [中文](../zh-CN/verification-record.md)
 
 The commands were run against real targets on **2026-12-16**: one sandbox project on Azure DevOps Services (the cloud) and one on Azure DevOps Server. The optional sandbox matrix (`tests/integration/sandbox-matrix.mjs`) passed every operation on each target, and afterwards both projects held the same objects as before.
 

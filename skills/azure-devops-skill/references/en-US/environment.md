@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [中文](zh-CN/environment.md)
+English | [中文](../zh-CN/environment.md)
 
 The skill never asks for an address or a credential on the command line: everything comes from variables. This page lists them, explains where they are read from and how one of the two targets is chosen.
 

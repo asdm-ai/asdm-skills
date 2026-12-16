@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [Chinese](zh-CN/user-guide.md)
+English | [Chinese](../zh-CN/user-guide.md)
 
 This guide leads from an empty machine to the first command and then serves as the reference for everyday work with the skills of this repository. It ships with every release (in `docs/` of the npm package) and lives in the repository. The reference documents of a skill, with every command and option, are linked from its own README; this guide gives the shorter path and the explanations around it.
 
@@ -15,7 +15,7 @@ The skills of this repository:
 
 | Skill | What it does |
 |---|---|
-| [`azure-devops-skill`](../skills/azure-devops-skill/) | Operates Azure DevOps Services (the cloud) and Azure DevOps Server (on-premises) with one command line: pull requests and branch policies, pipelines and their runs, repositories, branches and files, work items, service connections and agent pools. It calls the REST APIs directly. |
+| [`azure-devops-skill`](../../skills/azure-devops-skill/) | Operates Azure DevOps Services (the cloud) and Azure DevOps Server (on-premises) with one command line: pull requests and branch policies, pipelines and their runs, repositories, branches and files, work items, service connections and agent pools. It calls the REST APIs directly. |
 
 `azure-devops-skill` is for anyone who works with Azure DevOps from scripts or agents and cannot, or does not want to, use the `az devops` extension. The extension cannot connect to an on-premises server; the skill talks to both products with the same commands. It needs Node.js 20 or later and nothing else — no `az`, no Azure CLI login, no other package — and each of its commands was run against a cloud organization and an on-premises server; the verification record is part of its reference documents.
 
@@ -124,7 +124,7 @@ The skill never asks for an address or a token on the command line; everything c
 | `ADO_SERVER_URL` | For `server` | The collection address, `https://<server>/<collection>`. |
 | `ADO_SERVER_PROJECT` | No | The project commands use when `--project` is not given. |
 
-Proxies, output format, timeouts, retries and polling have variables of their own; [environment](../skills/azure-devops-skill/references/environment.md) lists them all, and the template [`.env.example`](../skills/azure-devops-skill/.env.example) has every name with a comment.
+Proxies, output format, timeouts, retries and polling have variables of their own; [environment](../../skills/azure-devops-skill/references/en-US/environment.md) lists them all, and the template [`.env.example`](../../skills/azure-devops-skill/.env.example) has every name with a comment.
 
 ### Where the values come from
 
@@ -176,11 +176,11 @@ ado branch create --repo <repository> --name feature/example --dry-run
 ado branch create --repo <repository> --name feature/example
 ```
 
-Before a write command runs it prints the target, the project and the signed-in identity on stderr — read the line before you act on the result. The rules the skill follows, and asks of an agent, are in its [SKILL.md](../skills/azure-devops-skill/SKILL.md); the two that matter most: a pull request is queried and waited for, and completed only when that is stated; a write that failed in the network is not sent again without a look at the current state (exit code `6`).
+Before a write command runs it prints the target, the project and the signed-in identity on stderr — read the line before you act on the result. The rules the skill follows, and asks of an agent, are in its [SKILL.md](../../skills/azure-devops-skill/SKILL.md); the two that matter most: a pull request is queried and waited for, and completed only when that is stated; a write that failed in the network is not sent again without a look at the current state (exit code `6`).
 
 ## 5. Commands by task
 
-A command is `ado <group> <command> [options]`. `ado --help` lists the groups and `ado <group> <command> --help` every option of one command; [commands](../skills/azure-devops-skill/references/commands.md) has them all on one page. Every command takes `--target`, `--project`, `--output`, `--query`, `--verbose`, `--env-file`, and write commands take `--dry-run`.
+A command is `ado <group> <command> [options]`. `ado --help` lists the groups and `ado <group> <command> --help` every option of one command; [commands](../../skills/azure-devops-skill/references/en-US/commands.md) has them all on one page. Every command takes `--target`, `--project`, `--output`, `--query`, `--verbose`, `--env-file`, and write commands take `--dry-run`.
 
 The examples use `app` as a repository, in a project named by `ADO_CLOUD_PROJECT` or `ADO_SERVER_PROJECT`. Replace the names with your own.
 
@@ -217,7 +217,7 @@ ado pr vote --id 123 --vote approve
 ado pr update --id 123 --status completed --wait
 ```
 
-Completing a pull request merges it. The skill does so only when `--status completed` is stated; completion is asynchronous, so `--wait` reads until the status has changed. `--delete-source-branch` removes the branch with the merge. The order of a change and the rules to follow: [pull request flow](../skills/azure-devops-skill/references/pull-request-flow.md).
+Completing a pull request merges it. The skill does so only when `--status completed` is stated; completion is asynchronous, so `--wait` reads until the status has changed. `--delete-source-branch` removes the branch with the merge. The order of a change and the rules to follow: [pull request flow](../../skills/azure-devops-skill/references/en-US/pull-request-flow.md).
 
 ### Branch policies
 
@@ -229,7 +229,7 @@ ado policy update --id 11 --enabled false
 ado policy delete --id 11
 ```
 
-Build validation makes a pipeline run before a pull request can be completed; `--pipeline` takes an ID or a name. A policy of any other type is created from a JSON file with `policy create`; see [branch policies](../skills/azure-devops-skill/references/branch-policies.md).
+Build validation makes a pipeline run before a pull request can be completed; `--pipeline` takes an ID or a name. A policy of any other type is created from a JSON file with `policy create`; see [branch policies](../../skills/azure-devops-skill/references/en-US/branch-policies.md).
 
 ### Pipelines and runs
 
@@ -245,7 +245,7 @@ ado pipeline cancel --id 55
 ado pipeline rerun --id 55
 ```
 
-`pipeline create` authorizes the new pipeline for its agent queue — a server requires that before a first run — and starts a first run unless `--skip-first-run` is given; `--queue` is the name of a queue from `ado queue list`. Variables, template parameters and reading a run: [pipeline operations](../skills/azure-devops-skill/references/pipeline-operations.md).
+`pipeline create` authorizes the new pipeline for its agent queue — a server requires that before a first run — and starts a first run unless `--skip-first-run` is given; `--queue` is the name of a queue from `ado queue list`. Variables, template parameters and reading a run: [pipeline operations](../../skills/azure-devops-skill/references/en-US/pipeline-operations.md).
 
 ### Work items
 
@@ -311,7 +311,7 @@ When a result is kept as evidence, keep the exit code with it:
 ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
 ```
 
-Details: [evidence and output](../skills/azure-devops-skill/references/evidence-and-output.md).
+Details: [evidence and output](../../skills/azure-devops-skill/references/en-US/evidence-and-output.md).
 
 ## 7. The cloud and a server
 
@@ -325,7 +325,7 @@ The same commands work on Azure DevOps Services and on Azure DevOps Server. The 
 | Artifacts of a run | Pipeline artifacts and build artifacts | Build artifacts only |
 | After a deletion | A deleted repository can stay in the list for a moment | Objects are gone from the list at once |
 
-To see which one a command talked to: `ado whoami` names the target, and every write command prints `ado: target cloud` or `ado: target server` before it runs. The complete lists of the shared rules and the differences: [cloud and server](../skills/azure-devops-skill/references/cloud-vs-server.md).
+To see which one a command talked to: `ado whoami` names the target, and every write command prints `ado: target cloud` or `ado: target server` before it runs. The complete lists of the shared rules and the differences: [cloud and server](../../skills/azure-devops-skill/references/en-US/cloud-vs-server.md).
 
 ## 8. Common questions
 
@@ -343,7 +343,7 @@ To see which one a command talked to: `ado whoami` names the target, and every w
 - **Where is the installed skill?** The installer's summary names the path; with CodeBuddy as the agent it is `.codebuddy/skills/azure-devops-skill/` in the project. `npx skills list` shows what is installed.
 - **The network needs a proxy.** `ADO_PROXY` for both targets, or `ADO_CLOUD_PROXY` and `ADO_SERVER_PROXY` for one each; `ADO_PROXY_USERNAME`, `ADO_PROXY_PASSWORD` and `ADO_NO_PROXY` belong to them. `http://`, `https://` and `socks5://` addresses work without other software.
 
-Every message and what to do about it: [troubleshooting](../skills/azure-devops-skill/references/troubleshooting.md).
+Every message and what to do about it: [troubleshooting](../../skills/azure-devops-skill/references/en-US/troubleshooting.md).
 
 ## 9. Versions, updates, help and contributing
 
@@ -363,5 +363,5 @@ After an update, `ado --version` tells what is installed. The changes of every v
 Help and contributions:
 
 - A problem or a question: the [issue templates](https://github.com/asdm-ai/asdm-skills/issues/new/choose) of the repository, naming the skill. Attach the output of `ado env` — it prints no value — and the error text, after checking them for anything private.
-- A security problem: the [security policy](../SECURITY.md), never a public issue.
-- A contribution, or a new skill: the [contribution guide](../CONTRIBUTING.md); every commit carries a sign-off.
+- A security problem: the [security policy](../../SECURITY.md), never a public issue.
+- A contribution, or a new skill: the [contribution guide](../../CONTRIBUTING.md); every commit carries a sign-off.

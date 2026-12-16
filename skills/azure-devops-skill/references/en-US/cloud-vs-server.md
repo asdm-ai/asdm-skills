@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [中文](zh-CN/cloud-vs-server.md)
+English | [中文](../zh-CN/cloud-vs-server.md)
 
 The same commands work on Azure DevOps Services (the cloud) and on Azure DevOps Server. The skill follows the rules below, so that a command does not have to ask which one it talks to. You only need this page when a result surprises you.
 
