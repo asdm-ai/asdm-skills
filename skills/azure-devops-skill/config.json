@@ -1,0 +1,18 @@
+{
+  "apiVersion": {
+    "default": "7.1",
+    "connectionData": "5.1-preview.1",
+    "policyEvaluations": "7.1-preview.1",
+    "authorizedResources": "5.1-preview.1",
+    "testSummary": "7.1-preview",
+    "serviceEndpointDelete": "5.0"
+  },
+  "policyTypes": {
+    "build": "0609b952-1397-4640-95ec-e00a01b2c241",
+    "minimumReviewerCount": "fa4e907d-c982-46e0-93d7-4c4a17cfb7c6"
+  },
+  "requestTimeoutSeconds": 60,
+  "pollIntervalSeconds": 5,
+  "pollTimeoutSeconds": 900,
+  "maxRetries": 3
+}

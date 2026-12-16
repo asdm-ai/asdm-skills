@@ -1,0 +1,11 @@
+{
+  "name": "asdm-skills",
+  "version": "0.1.0-dev",
+  "description": "The official collection of agent skills published by asdm.ai.",
+  "author": {
+    "name": "asdm.ai"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/asdm-ai/asdm-skills#readme",
+  "repository": "https://github.com/asdm-ai/asdm-skills"
+}
