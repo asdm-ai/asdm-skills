@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Node ${{ matrix.node }} on ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Run the test suite
+        run: npm test
+
+  validate:
+    name: Validate skills and repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Scan for secrets
+        run: npm run check:secrets
+      - name: Compare the two plugin manifest directories
+        if: hashFiles('.codebuddy-plugin/**') != ''
+        run: diff -r .claude-plugin .codebuddy-plugin
+      - name: Install uv
+        if: hashFiles('skills/*/SKILL.md') != ''
+        uses: astral-sh/setup-uv@v5
+      - name: Validate every skill against the Agent Skills specification
+        if: hashFiles('skills/*/SKILL.md') != ''
+        shell: bash
+        run: |
+          status=0
+          for dir in skills/*/; do
+            if [ -f "${dir}SKILL.md" ]; then
+              uvx --from skills-ref@0.1.1 agentskills validate "${dir}" || status=1
+            fi
+          done
+          exit "${status}"

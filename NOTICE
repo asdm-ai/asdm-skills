@@ -1,0 +1,14 @@
+asdm-skills
+Copyright 2026 asdm.ai
+
+Licensed under the Apache License, Version 2.0 (the "License").
+You may not use the files in this repository except in compliance with the License.
+A copy of the License is included in the file LICENSE.
+
+Third-party software
+---------------------
+
+This repository bundles the following third-party software:
+
+  jmespath.js 0.16.0 — https://jmespath.github.io/jmespath.js/
+  License: Apache License 2.0 (see skills/azure-devops-skill/scripts/lib/vendor/LICENSE.jmespath.txt)
