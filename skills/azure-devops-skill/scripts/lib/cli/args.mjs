@@ -6,9 +6,10 @@ import { invalidArguments, missingEnvironment } from '../core/errors.mjs';
 
 /** Options every command accepts. */
 export const COMMON_OPTIONS = Object.freeze({
+  help: { type: 'boolean', short: 'h' },
   target: { type: 'string' },
   project: { type: 'string' },
-  output: { type: 'string' },
+  output: { type: 'string', short: 'o' },
   query: { type: 'string' },
   verbose: { type: 'boolean' },
   'dry-run': { type: 'boolean' },

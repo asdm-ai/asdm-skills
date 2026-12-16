@@ -6,42 +6,125 @@ import { AdoError, EXIT_CODES, formatError } from '../core/errors.mjs';
 import { skillVersion } from '../core/skill-meta.mjs';
 import { resolveTarget } from '../core/target.mjs';
 import { parseCommonArgs } from './args.mjs';
+import { endpointCreateCommand, endpointDeleteCommand, endpointListCommand, endpointShowCommand } from '../ops/endpoints.mjs';
 import { envCommand } from '../ops/env.mjs';
+import { doctorCommand, whoamiCommand } from '../ops/identity.mjs';
+import { projectListCommand, projectShowCommand, restCommand } from '../ops/generic.mjs';
+import { pipelineAuthorizeCommand, pipelineCreateCommand, pipelineDeleteCommand, pipelineListCommand, pipelineResourceListCommand, pipelineShowCommand, pipelineUpdateCommand, pipelineVariableDeleteCommand, pipelineVariableListCommand, pipelineVariableSetCommand } from '../ops/pipelines.mjs';
+import { policyBuildCreateCommand, policyCreateCommand, policyDeleteCommand, policyListCommand, policyReviewersCreateCommand, policyShowCommand, policyTypesCommand, policyUpdateCommand } from '../ops/policies.mjs';
+import { agentListCommand, poolCreateCommand, poolDeleteCommand, poolListCommand, poolShowCommand, queueListCommand } from '../ops/pools.mjs';
+import { prCreateCommand, prListCommand, prPolicyListCommand, prPolicyQueueCommand, prPolicyWaitCommand, prReviewerAddCommand, prReviewerListCommand, prReviewerRemoveCommand, prShowCommand, prThreadListCommand, prUpdateCommand, prVoteCommand } from '../ops/pullrequests.mjs';
+import { branchCreateCommand, branchDeleteCommand, branchListCommand, commitListCommand, filePushCommand, itemGetCommand, repoCreateCommand, repoDeleteCommand, repoListCommand, repoShowCommand } from '../ops/repos.mjs';
+import { pipelineArtifactDownloadCommand, pipelineArtifactsCommand, pipelineCancelCommand, pipelineLogsGetCommand, pipelineLogsListCommand, pipelineRerunCommand, pipelineRunCommand, pipelineRunsListCommand, pipelineRunsShowCommand, pipelineTestSummaryCommand, pipelineTimelineCommand, pipelineWaitCommand } from '../ops/runs.mjs';
+import { boardsQueryCommand, workitemCreateCommand, workitemDeleteCommand, workitemShowCommand, workitemTypesCommand, workitemUpdateCommand } from '../ops/workitems.mjs';
 
-/** Commands below the `env` group; `null` marks a command that is known but not implemented yet. */
-export const ENV_COMMANDS = {
-  whoami: null,
-  doctor: null,
-};
+/** The implemented commands by path. */
+export const COMMANDS = new Map(Object.entries({
+  whoami: whoamiCommand,
+  doctor: doctorCommand,
+  rest: restCommand,
+  'project list': projectListCommand,
+  'project show': projectShowCommand,
+  'repo list': repoListCommand,
+  'repo show': repoShowCommand,
+  'repo create': repoCreateCommand,
+  'repo delete': repoDeleteCommand,
+  'branch list': branchListCommand,
+  'branch create': branchCreateCommand,
+  'branch delete': branchDeleteCommand,
+  'file push': filePushCommand,
+  'item get': itemGetCommand,
+  'commit list': commitListCommand,
+  'pr show': prShowCommand,
+  'pr list': prListCommand,
+  'pr create': prCreateCommand,
+  'pr update': prUpdateCommand,
+  'pr policy list': prPolicyListCommand,
+  'pr policy queue': prPolicyQueueCommand,
+  'pr policy wait': prPolicyWaitCommand,
+  'pr reviewer list': prReviewerListCommand,
+  'pr reviewer add': prReviewerAddCommand,
+  'pr reviewer remove': prReviewerRemoveCommand,
+  'pr vote': prVoteCommand,
+  'pr thread list': prThreadListCommand,
+  'policy list': policyListCommand,
+  'policy show': policyShowCommand,
+  'policy types': policyTypesCommand,
+  'policy build create': policyBuildCreateCommand,
+  'policy reviewers create': policyReviewersCreateCommand,
+  'policy update': policyUpdateCommand,
+  'policy delete': policyDeleteCommand,
+  'policy create': policyCreateCommand,
+  'pipeline list': pipelineListCommand,
+  'pipeline show': pipelineShowCommand,
+  'pipeline variable list': pipelineVariableListCommand,
+  'pipeline resource list': pipelineResourceListCommand,
+  'pipeline runs list': pipelineRunsListCommand,
+  'pipeline runs show': pipelineRunsShowCommand,
+  'pipeline timeline': pipelineTimelineCommand,
+  'pipeline logs list': pipelineLogsListCommand,
+  'pipeline logs get': pipelineLogsGetCommand,
+  'pipeline artifacts': pipelineArtifactsCommand,
+  'pipeline test-summary': pipelineTestSummaryCommand,
+  'pool list': poolListCommand,
+  'pool show': poolShowCommand,
+  'agent list': agentListCommand,
+  'queue list': queueListCommand,
+  'workitem types': workitemTypesCommand,
+  'workitem show': workitemShowCommand,
+  'boards query': boardsQueryCommand,
+  'endpoint list': endpointListCommand,
+  'endpoint show': endpointShowCommand,
+  'endpoint create': endpointCreateCommand,
+  'endpoint delete': endpointDeleteCommand,
+  'pool create': poolCreateCommand,
+  'pool delete': poolDeleteCommand,
+  'workitem create': workitemCreateCommand,
+  'workitem update': workitemUpdateCommand,
+  'workitem delete': workitemDeleteCommand,
+  'pipeline create': pipelineCreateCommand,
+  'pipeline update': pipelineUpdateCommand,
+  'pipeline delete': pipelineDeleteCommand,
+  'pipeline authorize': pipelineAuthorizeCommand,
+  'pipeline variable set': pipelineVariableSetCommand,
+  'pipeline variable delete': pipelineVariableDeleteCommand,
+  'pipeline run': pipelineRunCommand,
+  'pipeline wait': pipelineWaitCommand,
+  'pipeline cancel': pipelineCancelCommand,
+  'pipeline rerun': pipelineRerunCommand,
+  'pipeline artifact download': pipelineArtifactDownloadCommand,
+}));
 
-/** Commands without a group; `null` marks a command that is known but not implemented yet. */
-export const TOP_LEVEL_COMMANDS = {
-  ...ENV_COMMANDS,
-  rest: null,
-};
+/** The commands of the complete skill that this version does not implement yet. */
+export const PLANNED_COMMANDS = new Set([
+]);
 
-/** Command groups and the command names they will contain when the skill is complete. */
+/** Command groups and the command names they contain. */
 export const COMMAND_GROUPS = [
   ['env', 'env, whoami, doctor'],
-  ['rest, project', 'call any API; list, show'],
+  ['rest, project', 'rest METHOD PATH; project list, project show'],
   ['repo, branch', 'list, show, create, delete'],
-  ['file, item, commit', 'push, get, list'],
-  ['pr', 'create, show, list, update, policy, reviewer, vote, thread'],
-  ['policy', 'list, show, types, build, reviewers, update, delete, create'],
-  ['pipeline', 'list, show, create, update, delete, authorize, resource, variable, run, runs, wait, cancel, rerun, timeline, logs, artifacts, artifact, test-summary'],
-  ['pool, agent, queue', 'list, show, create, delete'],
-  ['workitem, boards', 'types, show, create, update, delete, query'],
+  ['file, item, commit', 'file push; item get; commit list'],
+  ['pr', 'create, show, list, update, policy list|queue|wait, reviewer add|remove|list, vote, thread list'],
+  ['policy', 'list, show, types, build create, reviewers create, update, delete, create'],
+  ['pipeline', 'list, show, create, update, delete, authorize, resource list, variable list|set|delete, run, runs list|show, wait, cancel, rerun, timeline, logs list|get, artifacts, artifact download, test-summary'],
+  ['pool, agent, queue', 'pool list|show|create|delete; agent list; queue list'],
+  ['workitem, boards', 'workitem types|show|create|update|delete; boards query'],
   ['endpoint', 'list, show, create, delete'],
 ];
 
+/** The longest command path, in words. */
+const MAX_DEPTH = 3;
+
 export function usage() {
-  const groups = COMMAND_GROUPS.map(([name, commands]) => `  ${name.padEnd(24)}${commands}`).join('\n');
+  const groups = COMMAND_GROUPS.map(([name, commands]) => `  ${name.padEnd(22)}${commands}`).join('\n');
   return [
     `ado ${skillVersion()}`,
     '',
     'Usage: ado <group> <command> [options]',
     '',
-    'Common options: --target cloud|server  --project NAME  --output json|tsv|table  --query JMESPATH  --verbose',
+    'Common options: --target cloud|server  --project NAME  --output json|tsv|table  --query JMESPATH  --verbose  --dry-run',
+    'Run "ado <group> <command> --help" for the options of one command.',
     '',
     'Command groups:',
     groups,
@@ -50,45 +133,52 @@ export function usage() {
 }
 
 /**
- * Runs one invocation. `io` is an object with `stdout` and `stderr` streams;
- * the return value is the process exit code.
+ * Runs one invocation. `io` is an object with `stdout` and `stderr` streams.
+ * `options` lets tests provide the environment (`env`), the user file and the
+ * workspace root in place of the real ones. The return value is the exit code.
  */
-export function run(args, io) {
+export function run(args, io, options = {}) {
   const [first] = args;
   if (first === '--version' || first === '-v') {
     io.stdout.write(`${skillVersion()}\n`);
-    return 0;
+    return EXIT_CODES.ok;
   }
   if (first === '--help' || first === '-h') {
     io.stdout.write(usage());
-    return 0;
+    return EXIT_CODES.ok;
   }
   if (first === undefined) {
     io.stderr.write(usage());
-    return 2;
+    return EXIT_CODES.invalidArguments;
   }
-
-  const located = locate(args);
-  return invoke(located.handler, located.argv, io, located.targetOptional);
+  return invoke(locate(args), io, options);
 }
 
 /**
- * Splits the command line into the handler and the arguments it receives.
+ * Splits the command line into the command and the arguments it receives.
  * `handler` is `null` for a command that is known but not implemented yet and
  * `undefined` for anything else; both stop after the target has been resolved.
  */
 function locate(args) {
-  const [first, second, ...rest] = args;
-  if (first === 'env' && (second === undefined || second.startsWith('-'))) {
-    return { handler: envCommand, argv: args.slice(1), targetOptional: true };
+  const [first, second] = args;
+  if (first === 'env') {
+    if (second === undefined || second.startsWith('-')) {
+      return { handler: envCommand, argv: args.slice(1), name: 'env', targetOptional: true };
+    }
+    const alias = COMMANDS.get(second);
+    if (alias) return { handler: alias, argv: args.slice(2), name: second, targetOptional: false };
   }
-  if (first === 'env' && Object.hasOwn(ENV_COMMANDS, second)) {
-    return { handler: ENV_COMMANDS[second], argv: rest, targetOptional: false };
+  const words = [];
+  for (const arg of args) {
+    if (arg.startsWith('-')) break;
+    words.push(arg);
   }
-  if (Object.hasOwn(TOP_LEVEL_COMMANDS, first)) {
-    return { handler: TOP_LEVEL_COMMANDS[first], argv: args.slice(1), targetOptional: false };
+  for (let depth = Math.min(MAX_DEPTH, words.length); depth > 0; depth--) {
+    const path = words.slice(0, depth).join(' ');
+    if (COMMANDS.has(path)) return { handler: COMMANDS.get(path), argv: args.slice(depth), name: path, targetOptional: false };
+    if (PLANNED_COMMANDS.has(path)) return { handler: null, argv: args.slice(depth), name: path, targetOptional: false };
   }
-  return { handler: undefined, argv: args, targetOptional: false };
+  return { handler: undefined, argv: args, name: words.join(' ') || '(none)', targetOptional: false };
 }
 
 /**
@@ -97,25 +187,44 @@ function locate(args) {
  * The target is resolved before the command runs, so a missing target stops
  * the command with exit code 3 whatever the command would do.
  */
-function invoke(handler, argv, io, targetOptional) {
-  let context;
+function invoke({ handler, argv, name, targetOptional }, io, options) {
   try {
     const values = parseCommonArgs(argv);
-    const loaded = loadEnvironment({ envFile: values['env-file'] });
+    const loaded = loadEnvironment({
+      envFile: values['env-file'],
+      env: options.env,
+      userFile: options.userFile,
+      workspaceRoot: options.workspaceRoot,
+      cwd: options.cwd,
+    });
+    // Help needs no target: it is answered before the target is resolved.
+    if (values.help) {
+      if (handler === envCommand) {
+        io.stdout.write(usage());
+        return EXIT_CODES.ok;
+      }
+      if (typeof handler === 'function') return finish(handler(argv, io, { loaded, target: undefined }), io);
+    }
     const target = targetOptional ? undefined : resolveTarget(loaded, { target: values.target, project: values.project });
-    context = { loaded, target };
+    if (typeof handler !== 'function') {
+      io.stderr.write(handler === null
+        ? `ado: "${name}" is not available in this version. Run 'ado --help' to list the command groups.\n`
+        : `ado: unknown command "${name}". Run 'ado --help' to list the command groups.\n`);
+      return EXIT_CODES.invalidArguments;
+    }
+    return finish(handler(argv, io, { loaded, target, dialect: options.dialect }), io);
   } catch (error) {
     return reportError(error, io);
   }
-  if (typeof handler !== 'function') {
-    io.stderr.write('ado: this command is not available in this version. Run \'ado --help\' to list the command groups.\n');
-    return 2;
-  }
-  try {
-    return handler(argv, io, context);
-  } catch (error) {
-    return reportError(error, io);
-  }
+}
+
+/** Reports an error whether the command returned a value or a promise; resolves with the exit code. */
+function finish(result, io) {
+  return isThenable(result) ? result.catch((error) => reportError(error, io)) : result;
+}
+
+function isThenable(value) {
+  return Boolean(value) && typeof value.then === 'function';
 }
 
 function reportError(error, io) {

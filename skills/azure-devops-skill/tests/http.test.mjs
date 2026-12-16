@@ -111,6 +111,14 @@ test('the message of a JSON error is extracted with its type', () => {
   assert.equal(errorMessage(400, { message: 'Something is wrong.', typeName: 'Microsoft.TeamFoundation.Build.WebApi.BuildRequestValidationFailedException' }), 'HTTP 400: Something is wrong. (BuildRequestValidationFailedException)');
 });
 
+test('a rejected request without a message of its own is readable', () => {
+  // The validation error of a DELETE the API does not accept.
+  assert.equal(errorMessage(400, { count: 1, value: { Message: 'The request is invalid.' } }), 'HTTP 400: The request is invalid.');
+  assert.equal(errorMessage(400, { value: { message: 'TF401019: no such repository' } }), 'HTTP 400: TF401019: no such repository');
+  assert.equal(errorMessage(400, { $id: '1', innerException: null }), 'HTTP 400: {"$id":"1","innerException":null}');
+  assert.equal(errorMessage(400, {}), 'HTTP 400: {}');
+});
+
 test('an HTML error page is reduced to its title', () => {
   assert.equal(errorMessage(404, '<html><head><title>Page Not Found</title></head><body>…</body></html>'), 'HTTP 404: Page Not Found');
   assert.equal(errorMessage(502, ''), 'HTTP 502');

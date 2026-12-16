@@ -25,10 +25,16 @@ export function removeDir(root) {
   rmSync(root, { recursive: true, force: true });
 }
 
-/** A copy of the process environment without any ADO_* variable, plus `extra`. */
+/** A directory that stands in for the home directory of a child process; it holds no per-user file. */
+const emptyHome = join(tmpdir(), 'ado-test-empty-home');
+
+/**
+ * A copy of the process environment without any ADO_* variable, plus `extra`.
+ * The home directory is replaced as well: the per-user file of whoever runs the tests may hold real values.
+ */
 export function isolatedEnv(extra = {}) {
   const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('ADO_')));
-  return { ...base, ...extra };
+  return { ...base, HOME: emptyHome, USERPROFILE: emptyHome, ...extra };
 }
 
 /** A target that points at a local test server, with short time limits. */

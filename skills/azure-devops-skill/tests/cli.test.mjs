@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { COMMANDS, PLANNED_COMMANDS, usage } from '../scripts/lib/cli/main.mjs';
 import { skillVersion } from '../scripts/lib/core/skill-meta.mjs';
 import { isolatedEnv } from './helpers/fixtures.mjs';
 
@@ -28,8 +29,13 @@ test('--help lists the command groups', () => {
   }
 });
 
-test('a command that is not implemented yet exits with code 2 once the target is known', () => {
-  const result = run(['pr', 'create', '--repository', 'example'], {
+test('a command that is not implemented yet exits with code 2 once the target is known', (t) => {
+  const [planned] = PLANNED_COMMANDS;
+  if (planned === undefined) {
+    t.skip('every command of the skill is implemented');
+    return;
+  }
+  const result = run([...planned.split(' '), '--help'], {
     ADO_TARGET: 'cloud',
     ADO_CLOUD_PAT: 'fictitious-token',
     ADO_CLOUD_ORG_URL: 'https://example.invalid',
@@ -39,8 +45,33 @@ test('a command that is not implemented yet exits with code 2 once the target is
   assert.match(result.stderr, /not available in this version/);
 });
 
-test('the target is checked before a command runs', () => {
-  const result = run(['pr', 'create']);
+test('the target is checked before an unimplemented command reports itself', () => {
+  const [planned] = PLANNED_COMMANDS;
+  const args = planned === undefined ? ['pipeline', 'create'] : planned.split(' ');
+  const result = run(args);
   assert.equal(result.status, 3);
   assert.match(result.stderr, /ADO_TARGET/);
+});
+
+test('the help of one command is printed without a target, and an unknown command is named', () => {
+  const helped = run(['pr', 'policy', 'list', '--help']);
+  assert.equal(helped.status, 0);
+  assert.match(helped.stdout, /^ado pr policy list\n/);
+  assert.match(helped.stdout, /--id <text> \(required\)/);
+  assert.equal(helped.stderr, '');
+  const unknown = run(['wiki', 'list'], { ADO_TARGET: 'cloud', ADO_CLOUD_PAT: 'fictitious-token', ADO_CLOUD_ORG_URL: 'https://example.invalid' });
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /unknown command "wiki list"/);
+});
+
+test('every command is either implemented or planned, never both, and each is listed in the usage', () => {
+  const text = usage();
+  for (const [name, handler] of COMMANDS) {
+    assert.equal(PLANNED_COMMANDS.has(name), false, name);
+    assert.equal(typeof handler, 'function', name);
+  }
+  for (const name of [...COMMANDS.keys(), ...PLANNED_COMMANDS]) {
+    assert.equal(name.split(' ').length <= 3, true, name);
+    assert.ok(text.includes(name.split(' ').at(-1)), `${name} is missing from the usage`);
+  }
 });

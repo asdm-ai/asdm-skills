@@ -8,12 +8,16 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { AdoError, EXIT_CODES, HttpError, OutcomeUnknownError } from './errors.mjs';
 import { agentFor, forwardOptions, proxySecrets } from './proxy.mjs';
 import { redact } from './redact.mjs';
+import { skillName, skillVersion } from './skill-meta.mjs';
 
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const RETRYABLE_NETWORK_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EPIPE', 'ECONNABORTED', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
 const CONTINUATION_HEADER = 'x-ms-continuationtoken';
 const DEFAULT_RETRY_DELAY_MS = 500;
 const MAX_RETRY_DELAY_MS = 10000;
+
+/** Identifies the skill in every request. */
+const USER_AGENT = `${skillName()}/${skillVersion()}`;
 
 /** The header that authenticates a request with a personal access token. */
 export function authorizationHeader(pat) {
@@ -50,6 +54,13 @@ export function errorMessage(status, body) {
     const typeName = typeof body.typeName === 'string' && body.typeName ? ` (${body.typeName.split('.').pop()})` : '';
     return [`HTTP ${status}: ${body.message}${typeName}`, ...details.map((detail) => `  - ${detail}`)].join('\n');
   }
+  if (body && typeof body === 'object') {
+    // A rejected request arrives as { count, value: { Message } }; any other object is shown as it came.
+    const inner = body.value?.Message ?? body.value?.message;
+    if (typeof inner === 'string') return `HTTP ${status}: ${inner}`;
+    const json = JSON.stringify(body);
+    return `HTTP ${status}${json ? `: ${json.slice(0, 200)}` : ''}`;
+  }
   const text = String(body ?? '').trim();
   const title = /<title[^>]*>([^<]*)<\/title>/i.exec(text);
   if (title) return `HTTP ${status}: ${title[1].trim()}`;
@@ -73,7 +84,7 @@ function parseBody(buffer, contentType) {
   return text;
 }
 
-function sendOnce(target, { method, url, body, headers, timeoutMs }) {
+function sendOnce(target, { method, url, body, headers, timeoutMs, auth = true }) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const forward = target.proxy ? forwardOptions(target, url) : undefined;
@@ -84,7 +95,13 @@ function sendOnce(target, { method, url, body, headers, timeoutMs }) {
       port: forward ? forward.port : (parsed.port || (parsed.protocol === 'https:' ? 443 : 80)),
       path: forward ? forward.path : `${parsed.pathname}${parsed.search}`,
       protocol: parsed.protocol,
-      headers: { Authorization: authorizationHeader(target.pat), Accept: 'application/json', ...headers, ...(forward ? forward.headers : {}) },
+      headers: {
+        'User-Agent': USER_AGENT,
+        ...(auth ? { Authorization: authorizationHeader(target.pat) } : {}),
+        Accept: 'application/json',
+        ...headers,
+        ...(forward ? forward.headers : {}),
+      },
       agent,
     };
     if (body !== undefined && body !== null && !Buffer.isBuffer(body) && typeof body !== 'string') {
@@ -113,6 +130,7 @@ function sendOnce(target, { method, url, body, headers, timeoutMs }) {
           headers: response.headers,
           body: parseBody(buffer, response.headers['content-type']),
           text: buffer.toString('utf8'),
+          buffer,
           target,
         });
       });
@@ -141,12 +159,15 @@ function describeNetworkError(error, target, method) {
  * Sends one request and resolves with { status, headers, body } when the server
  * answered with a success status. Read requests (GET, HEAD) are retried on
  * network failures and on 429/5xx; other methods are never sent twice.
+ * `auth: false` sends the request without the credential — for addresses
+ * outside the target, such as the download address of an artifact.
  */
 export async function send(target, {
   method = 'GET',
   url,
   body,
   headers = {},
+  auth = true,
   timeoutMs = target.settings.requestTimeoutSeconds * 1000,
   maxRetries = target.settings.maxRetries,
   retryDelayMs = DEFAULT_RETRY_DELAY_MS,
@@ -156,7 +177,7 @@ export async function send(target, {
   for (let attempt = 0; ; attempt += 1) {
     let response;
     try {
-      response = await sendOnce(target, { method, url, body, headers, timeoutMs });
+      response = await sendOnce(target, { method, url, body, headers, timeoutMs, auth });
     } catch (error) {
       const code = error.code ?? 'UNKNOWN';
       const retry = idempotent && attempt < maxRetries && RETRYABLE_NETWORK_CODES.has(code);
