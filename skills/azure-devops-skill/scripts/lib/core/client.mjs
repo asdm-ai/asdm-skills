@@ -4,7 +4,7 @@
 // target, project and identity, requests with dry-run and verbose logging, output.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { parseCliArgs } from '../cli/args.mjs';
+import { parseCliArgs, resolveSecret } from '../cli/args.mjs';
 import { formatJson, formatOutput } from '../cli/output.mjs';
 import { dialectFor } from './dialect.mjs';
 import { AdoError, EXIT_CODES, invalidArguments } from './errors.mjs';
@@ -135,6 +135,17 @@ export function createClient({ target, values, io, dialect = dialectFor(target) 
     /** `refs/heads/<branch>` from a branch name; a full reference is kept as it is. */
     refName(branch) {
       return String(branch).startsWith('refs/') ? branch : `refs/heads/${branch}`;
+    },
+
+    /** Parses repeatable name=value options into an object; a value of the form @env:NAME comes from the environment. */
+    pairs(value, name) {
+      const pairs = {};
+      for (const entry of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
+        const at = entry.indexOf('=');
+        if (at <= 0) throw invalidArguments(`--${name} must be name=value, not "${entry}"`);
+        pairs[entry.slice(0, at)] = resolveSecret(entry.slice(at + 1), name);
+      }
+      return pairs;
     },
 
     output() {

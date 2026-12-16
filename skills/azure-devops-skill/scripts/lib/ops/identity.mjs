@@ -4,9 +4,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { command } from '../core/client.mjs';
-import { EXIT_CODES } from '../core/errors.mjs';
+import { AdoError, EXIT_CODES, invalidArguments } from '../core/errors.mjs';
 import { encodeSegment } from '../core/urls.mjs';
 import { findWorkspaceRoot } from '../core/workspace.mjs';
+import { NULL_COMMIT, repositoryPath } from './repos.mjs';
 
 export const whoamiCommand = command({
   name: 'whoami',
@@ -74,13 +75,51 @@ async function doctorChecks(client) {
     }
   }
   checks.push(envFileStatus());
+  if (client.values.probe === true) {
+    const probe = await probePermissions(client);
+    checks.push(...probe.checks);
+    failure ??= probe.failure;
+  }
   return { checks, failure };
+}
+
+/**
+ * The permission probe: create a branch in the stated repository and delete it
+ * again. It changes the repository, so it runs only when --probe is asked for.
+ * Resolves with { checks, failure }, the failure being the error of the first step that went wrong.
+ */
+async function probePermissions(client) {
+  const repository = client.values.repo;
+  if (repository === undefined) throw invalidArguments('--probe needs --repo with a sandbox repository', 'The probe creates and deletes a branch in that repository.');
+  const project = client.project();
+  const path = repositoryPath(repository, '/refs');
+  const branch = client.values.branch ?? 'main';
+  const tip = (await client.api({ project, path, query: { filter: `heads/${branch}` } })).body?.value?.find((ref) => ref.name === `refs/heads/${branch}`);
+  if (!tip) throw new AdoError(`the branch "${branch}" does not exist in the repository "${repository}"`);
+  const probe = `refs/heads/ado-probe-${Date.now()}`;
+  const update = (refUpdates) => client.api({ project, path, method: 'POST', body: { refUpdates } });
+  try {
+    await update([{ name: probe, oldObjectId: NULL_COMMIT, newObjectId: tip.objectId }]);
+  } catch (error) {
+    return { checks: [{ check: 'probe', status: 'failed', detail: `could not create a branch in "${repository}": ${error.message}` }], failure: error };
+  }
+  try {
+    await update([{ name: probe, oldObjectId: tip.objectId, newObjectId: NULL_COMMIT }]);
+  } catch (error) {
+    return { checks: [{ check: 'probe', status: 'failed', detail: `created the branch ${probe} in "${repository}" but could not delete it: ${error.message}` }], failure: error };
+  }
+  return { checks: [{ check: 'probe', status: 'ok', detail: `created the branch ${probe} in "${repository}" and deleted it again` }], failure: undefined };
 }
 
 export const doctorCommand = command({
   name: 'doctor',
-  description: 'Checks the target: connectivity, identity, access to the project, and whether .env files are ignored by git. Exits with the code of the first failed check.',
+  description: 'Checks the target: connectivity, identity, access to the project, and whether .env files are ignored by git. Exits with the code of the first failed check. --probe creates and deletes a branch in a sandbox repository (--repo) to show whether the credentials may write.',
   banner: false,
+  options: {
+    probe: { type: 'boolean', help: 'create and delete a branch in the repository given with --repo' },
+    repo: { type: 'string', help: 'name or ID of a repository of the project' },
+    branch: { type: 'string', help: 'branch to start the probe branch from; default: main' },
+  },
   async run(client) {
     const { checks, failure } = await doctorChecks(client);
     client.print(checks);

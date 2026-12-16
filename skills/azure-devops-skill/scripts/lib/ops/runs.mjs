@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // The run commands: `pipeline runs list`, `pipeline runs show`, `pipeline timeline`,
-// `pipeline logs list`, `pipeline logs get`, `pipeline artifacts` and `pipeline test-summary`.
+// `pipeline logs list`, `pipeline logs get`, `pipeline artifacts`, `pipeline test-summary`,
+// and the write commands `pipeline run`, `pipeline wait`, `pipeline cancel`, `pipeline rerun` and `pipeline artifact download`.
+import { resolve } from 'node:path';
 import { command, required } from '../core/client.mjs';
-import { invalidArguments } from '../core/errors.mjs';
+import { AdoError, EXIT_CODES, invalidArguments } from '../core/errors.mjs';
+import { buildFinished, waitFor } from '../core/polling.mjs';
 import { apiUrl } from '../core/urls.mjs';
+import { extractZip } from '../core/zip.mjs';
+import { defaultBranch, pipelineId, queueRun, readPipeline } from './pipelines.mjs';
 
 const RUN_ID = { type: 'string', required: true, help: 'ID of the run' };
 const ORDERS = new Set(['startTimeDescending', 'startTimeAscending', 'queueTimeDescending', 'queueTimeAscending', 'finishTimeDescending', 'finishTimeAscending']);
@@ -191,5 +196,124 @@ export const pipelineTestSummaryCommand = command({
       notExecutedTests: analysis.notExecutedTests ?? 0,
       duration: analysis.duration ?? null,
     });
+  },
+});
+
+// ---- write commands ----
+
+const WAIT = { type: 'boolean', help: 'read until the run completes; exits with code 1 unless the run succeeds' };
+
+function waitSettings(client) {
+  const { pollIntervalSeconds, pollTimeoutSeconds } = client.target.settings;
+  return { intervalMs: pollIntervalSeconds * 1000, timeoutMs: pollTimeoutSeconds * 1000 };
+}
+
+/** Prints a finished run with any extra fields and exits with 0 only when it succeeded. */
+function finish(client, build, extra = {}) {
+  client.print({ ...describeBuild(build), ...extra });
+  if (build.result === 'succeeded') return EXIT_CODES.ok;
+  client.io.stderr.write(`ado: run ${build.id} finished with ${build.result ?? build.status}\n`);
+  return EXIT_CODES.operationFailed;
+}
+
+export const pipelineRunCommand = command({
+  name: 'pipeline run',
+  description: 'Starts a run of a pipeline and reports its ID and web address.',
+  options: {
+    id: { type: 'string', help: 'ID of the pipeline' },
+    name: { type: 'string', help: 'name of the pipeline' },
+    branch: { type: 'string', help: 'source branch; default: the default branch of the repository' },
+    commit: { type: 'string', help: 'commit to build; default: the tip of the branch' },
+    parameter: { type: 'string', multiple: true, help: 'template parameter as name=value; repeat the option for several' },
+    variable: { type: 'string', multiple: true, help: 'queue-time variable as name=value, or name=@env:NAME; repeat the option for several' },
+    wait: WAIT,
+  },
+  async run(client) {
+    const definitionId = await pipelineId(client, { id: client.values.id, name: client.values.name });
+    const templateParameters = client.pairs(client.values.parameter, 'parameter');
+    const variables = Object.fromEntries(Object.entries(client.pairs(client.values.variable, 'variable')).map(([key, value]) => [key, { value }]));
+    const branch = client.values.branch ?? await defaultBranch(client, await readPipeline(client, definitionId));
+    const queued = await queueRun(client, { definitionId, branch, commit: client.values.commit, templateParameters, variables });
+    if (queued.dryRun) return;
+    const build = queued.body;
+    if (!client.values.wait) {
+      client.print(describeBuild(build));
+      return EXIT_CODES.ok;
+    }
+    return finish(client, await waitFor({ probe: () => readBuild(client, build.id), isDone: buildFinished, label: `run ${build.id}`, ...waitSettings(client) }));
+  },
+});
+
+export const pipelineWaitCommand = command({
+  name: 'pipeline wait',
+  description: 'Waits until a run completes, then reports it. Exits with code 5 when the run is not finished in time.',
+  options: { id: RUN_ID, timeout: { type: 'string', help: 'seconds to wait; default: ADO_POLL_TIMEOUT (900)' } },
+  async run(client) {
+    required(client.values, 'id');
+    const id = client.numericId(client.values.id);
+    const build = await waitFor({ probe: () => readBuild(client, id), isDone: buildFinished, label: `run ${id}`, ...waitSettings(client), timeoutMs: (client.count(client.values.timeout, 'timeout') ?? client.target.settings.pollTimeoutSeconds) * 1000 });
+    return finish(client, build);
+  },
+});
+
+export const pipelineCancelCommand = command({
+  name: 'pipeline cancel',
+  description: 'Cancels a run.',
+  options: { id: RUN_ID, wait: { ...WAIT, help: 'read until the run has stopped' } },
+  async run(client) {
+    required(client.values, 'id');
+    const id = client.numericId(client.values.id);
+    const result = await client.api({ project: client.project(), path: `_apis/build/builds/${id}`, method: 'PATCH', body: { status: 'cancelling' } });
+    if (result.dryRun) return;
+    if (client.values.wait) return finish(client, await waitFor({ probe: () => readBuild(client, id), isDone: buildFinished, label: `run ${id}`, ...waitSettings(client) }));
+    client.print({ id, status: 'cancelling' });
+    return EXIT_CODES.ok;
+  },
+});
+
+export const pipelineRerunCommand = command({
+  name: 'pipeline rerun',
+  description: 'Triggers a new run of the same pipeline on the branch and the commit of a previous run. Re-queueing the old run itself is not supported by either target.',
+  options: { id: RUN_ID, wait: WAIT },
+  async run(client) {
+    required(client.values, 'id');
+    const id = client.numericId(client.values.id);
+    const original = await readBuild(client, id);
+    const queued = await queueRun(client, {
+      definitionId: original.definition?.id,
+      branch: original.sourceBranch,
+      commit: original.sourceVersion,
+      parameters: original.parameters,
+    });
+    if (queued.dryRun) return;
+    const build = queued.body;
+    if (!client.values.wait) {
+      client.print({ ...describeBuild(build), rerunOf: id });
+      return EXIT_CODES.ok;
+    }
+    return finish(client, await waitFor({ probe: () => readBuild(client, build.id), isDone: buildFinished, label: `run ${build.id}`, ...waitSettings(client) }), { rerunOf: id });
+  },
+});
+
+export const pipelineArtifactDownloadCommand = command({
+  name: 'pipeline artifact download',
+  description: 'Downloads a published artifact and extracts it into a directory.',
+  options: {
+    id: RUN_ID,
+    name: { type: 'string', required: true, help: 'name of the artifact' },
+    path: { type: 'string', required: true, help: 'directory to extract the artifact into' },
+  },
+  async run(client) {
+    required(client.values, 'id', 'name', 'path');
+    const id = client.numericId(client.values.id);
+    const artifacts = await client.list({ project: client.project(), path: `_apis/build/builds/${id}/artifacts` });
+    const artifact = artifacts.find((entry) => entry.name === client.values.name);
+    const downloadUrl = artifact?.resource?.downloadUrl;
+    if (!downloadUrl) throw new AdoError(`run ${id} has no artifact named "${client.values.name}"`, { hint: 'List the artifacts with "ado pipeline artifacts".' });
+    // The download address often is outside the target: the credential goes with it only when both share a host.
+    const auth = new URL(downloadUrl).origin === new URL(client.base).origin;
+    const response = await client.request({ url: downloadUrl, auth, headers: { Accept: 'application/octet-stream' } });
+    const files = extractZip(response.buffer, client.values.path);
+    client.print({ artifact: artifact.name, directory: resolve(client.values.path), files: files.map((file) => ({ name: file.name, bytes: file.bytes })) });
   },
 });

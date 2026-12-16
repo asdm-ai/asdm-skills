@@ -60,6 +60,19 @@ export function dialectFor(target) {
     identityBase: identityBase(target.apiBase),
     /** Only the cloud can destroy a work item for good. */
     supportsWorkItemDestroy: cloud,
+    /** A server runs a new pipeline only after it was authorized for its agent queue; `pipeline create` authorizes it on both targets. */
+    authorizeBeforeFirstRun: !cloud,
+    /**
+     * The work item type that goes by `name`, from the types of the project. It is
+     * matched by its display name, by its reference name or by the last part of
+     * that reference name: on a server the names are localized, and "Task" must
+     * find "任务" there as it finds "Task" on the cloud.
+     */
+    workItemType(types, name) {
+      const wanted = String(name).toLowerCase();
+      return types.find((type) => [type.name, type.referenceName, String(type.referenceName ?? '').split('.').pop()]
+        .some((text) => String(text ?? '').toLowerCase() === wanted));
+    },
     /** The body that completes a pull request (see `completePullRequest`). */
     completePullRequest,
   });

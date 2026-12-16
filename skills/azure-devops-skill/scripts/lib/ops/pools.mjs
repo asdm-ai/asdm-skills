@@ -81,3 +81,40 @@ export const queueListCommand = command({
     client.print(queues.map((queue) => ({ id: queue.id, name: queue.name ?? null, poolId: queue.pool?.id ?? null, pool: queue.pool?.name ?? null })));
   },
 });
+
+// ---- write commands ----
+
+export const poolCreateCommand = command({
+  name: 'pool create',
+  description: 'Creates an agent pool.',
+  options: {
+    name: { type: 'string', required: true, help: 'name of the pool' },
+    'auto-provision': { type: 'boolean', help: 'let the service grant agent licences as needed' },
+    'auto-update': { type: 'boolean', help: 'update the agents of the pool automatically' },
+  },
+  async run(client) {
+    required(client.values, 'name');
+    const result = await client.api({
+      path: '_apis/distributedtask/pools',
+      method: 'POST',
+      body: { name: client.values.name, autoProvision: client.values['auto-provision'] === true, autoUpdate: client.values['auto-update'] === true },
+    });
+    if (!result.dryRun) client.print(describePool(result.body));
+  },
+});
+
+export const poolDeleteCommand = command({
+  name: 'pool delete',
+  description: 'Deletes an agent pool.',
+  options: {
+    id: { type: 'string', help: 'ID of the pool' },
+    name: { type: 'string', help: 'name of the pool' },
+  },
+  async run(client) {
+    const { id, name } = client.values;
+    if ((id === undefined) === (name === undefined)) throw invalidArguments('pass either --id or --name');
+    const pool = await findPool(client, client.values);
+    const result = await client.api({ path: `_apis/distributedtask/pools/${pool.id}`, method: 'DELETE' });
+    if (!result.dryRun) client.print({ id: pool.id, name: pool.name, deleted: true });
+  },
+});

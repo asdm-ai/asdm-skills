@@ -119,7 +119,7 @@ export const commitListCommand = command({
 // ---- write commands ----
 
 /** The ID of a commit that does not exist: the old end of a new reference. */
-const NULL_COMMIT = '0'.repeat(40);
+export const NULL_COMMIT = '0'.repeat(40);
 
 /** The commit a branch points to, and whether the branch exists. */
 export async function branchObjectId(client, repository, branch) {

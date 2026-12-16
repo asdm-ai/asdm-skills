@@ -6,17 +6,17 @@ import { AdoError, EXIT_CODES, formatError } from '../core/errors.mjs';
 import { skillVersion } from '../core/skill-meta.mjs';
 import { resolveTarget } from '../core/target.mjs';
 import { parseCommonArgs } from './args.mjs';
-import { endpointListCommand, endpointShowCommand } from '../ops/endpoints.mjs';
+import { endpointCreateCommand, endpointDeleteCommand, endpointListCommand, endpointShowCommand } from '../ops/endpoints.mjs';
 import { envCommand } from '../ops/env.mjs';
 import { doctorCommand, whoamiCommand } from '../ops/identity.mjs';
 import { projectListCommand, projectShowCommand, restCommand } from '../ops/generic.mjs';
-import { pipelineListCommand, pipelineResourceListCommand, pipelineShowCommand, pipelineVariableListCommand } from '../ops/pipelines.mjs';
+import { pipelineAuthorizeCommand, pipelineCreateCommand, pipelineDeleteCommand, pipelineListCommand, pipelineResourceListCommand, pipelineShowCommand, pipelineUpdateCommand, pipelineVariableDeleteCommand, pipelineVariableListCommand, pipelineVariableSetCommand } from '../ops/pipelines.mjs';
 import { policyBuildCreateCommand, policyCreateCommand, policyDeleteCommand, policyListCommand, policyReviewersCreateCommand, policyShowCommand, policyTypesCommand, policyUpdateCommand } from '../ops/policies.mjs';
-import { agentListCommand, poolListCommand, poolShowCommand, queueListCommand } from '../ops/pools.mjs';
+import { agentListCommand, poolCreateCommand, poolDeleteCommand, poolListCommand, poolShowCommand, queueListCommand } from '../ops/pools.mjs';
 import { prCreateCommand, prListCommand, prPolicyListCommand, prPolicyQueueCommand, prPolicyWaitCommand, prReviewerAddCommand, prReviewerListCommand, prReviewerRemoveCommand, prShowCommand, prThreadListCommand, prUpdateCommand, prVoteCommand } from '../ops/pullrequests.mjs';
 import { branchCreateCommand, branchDeleteCommand, branchListCommand, commitListCommand, filePushCommand, itemGetCommand, repoCreateCommand, repoDeleteCommand, repoListCommand, repoShowCommand } from '../ops/repos.mjs';
-import { pipelineArtifactsCommand, pipelineLogsGetCommand, pipelineLogsListCommand, pipelineRunsListCommand, pipelineRunsShowCommand, pipelineTestSummaryCommand, pipelineTimelineCommand } from '../ops/runs.mjs';
-import { boardsQueryCommand, workitemShowCommand, workitemTypesCommand } from '../ops/workitems.mjs';
+import { pipelineArtifactDownloadCommand, pipelineArtifactsCommand, pipelineCancelCommand, pipelineLogsGetCommand, pipelineLogsListCommand, pipelineRerunCommand, pipelineRunCommand, pipelineRunsListCommand, pipelineRunsShowCommand, pipelineTestSummaryCommand, pipelineTimelineCommand, pipelineWaitCommand } from '../ops/runs.mjs';
+import { boardsQueryCommand, workitemCreateCommand, workitemDeleteCommand, workitemShowCommand, workitemTypesCommand, workitemUpdateCommand } from '../ops/workitems.mjs';
 
 /** The implemented commands by path. */
 export const COMMANDS = new Map(Object.entries({
@@ -75,15 +75,28 @@ export const COMMANDS = new Map(Object.entries({
   'boards query': boardsQueryCommand,
   'endpoint list': endpointListCommand,
   'endpoint show': endpointShowCommand,
+  'endpoint create': endpointCreateCommand,
+  'endpoint delete': endpointDeleteCommand,
+  'pool create': poolCreateCommand,
+  'pool delete': poolDeleteCommand,
+  'workitem create': workitemCreateCommand,
+  'workitem update': workitemUpdateCommand,
+  'workitem delete': workitemDeleteCommand,
+  'pipeline create': pipelineCreateCommand,
+  'pipeline update': pipelineUpdateCommand,
+  'pipeline delete': pipelineDeleteCommand,
+  'pipeline authorize': pipelineAuthorizeCommand,
+  'pipeline variable set': pipelineVariableSetCommand,
+  'pipeline variable delete': pipelineVariableDeleteCommand,
+  'pipeline run': pipelineRunCommand,
+  'pipeline wait': pipelineWaitCommand,
+  'pipeline cancel': pipelineCancelCommand,
+  'pipeline rerun': pipelineRerunCommand,
+  'pipeline artifact download': pipelineArtifactDownloadCommand,
 }));
 
 /** The commands of the complete skill that this version does not implement yet. */
 export const PLANNED_COMMANDS = new Set([
-  'pipeline create', 'pipeline update', 'pipeline delete', 'pipeline authorize', 'pipeline variable set', 'pipeline variable delete',
-  'pipeline run', 'pipeline wait', 'pipeline cancel', 'pipeline rerun', 'pipeline artifact download',
-  'pool create', 'pool delete',
-  'workitem create', 'workitem update', 'workitem delete',
-  'endpoint create', 'endpoint delete',
 ]);
 
 /** Command groups and the command names they contain. */
