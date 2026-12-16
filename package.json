@@ -1,6 +1,6 @@
 {
   "name": "@asdm-ai/asdm-skills",
-  "version": "0.1.0-dev",
+  "version": "0.1.20261216-1",
   "description": "The official collection of agent skills published by asdm.ai",
   "license": "Apache-2.0",
   "type": "module",
