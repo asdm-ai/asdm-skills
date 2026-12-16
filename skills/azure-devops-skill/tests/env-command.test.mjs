@@ -2,6 +2,8 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { isolatedEnv, SENTINEL } from './helpers/fixtures.mjs';
@@ -45,4 +47,12 @@ test('the target option is honoured: env shows it and other commands validate th
   assert.match(incomplete.stderr, /ADO_CLOUD_PAT/);
   const unknown = run(['whoami', '--target', 'elsewhere'], {});
   assert.equal(unknown.status, 2);
+});
+
+test('a child process has a home directory without the per-user file of whoever runs the tests', () => {
+  const env = isolatedEnv();
+  for (const name of ['HOME', 'USERPROFILE']) {
+    assert.equal(env[name], isolatedEnv()[name]);
+    assert.equal(existsSync(join(env[name], '.asdm', 'azure-devops.env')), false);
+  }
 });
