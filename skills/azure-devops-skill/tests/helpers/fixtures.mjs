@@ -30,3 +30,17 @@ export function isolatedEnv(extra = {}) {
   const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('ADO_')));
   return { ...base, ...extra };
 }
+
+/** A target that points at a local test server, with short time limits. */
+export function fakeTarget(server, overrides = {}) {
+  return {
+    name: 'cloud',
+    apiBase: server.origin,
+    project: undefined,
+    pat: SENTINEL,
+    proxy: undefined,
+    noProxy: undefined,
+    settings: { requestTimeoutSeconds: 1, pollIntervalSeconds: 0.01, pollTimeoutSeconds: 1, maxRetries: 2, verbose: false },
+    ...overrides,
+  };
+}

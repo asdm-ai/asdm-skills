@@ -34,6 +34,40 @@ export function invalidArguments(message, hint) {
   return new AdoError(message, { code: EXIT_CODES.invalidArguments, hint });
 }
 
+/** The server answered with an error status. `status` 401 and 403 exit with code 4. */
+export class HttpError extends AdoError {
+  constructor(message, { status, details } = {}) {
+    const denied = status === 401 || status === 403;
+    super(message, {
+      code: denied ? EXIT_CODES.authFailed : EXIT_CODES.operationFailed,
+      hint: denied ? 'Check the personal access token, its expiry and the permissions of the account.' : undefined,
+    });
+    this.name = 'HttpError';
+    this.status = status;
+    this.details = details ?? [];
+  }
+}
+
+/** A write request failed in the network after it was sent; the server may or may not have applied it. */
+export class OutcomeUnknownError extends AdoError {
+  constructor(message, { cause } = {}) {
+    super(message, {
+      code: EXIT_CODES.outcomeUnknown,
+      hint: 'Read the current state before sending the request again.',
+    });
+    this.name = 'OutcomeUnknownError';
+    this.cause = cause;
+  }
+}
+
+/** A wait did not finish within its time limit. */
+export class WaitTimeoutError extends AdoError {
+  constructor(message) {
+    super(message, { code: EXIT_CODES.waitTimedOut });
+    this.name = 'WaitTimeoutError';
+  }
+}
+
 /** Renders an error for stderr. Never includes anything but its message and hint. */
 export function formatError(error) {
   const lines = [`ado: ${error.message}`];
