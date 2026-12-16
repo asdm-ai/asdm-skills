@@ -6,6 +6,13 @@
 Notable changes of `azure-devops-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `azure-devops-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased / 未发布]
+
+### Fixed / 修复
+
+- The command line ran nothing — exit code `0`, no message, no output — when its path held a symbolic link: through the `ado` command of the npm package (`npx ado`), through the links `skills sync` creates by default, or from a directory such as a macOS temporary folder. Links are now resolved before the entry decides that it was run directly.
+  当路径里有符号链接时，命令行什么都不执行——退出码 `0`，没有消息也没有输出：npm 包的 `ado` 命令（`npx ado`）、`skills sync` 默认建立的链接、或 macOS 的临时目录等都属于这种情况。现在入口在判断自己被直接运行之前先解析链接。
+
 ## [0.1.20261216-1] - 2026-12-16
 
 ### Added / 新增
