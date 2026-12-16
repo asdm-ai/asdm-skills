@@ -9,6 +9,7 @@ import { formatJson, formatOutput } from '../cli/output.mjs';
 import { dialectFor } from './dialect.mjs';
 import { AdoError, EXIT_CODES, invalidArguments } from './errors.mjs';
 import { listAll, send } from './http.mjs';
+import { redact } from './redact.mjs';
 import { apiUrl, baseUrl } from './urls.mjs';
 
 const READ_METHODS = new Set(['GET', 'HEAD']);
@@ -65,11 +66,23 @@ export function required(values, ...names) {
 export function createClient({ target, values, io, dialect = dialectFor(target) }) {
   const dryRun = values['dry-run'] === true;
   const verbose = values.verbose === true || target.settings.verbose === true;
+  // Secrets of this invocation: the credential and every value read behind @env:.
+  // They are masked in what a dry run prints.
+  const secrets = new Set([target.pat].filter(Boolean));
   let pendingIdentity;
+
+  /** Like resolveSecret, and remembers a value that came from the environment. */
+  const secret = (value, name) => {
+    const resolved = resolveSecret(value, name);
+    if (String(value).startsWith('@env:') && resolved) secrets.add(resolved);
+    return resolved;
+  };
 
   async function request({ method = 'GET', url, body, headers, auth = true, all = false }) {
     if (dryRun && !READ_METHODS.has(method)) {
-      io.stdout.write(formatJson({ method, url, body: body ?? null }));
+      // A secret may appear escaped in the JSON; mask both of its forms.
+      const masked = [...secrets].flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]);
+      io.stdout.write(redact(formatJson({ method, url, body: body ?? null }), masked));
       return { status: 200, headers: {}, body: undefined, list: [], text: '', buffer: Buffer.alloc(0), dryRun: true };
     }
     const started = Date.now();
@@ -143,10 +156,13 @@ export function createClient({ target, values, io, dialect = dialectFor(target) 
       for (const entry of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
         const at = entry.indexOf('=');
         if (at <= 0) throw invalidArguments(`--${name} must be name=value, not "${entry}"`);
-        pairs[entry.slice(0, at)] = resolveSecret(entry.slice(at + 1), name);
+        pairs[entry.slice(0, at)] = secret(entry.slice(at + 1), name);
       }
       return pairs;
     },
+
+    /** Resolves one option value of the form @env:NAME the same way `pairs` does. */
+    secret,
 
     output() {
       return values.output ?? target.settings.output;

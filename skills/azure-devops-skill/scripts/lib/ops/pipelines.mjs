@@ -3,7 +3,6 @@
 // The pipeline definition commands: `pipeline list`, `pipeline show`, `pipeline variable list`, `pipeline resource list`,
 // and the write commands `pipeline create`, `pipeline update`, `pipeline delete`, `pipeline authorize`,
 // `pipeline variable set` and `pipeline variable delete`.
-import { resolveSecret } from '../cli/args.mjs';
 import { command, required } from '../core/client.mjs';
 import { AdoError, invalidArguments } from '../core/errors.mjs';
 import { encodeSegment } from '../core/urls.mjs';
@@ -274,7 +273,7 @@ export const pipelineVariableSetCommand = command({
   async run(client) {
     required(client.values, 'id', 'name', 'value');
     const { name } = client.values;
-    const value = resolveSecret(client.values.value, 'value');
+    const value = client.secret(client.values.value, 'value');
     const definition = await readPipeline(client, client.values.id);
     definition.variables = { ...keepHiddenSecrets(definition.variables), [name]: { value, isSecret: client.values.secret === true, allowOverride: client.values['allow-override'] === true } };
     const saved = await client.api({ project: client.project(), path: `_apis/build/definitions/${client.numericId(client.values.id)}`, method: 'PUT', body: definition });

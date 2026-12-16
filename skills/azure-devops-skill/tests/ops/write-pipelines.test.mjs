@@ -160,18 +160,23 @@ test('pipeline variable set writes a normal, a secret and an overridable variabl
   });
 });
 
-test('pipeline variable set reads the value from the environment behind @env:, and stops with code 3 when it is not set', async () => {
+test('pipeline variable set reads the value from the environment behind @env:, masks it in a dry run, and stops with code 3 when it is not set', async () => {
   process.env.PIPELINE_TOKEN = 'from-the-environment';
   try {
     await withServer([], async (server) => {
       const result = await ado(server, ['pipeline', 'variable', 'set', '--project', 'One', '--id', '1', '--name', 'Token', '--value', '@env:PIPELINE_TOKEN', '--secret']);
-    assert.equal(result.code, 0);
-    assert.deepEqual(writes(server)[0].body.variables.Token, { value: 'from-the-environment', isSecret: true, allowOverride: false });
-    assert.equal(`${result.stdout}${result.stderr}`.includes('from-the-environment'), false);
-    const missing = await ado(server, ['pipeline', 'variable', 'set', '--project', 'One', '--id', '1', '--name', 'Token', '--value', '@env:NOT_SET_ANYWHERE']);
-    assert.equal(missing.code, EXIT_CODES.missingEnvironment);
-    assert.match(missing.stderr, /NOT_SET_ANYWHERE/);
-    assert.equal(writes(server).length, 1);
+      assert.equal(result.code, 0);
+      assert.deepEqual(writes(server)[0].body.variables.Token, { value: 'from-the-environment', isSecret: true, allowOverride: false });
+      assert.equal(`${result.stdout}${result.stderr}`.includes('from-the-environment'), false);
+      // A dry run prints the request it would send; a value that came from the environment is masked there.
+      const preview = await ado(server, ['pipeline', 'variable', 'set', '--project', 'One', '--id', '1', '--name', 'Token', '--value', '@env:PIPELINE_TOKEN', '--secret', '--dry-run']);
+      assert.equal(preview.code, 0);
+      assert.equal(preview.json().body.variables.Token.value, '[redacted]');
+      assert.equal(preview.stdout.includes('from-the-environment'), false);
+      const missing = await ado(server, ['pipeline', 'variable', 'set', '--project', 'One', '--id', '1', '--name', 'Token', '--value', '@env:NOT_SET_ANYWHERE']);
+      assert.equal(missing.code, EXIT_CODES.missingEnvironment);
+      assert.match(missing.stderr, /NOT_SET_ANYWHERE/);
+      assert.equal(writes(server).length, 1);
     });
   } finally {
     delete process.env.PIPELINE_TOKEN;
