@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest a new command, a new skill or another improvement.
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: skill
+    attributes:
+      label: Skill
+      options:
+        - azure-devops-skill
+        - a new skill
+        - repository / not skill specific
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem you want to solve
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like to happen
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have considered

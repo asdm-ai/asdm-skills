@@ -1,0 +1,42 @@
+{
+  "name": "@asdm-ai/asdm-skills",
+  "version": "0.1.0-dev",
+  "description": "The official collection of agent skills published by asdm.ai",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "ado": "./skills/azure-devops-skill/scripts/ado.mjs"
+  },
+  "files": [
+    "skills/",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "scripts": {
+    "test": "node scripts/run-tests.mjs",
+    "check:secrets": "node scripts/check-no-secrets.mjs",
+    "check:dco": "node scripts/check-dco.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/asdm-ai/asdm-skills.git"
+  },
+  "homepage": "https://github.com/asdm-ai/asdm-skills#readme",
+  "bugs": {
+    "url": "https://github.com/asdm-ai/asdm-skills/issues"
+  },
+  "keywords": [
+    "agent-skills",
+    "azure-devops",
+    "azure-devops-server",
+    "cli"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,0 +1,52 @@
+name: Bug report
+description: Report something that does not work as expected.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: skill
+    attributes:
+      label: Skill
+      description: Which skill is affected?
+      options:
+        - azure-devops-skill
+        - repository / not skill specific
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `…`
+        2. See the error `…`
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The tag or commit of this repository, and the version of Node.js.
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target (for skill-specific reports)
+      options:
+        - Azure DevOps Services (cloud)
+        - Azure DevOps Server (on-premises)
+        - not applicable
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: Paste command output with `--verbose`. Never include tokens, passwords or internal addresses.

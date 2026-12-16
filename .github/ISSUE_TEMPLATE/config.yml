@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security policy
+    url: https://github.com/asdm-ai/asdm-skills/blob/main/SECURITY.md
+    about: Please report security problems privately as described here.
