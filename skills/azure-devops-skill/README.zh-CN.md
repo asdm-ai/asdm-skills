@@ -28,7 +28,7 @@ skills/azure-devops-skill/bin/ado --help
 npx skills add asdm-ai/asdm-skills --skill azure-devops-skill
 ```
 
-npm 与插件市场的安装方式见[仓库说明](../../README.md)。
+npm 与插件市场的安装方式见[仓库说明](../../README.zh-CN.md)；各种安装渠道、配置以及按场景查命令见[使用手册](../../docs/zh-CN/user-guide.md)。
 
 ## 配置
 
