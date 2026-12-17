@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [中文](../zh-CN/pipeline-operations.md)]
+English ｜ [中文](../zh-CN/pipeline-operations.md)
 
 This page covers creating a pipeline, running it and reading what a run did. The commands are listed in [commands](commands.md).
 

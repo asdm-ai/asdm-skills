@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [中文](../zh-CN/security.md)
+English ｜ [中文](../zh-CN/security.md)
 
 These rules protect the credentials the skill works with. The skill enforces most of them itself; the rest is up to whoever runs it.
 

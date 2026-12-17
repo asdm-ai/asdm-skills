@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[中文](README.zh-CN.md) | English
+English ｜ [中文](README.zh-CN.md)
 
 One command line for Azure DevOps Services (the cloud) and Azure DevOps Server (on-premises): pull requests and their policies, pipelines and their runs, repositories, work items, service connections and agent pools. It calls the REST APIs directly, so it needs nothing but Node.js and works where the `az devops` extension cannot connect.
 

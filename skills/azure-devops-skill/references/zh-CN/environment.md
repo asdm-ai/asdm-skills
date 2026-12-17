@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../en-US/environment.md) | 中文
+[English](../en-US/environment.md) ｜ 中文
 
 skill 从不在命令行上要地址或凭据：一切都来自变量。本页列出这些变量，说明它们从哪里读取，以及两个目标中如何选定一个。
 

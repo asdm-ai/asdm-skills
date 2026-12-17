@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [Chinese](../zh-CN/user-guide.md)
+English ｜ [中文](../zh-CN/user-guide.md)
 
 This guide leads from an empty machine to the first command and then serves as the reference for everyday work with the skills of this repository. It ships with every release (in `docs/` of the npm package) and lives in the repository. The reference documents of a skill, with every command and option, are linked from its own README; this guide gives the shorter path and the explanations around it.
 

@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../en-US/pipeline-operations.md) | 中文
+[English](../en-US/pipeline-operations.md) ｜ 中文
 
 本页讲创建流水线、触发运行，以及读取一次运行做了什么。命令清单见[命令](commands.md)。
 

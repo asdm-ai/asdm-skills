@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-中文 | [English](../en-US/user-guide.md)
+[English](../en-US/user-guide.md) ｜ 中文
 
 本手册从一台空白的机器讲到第一条命令，之后作为日常使用本仓库 skill 的参考。它随每个版本一起提供（在 npm 包的 `docs/` 里），也保存在仓库中。某个 skill 的全部命令与参数在它自己的说明文档里有链接；本手册给出较短的路子和围绕它的说明。
 

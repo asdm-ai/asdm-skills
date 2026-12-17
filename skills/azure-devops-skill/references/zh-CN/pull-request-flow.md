@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../en-US/pull-request-flow.md) | 中文
+[English](../en-US/pull-request-flow.md) ｜ 中文
 
 本页是一次经由拉取请求的改动通常的命令顺序，以及 skill 遵循的规则。
 

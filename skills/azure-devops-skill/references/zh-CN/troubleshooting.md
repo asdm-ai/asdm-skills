@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../en-US/troubleshooting.md) | 中文
+[English](../en-US/troubleshooting.md) ｜ 中文
 
 每个错误都以一条消息结束命令，有帮助时还带有处理提示；退出码说明是哪一类问题。退出码见[证据与输出](evidence-and-output.md)。
 

@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../en-US/branch-policies.md) | 中文
+[English](../en-US/branch-policies.md) ｜ 中文
 
 分支策略是对合并到某个分支的拉取请求的规则：流水线必须通过、若干审阅人必须批准等等。本页说明如何创建和维护它们。命令清单见[命令](commands.md)。
 

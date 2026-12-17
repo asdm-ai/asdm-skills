@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-中文 | [English](README.md)
+[English](README.md) ｜ 中文
 
 用一套命令行操作 Azure DevOps Services（云端）与 Azure DevOps Server（本地部署）：拉取请求及其策略、流水线及其运行、仓库、工作项、服务连接和代理池。它直接调用 REST 接口，除了 Node.js 什么都不需要，在 `az devops` 扩展连不上的地方同样可用。
 
