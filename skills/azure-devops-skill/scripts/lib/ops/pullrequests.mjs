@@ -304,7 +304,7 @@ export const prPolicyWaitCommand = command({
     client.print(listed);
     const failed = listed.filter((evaluation) => evaluation.status !== 'approved');
     if (failed.length === 0) return EXIT_CODES.ok;
-    client.io.stderr.write(`ado: ${failed.length} of the evaluations are not approved: ${failed.map((evaluation) => `${evaluation.type ?? evaluation.evaluationId} ${evaluation.status}`).join(', ')}\n`);
+    client.io.stderr.write(`asdm-ado: ${failed.length} of the evaluations are not approved: ${failed.map((evaluation) => `${evaluation.type ?? evaluation.evaluationId} ${evaluation.status}`).join(', ')}\n`);
     return EXIT_CODES.operationFailed;
   },
 });

@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../en-US/environment.md) | 中文
+[English](../en-US/environment.md) ｜ 中文
 
 skill 从不在命令行上要地址或凭据：一切都来自变量。本页列出这些变量，说明它们从哪里读取，以及两个目标中如何选定一个。
 
@@ -77,7 +77,7 @@ skill 从不在命令行上要地址或凭据：一切都来自变量。本页�
 
 文件里每行一个 `NAME=value`。引号可有可无，`#` 开始注释，允许 `export` 前缀，不做任何展开。
 
-运行 `ado env` 可以看到每个变量来自哪里；除内置默认值外它不打印取值。
+运行 `asdm-ado env` 可以看到每个变量来自哪里；除内置默认值外它不打印取值。
 
 ## 两个占位地址的示例
 
@@ -99,4 +99,4 @@ ADO_SERVER_URL=https://<server>/<collection>
 ADO_SERVER_PROJECT=<project>
 ```
 
-用 `--target` 只改变本次调用的目标，其余变量留在原处。把 `.env`、`.env.local` 和 `azure-devops.env` 加进 `.gitignore`，不要把它们放进仓库，并把文件权限限制为自己的账号。工作区文件没有被忽略时 `ado doctor` 会提示。凭据方面的规则见[安全](security.md)。
+用 `--target` 只改变本次调用的目标，其余变量留在原处。把 `.env`、`.env.local` 和 `azure-devops.env` 加进 `.gitignore`，不要把它们放进仓库，并把文件权限限制为自己的账号。工作区文件没有被忽略时 `asdm-ado doctor` 会提示。凭据方面的规则见[安全](security.md)。

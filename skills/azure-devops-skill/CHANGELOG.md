@@ -6,6 +6,13 @@
 Notable changes of `azure-devops-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `azure-devops-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased / 未发布]
+
+### Changed / 变更
+
+- **Breaking / 不兼容：** the command is named `asdm-ado` instead of `ado`: every command asdm publishes carries the `asdm-` prefix (`npx asdm-ado`, `npm exec asdm-ado`, `skills/azure-devops-skill/bin/asdm-ado`); the entry script is `scripts/asdm-ado.mjs`. Messages and the help text begin with `asdm-ado:` and `Usage: asdm-ado`.
+  **不兼容：**命令由 `ado` 改名为 `asdm-ado`——asdm 发布的每个命令都带 `asdm-` 前缀（`npx asdm-ado`、`npm exec asdm-ado`、`skills/azure-devops-skill/bin/asdm-ado`）；入口脚本是 `scripts/asdm-ado.mjs`；消息与帮助文本以 `asdm-ado:`、`Usage: asdm-ado` 开头。
+
 ## [0.1.20261216-2] - 2026-12-16
 
 ### Fixed / 修复

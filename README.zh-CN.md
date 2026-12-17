@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English README](README.md) | **中文**
+[English](README.md) ｜ 中文
 
-[![CI](https://github.com/asdm-ai/asdm-skills/actions/workflows/ci.yml/badge.svg)](https://github.com/asdm-ai/asdm-skills/actions/workflows/ci.yml)
+[![CI](https://github.com/asdm-ai/asdm-skills/actions/workflows/ci.yml/badge.svg)](https://github.com/asdm-ai/asdm-skills/actions/workflows/ci.yml) [![Release workflow](https://github.com/asdm-ai/asdm-skills/actions/workflows/release.yml/badge.svg)](https://github.com/asdm-ai/asdm-skills/actions/workflows/release.yml) [![npm](https://img.shields.io/npm/v/@asdm-ai/asdm-skills?logo=npm)](https://www.npmjs.com/package/@asdm-ai/asdm-skills) [![GitHub release](https://img.shields.io/github/v/release/asdm-ai/asdm-skills?label=release)](https://github.com/asdm-ai/asdm-skills/releases) [![Node.js](https://img.shields.io/node/v/@asdm-ai/asdm-skills?logo=node.js)](package.json)
+[![License](https://img.shields.io/github/license/asdm-ai/asdm-skills)](LICENSE) [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-8a2be2?logo=github)](https://github.com/asdm-ai/asdm-skills/actions/workflows/ci.yml) [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-open%20specification-blue)](https://agentskills.io) [![DCO](https://img.shields.io/badge/DCO-signed%20commits-blue)](CONTRIBUTING.md)
 
 # asdm-skills 仓库
 
@@ -41,12 +42,12 @@ asdm.ai 官方发布的 agent skill 集合。每个 skill 是一个带 `SKILL.md
 4. **运行第一条命令。** 安装工具的汇总里写着 skill 的目录；以 CodeBuddy 为 agent 时，它在项目的 `.codebuddy/skills/azure-devops-skill/` 下：
 
    ```bash
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs --version
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs env
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs whoami
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs --version
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs env
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs whoami
    ```
 
-   使用手册里把这条命令行称为 `ado`。任务里提到 Azure DevOps 时，agent 会自行选用这个 skill；它届时遵守的规则写在 skill 的 `SKILL.md` 里。
+   使用手册里把这条命令行称为 `asdm-ado`。任务里提到 Azure DevOps 时，agent 会自行选用这个 skill；它届时遵守的规则写在 skill 的 `SKILL.md` 里。
 
 ## 文档
 

@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [Chinese](../zh-CN/user-guide.md)
+English ｜ [中文](../zh-CN/user-guide.md)
 
 This guide leads from an empty machine to the first command and then serves as the reference for everyday work with the skills of this repository. It ships with every release (in `docs/` of the npm package) and lives in the repository. The reference documents of a skill, with every command and option, are linked from its own README; this guide gives the shorter path and the explanations around it.
 
@@ -60,7 +60,7 @@ The npm package holds the same files as the repository. Use it when GitHub is ha
 ```bash
 npm install @asdm-ai/asdm-skills
 npx skills sync                       # places the skills of node_modules for your agent
-npx ado --version                     # runs the command line straight from the package
+npx asdm-ado --version                     # runs the command line straight from the package
 ```
 
 `skills sync` finds every `skills/<name>/SKILL.md` of the installed package and places the skills the same way `skills add` does; `-y` skips its prompt and `--no-gitignore` leaves `.gitignore` alone.
@@ -99,15 +99,15 @@ The tags are listed on the [releases page](https://github.com/asdm-ai/asdm-skill
 The command line is the entry script of the skill. It is run with Node.js and gets a command group, a command and options:
 
 ```bash
-node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs --version    # after skills add -a codebuddy
-npx ado --version                                                      # after npm install
-skills/azure-devops-skill/bin/ado --version                            # in a checkout of this repository
+node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs --version    # after skills add -a codebuddy
+npx asdm-ado --version                                                      # after npm install
+skills/azure-devops-skill/bin/asdm-ado --version                            # in a checkout of this repository
 ```
 
-This guide writes `ado` for it. An alias saves typing:
+This guide writes `asdm-ado` for it. An alias saves typing:
 
 ```bash
-alias ado='node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs'   # adjust the path to your installation
+alias asdm-ado='node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs'   # adjust the path to your installation
 ```
 
 ## 3. Configure
@@ -141,30 +141,30 @@ The workspace root is the nearest directory, starting from the working directory
 ### Keeping credentials
 
 - Put tokens into the per-user file `~/.asdm/azure-devops.env`, readable by your own account only, or export them in your environment. Either way they are the same for every project; the two files of a workspace exist for a project that needs another target or token.
-- The environment files of a workspace must be ignored by Git. `ado doctor` tells you when they are not.
+- The environment files of a workspace must be ignored by Git. `asdm-ado doctor` tells you when they are not.
 - Never put a token or a password on a command line: the shell history and the process list keep it. When an option needs a secret, pass the name of a variable instead: `--value @env:NAME`. The value is read from the environment and printed as `[redacted]` by a `--dry-run`.
-- Create the personal access token in the user settings of the organization or the server, with a limited lifetime and only the permissions the tasks need. `ado whoami` shows the identity it belongs to.
+- Create the personal access token in the user settings of the organization or the server, with a limited lifetime and only the permissions the tasks need. `asdm-ado whoami` shows the identity it belongs to.
 - On a server, `git` may need a domain account where a personal access token is not accepted. `ADO_SERVER_USERNAME` and `ADO_SERVER_PASSWORD` exist for `git`; the skill itself does not use them.
 
 ### Self-check
 
 ```bash
-ado env            # every variable with the layer it comes from; no value is printed
-ado whoami         # the identity behind the token
-ado doctor         # connectivity, identity, access to the project, ignored environment files
+asdm-ado env            # every variable with the layer it comes from; no value is printed
+asdm-ado whoami         # the identity behind the token
+asdm-ado doctor         # connectivity, identity, access to the project, ignored environment files
 ```
 
-`ado doctor` exits with the code of the first failed check and names what to set. `ado doctor --probe --repo <repository>` goes one step further and creates and deletes a branch to show whether the credentials may write; use a repository set up for such tests.
+`asdm-ado doctor` exits with the code of the first failed check and names what to set. `asdm-ado doctor --probe --repo <repository>` goes one step further and creates and deletes a branch to show whether the credentials may write; use a repository set up for such tests.
 
 ## 4. First use
 
 With the variables in place, read before you write:
 
 ```bash
-ado --version
-ado project list --output table
-ado repo list --output table
-ado pr list --repo <repository> --output table
+asdm-ado --version
+asdm-ado project list --output table
+asdm-ado repo list --output table
+asdm-ado pr list --repo <repository> --output table
 ```
 
 `--output table` (short `-o table`) prints a table to read; the default is JSON, for scripts and agents; `-o tsv` gives tab-separated values.
@@ -172,25 +172,25 @@ ado pr list --repo <repository> --output table
 A write command is rehearsed first. Every write command accepts `--dry-run`: it prints the request it would send and sends nothing.
 
 ```bash
-ado branch create --repo <repository> --name feature/example --dry-run
-ado branch create --repo <repository> --name feature/example
+asdm-ado branch create --repo <repository> --name feature/example --dry-run
+asdm-ado branch create --repo <repository> --name feature/example
 ```
 
 Before a write command runs it prints the target, the project and the signed-in identity on stderr — read the line before you act on the result. The rules the skill follows, and asks of an agent, are in its [SKILL.md](../../skills/azure-devops-skill/SKILL.md); the two that matter most: a pull request is queried and waited for, and completed only when that is stated; a write that failed in the network is not sent again without a look at the current state (exit code `6`).
 
 ## 5. Commands by task
 
-A command is `ado <group> <command> [options]`. `ado --help` lists the groups and `ado <group> <command> --help` every option of one command; [commands](../../skills/azure-devops-skill/references/en-US/commands.md) has them all on one page. Every command takes `--target`, `--project`, `--output`, `--query`, `--verbose`, `--env-file`, and write commands take `--dry-run`.
+A command is `asdm-ado <group> <command> [options]`. `asdm-ado --help` lists the groups and `asdm-ado <group> <command> --help` every option of one command; [commands](../../skills/azure-devops-skill/references/en-US/commands.md) has them all on one page. Every command takes `--target`, `--project`, `--output`, `--query`, `--verbose`, `--env-file`, and write commands take `--dry-run`.
 
 The examples use `app` as a repository, in a project named by `ADO_CLOUD_PROJECT` or `ADO_SERVER_PROJECT`. Replace the names with your own.
 
 ### Repositories and branches
 
 ```bash
-ado repo list
-ado branch list --repo app
-ado branch create --repo app --name feature/login-fix
-ado branch delete --repo app --name feature/login-fix
+asdm-ado repo list
+asdm-ado branch list --repo app
+asdm-ado branch create --repo app --name feature/login-fix
+asdm-ado branch delete --repo app --name feature/login-fix
 ```
 
 ### Files and commits
@@ -198,23 +198,23 @@ ado branch delete --repo app --name feature/login-fix
 `file push` commits local files to a branch in one request; the path of a file in the repository is its path below the working directory.
 
 ```bash
-ado file push --repo app --branch feature/login-fix --message "Fix the login" --add src/login.js
-ado item get --repo app --path README.md --branch main
-ado commit list --repo app --branch main --top 5
+asdm-ado file push --repo app --branch feature/login-fix --message "Fix the login" --add src/login.js
+asdm-ado item get --repo app --path README.md --branch main
+asdm-ado commit list --repo app --branch main --top 5
 ```
 
 ### Pull requests, and completing one
 
 ```bash
-ado pr create --repo app --source feature/login-fix --target-branch main --title "Fix the login"
-ado pr list --repo app --status active --output table
-ado pr show --id 123
-ado pr policy wait --id 123          # exit code 0 once every policy approved
-ado pr policy list --id 123          # each evaluation and the run it launched
-ado pipeline timeline --id <run>
-ado pr reviewer add --id 123 --user "Ada Lovelace" --required
-ado pr vote --id 123 --vote approve
-ado pr update --id 123 --status completed --wait
+asdm-ado pr create --repo app --source feature/login-fix --target-branch main --title "Fix the login"
+asdm-ado pr list --repo app --status active --output table
+asdm-ado pr show --id 123
+asdm-ado pr policy wait --id 123          # exit code 0 once every policy approved
+asdm-ado pr policy list --id 123          # each evaluation and the run it launched
+asdm-ado pipeline timeline --id <run>
+asdm-ado pr reviewer add --id 123 --user "Ada Lovelace" --required
+asdm-ado pr vote --id 123 --vote approve
+asdm-ado pr update --id 123 --status completed --wait
 ```
 
 Completing a pull request merges it. The skill does so only when `--status completed` is stated; completion is asynchronous, so `--wait` reads until the status has changed. `--delete-source-branch` removes the branch with the merge. The order of a change and the rules to follow: [pull request flow](../../skills/azure-devops-skill/references/en-US/pull-request-flow.md).
@@ -222,11 +222,11 @@ Completing a pull request merges it. The skill does so only when `--status compl
 ### Branch policies
 
 ```bash
-ado policy list --repo app --branch main
-ado policy build create --repo app --branch main --pipeline 3
-ado policy reviewers create --repo app --branch main --count 2 --submitter-can-vote
-ado policy update --id 11 --enabled false
-ado policy delete --id 11
+asdm-ado policy list --repo app --branch main
+asdm-ado policy build create --repo app --branch main --pipeline 3
+asdm-ado policy reviewers create --repo app --branch main --count 2 --submitter-can-vote
+asdm-ado policy update --id 11 --enabled false
+asdm-ado policy delete --id 11
 ```
 
 Build validation makes a pipeline run before a pull request can be completed; `--pipeline` takes an ID or a name. A policy of any other type is created from a JSON file with `policy create`; see [branch policies](../../skills/azure-devops-skill/references/en-US/branch-policies.md).
@@ -234,26 +234,26 @@ Build validation makes a pipeline run before a pull request can be completed; `-
 ### Pipelines and runs
 
 ```bash
-ado pipeline list --repo app
-ado pipeline create --name "App CI" --repo app --yaml-path /azure-pipelines.yml --queue "Azure Pipelines"
-ado pipeline run --id 3 --branch main --wait
-ado pipeline runs list --id 3 --top 5 --output table
-ado pipeline timeline --id 55
-ado pipeline logs get --id 55 --task Checkout
-ado pipeline artifact download --id 55 --name drop --path ./drop
-ado pipeline cancel --id 55
-ado pipeline rerun --id 55
+asdm-ado pipeline list --repo app
+asdm-ado pipeline create --name "App CI" --repo app --yaml-path /azure-pipelines.yml --queue "Azure Pipelines"
+asdm-ado pipeline run --id 3 --branch main --wait
+asdm-ado pipeline runs list --id 3 --top 5 --output table
+asdm-ado pipeline timeline --id 55
+asdm-ado pipeline logs get --id 55 --task Checkout
+asdm-ado pipeline artifact download --id 55 --name drop --path ./drop
+asdm-ado pipeline cancel --id 55
+asdm-ado pipeline rerun --id 55
 ```
 
-`pipeline create` authorizes the new pipeline for its agent queue — a server requires that before a first run — and starts a first run unless `--skip-first-run` is given; `--queue` is the name of a queue from `ado queue list`. Variables, template parameters and reading a run: [pipeline operations](../../skills/azure-devops-skill/references/en-US/pipeline-operations.md).
+`pipeline create` authorizes the new pipeline for its agent queue — a server requires that before a first run — and starts a first run unless `--skip-first-run` is given; `--queue` is the name of a queue from `asdm-ado queue list`. Variables, template parameters and reading a run: [pipeline operations](../../skills/azure-devops-skill/references/en-US/pipeline-operations.md).
 
 ### Work items
 
 ```bash
-ado workitem types
-ado workitem create --type Task --title "Read the logs"
-ado workitem update --id 400 --field System.State=Done
-ado boards query --wiql "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.State] = 'Done'"
+asdm-ado workitem types
+asdm-ado workitem create --type Task --title "Read the logs"
+asdm-ado workitem update --id 400 --field System.State=Done
+asdm-ado boards query --wiql "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.State] = 'Done'"
 ```
 
 A type is matched by name or by reference name, so `Task` also finds the type under its name in the language of the server.
@@ -261,18 +261,18 @@ A type is matched by name or by reference name, so `Task` also finds the type un
 ### Service connections and agent pools
 
 ```bash
-ado endpoint list --type azurerm
-ado endpoint show --id <id>
-ado pool list
-ado agent list --pool <pool>
-ado queue list
+asdm-ado endpoint list --type azurerm
+asdm-ado endpoint show --id <id>
+asdm-ado pool list
+asdm-ado agent list --pool <pool>
+asdm-ado queue list
 ```
 
 A service connection is created with `endpoint create`; its secrets go in by name (`--secret-param NAME=@env:NAME`) and are never printed back. Agent pools and queues belong to the organization or collection, not to a project.
 
 ### Any API
 
-A task without a command of its own is done with `rest`: `ado rest METHOD PATH`, where `METHOD` is `GET`, `POST`, `PATCH`, `PUT` or `DELETE` and `PATH` is relative to the organization or collection address, as in `ado rest GET /_apis/build/definitions?project=app`.
+A task without a command of its own is done with `rest`: `asdm-ado rest METHOD PATH`, where `METHOD` is `GET`, `POST`, `PATCH`, `PUT` or `DELETE` and `PATH` is relative to the organization or collection address, as in `asdm-ado rest GET /_apis/build/definitions?project=app`.
 
 ## 6. Output and exit codes
 
@@ -287,8 +287,8 @@ The result goes to stdout and everything else to stderr. `--output` (or `ADO_OUT
 `--query` filters and reshapes the result before it is formatted. It takes a JMESPath expression, the same syntax as the `--query` of `az`:
 
 ```bash
-ado pr list --repo app --query '[].{id:pullRequestId,title:title}' -o tsv
-ado pipeline runs list --id 3 --top 5 --query '[].{id:id,result:result}' -o tsv
+asdm-ado pr list --repo app --query '[].{id:pullRequestId,title:title}' -o tsv
+asdm-ado pipeline runs list --id 3 --top 5 --query '[].{id:id,result:result}' -o tsv
 ```
 
 Quote the expression so that the shell leaves its brackets alone.
@@ -308,7 +308,7 @@ The exit codes:
 When a result is kept as evidence, keep the exit code with it:
 
 ```bash
-ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
+asdm-ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
 ```
 
 Details: [evidence and output](../../skills/azure-devops-skill/references/en-US/evidence-and-output.md).
@@ -325,17 +325,17 @@ The same commands work on Azure DevOps Services and on Azure DevOps Server. The 
 | Artifacts of a run | Pipeline artifacts and build artifacts | Build artifacts only |
 | After a deletion | A deleted repository can stay in the list for a moment | Objects are gone from the list at once |
 
-To see which one a command talked to: `ado whoami` names the target, and every write command prints `ado: target cloud` or `ado: target server` before it runs. The complete lists of the shared rules and the differences: [cloud and server](../../skills/azure-devops-skill/references/en-US/cloud-vs-server.md).
+To see which one a command talked to: `asdm-ado whoami` names the target, and every write command prints `asdm-ado: target cloud` or `asdm-ado: target server` before it runs. The complete lists of the shared rules and the differences: [cloud and server](../../skills/azure-devops-skill/references/en-US/cloud-vs-server.md).
 
 ## 8. Common questions
 
 - **The command does not start: `missing required environment variable: ADO_TARGET` (exit code `3`).** No target is stated. Pass `--target cloud` or `--target server`, or set `ADO_TARGET`; the variables of that target must be set as well.
-- **`HTTP 401` (exit code `4`).** The token is not accepted: expired, or pasted with a line break. `ado whoami` shows whose it is.
+- **`HTTP 401` (exit code `4`).** The token is not accepted: expired, or pasted with a line break. `asdm-ado whoami` shows whose it is.
 - **`HTTP 403` (exit code `4`).** The identity may not do this; check the permissions of the account in the project.
 - **`HTTP 404`.** The object does not exist, or the identity may not see it. Check the ID and the project; `--verbose` shows the address that was called.
-- **`is not available in this version` (exit code `2`).** The command does not exist in the installed version of the skill; `ado --help` lists what does. An old copy is usually the reason (section 9).
+- **`is not available in this version` (exit code `2`).** The command does not exist in the installed version of the skill; `asdm-ado --help` lists what does. An old copy is usually the reason (section 9).
 - **A list is empty.** `--query` runs before the output; drop it once to see the fields, and check the project.
-- **A wait ended with exit code `1` or `5`.** A policy or a run did not approve, or the time ran out. `ado pr policy list --id 123` and `ado pipeline runs show --id <run>` show why; `--timeout` or `ADO_POLL_TIMEOUT` gives more time.
+- **A wait ended with exit code `1` or `5`.** A policy or a run did not approve, or the time ran out. `asdm-ado pr policy list --id 123` and `asdm-ado pipeline runs show --id <run>` show why; `--timeout` or `ADO_POLL_TIMEOUT` gives more time.
 - **A write command exited with `6`.** The request was sent and the answer was lost. Read the state with a show or list command before you send it again.
 - **How do I switch targets?** `--target` on one command, or `ADO_TARGET` for all of them; the variables of both targets can stay in the same file.
 - **Does the skill merge pull requests by itself?** No. It lists, shows and waits; it completes a pull request only when `--status completed` is stated.
@@ -358,10 +358,10 @@ codebuddy plugin update asdm-skills@asdm-skills
 claude plugin update asdm-skills@asdm-skills
 ```
 
-After an update, `ado --version` tells what is installed. The changes of every version are in the changelog of the skill (`CHANGELOG.md` in its directory) and in the [release notes](https://github.com/asdm-ai/asdm-skills/releases).
+After an update, `asdm-ado --version` tells what is installed. The changes of every version are in the changelog of the skill (`CHANGELOG.md` in its directory) and in the [release notes](https://github.com/asdm-ai/asdm-skills/releases).
 
 Help and contributions:
 
-- A problem or a question: the [issue templates](https://github.com/asdm-ai/asdm-skills/issues/new/choose) of the repository, naming the skill. Attach the output of `ado env` — it prints no value — and the error text, after checking them for anything private.
+- A problem or a question: the [issue templates](https://github.com/asdm-ai/asdm-skills/issues/new/choose) of the repository, naming the skill. Attach the output of `asdm-ado env` — it prints no value — and the error text, after checking them for anything private.
 - A security problem: the [security policy](../../SECURITY.md), never a public issue.
 - A contribution, or a new skill: the [contribution guide](../../CONTRIBUTING.md); every commit carries a sign-off.

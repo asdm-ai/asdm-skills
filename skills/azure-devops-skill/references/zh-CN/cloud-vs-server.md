@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../en-US/cloud-vs-server.md) | 中文
+[English](../en-US/cloud-vs-server.md) ｜ 中文
 
 同一套命令既适用于 Azure DevOps Services（云端），也适用于 Azure DevOps Server。skill 遵循下面的规则，所以命令不必询问自己面对的是哪一种。只有当结果出乎意料时才需要读本页。
 
@@ -47,6 +47,6 @@
 
 ## 怎样知道自己在和哪一个打交道
 
-- `ado whoami` 说明目标与身份。
-- 每条写命令在执行前都会在标准错误上说明 `ado: target cloud` 或 `ado: target server`。
+- `asdm-ado whoami` 说明目标与身份。
+- 每条写命令在执行前都会在标准错误上说明 `asdm-ado: target cloud` 或 `asdm-ado: target server`。
 - 目标由 `ADO_TARGET` 与 `--target` 决定；先后顺序见[环境与目标](environment.md)。

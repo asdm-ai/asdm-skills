@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-**English** | [Chinese README](README.zh-CN.md)
+English ｜ [中文](README.zh-CN.md)
 
-[![CI](https://github.com/asdm-ai/asdm-skills/actions/workflows/ci.yml/badge.svg)](https://github.com/asdm-ai/asdm-skills/actions/workflows/ci.yml)
+[![CI](https://github.com/asdm-ai/asdm-skills/actions/workflows/ci.yml/badge.svg)](https://github.com/asdm-ai/asdm-skills/actions/workflows/ci.yml) [![Release workflow](https://github.com/asdm-ai/asdm-skills/actions/workflows/release.yml/badge.svg)](https://github.com/asdm-ai/asdm-skills/actions/workflows/release.yml) [![npm](https://img.shields.io/npm/v/@asdm-ai/asdm-skills?logo=npm)](https://www.npmjs.com/package/@asdm-ai/asdm-skills) [![GitHub release](https://img.shields.io/github/v/release/asdm-ai/asdm-skills?label=release)](https://github.com/asdm-ai/asdm-skills/releases) [![Node.js](https://img.shields.io/node/v/@asdm-ai/asdm-skills?logo=node.js)](package.json)
+[![License](https://img.shields.io/github/license/asdm-ai/asdm-skills)](LICENSE) [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-8a2be2?logo=github)](https://github.com/asdm-ai/asdm-skills/actions/workflows/ci.yml) [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-open%20specification-blue)](https://agentskills.io) [![DCO](https://img.shields.io/badge/DCO-signed%20commits-blue)](CONTRIBUTING.md)
 
 # asdm-skills
 
@@ -41,12 +42,12 @@ The official collection of agent skills published by asdm.ai. Each skill is a di
 4. **Run the first command.** The installer's summary names the directory of the skill; with CodeBuddy as the agent it is `.codebuddy/skills/azure-devops-skill/` inside the project:
 
    ```bash
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs --version
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs env
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs whoami
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs --version
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs env
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs whoami
    ```
 
-   The user guide calls this command line `ado`. An agent picks the skill up by itself when a task mentions Azure DevOps; the rules it then follows are in the skill's `SKILL.md`.
+   The user guide calls this command line `asdm-ado`. An agent picks the skill up by itself when a task mentions Azure DevOps; the rules it then follows are in the skill's `SKILL.md`.
 
 ## Documentation
 

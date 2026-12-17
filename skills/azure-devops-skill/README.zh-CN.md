@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-中文 | [English](README.md)
+[English](README.md) ｜ 中文
 
 用一套命令行操作 Azure DevOps Services（云端）与 Azure DevOps Server（本地部署）：拉取请求及其策略、流水线及其运行、仓库、工作项、服务连接和代理池。它直接调用 REST 接口，除了 Node.js 什么都不需要，在 `az devops` 扩展连不上的地方同样可用。
 
@@ -18,8 +18,8 @@
 **从本仓库：** 在原位置运行入口脚本，或者把 `bin` 目录加入 `PATH`：
 
 ```bash
-node skills/azure-devops-skill/scripts/ado.mjs --help
-skills/azure-devops-skill/bin/ado --help
+node skills/azure-devops-skill/scripts/asdm-ado.mjs --help
+skills/azure-devops-skill/bin/asdm-ado --help
 ```
 
 **用 skill 安装工具：** 本 skill 遵循 [Agent Skills 规范](https://agentskills.io)，安装工具可以为你的 agent 放一份副本：
@@ -54,20 +54,20 @@ ADO_SERVER_URL=https://<server>/<collection>
 ## 快速上手
 
 ```bash
-ado env                                     # 设置了什么，来自哪里
-ado doctor --project <project>               # 连通性、身份、项目访问权限
-ado whoami                                  # 令牌对应的身份
-ado pr list --repo <repo> -o table          # 仓库里活跃的拉取请求
-ado pipeline runs list --id <pipeline> --top 3 -o table
+asdm-ado env                                     # 设置了什么，来自哪里
+asdm-ado doctor --project <project>               # 连通性、身份、项目访问权限
+asdm-ado whoami                                  # 令牌对应的身份
+asdm-ado pr list --repo <repo> -o table          # 仓库里活跃的拉取请求
+asdm-ado pipeline runs list --id <pipeline> --top 3 -o table
 ```
 
 一次经由拉取请求的改动：
 
 ```bash
-ado branch create --repo <repo> --name feature/example
-ado file push --repo <repo> --branch feature/example --message "Example" --add README.md
-ado pr create --repo <repo> --source feature/example --target-branch main --title "Example"
-ado pr policy wait --id <pullRequestId>
+asdm-ado branch create --repo <repo> --name feature/example
+asdm-ado file push --repo <repo> --branch feature/example --message "Example" --add README.md
+asdm-ado pr create --repo <repo> --source feature/example --target-branch main --title "Example"
+asdm-ado pr policy wait --id <pullRequestId>
 ```
 
 ## 文档

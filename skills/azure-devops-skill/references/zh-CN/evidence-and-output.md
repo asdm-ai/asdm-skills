@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-[English](../en-US/evidence-and-output.md) | 中文
+[English](../en-US/evidence-and-output.md) ｜ 中文
 
 命令把结果打印到标准输出，其余信息到标准错误。本页说明输出格式，以及把结果作为证据归档时要注意的事项。
 
@@ -22,16 +22,16 @@
 `--query` 接受 JMESPath 表达式，写法与 `az` 的 `--query` 相同，现有文档里的表达式可以继续使用。结果先被筛选再格式化：
 
 ```bash
-ado repo list --project app --query '[].name' -o tsv
-ado pipeline runs list --id 3 --top 3 --query '[].{id:id,result:result}' -o tsv
-ado policy list --project app --query 'length(@)' -o tsv
+asdm-ado repo list --project app --query '[].name' -o tsv
+asdm-ado pipeline runs list --id 3 --top 3 --query '[].{id:id,result:result}' -o tsv
+asdm-ado policy list --project app --query 'length(@)' -o tsv
 ```
 
 给表达式加引号，免得 shell 解释其中的方括号。
 
 ## 标准错误上的内容
 
-- 写命令的横幅：`ado: target cloud, project app, user <名称>`。它告诉归档的读者结果是哪个目标、哪个身份产生的。
+- 写命令的横幅：`asdm-ado: target cloud, project app, user <名称>`。它告诉归档的读者结果是哪个目标、哪个身份产生的。
 - 带 `--verbose` 时每个请求一行：方法、地址、状态和耗时。
 - 错误及其处理提示。
 
@@ -44,7 +44,7 @@ ado policy list --project app --query 'length(@)' -o tsv
 归档结果时把退出码一并保存：
 
 ```bash
-ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
+asdm-ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
 ```
 
 ## 归档证据

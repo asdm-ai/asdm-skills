@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English | [中文](../zh-CN/cloud-vs-server.md)
+English ｜ [中文](../zh-CN/cloud-vs-server.md)
 
 The same commands work on Azure DevOps Services (the cloud) and on Azure DevOps Server. The skill follows the rules below, so that a command does not have to ask which one it talks to. You only need this page when a result surprises you.
 
@@ -47,6 +47,6 @@ These rules were measured on both products and behave the same way:
 
 ## How to see which one you are talking to
 
-- `ado whoami` names the target and the identity.
-- Every write command states `ado: target cloud` or `ado: target server` on stderr before it runs.
+- `asdm-ado whoami` names the target and the identity.
+- Every write command states `asdm-ado: target cloud` or `asdm-ado: target server` on stderr before it runs.
 - `ADO_TARGET` and `--target` decide the target; [environment](environment.md) explains the order.

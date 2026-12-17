@@ -119,12 +119,12 @@ const MAX_DEPTH = 3;
 export function usage() {
   const groups = COMMAND_GROUPS.map(([name, commands]) => `  ${name.padEnd(22)}${commands}`).join('\n');
   return [
-    `ado ${skillVersion()}`,
+    `asdm-ado ${skillVersion()}`,
     '',
-    'Usage: ado <group> <command> [options]',
+    'Usage: asdm-ado <group> <command> [options]',
     '',
     'Common options: --target cloud|server  --project NAME  --output json|tsv|table  --query JMESPATH  --verbose  --dry-run',
-    'Run "ado <group> <command> --help" for the options of one command.',
+    'Run "asdm-ado <group> <command> --help" for the options of one command.',
     '',
     'Command groups:',
     groups,
@@ -208,8 +208,8 @@ function invoke({ handler, argv, name, targetOptional }, io, options) {
     const target = targetOptional ? undefined : resolveTarget(loaded, { target: values.target, project: values.project });
     if (typeof handler !== 'function') {
       io.stderr.write(handler === null
-        ? `ado: "${name}" is not available in this version. Run 'ado --help' to list the command groups.\n`
-        : `ado: unknown command "${name}". Run 'ado --help' to list the command groups.\n`);
+        ? `asdm-ado: "${name}" is not available in this version. Run 'asdm-ado --help' to list the command groups.\n`
+        : `asdm-ado: unknown command "${name}". Run 'asdm-ado --help' to list the command groups.\n`);
       return EXIT_CODES.invalidArguments;
     }
     return finish(handler(argv, io, { loaded, target, dialect: options.dialect }), io);

@@ -147,7 +147,7 @@ export async function authorizeQueue(client, pipelineId, queue) {
   const resources = await authorizedResources(client, pipelineId, ['queue']);
   const entry = resources.find((resource) => resource.type === 'queue' && (resource.name === queue.name || resource.id === queue.pool?.id));
   if (entry && entry.authorized !== true) {
-    throw new AdoError(`pipeline ${pipelineId} is still not authorized for the queue "${queue.name}"`, { hint: 'Run "ado pipeline authorize" on its own and read the result with "ado pipeline resource list".' });
+    throw new AdoError(`pipeline ${pipelineId} is still not authorized for the queue "${queue.name}"`, { hint: 'Run "asdm-ado pipeline authorize" on its own and read the result with "asdm-ado pipeline resource list".' });
   }
 }
 

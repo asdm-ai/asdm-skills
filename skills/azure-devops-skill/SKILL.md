@@ -19,20 +19,20 @@ allowed-tools: Bash(node:*), Read
 
 ## Before the first command / 第一条命令之前
 
-**English.** The target (`cloud` or `server`), its address and a personal access token come from environment variables such as `ADO_TARGET`, `ADO_CLOUD_PAT` and `ADO_CLOUD_ORG_URL` — never from the command line. Run `ado env` to see what is set and `ado doctor` to check connectivity, identity and access to the project. [Environment and targets](references/en-US/environment.md) lists every variable and where it may be stored.
+**English.** The target (`cloud` or `server`), its address and a personal access token come from environment variables such as `ADO_TARGET`, `ADO_CLOUD_PAT` and `ADO_CLOUD_ORG_URL` — never from the command line. Run `asdm-ado env` to see what is set and `asdm-ado doctor` to check connectivity, identity and access to the project. [Environment and targets](references/en-US/environment.md) lists every variable and where it may be stored.
 
-**中文。** 目标（`cloud` 或 `server`）、它的地址和个人访问令牌都来自环境变量（如 `ADO_TARGET`、`ADO_CLOUD_PAT`、`ADO_CLOUD_ORG_URL`），不从命令行读取。用 `ado env` 查看已设置的内容，用 `ado doctor` 检查连通性、身份和项目访问权限。[环境与目标](references/zh-CN/environment.md) 列出全部变量及可存放的位置。
+**中文。** 目标（`cloud` 或 `server`）、它的地址和个人访问令牌都来自环境变量（如 `ADO_TARGET`、`ADO_CLOUD_PAT`、`ADO_CLOUD_ORG_URL`），不从命令行读取。用 `asdm-ado env` 查看已设置的内容，用 `asdm-ado doctor` 检查连通性、身份和项目访问权限。[环境与目标](references/zh-CN/environment.md) 列出全部变量及可存放的位置。
 
 ## Command line / 命令行
 
-Run the entry script with Node.js and pass a command group, a command and its options. `ado` below stands for `node skills/azure-devops-skill/scripts/ado.mjs`, or for `skills/azure-devops-skill/bin/ado` in a checkout.
-用 Node.js 运行入口脚本，依次给出命令分组、命令和参数。下文的 `ado` 指 `node skills/azure-devops-skill/scripts/ado.mjs`，在仓库检出中也可以用 `skills/azure-devops-skill/bin/ado`。
+Run the entry script with Node.js and pass a command group, a command and its options. `asdm-ado` below stands for `node skills/azure-devops-skill/scripts/asdm-ado.mjs`, or for `skills/azure-devops-skill/bin/asdm-ado` in a checkout.
+用 Node.js 运行入口脚本，依次给出命令分组、命令和参数。下文的 `asdm-ado` 指 `node skills/azure-devops-skill/scripts/asdm-ado.mjs`，在仓库检出中也可以用 `skills/azure-devops-skill/bin/asdm-ado`。
 
 ```bash
-ado --help                                   # every command group / 全部命令分组
-ado <group> <command> --help                 # the options of one command / 某条命令的参数
-ado pr show --id 123 --output table
-ado pipeline runs list --id 3 --top 5 --query '[].{id:id,result:result}' -o tsv
+asdm-ado --help                                   # every command group / 全部命令分组
+asdm-ado <group> <command> --help                 # the options of one command / 某条命令的参数
+asdm-ado pr show --id 123 --output table
+asdm-ado pipeline runs list --id 3 --top 5 --query '[].{id:id,result:result}' -o tsv
 ```
 
 Common options / 通用参数：`--target cloud|server`, `--project NAME`, `--output json|tsv|table` (`-o`), `--query JMESPATH`, `--verbose`, `--dry-run` (write commands), `--env-file PATH`.

@@ -11,7 +11,7 @@ import { COMMANDS, PLANNED_COMMANDS, usage } from '../scripts/lib/cli/main.mjs';
 import { skillVersion } from '../scripts/lib/core/skill-meta.mjs';
 import { isolatedEnv } from './helpers/fixtures.mjs';
 
-const entry = fileURLToPath(new URL('../scripts/ado.mjs', import.meta.url));
+const entry = fileURLToPath(new URL('../scripts/asdm-ado.mjs', import.meta.url));
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
 function run(args, extraEnv = {}) {
@@ -32,7 +32,7 @@ test('--version prints the version from SKILL.md', () => {
 function links(t) {
   const directory = mkdtempSync(join(tmpdir(), 'ado-entry-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const file = join(directory, 'ado');
+  const file = join(directory, 'asdm-ado');
   const folder = join(directory, 'linked-skill');
   try {
     symlinkSync(entry, file, 'file');
@@ -58,7 +58,7 @@ test('--version is printed when the entry is run through a link to the file, as 
 
 test('--version is printed when the entry is run through a linked directory, as skills sync and a temporary folder have it', (t) => {
   const folder = links(t)?.folder;
-  if (folder) versionThrough(join(folder, 'scripts', 'ado.mjs'));
+  if (folder) versionThrough(join(folder, 'scripts', 'asdm-ado.mjs'));
 });
 
 test('--help lists the command groups', () => {
@@ -96,7 +96,7 @@ test('the target is checked before an unimplemented command reports itself', () 
 test('the help of one command is printed without a target, and an unknown command is named', () => {
   const helped = run(['pr', 'policy', 'list', '--help']);
   assert.equal(helped.status, 0);
-  assert.match(helped.stdout, /^ado pr policy list\n/);
+  assert.match(helped.stdout, /^asdm-ado pr policy list\n/);
   assert.match(helped.stdout, /--id <text> \(required\)/);
   assert.equal(helped.stderr, '');
   const unknown = run(['wiki', 'list'], { ADO_TARGET: 'cloud', ADO_CLOUD_PAT: 'fictitious-token', ADO_CLOUD_ORG_URL: 'https://example.invalid' });

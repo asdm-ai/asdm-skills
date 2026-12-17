@@ -223,7 +223,7 @@ function waitSettings(client) {
 function finish(client, build, extra = {}) {
   client.print({ ...describeBuild(build), ...extra });
   if (build.result === 'succeeded') return EXIT_CODES.ok;
-  client.io.stderr.write(`ado: run ${build.id} finished with ${build.result ?? build.status}\n`);
+  client.io.stderr.write(`asdm-ado: run ${build.id} finished with ${build.result ?? build.status}\n`);
   return EXIT_CODES.operationFailed;
 }
 
@@ -324,7 +324,7 @@ export const pipelineArtifactDownloadCommand = command({
     const id = client.numericId(client.values.id);
     const artifacts = await client.list({ project: client.project(), path: `_apis/build/builds/${id}/artifacts` });
     const artifact = artifacts.find((entry) => entry.name === client.values.name);
-    if (!artifact) throw new AdoError(`run ${id} has no artifact named "${client.values.name}"`, { hint: 'List the artifacts with "ado pipeline artifacts".' });
+    if (!artifact) throw new AdoError(`run ${id} has no artifact named "${client.values.name}"`, { hint: 'List the artifacts with "asdm-ado pipeline artifacts".' });
     // The zip is asked for by the name of the artifact: the download address a published artifact carries is its raw content.
     const endpoint = apiUrl({ base: client.base, project: client.project(), path: `_apis/build/builds/${id}/artifacts`, version: client.version, query: { artifactName: artifact.name, $format: 'zip' } });
     const headers = { Accept: 'application/octet-stream' };

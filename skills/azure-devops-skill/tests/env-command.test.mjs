@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { isolatedEnv, SENTINEL } from './helpers/fixtures.mjs';
 
-const entry = fileURLToPath(new URL('../scripts/ado.mjs', import.meta.url));
+const entry = fileURLToPath(new URL('../scripts/asdm-ado.mjs', import.meta.url));
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
 function run(args, extraEnv = {}) {
