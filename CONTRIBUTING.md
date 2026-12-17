@@ -14,15 +14,15 @@ npm run check:secrets # 检查仓库里有没有疑似凭据 / scan the reposito
 npm run check:dco     # 检查提交是否带签署声明 / check commits for a sign-off
 ```
 
-`skills/<名称>/scripts/ado.mjs` 是 skill 的命令行入口。/ `skills/<名称>/scripts/ado.mjs` is the command-line entry point of a skill.
+`skills/<名称>/scripts/` 下的入口脚本（例如 `skills/azure-devops-skill/scripts/asdm-ado.mjs`）是 skill 的命令行入口。/ The entry script under `skills/<name>/scripts/` (for example `skills/azure-devops-skill/scripts/asdm-ado.mjs`) is the command line of a skill.
 
 ## 新增一个 skill / Adding a skill
 
 1. 在 `skills/` 下新建目录，目录名就是 skill 的名称：小写字母、数字与连字符，并以 `-skill` 结尾。/ Create a directory under `skills/`; its name is the skill name — lowercase letters, digits and hyphens, ending in `-skill`.
 2. 在目录里新建 `SKILL.md`：开头的元数据必填 `name`（与目录同名）与 `description`（说明做什么、什么时候用），并填写 `license`、`compatibility`、`metadata` 与 `allowed-tools`。正文不超过 500 行，详细内容放到 `references/en-US/` 与 `references/zh-CN/`，并且只引用一层。/ Add a `SKILL.md` whose frontmatter contains the required `name` (equal to the directory name) and `description` (what the skill does and when to use it), plus `license`, `compatibility`, `metadata` and `allowed-tools`. Keep the body under 500 lines; put details into `references/en-US/` and `references/zh-CN/` and reference them one level deep.
 3. 可执行代码放在 `scripts/`，测试放在 `tests/`，文件名以 `.test.mjs` 结尾。脚本不得依赖第三方包。/ Put executable code under `scripts/` and tests under `tests/`, with file names ending in `.test.mjs`. Scripts must not depend on third-party packages.
-4. 每个 skill 提供一个命令时，把它登记到仓库根目录 `package.json` 的 `bin` 里。/ When a skill provides a command, register it in the `bin` section of the root `package.json`.
-5. 文档与注释中英双语。两种语言的文档放在同深度的目录里：英文在 `en-US/` 下，中文在 `zh-CN/` 下（例如 `references/en-US/` 与 `references/zh-CN/`、`docs/en-US/` 与 `docs/zh-CN/`）；只有成对的 README 共用一个目录、以语言后缀区分（`README.md` 与 `README.zh-CN.md`）。/ Write documentation and comments in both Chinese and English. Documents in the two languages sit at the same depth: English under `en-US/`, Chinese under `zh-CN/` (for example `references/en-US/` beside `references/zh-CN/`, and `docs/en-US/` beside `docs/zh-CN/`); only the paired README files share one directory and differ by a language suffix (`README.md` and `README.zh-CN.md`).
+4. 每个 skill 提供命令时，命令名一律以 `asdm-` 开头（如 `asdm-ado`，将来的 `asdm-jira`、`asdm-jenkins` 也一样）；入口脚本与 `bin/` 下的启动脚本用同一个名字，并把命令登记到仓库根目录 `package.json` 的 `bin` 里。/ Every command a skill provides carries the `asdm-` prefix (as `asdm-ado` does, and `asdm-jira` or `asdm-jenkins` will); the entry script and the launcher under `bin/` use the same name, and the command is registered in the `bin` section of the root `package.json`.
+5. 文档与注释中英双语。两种语言的文档放在同深度的目录里：英文在 `en-US/` 下，中文在 `zh-CN/` 下（例如 `references/en-US/` 与 `references/zh-CN/`、`docs/en-US/` 与 `docs/zh-CN/`）；只有成对的 README 共用一个目录、以语言后缀区分（`README.md` 与 `README.zh-CN.md`）。语言切换行写成 `English ｜ 中文`：各语言用自身的名字，当前语言不加链接，另一语言给出指向它的链接。/ Write documentation and comments in both Chinese and English. Documents in the two languages sit at the same depth: English under `en-US/`, Chinese under `zh-CN/` (for example `references/en-US/` beside `references/zh-CN/`, and `docs/en-US/` beside `docs/zh-CN/`); only the paired README files share one directory and differ by a language suffix (`README.md` and `README.zh-CN.md`). The language switch line reads `English ｜ 中文`: each language in its own name, the current one unlinked, the other one linked to its document.
 6. 在根目录的 `README.md` 与 `README.zh-CN.md` 的 skill 列表里加上一行。/ Add a row to the skill list in the root `README.md` and `README.zh-CN.md`.
 
 ## 提交与合并请求 / Commits and pull requests

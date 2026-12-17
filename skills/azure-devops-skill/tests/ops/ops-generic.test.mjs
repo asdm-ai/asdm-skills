@@ -88,7 +88,7 @@ test('project list follows the continuation token and reports the fields of the 
     assert.deepEqual(result.json().map((project) => project.name), ['One', 'Two']);
     assert.deepEqual(result.json()[0], { id: 'p1', name: 'One', description: '', state: 'wellFormed', visibility: 'private', url: 'https://example.invalid/One', lastUpdateTime: null });
     assert.match(apiRequests(server)[1].url, /continuationToken=second-page/);
-    assert.match(result.stderr, /^ado: target cloud, project \(none\), user /);
+    assert.match(result.stderr, /^asdm-ado: target cloud, project \(none\), user /);
   });
 });
 
@@ -133,8 +133,8 @@ test('--verbose logs every request on stderr without the credential', async () =
     const result = await ado(server, ['project', 'show', '--name', 'One', '--verbose']);
     assert.equal(result.code, 0);
     assert.equal(result.stdout, `${JSON.stringify(describeProject(projects[0]), null, 2)}\n`);
-    assert.match(result.stderr, new RegExp(`^ado: GET ${server.origin}/_apis/connectionData\\?api-version=5\\.1-preview\\.1 -> 200 \\(\\d+ ms\\)$`, 'm'));
-    assert.match(result.stderr, new RegExp(`^ado: GET ${server.origin}/_apis/projects/One\\?api-version=7\\.1 -> 200 \\(\\d+ ms\\)$`, 'm'));
+    assert.match(result.stderr, new RegExp(`^asdm-ado: GET ${server.origin}/_apis/connectionData\\?api-version=5\\.1-preview\\.1 -> 200 \\(\\d+ ms\\)$`, 'm'));
+    assert.match(result.stderr, new RegExp(`^asdm-ado: GET ${server.origin}/_apis/projects/One\\?api-version=7\\.1 -> 200 \\(\\d+ ms\\)$`, 'm'));
     assert.equal(result.stderr.includes(SENTINEL), false);
   });
 });

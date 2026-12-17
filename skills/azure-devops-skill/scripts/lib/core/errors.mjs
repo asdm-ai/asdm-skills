@@ -70,7 +70,7 @@ export class WaitTimeoutError extends AdoError {
 
 /** Renders an error for stderr. Never includes anything but its message and hint. */
 export function formatError(error) {
-  const lines = [`ado: ${error.message}`];
+  const lines = [`asdm-ado: ${error.message}`];
   if (error.hint) lines.push(`hint: ${error.hint}`);
   return `${lines.join('\n')}\n`;
 }

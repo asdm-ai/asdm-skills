@@ -2,4 +2,4 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 asdm.ai
 # Runs the azure-devops-skill command line from this repository checkout.
-exec node "$(dirname "$0")/../scripts/ado.mjs" "$@"
+exec node "$(dirname "$0")/../scripts/asdm-ado.mjs" "$@"

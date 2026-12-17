@@ -47,6 +47,6 @@ These rules were measured on both products and behave the same way:
 
 ## How to see which one you are talking to
 
-- `ado whoami` names the target and the identity.
-- Every write command states `ado: target cloud` or `ado: target server` on stderr before it runs.
+- `asdm-ado whoami` names the target and the identity.
+- Every write command states `asdm-ado: target cloud` or `asdm-ado: target server` on stderr before it runs.
 - `ADO_TARGET` and `--target` decide the target; [environment](environment.md) explains the order.

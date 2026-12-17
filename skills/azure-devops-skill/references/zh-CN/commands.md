@@ -5,7 +5,7 @@
 
 [English](../en-US/commands.md) ｜ 中文
 
-每条命令的调用形式都是 `ado <分组> <命令> [参数]`。本页列出全部命令及其参数。目标与项目如何选择见[环境与目标](environment.md)，输出格式与 `--query` 见[证据与输出](evidence-and-output.md)。
+每条命令的调用形式都是 `asdm-ado <分组> <命令> [参数]`。本页列出全部命令及其参数。目标与项目如何选择见[环境与目标](environment.md)，输出格式与 `--query` 见[证据与输出](evidence-and-output.md)。
 
 ## 所有命令通用的参数
 

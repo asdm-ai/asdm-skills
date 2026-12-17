@@ -60,7 +60,7 @@ npm 包里是与仓库相同的文件。GitHub 不好访问而 npm 镜像好用�
 ```bash
 npm install @asdm-ai/asdm-skills
 npx skills sync                       # 把 node_modules 里的 skill 放到位，装给你的 agent
-npx ado --version                     # 直接用包里的命令行
+npx asdm-ado --version                     # 直接用包里的命令行
 ```
 
 `skills sync` 会找出已安装包里每个 `skills/<name>/SKILL.md`，按 `skills add` 的方式把 skill 放到位；`-y` 跳过它的询问，`--no-gitignore` 则不动 `.gitignore`。
@@ -99,15 +99,15 @@ npm install --save-exact @asdm-ai/asdm-skills@<version>
 命令行就是 skill 的入口脚本。用 Node.js 运行它，依次给出命令分组、命令和参数：
 
 ```bash
-node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs --version    # skills add -a codebuddy 之后
-npx ado --version                                                      # npm install 之后
-skills/azure-devops-skill/bin/ado --version                            # 在本仓库的检出里
+node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs --version    # skills add -a codebuddy 之后
+npx asdm-ado --version                                                      # npm install 之后
+skills/azure-devops-skill/bin/asdm-ado --version                            # 在本仓库的检出里
 ```
 
-本手册把它写作 `ado`。设一个别名可以少打字：
+本手册把它写作 `asdm-ado`。设一个别名可以少打字：
 
 ```bash
-alias ado='node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs'   # 按你的安装位置调整路径
+alias asdm-ado='node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs'   # 按你的安装位置调整路径
 ```
 
 ## 3. 配置
@@ -141,30 +141,30 @@ skill 从不在命令行上询问地址或令牌，一切都来自变量。一�
 ### 保管凭据
 
 - 令牌放进用户级文件 `~/.asdm/azure-devops.env`（只让你自己的账号能读），或者在环境里导出。两种做法对每个项目都一样生效；工作区的两个文件是给需要另一个目标或另一个令牌的项目用的。
-- 工作区的环境文件必须被 Git 忽略。没被忽略时 `ado doctor` 会告诉你。
+- 工作区的环境文件必须被 Git 忽略。没被忽略时 `asdm-ado doctor` 会告诉你。
 - 绝不把令牌或密码写在命令行上：shell 历史和进程列表会留下它。参数需要机密时，改为给出变量名：`--value @env:NAME`。取值从环境里读取，`--dry-run` 把它打印成 `[redacted]`。
-- 在组织或服务器的用户设置里创建个人访问令牌，有效期要有限，权限只给任务用得着的。`ado whoami` 显示它属于哪个身份。
+- 在组织或服务器的用户设置里创建个人访问令牌，有效期要有限，权限只给任务用得着的。`asdm-ado whoami` 显示它属于哪个身份。
 - 在服务器上，个人访问令牌不被接受的地方 `git` 可能需要域账号。`ADO_SERVER_USERNAME` 与 `ADO_SERVER_PASSWORD` 就是给 `git` 用的；skill 自己不使用它们。
 
 ### 自检
 
 ```bash
-ado env            # 每个变量和它来自的层；不打印取值
-ado whoami         # 令牌对应的身份
-ado doctor         # 连通性、身份、项目访问权限、环境文件是否被忽略
+asdm-ado env            # 每个变量和它来自的层；不打印取值
+asdm-ado whoami         # 令牌对应的身份
+asdm-ado doctor         # 连通性、身份、项目访问权限、环境文件是否被忽略
 ```
 
-`ado doctor` 以第一个没通过的检查的退出码结束，并指出要设置什么。`ado doctor --probe --repo <repository>` 再进一步，创建并删除一个分支，以说明凭据能否写入；请用专门用于这种测试的仓库。
+`asdm-ado doctor` 以第一个没通过的检查的退出码结束，并指出要设置什么。`asdm-ado doctor --probe --repo <repository>` 再进一步，创建并删除一个分支，以说明凭据能否写入；请用专门用于这种测试的仓库。
 
 ## 4. 第一次使用
 
 变量就位后，先读后写：
 
 ```bash
-ado --version
-ado project list --output table
-ado repo list --output table
-ado pr list --repo <repository> --output table
+asdm-ado --version
+asdm-ado project list --output table
+asdm-ado repo list --output table
+asdm-ado pr list --repo <repository> --output table
 ```
 
 `--output table`（简写 `-o table`）打印便于阅读的表格；默认是给脚本和 agent 用的 JSON；`-o tsv` 输出制表符分隔的值。
@@ -172,25 +172,25 @@ ado pr list --repo <repository> --output table
 写命令先演练。每条写命令都接受 `--dry-run`：打印将要发送的请求，什么都不发。
 
 ```bash
-ado branch create --repo <repository> --name feature/example --dry-run
-ado branch create --repo <repository> --name feature/example
+asdm-ado branch create --repo <repository> --name feature/example --dry-run
+asdm-ado branch create --repo <repository> --name feature/example
 ```
 
 写命令在运行前把目标、项目和当前身份打印到 stderr——先读这一行，再依据结果行动。skill 遵守的规则（也是它对 agent 的要求）在它的 [SKILL.md](../../skills/azure-devops-skill/SKILL.md) 里；最重要的两条：拉取请求只查询和等待，明确说明时才完成合并；写请求在网络上失败后，不先看一眼现状就不重发（退出码 `6`）。
 
 ## 5. 按场景查命令
 
-命令的形式是 `ado <group> <command> [options]`。`ado --help` 列出各分组，`ado <group> <command> --help` 列出一条命令的全部参数；[命令](../../skills/azure-devops-skill/references/zh-CN/commands.md) 把它们列在一页上。每条命令都接受 `--target`、`--project`、`--output`、`--query`、`--verbose`、`--env-file`，写命令还接受 `--dry-run`。
+命令的形式是 `asdm-ado <group> <command> [options]`。`asdm-ado --help` 列出各分组，`asdm-ado <group> <command> --help` 列出一条命令的全部参数；[命令](../../skills/azure-devops-skill/references/zh-CN/commands.md) 把它们列在一页上。每条命令都接受 `--target`、`--project`、`--output`、`--query`、`--verbose`、`--env-file`，写命令还接受 `--dry-run`。
 
 示例里用 `app` 作仓库名，项目由 `ADO_CLOUD_PROJECT` 或 `ADO_SERVER_PROJECT` 指定。请换成你自己的名称。
 
 ### 仓库与分支
 
 ```bash
-ado repo list
-ado branch list --repo app
-ado branch create --repo app --name feature/login-fix
-ado branch delete --repo app --name feature/login-fix
+asdm-ado repo list
+asdm-ado branch list --repo app
+asdm-ado branch create --repo app --name feature/login-fix
+asdm-ado branch delete --repo app --name feature/login-fix
 ```
 
 ### 文件与提交
@@ -198,23 +198,23 @@ ado branch delete --repo app --name feature/login-fix
 `file push` 用一个请求把本地文件提交到分支；文件在仓库里的路径是它在工作目录下的路径。
 
 ```bash
-ado file push --repo app --branch feature/login-fix --message "Fix the login" --add src/login.js
-ado item get --repo app --path README.md --branch main
-ado commit list --repo app --branch main --top 5
+asdm-ado file push --repo app --branch feature/login-fix --message "Fix the login" --add src/login.js
+asdm-ado item get --repo app --path README.md --branch main
+asdm-ado commit list --repo app --branch main --top 5
 ```
 
 ### 拉取请求，以及完成合并
 
 ```bash
-ado pr create --repo app --source feature/login-fix --target-branch main --title "Fix the login"
-ado pr list --repo app --status active --output table
-ado pr show --id 123
-ado pr policy wait --id 123          # 每条策略都通过后退出码为 0
-ado pr policy list --id 123          # 每条评估及它触发的运行
-ado pipeline timeline --id <run>
-ado pr reviewer add --id 123 --user "Ada Lovelace" --required
-ado pr vote --id 123 --vote approve
-ado pr update --id 123 --status completed --wait
+asdm-ado pr create --repo app --source feature/login-fix --target-branch main --title "Fix the login"
+asdm-ado pr list --repo app --status active --output table
+asdm-ado pr show --id 123
+asdm-ado pr policy wait --id 123          # 每条策略都通过后退出码为 0
+asdm-ado pr policy list --id 123          # 每条评估及它触发的运行
+asdm-ado pipeline timeline --id <run>
+asdm-ado pr reviewer add --id 123 --user "Ada Lovelace" --required
+asdm-ado pr vote --id 123 --vote approve
+asdm-ado pr update --id 123 --status completed --wait
 ```
 
 完成拉取请求就是合并它。skill 只在写明 `--status completed` 时才这样做；完成是异步的，所以 `--wait` 会一直读到状态变化为止。`--delete-source-branch` 在合并时顺带删除源分支。一次改动的顺序和要遵守的规则见[拉取请求流程](../../skills/azure-devops-skill/references/zh-CN/pull-request-flow.md)。
@@ -222,11 +222,11 @@ ado pr update --id 123 --status completed --wait
 ### 分支策略
 
 ```bash
-ado policy list --repo app --branch main
-ado policy build create --repo app --branch main --pipeline 3
-ado policy reviewers create --repo app --branch main --count 2 --submitter-can-vote
-ado policy update --id 11 --enabled false
-ado policy delete --id 11
+asdm-ado policy list --repo app --branch main
+asdm-ado policy build create --repo app --branch main --pipeline 3
+asdm-ado policy reviewers create --repo app --branch main --count 2 --submitter-can-vote
+asdm-ado policy update --id 11 --enabled false
+asdm-ado policy delete --id 11
 ```
 
 生成验证让一条流水线先运行，通过后拉取请求才能完成；`--pipeline` 可以给 ID，也可以给名称。其他类型的策略用 `policy create` 从 JSON 文件创建；见[分支策略](../../skills/azure-devops-skill/references/zh-CN/branch-policies.md)。
@@ -234,26 +234,26 @@ ado policy delete --id 11
 ### 流水线与运行
 
 ```bash
-ado pipeline list --repo app
-ado pipeline create --name "App CI" --repo app --yaml-path /azure-pipelines.yml --queue "Azure Pipelines"
-ado pipeline run --id 3 --branch main --wait
-ado pipeline runs list --id 3 --top 5 --output table
-ado pipeline timeline --id 55
-ado pipeline logs get --id 55 --task Checkout
-ado pipeline artifact download --id 55 --name drop --path ./drop
-ado pipeline cancel --id 55
-ado pipeline rerun --id 55
+asdm-ado pipeline list --repo app
+asdm-ado pipeline create --name "App CI" --repo app --yaml-path /azure-pipelines.yml --queue "Azure Pipelines"
+asdm-ado pipeline run --id 3 --branch main --wait
+asdm-ado pipeline runs list --id 3 --top 5 --output table
+asdm-ado pipeline timeline --id 55
+asdm-ado pipeline logs get --id 55 --task Checkout
+asdm-ado pipeline artifact download --id 55 --name drop --path ./drop
+asdm-ado pipeline cancel --id 55
+asdm-ado pipeline rerun --id 55
 ```
 
-`pipeline create` 为新流水线授权代理队列（服务器上第一次运行前必须如此），并启动第一次运行，除非给了 `--skip-first-run`；`--queue` 是 `ado queue list` 里某个队列的名称。变量、模板参数和读取一次运行见[流水线操作](../../skills/azure-devops-skill/references/zh-CN/pipeline-operations.md)。
+`pipeline create` 为新流水线授权代理队列（服务器上第一次运行前必须如此），并启动第一次运行，除非给了 `--skip-first-run`；`--queue` 是 `asdm-ado queue list` 里某个队列的名称。变量、模板参数和读取一次运行见[流水线操作](../../skills/azure-devops-skill/references/zh-CN/pipeline-operations.md)。
 
 ### 工作项
 
 ```bash
-ado workitem types
-ado workitem create --type Task --title "Read the logs"
-ado workitem update --id 400 --field System.State=Done
-ado boards query --wiql "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.State] = 'Done'"
+asdm-ado workitem types
+asdm-ado workitem create --type Task --title "Read the logs"
+asdm-ado workitem update --id 400 --field System.State=Done
+asdm-ado boards query --wiql "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.State] = 'Done'"
 ```
 
 类型按名称或引用名匹配，所以 `Task` 也能找到服务器语言里的同名类型。
@@ -261,18 +261,18 @@ ado boards query --wiql "SELECT [System.Id], [System.Title] FROM WorkItems WHERE
 ### 服务连接与代理池
 
 ```bash
-ado endpoint list --type azurerm
-ado endpoint show --id <id>
-ado pool list
-ado agent list --pool <pool>
-ado queue list
+asdm-ado endpoint list --type azurerm
+asdm-ado endpoint show --id <id>
+asdm-ado pool list
+asdm-ado agent list --pool <pool>
+asdm-ado queue list
 ```
 
 服务连接用 `endpoint create` 创建；它的机密按名称传入（`--secret-param NAME=@env:NAME`），并且从不回显。代理池和队列属于组织或集合，不属于某个项目。
 
 ### 任意接口
 
-没有专门命令的任务用 `rest` 来做：`ado rest METHOD PATH`，其中 `METHOD` 是 `GET`、`POST`、`PATCH`、`PUT` 或 `DELETE`，`PATH` 相对于组织或集合的地址，例如 `ado rest GET /_apis/build/definitions?project=app`。
+没有专门命令的任务用 `rest` 来做：`asdm-ado rest METHOD PATH`，其中 `METHOD` 是 `GET`、`POST`、`PATCH`、`PUT` 或 `DELETE`，`PATH` 相对于组织或集合的地址，例如 `asdm-ado rest GET /_apis/build/definitions?project=app`。
 
 ## 6. 输出与退出码
 
@@ -287,8 +287,8 @@ ado queue list
 `--query` 在格式化之前对结果做筛选和重整。它接受 JMESPath 表达式，与 `az` 的 `--query` 语法相同：
 
 ```bash
-ado pr list --repo app --query '[].{id:pullRequestId,title:title}' -o tsv
-ado pipeline runs list --id 3 --top 5 --query '[].{id:id,result:result}' -o tsv
+asdm-ado pr list --repo app --query '[].{id:pullRequestId,title:title}' -o tsv
+asdm-ado pipeline runs list --id 3 --top 5 --query '[].{id:id,result:result}' -o tsv
 ```
 
 给表达式加上引号，免得 shell 动它的方括号。
@@ -308,7 +308,7 @@ ado pipeline runs list --id 3 --top 5 --query '[].{id:id,result:result}' -o tsv
 把结果留作证据时，把退出码一并留下：
 
 ```bash
-ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
+asdm-ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
 ```
 
 详见[证据与输出](../../skills/azure-devops-skill/references/zh-CN/evidence-and-output.md)。
@@ -325,17 +325,17 @@ ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
 | 运行的制品 | 流水线制品与生成制品 | 只有生成制品 |
 | 删除之后 | 被删除的仓库可能在列表里停留片刻 | 对象立即从列表里消失 |
 
-要知道一条命令和谁对话：`ado whoami` 写明目标，每条写命令在运行前打印 `ado: target cloud` 或 `ado: target server`。两端相同的规则与差异的完整清单见[云端与服务器](../../skills/azure-devops-skill/references/zh-CN/cloud-vs-server.md)。
+要知道一条命令和谁对话：`asdm-ado whoami` 写明目标，每条写命令在运行前打印 `asdm-ado: target cloud` 或 `asdm-ado: target server`。两端相同的规则与差异的完整清单见[云端与服务器](../../skills/azure-devops-skill/references/zh-CN/cloud-vs-server.md)。
 
 ## 8. 常见问题
 
 - **命令起不来：`missing required environment variable: ADO_TARGET`（退出码 `3`）。** 没有指明目标。用 `--target cloud` 或 `--target server`，或者设置 `ADO_TARGET`；该目标的变量也要设好。
-- **`HTTP 401`（退出码 `4`）。** 令牌不被接受：过期了，或者粘贴时带进了换行。`ado whoami` 显示它属于谁。
+- **`HTTP 401`（退出码 `4`）。** 令牌不被接受：过期了，或者粘贴时带进了换行。`asdm-ado whoami` 显示它属于谁。
 - **`HTTP 403`（退出码 `4`）。** 当前身份无权这样做；检查该账号在项目里的权限。
 - **`HTTP 404`。** 对象不存在，或者当前身份看不到它。检查 ID 和项目；`--verbose` 显示被调用的地址。
-- **`is not available in this version`（退出码 `2`）。** 已安装的 skill 版本里没有这条命令；`ado --help` 列出有的。原因通常是副本太旧（第 9 节）。
+- **`is not available in this version`（退出码 `2`）。** 已安装的 skill 版本里没有这条命令；`asdm-ado --help` 列出有的。原因通常是副本太旧（第 9 节）。
 - **列表是空的。** `--query` 在输出之前运行；先去掉它看一眼字段，再检查项目。
-- **等待以退出码 `1` 或 `5` 结束。** 某条策略或某次运行没有通过，或者时间用完了。`ado pr policy list --id 123` 和 `ado pipeline runs show --id <run>` 说明原因；`--timeout` 或 `ADO_POLL_TIMEOUT` 可以给更多时间。
+- **等待以退出码 `1` 或 `5` 结束。** 某条策略或某次运行没有通过，或者时间用完了。`asdm-ado pr policy list --id 123` 和 `asdm-ado pipeline runs show --id <run>` 说明原因；`--timeout` 或 `ADO_POLL_TIMEOUT` 可以给更多时间。
 - **写命令以 `6` 退出。** 请求已经发出，应答丢了。先用 show 或 list 命令读一下现状，再重发。
 - **怎样切换目标？** 单条命令用 `--target`，全部命令用 `ADO_TARGET`；两个目标的变量可以放在同一个文件里。
 - **skill 会自己合并拉取请求吗？** 不会。它只列出、查看和等待；只有写明 `--status completed` 时才完成拉取请求。
@@ -358,10 +358,10 @@ codebuddy plugin update asdm-skills@asdm-skills
 claude plugin update asdm-skills@asdm-skills
 ```
 
-更新之后，`ado --version` 告诉你装的是哪个版本。每个版本的变化写在 skill 的变更记录里（skill 目录下的 `CHANGELOG.md`），也见[发布说明](https://github.com/asdm-ai/asdm-skills/releases)。
+更新之后，`asdm-ado --version` 告诉你装的是哪个版本。每个版本的变化写在 skill 的变更记录里（skill 目录下的 `CHANGELOG.md`），也见[发布说明](https://github.com/asdm-ai/asdm-skills/releases)。
 
 帮助与贡献：
 
-- 遇到问题或有疑问：用仓库的[问题模板](https://github.com/asdm-ai/asdm-skills/issues/new/choose)，并注明属于哪个 skill。附上 `ado env` 的输出（它不打印取值）和错误文本，附上之前先检查里面有没有私密内容。
+- 遇到问题或有疑问：用仓库的[问题模板](https://github.com/asdm-ai/asdm-skills/issues/new/choose)，并注明属于哪个 skill。附上 `asdm-ado env` 的输出（它不打印取值）和错误文本，附上之前先检查里面有没有私密内容。
 - 安全问题：按[安全政策](../../SECURITY.md)处理，不要发公开的问题。
 - 贡献代码或新增 skill：见[贡献指南](../../CONTRIBUTING.md)；每个提交都带签署声明。

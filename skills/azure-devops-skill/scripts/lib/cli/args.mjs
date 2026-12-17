@@ -30,7 +30,7 @@ export function parseCliArgs(argv, { options = {}, positionals = 0 } = {}) {
       strict: true,
     });
   } catch (error) {
-    throw invalidArguments(String(error.message).replace(/^error:\s*/, ''), 'Run "ado --help" to see the command groups.');
+    throw invalidArguments(String(error.message).replace(/^error:\s*/, ''), 'Run "asdm-ado --help" to see the command groups.');
   }
   if (parsed.positionals.length > positionals) {
     throw invalidArguments(`unexpected argument "${parsed.positionals[positionals]}"`, 'Check the order of options and arguments.');

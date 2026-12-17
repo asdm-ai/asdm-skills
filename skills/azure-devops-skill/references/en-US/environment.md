@@ -77,7 +77,7 @@ Without `--env-file`, the files of the workspace are read; with it, they replace
 
 The files hold one `NAME=value` per line. Quotes are optional, `#` starts a comment, an `export` prefix is allowed and nothing is expanded.
 
-Run `ado env` to see which source each variable has; it prints no value other than a built-in default.
+Run `asdm-ado env` to see which source each variable has; it prints no value other than a built-in default.
 
 ## Two examples with placeholder addresses
 
@@ -99,4 +99,4 @@ ADO_SERVER_URL=https://<server>/<collection>
 ADO_SERVER_PROJECT=<project>
 ```
 
-Switch the target for one invocation with `--target`; the other variables stay where they are. Add `.env`, `.env.local` and `azure-devops.env` to `.gitignore`, keep them out of the repository and limit their permissions to your own account. `ado doctor` tells you when a workspace file is not ignored. See [security](security.md) for the rules about credentials.
+Switch the target for one invocation with `--target`; the other variables stay where they are. Add `.env`, `.env.local` and `azure-devops.env` to `.gitignore`, keep them out of the repository and limit their permissions to your own account. `asdm-ado doctor` tells you when a workspace file is not ignored. See [security](security.md) for the rules about credentials.

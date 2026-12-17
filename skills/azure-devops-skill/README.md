@@ -18,8 +18,8 @@ One command line for Azure DevOps Services (the cloud) and Azure DevOps Server (
 **From this repository:** run the entry script where it is, or put the `bin` directory on your `PATH`:
 
 ```bash
-node skills/azure-devops-skill/scripts/ado.mjs --help
-skills/azure-devops-skill/bin/ado --help
+node skills/azure-devops-skill/scripts/asdm-ado.mjs --help
+skills/azure-devops-skill/bin/asdm-ado --help
 ```
 
 **With a skill installer:** the skill follows the [Agent Skills specification](https://agentskills.io), so an installer can place a copy for your agent:
@@ -54,20 +54,20 @@ Keep these files out of every repository and read [environment](references/en-US
 ## Quick start
 
 ```bash
-ado env                                     # what is set, and where it comes from
-ado doctor --project <project>               # connectivity, identity, access to the project
-ado whoami                                  # the identity behind the token
-ado pr list --repo <repo> -o table          # the active pull requests of a repository
-ado pipeline runs list --id <pipeline> --top 3 -o table
+asdm-ado env                                     # what is set, and where it comes from
+asdm-ado doctor --project <project>               # connectivity, identity, access to the project
+asdm-ado whoami                                  # the identity behind the token
+asdm-ado pr list --repo <repo> -o table          # the active pull requests of a repository
+asdm-ado pipeline runs list --id <pipeline> --top 3 -o table
 ```
 
 A change through a pull request:
 
 ```bash
-ado branch create --repo <repo> --name feature/example
-ado file push --repo <repo> --branch feature/example --message "Example" --add README.md
-ado pr create --repo <repo> --source feature/example --target-branch main --title "Example"
-ado pr policy wait --id <pullRequestId>
+asdm-ado branch create --repo <repo> --name feature/example
+asdm-ado file push --repo <repo> --branch feature/example --message "Example" --add README.md
+asdm-ado pr create --repo <repo> --source feature/example --target-branch main --title "Example"
+asdm-ado pr policy wait --id <pullRequestId>
 ```
 
 ## Documentation

@@ -5,7 +5,7 @@
 
 English ｜ [中文](../zh-CN/commands.md)
 
-Every command is run as `ado <group> <command> [options]`. This page lists every command with its options. [Environment and targets](environment.md) explains how the target and the project are chosen; [evidence and output](evidence-and-output.md) explains the output formats and `--query`.
+Every command is run as `asdm-ado <group> <command> [options]`. This page lists every command with its options. [Environment and targets](environment.md) explains how the target and the project are chosen; [evidence and output](evidence-and-output.md) explains the output formats and `--query`.
 
 ## Options every command accepts
 

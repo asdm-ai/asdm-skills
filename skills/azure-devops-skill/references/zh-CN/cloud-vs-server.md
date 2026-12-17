@@ -47,6 +47,6 @@
 
 ## 怎样知道自己在和哪一个打交道
 
-- `ado whoami` 说明目标与身份。
-- 每条写命令在执行前都会在标准错误上说明 `ado: target cloud` 或 `ado: target server`。
+- `asdm-ado whoami` 说明目标与身份。
+- 每条写命令在执行前都会在标准错误上说明 `asdm-ado: target cloud` 或 `asdm-ado: target server`。
 - 目标由 `ADO_TARGET` 与 `--target` 决定；先后顺序见[环境与目标](environment.md)。

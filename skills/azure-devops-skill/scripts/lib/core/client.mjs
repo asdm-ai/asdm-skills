@@ -41,7 +41,7 @@ function helpText({ name, description, options, positionals }) {
       return `  --${key}${value}${required}${help}`;
     });
   return [
-    `ado ${name}${positionals.map((placeholder) => ` <${placeholder}>`).join('')}`,
+    `asdm-ado ${name}${positionals.map((placeholder) => ` <${placeholder}>`).join('')}`,
     description,
     ...(rows.length > 0 ? ['', 'Options:', ...rows] : []),
     '',
@@ -94,7 +94,7 @@ export function createClient({ target, values, io, dialect = dialectFor(target) 
     } else {
       result = { ...(await send(target, settings)), list: undefined };
     }
-    if (verbose) io.stderr.write(`ado: ${method} ${url} -> ${result.status} (${Date.now() - started} ms)\n`);
+    if (verbose) io.stderr.write(`asdm-ado: ${method} ${url} -> ${result.status} (${Date.now() - started} ms)\n`);
     return result;
   }
 
@@ -186,7 +186,7 @@ export function createClient({ target, values, io, dialect = dialectFor(target) 
     /** Reports the target, the project and the signed-in identity before the command runs. */
     async showBanner() {
       const who = await client.identity();
-      io.stderr.write(`ado: target ${target.name}, project ${target.project ?? '(none)'}, user ${who.displayName}\n`);
+      io.stderr.write(`asdm-ado: target ${target.name}, project ${target.project ?? '(none)'}, user ${who.displayName}\n`);
     },
 
     /** Finds a user by display name or account; resolves with { id, displayName }. */

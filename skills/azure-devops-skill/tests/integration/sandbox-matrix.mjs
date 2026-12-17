@@ -89,7 +89,7 @@ function sink() {
 }
 
 /** What a failed command said on stderr, without its banner line; the last line alone is often only a hint. */
-const problem = (text) => text.trim().split('\n').filter((line) => !line.startsWith('ado: target ')).join(' ') || undefined;
+const problem = (text) => text.trim().split('\n').filter((line) => !line.startsWith('asdm-ado: target ')).join(' ') || undefined;
 
 /** Runs one function below `directory`, then returns to the working directory. */
 async function below(directory, fn) {

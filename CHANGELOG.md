@@ -15,6 +15,7 @@ Each skill is versioned on its own; a skill's changes are listed in the `CHANGEL
 ### Changed
 
 - English documents live under `en-US/` beside their Chinese counterparts under `zh-CN/`, so that documents in the two languages sit at the same depth; the rule is in the contribution guide.
+- Every command a skill provides carries the `asdm-` prefix: `ado` is now `asdm-ado`; the rule is in the contribution guide.
 
 ## [0.1.0-dev] - 2026-12-16
 

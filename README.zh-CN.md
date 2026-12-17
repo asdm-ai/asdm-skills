@@ -42,12 +42,12 @@ asdm.ai 官方发布的 agent skill 集合。每个 skill 是一个带 `SKILL.md
 4. **运行第一条命令。** 安装工具的汇总里写着 skill 的目录；以 CodeBuddy 为 agent 时，它在项目的 `.codebuddy/skills/azure-devops-skill/` 下：
 
    ```bash
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs --version
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs env
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs whoami
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs --version
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs env
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs whoami
    ```
 
-   使用手册里把这条命令行称为 `ado`。任务里提到 Azure DevOps 时，agent 会自行选用这个 skill；它届时遵守的规则写在 skill 的 `SKILL.md` 里。
+   使用手册里把这条命令行称为 `asdm-ado`。任务里提到 Azure DevOps 时，agent 会自行选用这个 skill；它届时遵守的规则写在 skill 的 `SKILL.md` 里。
 
 ## 文档
 

@@ -19,42 +19,42 @@
 1. 从默认分支建分支，并把文件推送上去：
 
    ```bash
-   ado branch create --repo app --name feature/login-fix
-   ado file push --repo app --branch feature/login-fix --message "Fix the login" --add src/login.js
+   asdm-ado branch create --repo app --name feature/login-fix
+   asdm-ado file push --repo app --branch feature/login-fix --message "Fix the login" --add src/login.js
    ```
 
 2. 创建拉取请求。结果里有编号和网页地址：
 
    ```bash
-   ado pr create --repo app --source feature/login-fix --target-branch main --title "Fix the login"
+   asdm-ado pr create --repo app --source feature/login-fix --target-branch main --title "Fix the login"
    ```
 
 3. 等分支策略评估完成，再读评估结果：
 
    ```bash
-   ado pr policy wait --id 123
-   ado pr policy list --id 123
+   asdm-ado pr policy wait --id 123
+   asdm-ado pr policy list --id 123
    ```
 
-   生成验证策略会列出它触发的运行的 `buildId`；用 `ado pipeline runs show --id <buildId>`、`ado pipeline timeline` 和 `ado pipeline logs get --task <名称>` 查看失败原因。
+   生成验证策略会列出它触发的运行的 `buildId`；用 `asdm-ado pipeline runs show --id <buildId>`、`asdm-ado pipeline timeline` 和 `asdm-ado pipeline logs get --task <名称>` 查看失败原因。
 
 4. 某条评估没有运行、或它的运行被取消时，重新运行它并再等一次：
 
    ```bash
-   ado pr policy queue --id 123 --evaluation <evaluationId>
+   asdm-ado pr policy queue --id 123 --evaluation <evaluationId>
    ```
 
 5. 需要时添加审阅人或投票。审阅人用显示名称或账号指定，skill 会替你找到对应的身份：
 
    ```bash
-   ado pr reviewer add --id 123 --user "Ada Lovelace" --required
-   ado pr vote --id 123 --vote approve
+   asdm-ado pr reviewer add --id 123 --user "Ada Lovelace" --required
+   asdm-ado pr vote --id 123 --vote approve
    ```
 
 6. 只在收到要求时完成。完成是异步的，所以 `--wait` 会读取直到拉取请求变为已完成：
 
    ```bash
-   ado pr update --id 123 --status completed --wait
+   asdm-ado pr update --id 123 --status completed --wait
    ```
 
    加上 `--delete-source-branch` 可以在合并时删除源分支。放弃一次改动用 `--status abandoned`。

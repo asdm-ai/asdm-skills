@@ -22,16 +22,16 @@ Commands print their result on stdout and everything else on stderr. This page e
 `--query` takes a JMESPath expression, the same syntax as the `--query` of `az`, so expressions from existing documentation keep working. The result is filtered before it is formatted:
 
 ```bash
-ado repo list --project app --query '[].name' -o tsv
-ado pipeline runs list --id 3 --top 3 --query '[].{id:id,result:result}' -o tsv
-ado policy list --project app --query 'length(@)' -o tsv
+asdm-ado repo list --project app --query '[].name' -o tsv
+asdm-ado pipeline runs list --id 3 --top 3 --query '[].{id:id,result:result}' -o tsv
+asdm-ado policy list --project app --query 'length(@)' -o tsv
 ```
 
 Quote the expression so the shell does not interpret its brackets.
 
 ## What goes to stderr
 
-- The banner of a write command: `ado: target cloud, project app, user <name>`. It tells the reader of an archive which target and identity produced the result.
+- The banner of a write command: `asdm-ado: target cloud, project app, user <name>`. It tells the reader of an archive which target and identity produced the result.
 - With `--verbose`, one line per request: method, address, status and duration.
 - Errors, with a hint.
 
@@ -44,7 +44,7 @@ A `--dry-run` prints each request that would be sent, as JSON on stdout, and sen
 When a result is archived, keep the exit code with it:
 
 ```bash
-ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
+asdm-ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
 ```
 
 ## Archiving evidence

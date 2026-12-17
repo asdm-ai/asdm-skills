@@ -42,12 +42,12 @@ The official collection of agent skills published by asdm.ai. Each skill is a di
 4. **Run the first command.** The installer's summary names the directory of the skill; with CodeBuddy as the agent it is `.codebuddy/skills/azure-devops-skill/` inside the project:
 
    ```bash
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs --version
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs env
-   node .codebuddy/skills/azure-devops-skill/scripts/ado.mjs whoami
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs --version
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs env
+   node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs whoami
    ```
 
-   The user guide calls this command line `ado`. An agent picks the skill up by itself when a task mentions Azure DevOps; the rules it then follows are in the skill's `SKILL.md`.
+   The user guide calls this command line `asdm-ado`. An agent picks the skill up by itself when a task mentions Azure DevOps; the rules it then follows are in the skill's `SKILL.md`.
 
 ## Documentation
 
