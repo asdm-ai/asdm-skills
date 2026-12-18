@@ -32,7 +32,7 @@ const TEXT = {
     reserved: (slug) => `（预留给 ${slug}）`,
     inPlan: (name) => `  （${name}）`,
     noDocument: '（文档缺失）',
-    total: (counts) => `共 ${counts.req + counts.ft + counts.task + counts.step} 个条目：需求 ${counts.req}、特性 ${counts.ft}、任务 ${counts.task}、步骤 ${counts.step}。`,
+    total: (counts) => `共 ${counts.req + counts.ft + counts.task + counts.step + counts.hotfix} 个条目：需求 ${counts.req}、特性 ${counts.ft}、任务 ${counts.task}、步骤 ${counts.step}${counts.hotfix > 0 ? `、Hotfix ${counts.hotfix}` : ''}。`,
     unknownStatus: '状态可以是 todo、doing、done、blocked、cancelled，或工作语言里的状态文字',
     unknownRequirement: (code) => `${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`,
   },
@@ -49,7 +49,7 @@ const TEXT = {
     reserved: (slug) => ` (reserved for ${slug})`,
     inPlan: (name) => `  (${name})`,
     noDocument: ' (document missing)',
-    total: (counts) => `${counts.req + counts.ft + counts.task + counts.step} entries: ${counts.req} requirements, ${counts.ft} features, ${counts.task} tasks, ${counts.step} steps.`,
+    total: (counts) => `${counts.req + counts.ft + counts.task + counts.step + counts.hotfix} entries: ${counts.req} requirements, ${counts.ft} features, ${counts.task} tasks, ${counts.step} steps${counts.hotfix > 0 ? `, ${counts.hotfix} Hotfix entries` : ''}.`,
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
     unknownRequirement: (code) => `${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`,
   },
@@ -67,7 +67,7 @@ function group(title, entries) {
  */
 function statusLabel(status, lang, kind = 'task') {
   if (status === undefined || status === null) return '—';
-  return `${symbolOf(status, { todoSymbol: kind === 'req' || kind === 'ft' ? TODO_SYMBOL : '⬜' })} ${wordsOf(status, lang)}`;
+  return `${symbolOf(status, { todoSymbol: kind === 'req' || kind === 'ft' ? TODO_SYMBOL : '⬜' })} ${wordsOf(status, lang, { kind })}`;
 }
 
 /** The requirement directories under `backlogs/` with the suite each one holds; anything else there is reported. */
@@ -166,10 +166,15 @@ export function check({ args = [], cwd, stdout }) {
           for (const step of task.steps) visit(step.code, step.status, disputed ? undefined : feature.path);
         }
       }
-      // The progress summary against the feature documents.
+      // The Hotfix record of the requirement against the store.
+      for (const entry of suite.hotfix?.entries ?? []) {
+        if (!visit(entry.code, entry.status, entry.path)) continue;
+        for (const step of entry.steps) visit(step.code, step.status, step.path);
+      }
+      // The progress summary against the feature documents and the Hotfix record.
       if (plan !== undefined) {
         const features = suite.features.filter((feature) => !duplicated.has(feature.path)).map((feature) => ({ ...feature, lines: readFileSync(feature.path, 'utf8').split(/\r?\n/) }));
-        const updated = writeProgress(plan, features, { lang });
+        const updated = writeProgress(plan, features, { lang, hotfix: suite.hotfix === null ? null : { file: suite.files.hotfix, entries: suite.hotfix.entries } });
         if (updated === null) report.issues.push({ type: 'no-markers', path: storePath(root, join(suite.path, suite.files.plan)) });
         else if (updated !== plan) report.stale += 1;
       }
@@ -206,6 +211,10 @@ export function titlesOf(paths, root) {
         titles.set(`${storePath(root, feature.path)}|${task.code}`, task.title);
         for (const step of task.steps) titles.set(`${storePath(root, feature.path)}|${step.code}`, step.title);
       }
+    }
+    for (const entry of suite.hotfix?.entries ?? []) {
+      titles.set(`${storePath(root, entry.path)}|${entry.code}`, entry.title);
+      for (const step of entry.steps) titles.set(`${storePath(root, step.path)}|${step.code}`, step.title);
     }
   }
   return titles;
@@ -245,8 +254,9 @@ export function list({ args = [], cwd, stdout }) {
       if (!children.has(item.parent_id)) children.set(item.parent_id, []);
       children.get(item.parent_id).push(item);
     }
-    for (const group of children.values()) group.sort((a, b) => a.seq - b.seq || a.code.localeCompare(b.code));
-    const counts = { req: 0, ft: 0, task: 0, step: 0 };
+    // The features of a requirement come first, then its Hotfix entries; inside each by their sequence, then by their code.
+    for (const group of children.values()) group.sort((a, b) => (a.kind === 'hotfix') - (b.kind === 'hotfix') || (a.seq ?? 0) - (b.seq ?? 0) || a.code.localeCompare(b.code));
+    const counts = { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 };
     const lines = [];
     const walk = (item, depth) => {
       const wanted = (requirement === undefined || item.root_id === requirement.id) && (status === undefined || item.status === status);

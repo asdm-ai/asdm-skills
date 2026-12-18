@@ -80,7 +80,9 @@ function cell(text) {
 function statusCell(entry, lines, kind, lang) {
   const written = entry.statusLine === null ? undefined : parseStatusLine(lines[entry.statusLine - 1])?.words;
   if (written) return cell(written);
-  return cell(`${symbolOf(entry.status, { todoSymbol: kind === 'ft' ? TODO_SYMBOL : '⬜' })} ${wordsOf(entry.status, lang)}`);
+  // An entry whose document states no status that can be read shows a dash.
+  if (entry.status === undefined || entry.status === null) return '—';
+  return cell(`${symbolOf(entry.status, { todoSymbol: kind === 'ft' ? TODO_SYMBOL : '⬜' })} ${wordsOf(entry.status, lang, { kind })}`);
 }
 
 /** A row of the table: every cell between single spaces; an empty cell takes the single space of its own. */
@@ -91,12 +93,13 @@ function row(cells) {
 /**
  * The progress summary of a requirement as a table: a row per feature with
  * the link to its document, its title and its status, then a row per task
- * with its code, title and status. The columns beyond the third keep the
- * headings and the cells the Plan already holds for that feature or task
- * (`existing`, from `existingProgress`); a task the Plan does not know yet
- * gets empty cells.
+ * with its code, title and status, then a row per Hotfix entry of the
+ * requirement with the link to the record that holds it. The columns beyond
+ * the third keep the headings and the cells the Plan already holds for that
+ * feature or task (`existing`, from `existingProgress`); a task the Plan does
+ * not know yet gets empty cells.
  */
-export function progressTable(features, { lang = 'zh-CN', existing = { extra: [], carried: new Map() } } = {}) {
+export function progressTable(features, { lang = 'zh-CN', existing = { extra: [], carried: new Map() }, hotfix = null } = {}) {
   if (!HEADINGS[lang]) throw new RangeError(`unknown language: ${lang}`);
   const { extra } = existing;
   const carried = (key) => extra.map((_, index) => existing.carried.get(key)?.[index] ?? '');
@@ -108,20 +111,24 @@ export function progressTable(features, { lang = 'zh-CN', existing = { extra: []
       lines.push(row(['', `${task.code}: ${cell(task.title ?? '')}`, statusCell(task, feature.lines, 'task', lang), ...carried(task.code)]));
     }
   }
+  for (const entry of hotfix?.entries ?? []) {
+    lines.push(row([`**[${entry.code}](${cell(`./${hotfix.file}`)})**`, `**${cell(entry.title ?? '')}**`, statusCell(entry, [], 'hotfix', lang)]));
+  }
   return lines.join('\n');
 }
 
 /**
  * The Plan with its progress summary generated from the feature documents of
- * the requirement (`features`, each with the `lines` of its document). Only
+ * the requirement (`features`, each with the `lines` of its document) and from
+ * its Hotfix record (`hotfix`: the file of the record and its entries). Only
  * the table between the two markers changes. `null` when the Plan has no
  * such markers.
  */
-export function writeProgress(text, features, { lang = 'zh-CN' } = {}) {
+export function writeProgress(text, features, { lang = 'zh-CN', hotfix = null } = {}) {
   const block = BLOCK.exec(text);
   if (!block) return null;
   const eol = block[1];
-  const table = progressTable(features, { lang, existing: existingProgress(text) });
+  const table = progressTable(features, { lang, existing: existingProgress(text), hotfix });
   return `${text.slice(0, block.index)}${PROGRESS_START}${eol}${table}${eol}${eol}${PROGRESS_END}${text.slice(block.index + block[0].length)}`;
 }
 

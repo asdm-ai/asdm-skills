@@ -7,8 +7,9 @@ import { columnsOf, getRow, insertRow, listRows, primaryKeyOf, RECORD_TABLES, re
 export const LEDGER_TABLES = [...RECORD_TABLES];
 
 // Items are applied from the top level down, so that a parent is in the store
-// before a record names it; the other tables follow.
-const ITEM_LEVEL = ['req', 'ft', 'task', 'step'];
+// before a record names it — a step comes last because it belongs to a task or
+// to a Hotfix entry; the other tables follow.
+const ITEM_LEVEL = ['req', 'ft', 'task', 'hotfix', 'step'];
 const TABLE_LEVEL = { backlog: 10, backlog_item: 11, link: 12 };
 
 function compare(a, b) {

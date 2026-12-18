@@ -4,13 +4,13 @@
 import { transaction } from './schema.mjs';
 
 /** The kinds of an item, from the top level down. */
-export const KINDS = ['req', 'ft', 'task', 'step'];
+export const KINDS = ['req', 'ft', 'task', 'step', 'hotfix'];
 
 /** The number of the requirement suite that describes this mechanism; it is never allocated. */
 export const RESERVED_REQ_NO = 0;
 
 /** The prefix of each kind; the digits follow it. */
-const PREFIX = { req: 'REQ', ft: 'FT', task: 'TASK', step: 'STEP' };
+const PREFIX = { req: 'REQ', ft: 'FT', task: 'TASK', step: 'STEP', hotfix: 'HOTFIX' };
 
 // Every number is at least 1 and has no leading zero, except the reserved `0`
 // of the requirement suite `REQ000`. A feature is written with two digits, so
@@ -27,16 +27,23 @@ const FEATURE = '(?:0[1-9]|[1-9]\\d)';
 const FEATURE_INSIDE = '[1-9]\\d?';
 const LETTER = '([A-Z]?)';
 
-// How each kind of code is read: the pattern, with the numbers in order, and the group of the letter when there is one.
+// How each kind of code is read: for every way to write it, the pattern with
+// the numbers in order and the group of the letter when there is one. A step
+// is written `STEP1.1.1` inside a feature document, or `HOTFIX1.1` as the
+// verification step of a Hotfix entry; an entry itself is `HOTFIX1`.
 const PATTERNS = {
-  req: { pattern: /^REQ(\d{3})$/, numbers: [1] },
-  ft: { pattern: new RegExp(`^FT(${FEATURE})${LETTER}$`), numbers: [1], letter: 2 },
-  task: { pattern: new RegExp(`^TASK(${FEATURE_INSIDE})${LETTER}\\.${SEQUENCE}$`), numbers: [1, 3], letter: 2 },
-  step: { pattern: new RegExp(`^STEP(${FEATURE_INSIDE})${LETTER}\\.${SEQUENCE}\\.${SEQUENCE}$`), numbers: [1, 3, 4], letter: 2 },
+  req: [{ pattern: /^REQ(\d{3})$/, numbers: [1] }],
+  ft: [{ pattern: new RegExp(`^FT(${FEATURE})${LETTER}$`), numbers: [1], letter: 2 }],
+  task: [{ pattern: new RegExp(`^TASK(${FEATURE_INSIDE})${LETTER}\\.${SEQUENCE}$`), numbers: [1, 3], letter: 2 }],
+  step: [
+    { pattern: new RegExp(`^STEP(${FEATURE_INSIDE})${LETTER}\\.${SEQUENCE}\\.${SEQUENCE}$`), numbers: [1, 3, 4], letter: 2 },
+    { pattern: /^HOTFIX([1-9]\d*)\.([1-9]\d*)$/, numbers: [1, 2], hotfix: true },
+  ],
+  hotfix: [{ pattern: /^HOTFIX([1-9]\d*)$/, numbers: [1] }],
 };
 
-/** How many numbers each kind takes. */
-const COUNT = { req: 1, ft: 1, task: 2, step: 3 };
+/** How many numbers each kind takes; the verification step of a Hotfix entry takes two. */
+const COUNT = { req: 1, ft: 1, task: 2, step: 3, hotfix: 1, 'hotfix-step': 2 };
 
 function isPositiveInteger(value) {
   return Number.isInteger(value) && value >= 1;
@@ -52,13 +59,14 @@ function isPositiveInteger(value) {
 export function parseCode(text) {
   if (typeof text !== 'string') return null;
   for (const kind of KINDS) {
-    const { pattern, numbers, letter } = PATTERNS[kind];
-    const match = pattern.exec(text);
-    if (!match) continue;
-    const code = { kind, numbers: numbers.map((group) => Number(match[group])) };
-    if (match[letter] !== undefined && letter !== undefined) code.letter = match[letter] || undefined;
-    if (code.letter === undefined) delete code.letter;
-    return code;
+    for (const { pattern, numbers, letter, hotfix } of PATTERNS[kind]) {
+      const match = pattern.exec(text);
+      if (!match) continue;
+      const code = { kind, numbers: numbers.map((group) => Number(match[group])) };
+      if (hotfix) code.hotfix = true;
+      else if (match[letter]) code.letter = match[letter];
+      return code;
+    }
   }
   return null;
 }
@@ -81,17 +89,20 @@ export function mustParseCode(text) {
  * positive integers, except the reserved `0` of a requirement. The code of an
  * inserted feature, or of one of its tasks or steps, takes the letter as well.
  */
-export function formatCode(kind, numbers, { letter } = {}) {
+export function formatCode(kind, numbers, { letter, hotfix = false } = {}) {
+  const shape = hotfix && kind === 'step' ? 'hotfix-step' : kind;
   if (!KINDS.includes(kind)) throw new RangeError(`unknown kind: ${kind}`);
-  if (letter !== undefined && (kind === 'req' || !/^[A-Z]$/.test(letter))) throw new RangeError('the letter of an inserted feature is one capital letter, and a requirement has none');
-  if (!Array.isArray(numbers) || numbers.length !== COUNT[kind]) throw new RangeError(`a ${kind} code takes ${COUNT[kind]} number(s)`);
+  if (hotfix && kind !== 'step') throw new RangeError('only a step can be the verification step of a Hotfix entry');
+  if (letter !== undefined && (kind !== 'ft' && kind !== 'task' && kind !== 'step' || !/^[A-Z]$/.test(letter))) throw new RangeError('the letter of an inserted feature is one capital letter, and only a feature, a task or a step has one');
+  if (!Array.isArray(numbers) || numbers.length !== COUNT[shape]) throw new RangeError(`a ${shape} code takes ${COUNT[shape]} number(s)`);
   const reserved = kind === 'req' && numbers[0] === RESERVED_REQ_NO;
   if (!reserved && !numbers.every(isPositiveInteger)) throw new RangeError(`the numbers of a code are positive integers: ${numbers.join('.')}`);
+  const prefix = hotfix ? PREFIX.hotfix : PREFIX[kind];
   const width = kind === 'req' ? 3 : kind === 'ft' ? 2 : 0;
   const digits = numbers.map((number) => String(number).padStart(width, '0'));
   const leading = Math.max(width, 2);
-  if (digits[0].length > leading) throw new RangeError(`the first number of a ${kind} code has ${leading} digits at most: ${numbers[0]}`);
-  return PREFIX[kind] + digits[0] + (letter ?? '') + digits.slice(1).map((digit) => `.${digit}`).join('');
+  if (!hotfix && digits[0].length > leading) throw new RangeError(`the first number of a ${kind} code has ${leading} digits at most: ${numbers[0]}`);
+  return prefix + digits[0] + (letter ?? '') + digits.slice(1).map((digit) => `.${digit}`).join('');
 }
 
 /**
@@ -101,18 +112,21 @@ export function formatCode(kind, numbers, { letter } = {}) {
  */
 export function featureCode(text) {
   const code = parseCode(text);
-  if (!code || code.kind === 'req') return null;
+  // A Hotfix entry and its verification steps are held by the Hotfix record, not by a feature document.
+  if (!code || code.kind === 'req' || code.kind === 'hotfix' || code.hotfix) return null;
   return formatCode('ft', [code.numbers[0]], { letter: code.letter });
 }
 
 /**
  * The code of the level above inside a document: the task of a step, the
- * feature of a task. `null` for a feature (its requirement is the directory)
- * and for a requirement.
+ * feature of a task, the Hotfix entry of its verification step. `null` for a
+ * feature, for a Hotfix entry (its requirement is the directory) and for a
+ * requirement.
  */
 export function parentCode(text) {
   const code = parseCode(text);
-  if (!code || code.kind === 'req' || code.kind === 'ft') return null;
+  if (!code || code.kind === 'req' || code.kind === 'ft' || code.kind === 'hotfix') return null;
+  if (code.hotfix) return formatCode('hotfix', code.numbers.slice(0, -1));
   return formatCode(code.kind === 'step' ? 'task' : 'ft', code.numbers.slice(0, -1), { letter: code.letter });
 }
 

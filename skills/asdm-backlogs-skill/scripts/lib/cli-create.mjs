@@ -28,7 +28,7 @@ const TEXT = {
     usedReservation: '（用上预留的编号）',
     reservedFor: '已预留给',
     alreadyReserved: '此前已预留给',
-    syncHint: 'Plan 的进度概要在运行 asdm-backlogs sync 时更新。',
+    planUpdated: 'Plan 的进度概要已随之更新。',
   },
   'en-US': {
     colon: ': ',
@@ -37,7 +37,7 @@ const TEXT = {
     usedReservation: ' (the reserved number was used)',
     reservedFor: 'is reserved for',
     alreadyReserved: 'was already reserved for',
-    syncHint: 'The progress summary of the Plan is updated by a run of asdm-backlogs sync.',
+    planUpdated: 'The progress summary of the Plan was updated with it.',
   },
 };
 
@@ -286,7 +286,7 @@ export function createFeature(workspace, { req, slug, title, after = null }) {
  * template, in one transaction with the record of the tracking store. A
  * feature document that is not registered yet is taken into account.
  */
-export function ftCreate({ args, cwd, stdout }) {
+export async function ftCreate({ args, cwd, stdout }) {
   const command = 'ft create';
   const options = parseOptions(args, ['req', 'slug', 'title', 'after'], command);
   const code = mustParseCode(required(options, 'req', command));
@@ -304,10 +304,12 @@ export function ftCreate({ args, cwd, stdout }) {
   try {
     const { root, paths, db, lang } = workspace;
     const created = createFeature(workspace, { req: reqCode, slug, title, after });
-    writeLedger(paths, db);
+    // The run of sync that follows registers the new document, places its rows in the progress summary of the Plan — an inserted feature between the one it follows and the next one — and exports the ledger. It is loaded here so that the two modules do not depend on each other at load time.
+    const { hasProblems, problemLines, syncWorkspace } = await import('./cli-sync.mjs');
+    const report = syncWorkspace(workspace);
     const text = TEXT[lang];
-    stdout.write(`${text.created} ${created.code}${text.colon}${storePath(root, created.path)}\n${text.syncHint}\n`);
-    return 0;
+    stdout.write([`${text.created} ${created.code}${text.colon}${storePath(root, created.path)}`, text.planUpdated, ...problemLines(report, lang)].join('\n') + '\n');
+    return hasProblems(report) ? 1 : 0;
   } finally {
     workspace.close();
   }

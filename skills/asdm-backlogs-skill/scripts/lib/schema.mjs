@@ -14,11 +14,11 @@ try {
   DatabaseSync = undefined;
 }
 
-/** The version of the table structure in this module; `meta.schema_version` holds it. */
-export const SCHEMA_VERSION = 1;
+/** The version of the table structure in this module; `meta.schema_version` holds it. Version 2 lets an item be a Hotfix entry (`hotfix`). */
+export const SCHEMA_VERSION = 2;
 
-/** The kinds of the four levels of an item. */
-export const ITEM_KINDS = ['req', 'ft', 'task', 'step'];
+/** The kinds of the four levels of an item, and the Hotfix entry that belongs to a requirement like a feature does. */
+export const ITEM_KINDS = ['req', 'ft', 'task', 'step', 'hotfix'];
 
 /** The statuses an item can take; a step only takes `todo` and `done`. */
 export const ITEM_STATUSES = ['todo', 'doing', 'done', 'blocked', 'cancelled'];
@@ -41,15 +41,10 @@ export const TABLES = ['meta', ...RECORD_TABLES];
 // A requirement's code is unique among the records that are not deleted; the codes of the
 // other three levels are unique inside one requirement. A requirement has at most one
 // record that was not removed from a backlog.
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS meta (
-  key   TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS item (
+// The columns of the item table, apart from its name: the table is created from them, and so is the table that replaces it in a migration.
+const ITEM_COLUMNS = `
   id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL CHECK (kind IN ('req', 'ft', 'task', 'step')),
+  kind       TEXT NOT NULL CHECK (kind IN ('req', 'ft', 'task', 'step', 'hotfix')),
   parent_id  TEXT REFERENCES item (id),
   root_id    TEXT NOT NULL REFERENCES item (id),
   code       TEXT NOT NULL,
@@ -61,7 +56,15 @@ CREATE TABLE IF NOT EXISTS item (
   deleted_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+`;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS item (${ITEM_COLUMNS});
 
 CREATE UNIQUE INDEX IF NOT EXISTS item_req_code
   ON item (code) WHERE kind = 'req' AND deleted_at IS NULL;
@@ -172,14 +175,46 @@ export function readMeta(db) {
   return meta;
 }
 
-/** Creates the tables and the indexes of the store and records the schema version. */
+/**
+ * Brings a store of version 1 to version 2: the check of the column `kind`
+ * has to allow `hotfix`, and SQLite replaces a check only by rebuilding the
+ * table. The records are copied as they are; the indexes are created again;
+ * the foreign keys are checked afterwards.
+ */
+function migrateToVersion2(db) {
+  const foreignKeys = db.prepare('PRAGMA foreign_keys').get().foreign_keys;
+  // The switch is a no-op inside a transaction, so it comes first.
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    transaction(db, () => {
+      db.exec(`CREATE TABLE item_next (${ITEM_COLUMNS.replace(/REFERENCES item \(id\)/g, 'REFERENCES item_next (id)')})`);
+      db.exec('INSERT INTO item_next SELECT * FROM item');
+      db.exec('DROP TABLE item');
+      db.exec('ALTER TABLE item_next RENAME TO item');
+    });
+  } finally {
+    db.exec(`PRAGMA foreign_keys = ${foreignKeys === 0 ? 'OFF' : 'ON'}`);
+  }
+  db.exec(SCHEMA);
+  const broken = db.prepare('PRAGMA foreign_key_check').all();
+  if (broken.length > 0) throw new Error(`the migration to schema version 2 left ${broken.length} broken reference(s)`);
+}
+
+/** Creates the tables and the indexes of the store and records the schema version; a store of an earlier version is migrated. */
 export function applySchema(db) {
   db.exec(SCHEMA);
   const version = getMeta(db, 'schema_version');
-  if (version === undefined) setMeta(db, 'schema_version', SCHEMA_VERSION);
-  else if (Number(version) !== SCHEMA_VERSION) {
-    throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}`);
+  if (version === undefined) {
+    setMeta(db, 'schema_version', SCHEMA_VERSION);
+    return;
   }
+  if (Number(version) === SCHEMA_VERSION) return;
+  if (Number(version) === 1) {
+    migrateToVersion2(db);
+    setMeta(db, 'schema_version', SCHEMA_VERSION);
+    return;
+  }
+  throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}`);
 }
 
 /** The tables of the store are checked, not applied: a file that is not a store of this module's version is an error. */
@@ -193,7 +228,7 @@ function assertStore(db, file) {
   }
   if (version === undefined) throw new Error(`the tracking store at ${file} has no table structure; run \`asdm-backlogs init\` on a workspace whose store can be written`);
   if (Number(version) !== SCHEMA_VERSION) {
-    throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}`);
+    throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}${Number(version) === 1 ? '. Run \`asdm-backlogs sync\` once: it brings the store to the version it reads' : ''}`);
   }
 }
 

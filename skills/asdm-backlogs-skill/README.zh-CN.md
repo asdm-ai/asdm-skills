@@ -36,6 +36,7 @@ npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 | `req create --slug <简短标识> --title <标题>` | 取下一个需求编号，建出需求目录及 Solution、Plan 与评审记录。 |
 | `ft create --req REQnnn --slug <简短标识> --title <标题> [--after FTnn]` | 在需求内取下一个特性编号，建出特性文档；带 `--after` 时插在所指特性之后，取它的编号后面下一个字母（`FT04` 之后是 `FT04A`）。 |
 | `req reserve <编号> <简短标识>` | 为以后要做的需求预留一个编号；取号时跳过它。 |
+| `hotfix create --req REQnnn [--title <标题>]` | 没有记录时按模板建出需求的 Hotfix 记录；带标题时追加一个条目并取下一个编号（`HOTFIX1`），同时登记。 |
 | `sync` | 导入账本、登记文档里的条目、让文档与跟踪库里的状态保持一致、写每个 Plan 的进度概要、导出账本。 |
 | `check` | 只报告工作区的问题，不改动任何东西。 |
 | `list [--req REQnnn] [--status <状态>]` | 按层级列出条目与状态；在计划里的需求写明所在计划。 |

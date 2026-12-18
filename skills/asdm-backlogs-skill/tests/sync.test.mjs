@@ -25,6 +25,63 @@ const FEATURE = `# REQ001 特性 1：登录
 - [ ] **STEP1.2.1**（静态·联调）：联调。
 `;
 
+// A Hotfix record with two entries that state all six sections; the first is being fixed, the second is to triage.
+const HOTFIX = `# REQ001 Hotfix 记录
+
+> 特性合入之后发现的缺陷与调整。
+
+## 当前条目
+
+## HOTFIX1：看板的列太窄（2026-12-19 立档 · 修复中）
+
+**日期**：2026-12-19　**发现环节**：看板的计划视图　**状态**：🔶 修复中
+
+### 问题
+
+列太窄。
+
+### 根因
+
+样式里的列宽太小。
+
+### 修复
+
+把列宽调大。
+
+### 影响范围
+
+看板的计划视图。
+
+### 验证
+
+- [ ] **HOTFIX1.1**（界面·计划视图）：打开看板 → 每一列不窄于 260 像素。
+- [x] **HOTFIX1.2**（静态·样式）：样式文件里有列宽。
+
+### 与特性的关系
+
+特性 4 的看板。
+
+## HOTFIX2：列表命令不显示计划（2026-12-19 立档 · 待排查）
+
+**日期**：2026-12-19　**发现环节**：list 命令　**状态**：待排查
+
+### 问题
+
+### 根因
+
+### 修复
+
+### 影响范围
+
+### 验证
+
+- [ ] **HOTFIX2.1**（静态·检查）：检查。
+
+### 与特性的关系
+
+特性 3 的 list。
+`;
+
 const START = '<!-- backlogs:progress:start -->';
 const END = '<!-- backlogs:progress:end -->';
 
@@ -370,4 +427,96 @@ test('a reserved number whose documents appeared becomes the requirement', { ski
   const requirement = workspace.items().find((item) => item.code === 'REQ001');
   assert.equal(requirement.path, '.asdm/workspace/backlogs/REQ001');
   assert.doesNotMatch(result.stdout, /文件缺失/);
+});
+
+test('同步 Hotfix：the entries of the Hotfix record and their verification steps are registered, and the progress summary states them', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  const record = join(workspace.suite, 'REQ001-Hotfix-demo.md');
+  writeFileSync(record, HOTFIX);
+  const result = await sync(workspace.root);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /登记：需求 0、特性 1、任务 2、步骤 6、Hotfix 2\n/);
+  const items = workspace.items();
+  const req = items.find((item) => item.code === 'REQ001');
+  const entries = items.filter((item) => item.kind === 'hotfix');
+  assert.deepEqual(
+    entries.map((item) => [item.code, item.status, item.doc_status, item.seq, item.parent_id === req.id, item.root_id === req.id, item.path]),
+    [
+      ['HOTFIX1', 'doing', 'doing', 1, true, true, '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md'],
+      ['HOTFIX2', 'todo', 'todo', 2, true, true, '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md'],
+    ],
+  );
+  const first = entries[0];
+  assert.deepEqual(
+    items.filter((item) => item.kind === 'step' && item.code.startsWith('HOTFIX')).map((item) => [item.code, item.status, item.parent_id === first.id, item.path.endsWith('REQ001-Hotfix-demo.md')]),
+    [
+      ['HOTFIX1.1', 'todo', true, true],
+      ['HOTFIX1.2', 'done', true, true],
+      ['HOTFIX2.1', 'todo', false, true],
+    ],
+  );
+  // The progress summary states every entry after the features, with a link to the record; the ledger holds the records.
+  const plan = workspace.read(workspace.plan);
+  const rows = plan.split('\n').filter((line) => line.includes('HOTFIX'));
+  assert.deepEqual(rows, [
+    '| **[HOTFIX1](./REQ001-Hotfix-demo.md)** | **看板的列太窄** | 🔶 修复中 |',
+    '| **[HOTFIX2](./REQ001-Hotfix-demo.md)** | **列表命令不显示计划** | ⬜ 待排查 |',
+  ]);
+  assert.ok(plan.indexOf('| **[FT01]') < plan.indexOf('| **[HOTFIX1]'));
+  assert.match(workspace.read(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl')), /"kind":"hotfix"[^\n]*"code":"HOTFIX1"/);
+  // A second run changes nothing.
+  const again = await sync(workspace.root);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /登记：需求 0、特性 0、任务 0、步骤 0\n/);
+  assert.equal(workspace.items().length, items.length);
+});
+
+test('同步 Hotfix：the document and the store keep the status of an entry and of a verification step in step, in both directions', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  const record = join(workspace.suite, 'REQ001-Hotfix-demo.md');
+  writeFileSync(record, HOTFIX);
+  assert.equal((await sync(workspace.root)).code, 0);
+  // The store changed: the entry is landed in the document, and the step is ticked.
+  workspace.store('HOTFIX1', 'done');
+  workspace.store('HOTFIX1.1', 'done');
+  assert.equal((await sync(workspace.root)).code, 0);
+  let text = workspace.read(record);
+  assert.equal(text, HOTFIX.replace('**状态**：🔶 修复中', '**状态**：✅ 已落位').replace('- [ ] **HOTFIX1.1**', '- [x] **HOTFIX1.1**'));
+  assert.match(workspace.read(workspace.plan), /\| \*\*\[HOTFIX1\]\(\.\/REQ001-Hotfix-demo\.md\)\*\* \| \*\*看板的列太窄\*\* \| ✅ 已落位 \|/);
+  // The document changed: the store follows, for the entry and for a step.
+  workspace.replace(record, '**状态**：待排查', '**状态**：⛔ 阻塞');
+  workspace.replace(record, '- [ ] **HOTFIX2.1**', '- [x] **HOTFIX2.1**');
+  const follow = await sync(workspace.root);
+  assert.equal(follow.code, 0, follow.stderr);
+  assert.match(follow.stdout, /采用文档 2、写入文档 0、位置更新 0\n/);
+  const statusOf = (code) => workspace.items().find((item) => item.code === code).status;
+  assert.deepEqual([statusOf('HOTFIX1'), statusOf('HOTFIX1.1'), statusOf('HOTFIX2'), statusOf('HOTFIX2.1')], ['done', 'done', 'blocked', 'done']);
+  assert.match(workspace.read(workspace.plan), /\| \*\*\[HOTFIX2\]\(\.\/REQ001-Hotfix-demo\.md\)\*\* \| \*\*列表命令不显示计划\*\* \| ⛔ 阻塞 \|/);
+  // Both sides changed and disagree: a conflict, and neither side changes.
+  workspace.store('HOTFIX2', 'doing');
+  workspace.replace(record, '**状态**：⛔ 阻塞', '**状态**：✅ 已落位');
+  const conflict = await sync(workspace.root);
+  assert.equal(conflict.code, 1);
+  assert.match(conflict.stdout, /状态冲突（1）\n- HOTFIX2：文档里是 ✅ 已完成，跟踪库里是 🔶 进行中；两边都不改，等人工决定\n/);
+  assert.equal(statusOf('HOTFIX2'), 'doing');
+  assert.ok(workspace.read(record).includes('**状态**：✅ 已落位'));
+});
+
+test('同步 Hotfix：an entry whose status cannot be read is a conflict, and missing sections and a stray step are reported', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  const record = join(workspace.suite, 'REQ001-Hotfix-demo.md');
+  // The second entry states a status that cannot be read and lacks its section of verification, whose step was moved out of every entry.
+  const broken = HOTFIX.replace('**状态**：待排查', '**状态**：稍后处理')
+    .replace('### 影响范围\n\n### 验证\n\n- [ ] **HOTFIX2.1**（静态·检查）：检查。', '### 影响范围')
+    .trimEnd();
+  writeFileSync(record, `${broken}\n\n## 附注\n\n- [ ] **HOTFIX2.1**（静态·检查）：检查。\n`);
+  // A new entry takes the status of its document as well as it can be read; the conflict shows at the next run.
+  assert.equal((await sync(workspace.root)).code, 0);
+  const result = await sync(workspace.root);
+  assert.equal(result.code, 1);
+  assert.match(result.stdout, /状态冲突（1）\n- HOTFIX2：文档里是 读不出的状态，跟踪库里是 ⬜ 待开始；两边都不改，等人工决定\n/);
+  const path = '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md';
+  assert.match(result.stdout, new RegExp(`文档问题（3）\\n- ${path} 第 38 行：HOTFIX2 的状态读不出来\\n- ${path} 第 54 行：HOTFIX2\\.1 不在 Hotfix 条目里（这一行之前没有条目）\\n- ${path} 第 36 行：HOTFIX2 缺少「验证」这一节\\n`));
+  assert.equal(workspace.items().filter((item) => item.kind === 'hotfix').length, 2);
+  assert.equal(workspace.items().filter((item) => item.code === 'HOTFIX2.1').length, 0);
 });

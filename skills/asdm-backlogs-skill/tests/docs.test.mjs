@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { classifyFile, findSuiteEntry, locate, parseFeatureDoc, parseStatusLine, scanSuite } from '../scripts/lib/docs.mjs';
+import { classifyFile, findSuiteEntry, locate, parseFeatureDoc, parseHotfixRecord, parseStatusLine, scanSuite } from '../scripts/lib/docs.mjs';
 
 const PLAN = '# REQ001 Plan：演示需求——计划\n\n> **状态：⏳ 待开始**\n\n## 进度概要\n\n| 特性 | 任务 | 状态 |\n|---|---|---|\n| **[FT01](./REQ001-FT01-first.md)** | **第一特性** | ✅ 已完成 |\n| | TASK1.1: 先做 | ✅ 已完成 |\n';
 
@@ -59,6 +59,56 @@ const DRAFT = `# REQ001 草案：以后再说
 **状态：⬜ 待执行**
 
 - [ ] **STEP1.1.1**（静态·某步）：草案里的步骤。
+`;
+
+const HOTFIX = `# REQ001 Hotfix 记录
+
+> 本需求套件里的特性合入之后发现的缺陷与调整。
+
+## 条目模板
+
+\`\`\`markdown
+## HOTFIX<n>：<标题>（YYYY-MM-DD 立档 · <状态>）
+
+**日期**：YYYY-MM-DD　**发现环节**：<发现它的地方>　**状态**：待排查
+
+### 问题
+\`\`\`
+
+## 当前条目
+
+## HOTFIX1：看板的列太窄（2026-12-19 立档 · 修复中）
+
+**日期**：2026-12-19　**发现环节**：看板的计划视图　**状态**：🔶 修复中
+
+### 问题
+
+列太窄。
+
+### 验证
+
+- [ ] **HOTFIX1.1**（界面·计划视图）：打开看板 → 每一列不窄于 260 像素。
+- [x] **HOTFIX1.2**（静态·样式）：样式文件里有列宽。
+
+## HOTFIX2：列表命令不显示计划（2026-12-19 立档 · 待排查）
+
+**日期**：2026-12-19　**发现环节**：list 命令　**状态**：待排查
+
+### 问题
+
+### 根因
+
+### 修复
+
+### 影响范围
+
+### 验证
+
+- [ ] **HOTFIX2.1**（静态·检查）：检查。
+
+### 与特性的关系
+
+与特性 3 的 \`list\` 有关。
 `;
 
 const FILES = {
@@ -248,5 +298,75 @@ test('定位：a requirement is located by its directory', () => {
     assert.equal(findSuiteEntry(suite, 'REQ001'), suite);
   } finally {
     remove(dir);
+  }
+});
+
+test('Hotfix：the Hotfix record of a requirement is read: its entries, the line that states their status and their verification steps', () => {
+  assert.deepEqual(classifyFile('REQ001-Hotfix-asdm-backlogs.md'), { type: 'hotfix', req: 'REQ001', code: null });
+  assert.deepEqual(classifyFile('REQ001-hotfix-lower.md'), { type: 'other', req: null, code: null });
+  const record = parseHotfixRecord(HOTFIX, { path: 'REQ001-Hotfix-demo.md', code: 'REQ001' });
+  // The first entry lacks four of its six sections; the template inside the code fence is not read.
+  assert.deepEqual(record.issues.map((issue) => [issue.type, issue.code, issue.missing]), [['hotfix-sections', 'HOTFIX1', ['根因', '修复', '影响范围', '与特性的关系']]]);
+  assert.equal(record.entries.length, 2);
+  const [first, second] = record.entries;
+  assert.equal(first.kind, 'hotfix');
+  assert.equal(first.code, 'HOTFIX1');
+  assert.equal(first.title, '看板的列太窄');
+  assert.equal(first.status, 'doing');
+  assert.equal(first.statusLine, HOTFIX.split('\n').findIndex((line) => line.includes('**状态**：🔶 修复中')) + 1);
+  assert.equal(first.seq, 1);
+  assert.equal(first.path, 'REQ001-Hotfix-demo.md');
+  assert.deepEqual(
+    first.steps.map((step) => [step.code, step.status, step.title, step.category, step.seq]),
+    [
+      ['HOTFIX1.1', 'todo', '计划视图', '界面', 1],
+      ['HOTFIX1.2', 'done', '样式', '静态', 2],
+    ],
+  );
+  assert.equal(second.title, '列表命令不显示计划');
+  assert.equal(second.status, 'todo');
+  assert.deepEqual(second.steps.map((step) => step.code), ['HOTFIX2.1']);
+  assert.equal(second.seq, 2);
+  // A verification step outside every entry, or naming another entry than the one it lies in, is reported.
+  const stray = parseHotfixRecord('- [ ] **HOTFIX1.1**（静态·检查）：检查。\n\n## HOTFIX1：甲\n\n**日期**：2026-12-19　**状态**：待排查\n\n- [ ] **HOTFIX2.1**（静态·检查）：检查。\n');
+  assert.deepEqual(
+    stray.issues.filter((issue) => issue.type === 'step-outside-hotfix').map((issue) => [issue.line, issue.code, issue.hotfix]),
+    [
+      [1, 'HOTFIX1.1', null],
+      [7, 'HOTFIX2.1', 'HOTFIX1'],
+    ],
+  );
+  // A status that cannot be read is reported and stays unreadable; an entry without the line counts as not started. The words of both languages are read, and symbols first.
+  const unknown = parseHotfixRecord('## HOTFIX1：甲\n\n**日期**：2026-12-19　**状态**：稍后处理\n');
+  assert.equal(unknown.entries[0].status, undefined);
+  assert.equal(parseHotfixRecord('## HOTFIX1：甲\n').entries[0].status, 'todo');
+  assert.deepEqual(unknown.issues.map((issue) => [issue.type, issue.line]), [['unknown-status', 3], ['hotfix-sections', 1]]);
+  assert.deepEqual(parseHotfixRecord('## HOTFIX1: A\n\n**Date**: 2026-12-19 **Status**: Landed\n### Problem\n### Root cause\n### Fix\n### Scope\n### Verification\n### Relation to the features\n').issues, []);
+  assert.equal(parseHotfixRecord('## HOTFIX1: A\n\n**Date**: 2026-12-19 **Status**: Landed\n').entries[0].status, 'done');
+});
+
+test('Hotfix：a suite directory holds at most one Hotfix record, which is read with the suite', () => {
+  const dir = writeSuite({ ...FILES, 'REQ001-Hotfix-demo.md': HOTFIX });
+  try {
+    const suite = scanSuite(dir);
+    assert.equal(suite.files.hotfix, 'REQ001-Hotfix-demo.md');
+    assert.equal(suite.hotfix.entries.length, 2);
+    assert.deepEqual(suite.issues.map((issue) => issue.type), ['hotfix-sections']);
+    assert.equal(findSuiteEntry(suite, 'HOTFIX1').title, '看板的列太窄');
+    assert.equal(findSuiteEntry(suite, 'HOTFIX1.2').status, 'done');
+    assert.equal(findSuiteEntry(suite, 'HOTFIX9'), undefined);
+  } finally {
+    remove(dir);
+  }
+  const twice = writeSuite({ ...FILES, 'REQ001-Hotfix-one.md': HOTFIX, 'REQ001-Hotfix-two.md': HOTFIX });
+  try {
+    const suite = scanSuite(twice);
+    assert.deepEqual(
+      suite.issues.filter((issue) => issue.type === 'duplicate-file').map((issue) => [issue.kind, issue.path.endsWith('REQ001-Hotfix-two.md')]),
+      [['hotfix', true]],
+    );
+    assert.equal(suite.files.hotfix, 'REQ001-Hotfix-one.md');
+  } finally {
+    remove(twice);
   }
 });

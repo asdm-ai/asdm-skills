@@ -5,7 +5,7 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from '
 import { join } from 'node:path';
 import { kindOfCode, parseCode } from './codes.mjs';
 import { isReservation, requirementByCode } from './cli-create.mjs';
-import { scanSuite } from './docs.mjs';
+import { parseHotfixRecord, scanSuite } from './docs.mjs';
 import { importLedger } from './ledger.mjs';
 import { compileAgentsMd } from './manifest.mjs';
 import { parseOptions } from './options.mjs';
@@ -19,13 +19,15 @@ import { openWorkspace, writeLedger } from './workspace.mjs';
 export const ISSUE_LINES = {
   'zh-CN': {
     'file-of-another-requirement': (issue) => `${issue.path}：文件名里的需求编号是 ${issue.found}，目录是 ${issue.expected}`,
-    'duplicate-file': (issue) => `${issue.path}：这个需求有两份${issue.kind === 'plan' ? ' Plan' : ' Solution'}`,
+    'duplicate-file': (issue) => `${issue.path}：这个需求有两份${issue.kind === 'plan' ? ' Plan' : issue.kind === 'hotfix' ? ' Hotfix 记录' : ' Solution'}`,
     'step-outside-task': (issue) => `${issue.path} 第 ${issue.line} 行：${issue.code} 不在它的任务下面`,
     'unknown-status': (issue) => `${issue.path} 第 ${issue.line} 行：${issue.code} 的状态读不出来`,
     'directory-unreadable': (issue) => `${issue.path} 无法读取：${issue.message}`,
     unrecognized: (issue) => `${issue.path}：不是需求目录，已忽略`,
     'no-markers': (issue) => `${issue.path}：没有进度概要的两个标记，进度概要没有生成`,
     'no-status-line': (issue) => `${issue.path}：${issue.code} 没有状态行，按待开始登记`,
+    'step-outside-hotfix': (issue) => `${issue.path} 第 ${issue.line} 行：${issue.code} 不在 Hotfix 条目里${issue.hotfix ? `（它写在了 ${issue.hotfix} 里，却编着别的条目的号）` : '（这一行之前没有条目）'}`,
+    'hotfix-sections': (issue) => `${issue.path} 第 ${issue.line} 行：${issue.code} 缺少「${issue.missing.join('、')}」${issue.missing.length > 1 ? '这几节' : '这一节'}`,
     'cannot-write': (issue) => `${issue.code}：${issue.message}`,
     'ledger-conflict': (conflict) => `账本里 ${conflict.code ?? conflict.id} 的修订号 ${conflict.rev} 与跟踪库里的记录不一致，这条记录没有导入`,
     'code-taken': (conflict) => `${conflict.code} 的编号已被另一条记录占用，账本里的这条记录没有导入（标识 ${conflict.id}）`,
@@ -34,13 +36,15 @@ export const ISSUE_LINES = {
   },
   'en-US': {
     'file-of-another-requirement': (issue) => `${issue.path}: its name carries the requirement ${issue.found}; the directory is ${issue.expected}`,
-    'duplicate-file': (issue) => `${issue.path}: the requirement has two ${issue.kind === 'plan' ? 'Plans' : 'Solutions'}`,
+    'duplicate-file': (issue) => `${issue.path}: the requirement has two ${issue.kind === 'plan' ? 'Plans' : issue.kind === 'hotfix' ? 'Hotfix records' : 'Solutions'}`,
     'step-outside-task': (issue) => `${issue.path}, line ${issue.line}: ${issue.code} is not under its task`,
     'unknown-status': (issue) => `${issue.path}, line ${issue.line}: the status of ${issue.code} cannot be read`,
     'directory-unreadable': (issue) => `${issue.path} cannot be read: ${issue.message}`,
     unrecognized: (issue) => `${issue.path}: not a requirement directory; left out`,
     'no-markers': (issue) => `${issue.path}: it has no markers of the progress summary, so none was written`,
     'no-status-line': (issue) => `${issue.path}: ${issue.code} has no status line; it was registered as not started`,
+    'step-outside-hotfix': (issue) => `${issue.path}, line ${issue.line}: ${issue.code} is not a verification step where it stands${issue.hotfix ? ` (it lies inside ${issue.hotfix} but names another entry)` : ' (no entry precedes this line)'}`,
+    'hotfix-sections': (issue) => `${issue.path}, line ${issue.line}: ${issue.code} lacks the section(s) ${issue.missing.join(', ')}`,
     'cannot-write': (issue) => `${issue.code}: ${issue.message}`,
     'ledger-conflict': (conflict) => `revision ${conflict.rev} of ${conflict.code ?? conflict.id} in the ledger differs from the record in the store, so the record was not imported`,
     'code-taken': (conflict) => `${conflict.code} is taken by another record, so this record of the ledger was not imported (identifier ${conflict.id})`,
@@ -59,6 +63,7 @@ const TEXT = {
     updated: '更新',
     registered: '登记',
     kinds: { req: '需求', ft: '特性', task: '任务', step: '步骤' },
+    hotfix: 'Hotfix',
     count: (word, count) => `${word} ${count}`,
     adopted: '采用文档',
     written: '写入文档',
@@ -87,6 +92,7 @@ const TEXT = {
     updated: 'updated',
     registered: 'Registered',
     kinds: { req: 'requirements', ft: 'features', task: 'tasks', step: 'steps' },
+    hotfix: 'Hotfix entries',
     count: (word, count) => `${count} ${word}`,
     adopted: 'taken from the documents',
     written: 'written into the documents',
@@ -126,7 +132,7 @@ export function childItem(db, rootId, code) {
 
 /** The report of one run of the command. */
 function newReport() {
-  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0 }, adopted: 0, written: 0, moved: 0, conflicts: [], missing: [], codes: [], issues: [], plans: 0, agents: false };
+  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, conflicts: [], missing: [], codes: [], issues: [], plans: 0, agents: false };
 }
 
 /** The status of an entry as a line of the report states it. */
@@ -268,11 +274,49 @@ function syncSuite(ctx, suite) {
     }
   }
 
+  // The Hotfix record of the requirement: every entry with its verification steps, kept in step like the tasks and the steps of a feature.
+  if (suite.hotfix !== null) {
+    const hotfixPath = join(suite.path, suite.files.hotfix);
+    const hotfixStorePath = storePath(root, hotfixPath);
+    for (const [index, entry] of suite.hotfix.entries.entries()) {
+      let item = childItem(db, requirement.id, entry.code);
+      let registered = false;
+      if (!item) {
+        item = register(ctx, { parent: requirement, kind: 'hotfix', code: entry.code, path: hotfixPath, seq: index + 1, status: entry.status });
+        registered = true;
+        if (entry.statusLine === null) report.issues.push({ type: 'no-status-line', path: hotfixStorePath, code: entry.code });
+      } else if (item.path !== hotfixStorePath) {
+        changeRow(db, 'item', item.id, { path: hotfixStorePath });
+        item = getRow(db, 'item', item.id);
+        report.moved += 1;
+      }
+      seen.add(item.id);
+      if (!registered) align(ctx, item, entry.status, () => write(hotfixPath, writeStatus(textOf(hotfixPath), entry.code, item.status, { lang })));
+      for (const step of entry.steps) {
+        let stored = childItem(db, requirement.id, step.code);
+        registered = false;
+        if (!stored) {
+          stored = register(ctx, { parent: item, kind: 'step', code: step.code, path: hotfixPath, seq: step.seq, status: step.status });
+          registered = true;
+        } else if (stored.path !== hotfixStorePath) {
+          changeRow(db, 'item', stored.id, { path: hotfixStorePath });
+          stored = getRow(db, 'item', stored.id);
+          report.moved += 1;
+        }
+        seen.add(stored.id);
+        if (!registered) align(ctx, stored, step.status, () => write(hotfixPath, writeStatus(textOf(hotfixPath), step.code, stored.status, { lang })));
+      }
+    }
+  }
+
   // The progress summary of the Plan, from the status lines as they are now.
   if (planPath !== null) {
     const features = suite.features.filter((feature) => !duplicated.has(feature.path)).map((feature) => ({ ...feature, lines: textOf(feature.path).split(/\r?\n/) }));
     const plan = textOf(planPath);
-    const updated = writeProgress(plan, features, { lang });
+    // The Hotfix record is read again: a status this run wrote into it is stated in the summary as it is now.
+    const recordPath = suite.hotfix === null ? null : join(suite.path, suite.files.hotfix);
+    const record = recordPath === null ? null : parseHotfixRecord(textOf(recordPath), { path: recordPath, code: suite.code });
+    const updated = writeProgress(plan, features, { lang, hotfix: record === null ? null : { file: suite.files.hotfix, entries: record.entries } });
     if (updated === null) report.issues.push({ type: 'no-markers', path: storePath(root, planPath) });
     else if (updated !== plan) {
       write(planPath, updated);
@@ -368,8 +412,11 @@ export function reportLines(report, lang) {
   if (report.ledger !== undefined) {
     lines.push(`${text.ledger}${text.colon}${text.inserted} ${report.ledger.inserted}${text.list}${text.updated} ${report.ledger.updated}${text.list}${text.inConflict} ${report.ledger.conflicts.length}`);
   }
+  // The count of the Hotfix entries is stated when there are any, so that a workspace without them reads as before.
+  const registered = Object.entries(text.kinds).map(([kind, word]) => text.count(word, report.registered[kind]));
+  if (report.registered.hotfix > 0) registered.push(text.count(text.hotfix, report.registered.hotfix));
   lines.push(
-    `${text.registered}${text.colon}${Object.entries(text.kinds).map(([kind, word]) => text.count(word, report.registered[kind])).join(text.list)}`,
+    `${text.registered}${text.colon}${registered.join(text.list)}`,
     `${text.adopted} ${report.adopted}${text.list}${text.written} ${report.written}${text.list}${text.moved} ${report.moved}`,
     `${text.plans}${text.colon}${report.plans === 0 ? text.none : text.planUpdated(report.plans)}`,
     `${text.agents}${text.colon}${report.agents ? text.regenerated : text.upToDate}`,

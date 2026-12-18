@@ -2,7 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 // The status values of an item, how a document writes them, and the comparison that keeps a document and the tracking store in step.
 import { featureCode, kindOfCode } from './codes.mjs';
-import { findEntry, parseFeatureDoc, parseStatusLine, STATUS_SYMBOLS, STATUS_WORDS, STATUSES, TODO_SYMBOL } from './docs.mjs';
+import { findEntry, parseFeatureDoc, parseHotfixRecord, parseStatusLine, HOTFIX_WORDS, STATUS_SYMBOLS, STATUS_WORDS, STATUSES, TODO_SYMBOL } from './docs.mjs';
 
 export { STATUSES, STATUS_SYMBOLS, STATUS_WORDS, TODO_SYMBOL };
 export { parseStatusLine, statusFromSymbol } from './docs.mjs';
@@ -18,11 +18,14 @@ const LABELS = { 'zh-CN': '状态', 'en-US': 'Status' };
 
 // The bold span of a status inside a line of a document.
 const STATUS_SPAN = /\*\*\s*(?:状态|Status)\s*[:：]\s*[^*]*?\*\*/;
+// The status is the last field of the line of dates of a Hotfix entry.
+const HOTFIX_STATUS_SPAN = /(\*\*(?:状态|Status)\*\*\s*[:：]\s*).*$/;
 const CHECKBOX = /^(\s*[-*]\s+)\[( |x|X)\]/;
 
-/** The word of a status in a working language, `zh-CN` by default. */
-export function wordsOf(status, lang = 'zh-CN') {
-  const word = STATUS_WORDS[lang]?.[status];
+/** The word of a status in a working language, `zh-CN` by default; a Hotfix entry (`kind`) states the status with its own words — 待排查, 修复中, 已落位. */
+export function wordsOf(status, lang = 'zh-CN', { kind } = {}) {
+  const words = kind === 'hotfix' ? HOTFIX_WORDS[lang] : STATUS_WORDS[lang];
+  const word = words?.[status];
   if (word === undefined) throw new RangeError(`no word for the status ${status} in ${lang}`);
   return word;
 }
@@ -120,6 +123,8 @@ export function setStatusInLine(line, status, { lang = 'zh-CN', todoSymbol } = {
  */
 export function writeStatus(text, code, status, { lang = 'zh-CN' } = {}) {
   const kind = kindOfCode(code);
+  // A Hotfix entry and its verification steps are written into the Hotfix record of the requirement.
+  if (kind === 'hotfix' || (kind === 'step' && code.startsWith('HOTFIX'))) return writeHotfixStatus(text, code, status, { lang });
   if (kind !== 'ft' && kind !== 'task' && kind !== 'step') throw new RangeError(`${code} is not the code of a feature, a task or a step`);
   const doc = parseFeatureDoc(text, { code: featureCode(code) });
   const entry = findEntry(doc, code);
@@ -136,4 +141,26 @@ export function writeStatus(text, code, status, { lang = 'zh-CN' } = {}) {
   // A feature that has not started is marked `⏳`; any other entry keeps the symbol of `todo` its line has.
   const todoSymbol = kind === 'ft' || current?.symbol === TODO_SYMBOL ? TODO_SYMBOL : '⬜';
   return replaceLine(text, entry.statusLine, (line) => setStatusInLine(line, status, { lang, todoSymbol }));
+}
+
+/**
+ * Writes a status back into the Hotfix record of a requirement: the status
+ * words at the end of the line of dates of an entry, or the checkbox of a
+ * verification step. Only the target line changes; when the entry already
+ * has the status, the text is returned as it is. An entry without the line
+ * that states its status cannot be written to.
+ */
+function writeHotfixStatus(text, code, status, { lang }) {
+  const record = parseHotfixRecord(text);
+  const entry = findEntry(record, code);
+  if (!entry) throw new Error(`${code} is not in the Hotfix record`);
+  if (entry.kind === 'step') {
+    if (!STEP_STATUSES.includes(status)) throw new RangeError(`a step is either todo or done, not ${status}`);
+    if (entry.status === status) return text;
+    return replaceLine(text, entry.line, (line) => line.replace(CHECKBOX, `$1${checkboxOf(status)}`));
+  }
+  if (!STATUSES.includes(status)) throw new RangeError(`unknown status: ${status}`);
+  if (entry.statusLine === null) throw new Error(`${code} has no line in the Hotfix record that states its status`);
+  if (entry.status === status) return text;
+  return replaceLine(text, entry.statusLine, (line) => line.replace(HOTFIX_STATUS_SPAN, `$1${symbolOf(status)} ${wordsOf(status, lang, { kind: 'hotfix' })}`));
 }

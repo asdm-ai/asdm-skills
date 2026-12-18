@@ -118,7 +118,7 @@ test('插入：the code of an inserted feature carries a capital letter, and so 
   for (const text of ['FT4A', 'FT04AA', 'FT04a', 'TASK4A', 'TASK4AA.1', 'TASK4A.A', 'STEP4A.1', 'FT04A1']) assert.equal(parseCode(text), null, text);
   assert.throws(() => formatCode('ft', [4], { letter: 'AB' }), /one capital letter/);
   assert.throws(() => formatCode('ft', [4], { letter: 'a' }), /one capital letter/);
-  assert.throws(() => formatCode('req', [1], { letter: 'A' }), /a requirement has none/);
+  assert.throws(() => formatCode('req', [1], { letter: 'A' }), /only a feature, a task or a step has one/);
   // The feature and the parent of a code with a letter are named with the letter.
   assert.equal(featureCode('TASK4A.1'), 'FT04A');
   assert.equal(featureCode('STEP4A.1.1'), 'FT04A');

@@ -231,6 +231,11 @@ test('插入：ft create --after gives an inserted feature the next letter after
   // A feature that is not inserted still takes the next number.
   const next = await create('--slug', 'third', '--title', '第三');
   assert.match(next.stdout, /^已创建 FT03：/);
+  // The progress summary of the Plan states the inserted feature at once, between the feature it follows and the next one.
+  const plan = readFileSync(join(workspace.suite('REQ001'), 'REQ001-Plan-one.md'), 'utf8');
+  const place = (code) => plan.indexOf(`| **[${code}](`);
+  assert.ok(place('FT01') < place('FT01A') && place('FT01A') < place('FT01B') && place('FT01B') < place('FT01C') && place('FT01C') < place('FT01E') && place('FT01E') < place('FT02') && place('FT02') < place('FT03'), plan);
+  assert.match(next.stdout, /Plan 的进度概要已随之更新。/);
   // The inserted features are registered.
   assert.deepEqual(
     workspace
@@ -243,6 +248,8 @@ test('插入：ft create --after gives an inserted feature the next letter after
       ['FT01A', 1],
       ['FT01B', 1],
       ['FT01C', 1],
+      // The hand-written document was registered by the run of sync that follows the command, in the order of the documents.
+      ['FT01D', 5],
       ['FT01E', 1],
       ['FT02', 2],
       ['FT03', 3],
@@ -313,7 +320,72 @@ test('the messages of an English workspace are in English', { skip: NEEDS_SQLITE
   const created = await call(workspace.root, ['req', 'create', '--slug', 'demo', '--title', 'A Demo']);
   assert.match(created.stdout, /^Created REQ001: \.asdm\/workspace\/backlogs\/REQ001\n/);
   const feature = await call(workspace.root, ['ft', 'create', '--req', 'REQ001', '--slug', 'first', '--title', 'The First']);
-  assert.match(feature.stdout, /^Created FT01: \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-first\.md\nThe progress summary of the Plan is updated by a run of asdm-backlogs sync\.\n$/);
+  assert.match(feature.stdout, /^Created FT01: \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-first\.md\nThe progress summary of the Plan was updated with it\.\n/);
   const reserved = await call(workspace.root, ['req', 'reserve', '2', 'later']);
   assert.equal(reserved.stdout, 'REQ002 is reserved for later.\n');
+});
+
+test('Hotfix：hotfix create makes the record of a requirement from the template and appends entries with the next numbers', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await ready(t);
+  const root = workspace.root;
+  assert.equal((await call(root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
+  const record = join(workspace.suite('REQ001'), 'REQ001-Hotfix-demo.md');
+  // Without a title the record alone is made from the template, and only once.
+  const made = await call(root, ['hotfix', 'create', '--req', 'REQ001']);
+  assert.equal(made.code, 0, made.stderr);
+  assert.match(made.stdout, /^已建出 Hotfix 记录：\.asdm\/workspace\/backlogs\/REQ001\/REQ001-Hotfix-demo\.md\n/);
+  const template = readFileSync(record, 'utf8');
+  assert.match(template, /^# REQ001 Hotfix 记录\n/);
+  assert.ok(template.includes('(./REQ001-Plan-demo.md)'), template);
+  for (const section of ['问题', '根因', '修复', '影响范围', '验证', '与特性的关系']) assert.ok(template.includes(`### ${section}`), section);
+  assert.equal(template.includes('{{'), false);
+  assert.equal((await call(root, ['hotfix', 'create', '--req', 'REQ001'])).code, 0);
+  assert.equal(readFileSync(record, 'utf8'), template);
+  assert.match((await call(root, ['list', '--req', 'REQ001'])).stdout, /\n共 1 个条目：需求 1、特性 0、任务 0、步骤 0。\n$/);
+  // With a title an entry is appended with the next number, registered and stated in the Plan at once.
+  const first = await call(root, ['hotfix', 'create', '--req', 'REQ001', '--title', '看板的列太窄', '--found', '看板的计划视图']);
+  assert.equal(first.code, 0, first.stderr);
+  assert.match(first.stdout, /^已登记 HOTFIX1：\.asdm\/workspace\/backlogs\/REQ001\/REQ001-Hotfix-demo\.md\nPlan 的进度概要已随之更新。\n/);
+  const text = readFileSync(record, 'utf8');
+  assert.ok(text.startsWith(template));
+  assert.match(text, /\n## HOTFIX1：看板的列太窄（\d{4}-\d{2}-\d{2} 立档 · 待排查）\n\n\*\*日期\*\*：\d{4}-\d{2}-\d{2}　\*\*发现环节\*\*：看板的计划视图　\*\*状态\*\*：待排查\n\n### 问题\n\n### 根因\n\n### 修复\n\n### 影响范围\n\n### 验证\n\n### 与特性的关系\n\n$/);
+  const second = await call(root, ['hotfix', 'create', '--req', 'REQ001', '--title', '列表不显示计划']);
+  assert.equal(second.code, 0, second.stderr);
+  assert.match(second.stdout, /^已登记 HOTFIX2：/);
+  const full = readFileSync(record, 'utf8');
+  assert.deepEqual(
+    workspace.items().filter((item) => item.kind === 'hotfix').map((item) => [item.code, item.status, item.seq, item.path]),
+    [
+      ['HOTFIX1', 'todo', 1, '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md'],
+      ['HOTFIX2', 'todo', 2, '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md'],
+    ],
+  );
+  const plan = readFileSync(join(workspace.suite('REQ001'), 'REQ001-Plan-demo.md'), 'utf8');
+  assert.match(plan, /\| \*\*\[HOTFIX1\]\(\.\/REQ001-Hotfix-demo\.md\)\*\* \| \*\*看板的列太窄\*\* \| ⬜ 待排查 \|\n\| \*\*\[HOTFIX2\]\(\.\/REQ001-Hotfix-demo\.md\)\*\* \| \*\*列表不显示计划\*\* \| ⬜ 待排查 \|/);
+  assert.match((await call(root, ['list', '--req', 'REQ001'])).stdout, /  HOTFIX1  看板的列太窄  ⬜ 待排查\n  HOTFIX2  列表不显示计划  ⬜ 待排查\n共 3 个条目：需求 1、特性 0、任务 0、步骤 0、Hotfix 2。\n/);
+  // A requirement that is not registered, a code that is not a requirement and a title that is not one line are refused, and nothing is written.
+  assert.equal((await call(root, ['hotfix', 'create', '--req', 'REQ009'])).code, 1);
+  assert.equal((await call(root, ['hotfix', 'create', '--req', 'TASK1.1'])).code, 2);
+  assert.equal((await call(root, ['hotfix', 'create', '--req', 'REQ001', '--title', '两\n行'])).code, 2);
+  assert.equal((await call(root, ['hotfix', 'create', '--req', 'REQ001', '--title', '   '])).code, 2);
+  assert.equal(readFileSync(record, 'utf8'), full);
+});
+
+test('Hotfix：an English workspace gets the English record, entries and messages', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await ready(t, 'en-US');
+  const root = workspace.root;
+  assert.equal((await call(root, ['req', 'create', '--slug', 'demo', '--title', 'A Demo'])).code, 0);
+  const created = await call(root, ['hotfix', 'create', '--req', 'REQ001', '--title', 'Narrow columns']);
+  assert.equal(created.code, 0, created.stderr);
+  assert.match(created.stdout, /^Registered HOTFIX1: \.asdm\/workspace\/backlogs\/REQ001\/REQ001-Hotfix-demo\.md\nThe progress summary of the Plan was updated with it\.\n/);
+  const record = readFileSync(join(workspace.suite('REQ001'), 'REQ001-Hotfix-demo.md'), 'utf8');
+  assert.match(record, /^# REQ001 Hotfix record\n/);
+  assert.match(record, /\n## HOTFIX1: Narrow columns \(\d{4}-\d{2}-\d{2} · To triage\)\n\n\*\*Date\*\*: \d{4}-\d{2}-\d{2} \*\*Found in\*\*: \(to be stated\) \*\*Status\*\*: To triage\n/);
+  for (const section of ['Problem', 'Root cause', 'Fix', 'Scope', 'Verification', 'Relation to the features']) assert.ok(record.includes(`### ${section}`), section);
+  assert.equal(record.includes('{{'), false);
+  // The entry states its sections and reads as not started, so the workspace has no problem.
+  const check = await call(root, ['check']);
+  assert.equal(check.code, 0, check.stderr);
+  assert.match(check.stdout, /No problems were found\./);
+  assert.match((await call(root, ['list', '--req', 'REQ001'])).stdout, /  HOTFIX1  Narrow columns  ⬜ To triage\n/);
 });
