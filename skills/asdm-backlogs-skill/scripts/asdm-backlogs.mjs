@@ -5,6 +5,7 @@
 import { realpathSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CommandError, usage } from './lib/options.mjs';
 
 /** Absolute path of the skill directory (the one that contains SKILL.md). */
 export const skillDir = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -44,24 +45,46 @@ export function skillVersion() {
   return readSkillMeta().metadata?.version ?? '0.0.0';
 }
 
-const USAGE = 'Usage: asdm-backlogs --version';
+// The commands of the skill. A module is loaded when its command runs, so that
+// `--version` and `--help` do not load node:sqlite.
+const COMMANDS = {
+  init: { usage: 'init [--lang zh-CN | en-US]', description: 'Prepare the workspace for tracking and create its data directory', load: () => import('./lib/cli-init.mjs').then((module) => module.init) },
+};
+
+const HELP_WIDTH = Math.max(...Object.values(COMMANDS).map((command) => command.usage.length), '--version, -v'.length) + 3;
+
+/** The help text: one line per command and for the two options. */
+const USAGE = `Usage: asdm-backlogs <command> [options]
+
+Commands:
+${Object.values(COMMANDS).map((command) => `  ${command.usage.padEnd(HELP_WIDTH)}${command.description}`).join('\n')}
+  ${'--version, -v'.padEnd(HELP_WIDTH)}Print the version of the skill
+  ${'--help, -h'.padEnd(HELP_WIDTH)}Print this help`;
 
 /**
- * Runs the command line with the given arguments and output streams and
- * returns the exit code. Version 0.1.0 answers `--version` only.
+ * Runs the command line with the given arguments, streams and working
+ * directory and returns the exit code: 0 when the command was carried out,
+ * 1 when it could not be, and 2 for a command line that is not well formed.
  */
-export function run(argv, { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const [first] = argv;
-  if (argv.length === 1 && (first === '--version' || first === '-v')) {
-    stdout.write(`asdm-backlogs ${skillVersion()}\n`);
-    return 0;
+export async function run(argv, { stdout = process.stdout, stderr = process.stderr, stdin = process.stdin, cwd = process.cwd() } = {}) {
+  const [name, ...args] = argv;
+  try {
+    if (args.length === 0 && (name === '--version' || name === '-v')) {
+      stdout.write(`asdm-backlogs ${skillVersion()}\n`);
+      return 0;
+    }
+    if (args.length === 0 && (name === '--help' || name === '-h')) {
+      stdout.write(`${USAGE}\n`);
+      return 0;
+    }
+    const command = name === undefined ? undefined : COMMANDS[name];
+    if (!command) throw usage(`unknown command or option: ${name ?? ''}`);
+    return await (await command.load())({ args, cwd, stdin, stdout, stderr });
+  } catch (error) {
+    if (!(error instanceof CommandError)) throw error;
+    stderr.write(`asdm-backlogs: ${error.message}\n${error.exitCode === 2 ? `${USAGE}\n` : ''}`);
+    return error.exitCode;
   }
-  if (argv.length === 1 && (first === '--help' || first === '-h')) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  stderr.write(`asdm-backlogs: unknown option: ${first ?? ''}\n${USAGE}\n`);
-  return 2;
 }
 
 // Links are resolved before the comparison: a symbolic link to this file (the bin of the npm
@@ -82,5 +105,13 @@ if (invokedDirectly()) {
     if (error.code === 'EPIPE') process.exit(0);
     throw error;
   });
-  process.exitCode = run(process.argv.slice(2));
+  run(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error) => {
+      process.stderr.write(`asdm-backlogs: ${error.stack ?? error}\n`);
+      process.exitCode = 1;
+    },
+  );
 }

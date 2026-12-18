@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// Shared helpers of the tests: whether node:sqlite is available, and records for a store.
+// Shared helpers of the tests: whether node:sqlite is available, records for a store, a workspace in a temporary directory and a call of the command line.
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { run } from '../scripts/asdm-backlogs.mjs';
 import { insertRow, newGuid, nowIso, openDatabase } from '../scripts/lib/schema.mjs';
 
 /** Whether the Node.js that runs the tests ships `node:sqlite`. */
@@ -43,4 +47,45 @@ export function assign(db, backlogId, itemId, { id = newGuid(), addedAt = nowIso
 /** Links two items and returns the row of the link. */
 export function link(db, fromId, toId, { type = 'depends_on' } = {}) {
   return insertRow(db, 'link', { from_id: fromId, to_id: toId, type });
+}
+
+/**
+ * A minimal workspace in a temporary directory: the management area `.asdm`
+ * and nothing else. Returns its root directory and a function that removes it.
+ */
+export function makeWorkspace() {
+  const root = mkdtempSync(join(tmpdir(), 'asdm-backlogs-'));
+  mkdirSync(join(root, '.asdm'));
+  return { root, remove: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+/** A stream that collects what is written to it. */
+export function collector() {
+  const chunks = [];
+  return {
+    write(chunk) {
+      chunks.push(String(chunk));
+      return true;
+    },
+    get text() {
+      return chunks.join('');
+    },
+  };
+}
+
+/**
+ * Runs the command line in the directory `cwd` and returns its exit code
+ * with the output; `stdin` replaces the standard input.
+ */
+export async function call(cwd, argv, { stdin } = {}) {
+  const stdout = collector();
+  const stderr = collector();
+  const code = await run(argv, { cwd, stdin, stdout, stderr });
+  return { code, stdout: stdout.text, stderr: stderr.text };
+}
+
+/** A temporary directory without a workspace; returns it and a function that removes it. */
+export function makeBareDirectory() {
+  const dir = mkdtempSync(join(tmpdir(), 'asdm-backlogs-bare-'));
+  return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
