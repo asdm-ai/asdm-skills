@@ -282,17 +282,15 @@ function syncSuite(ctx, suite) {
 }
 
 /**
- * `sync`: imports the ledger, registers the requirements, the features, the
- * tasks and the steps the documents hold, keeps every status in step between
- * the documents and the store, writes the progress summary of every Plan and
- * exports the ledger. Returns the exit code: 1 when there is a conflict or
- * something is missing, as the user has to look at it.
+ * Keeps an open workspace in step, as `sync` does: imports the ledger,
+ * registers the requirements, the features, the tasks and the steps the
+ * documents hold, keeps every status in step between the documents and the
+ * store, writes the progress summary of every Plan, exports the ledger and
+ * compiles `AGENTS.md` when the shared memory is newer. Returns the report;
+ * the command line and the board are both built on it.
  */
-export function sync({ args = [], cwd, stdout }) {
-  parseOptions(args, [], 'sync');
-  const workspace = openWorkspace({ cwd });
+export function syncWorkspace(workspace) {
   const { root, paths, db, lang } = workspace;
-  const text = TEXT[lang];
   const report = newReport();
   // Every document is read once per run and written back as it stands now.
   const texts = new Map();
@@ -306,63 +304,95 @@ export function sync({ args = [], cwd, stdout }) {
   };
   const seen = new Set();
   const ctx = { db, root, report, seen, textOf, write, lang };
-  try {
-    transaction(db, () => {
-      // 1. The ledger.
-      if (existsSync(paths.ledger)) {
-        const ledger = readFileSync(paths.ledger, 'utf8');
-        if (ledger.trim() !== '') {
-          report.ledger = importLedger(db, ledger);
-          for (const conflict of report.ledger.conflicts) {
-            if (conflict.reason === 'code') report.codes.push({ type: 'code-taken', ...conflict });
-            else report.issues.push({ type: 'ledger-conflict', ...conflict });
-          }
+  transaction(db, () => {
+    // 1. The ledger.
+    if (existsSync(paths.ledger)) {
+      const ledger = readFileSync(paths.ledger, 'utf8');
+      if (ledger.trim() !== '') {
+        report.ledger = importLedger(db, ledger);
+        for (const conflict of report.ledger.conflicts) {
+          if (conflict.reason === 'code') report.codes.push({ type: 'code-taken', ...conflict });
+          else report.issues.push({ type: 'ledger-conflict', ...conflict });
         }
       }
-      // 2 and 3. The documents.
-      for (const entry of entriesOf(paths.backlogs).sort((a, b) => a.name.localeCompare(b.name))) {
-        const path = join(paths.backlogs, entry.name);
-        if (entry.isDirectory() && kindOfCode(entry.name) === 'req') {
-          const suite = scanSuite(path);
-          for (const issue of suite.issues) {
-            if (issue.type === 'duplicate-feature') report.codes.push({ type: 'code-duplicate', path: storePath(root, issue.path), code: issue.code });
-            else report.issues.push({ ...issue, path: storePath(root, issue.path ?? path) });
-          }
-          syncSuite(ctx, suite);
-        } else {
-          report.issues.push({ type: 'unrecognized', path: storePath(root, path) });
-        }
-      }
-      // What the store holds and the documents hold no longer.
-      report.missing.push(...missingOf(ctx));
-    });
-
-    // 5. The ledger and AGENTS.md.
-    writeLedger(paths, db);
-    const newer = MEMORY_FILES.some(([, file]) => {
-      const memory = join(paths.memory, file);
-      return existsSync(memory) && (!existsSync(paths.agents) || statSync(memory).mtimeMs > statSync(paths.agents).mtimeMs);
-    });
-    report.agents = !existsSync(paths.agents) || newer;
-    if (report.agents) writeFileSync(paths.agents, compileAgentsMd(paths.memory, workspace.manifest, lang));
-
-    // 6. The summary.
-    const lines = [];
-    if (report.ledger !== undefined) {
-      lines.push(`${text.ledger}${text.colon}${text.inserted} ${report.ledger.inserted}${text.list}${text.updated} ${report.ledger.updated}${text.list}${text.inConflict} ${report.ledger.conflicts.length}`);
     }
-    lines.push(
-      `${text.registered}${text.colon}${Object.entries(text.kinds).map(([kind, word]) => text.count(word, report.registered[kind])).join(text.list)}`,
-      `${text.adopted} ${report.adopted}${text.list}${text.written} ${report.written}${text.list}${text.moved} ${report.moved}`,
-      `${text.plans}${text.colon}${report.plans === 0 ? text.none : text.planUpdated(report.plans)}`,
-      `${text.agents}${text.colon}${report.agents ? text.regenerated : text.upToDate}`,
-    );
-    lines.push(...group(text.conflicts, report.conflicts.map((item) => text.conflict(item, statusLabel(item.document, lang), statusLabel(item.store, lang)))));
-    lines.push(...group(text.codes, report.codes.map((item) => ISSUE_LINES[lang][item.type](item))));
-    lines.push(...group(text.missing, report.missing.map((item) => (item.reason === 'file' ? text.missingFile : text.missingEntry)(item.path, codesOf(item.codes), item.codes.length))));
-    lines.push(...group(text.issues, report.issues.map((item) => ISSUE_LINES[lang][item.type](item))));
+    // 2 and 3. The documents.
+    for (const entry of entriesOf(paths.backlogs).sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join(paths.backlogs, entry.name);
+      if (entry.isDirectory() && kindOfCode(entry.name) === 'req') {
+        const suite = scanSuite(path);
+        for (const issue of suite.issues) {
+          if (issue.type === 'duplicate-feature') report.codes.push({ type: 'code-duplicate', path: storePath(root, issue.path), code: issue.code });
+          else report.issues.push({ ...issue, path: storePath(root, issue.path ?? path) });
+        }
+        syncSuite(ctx, suite);
+      } else {
+        report.issues.push({ type: 'unrecognized', path: storePath(root, path) });
+      }
+    }
+    // What the store holds and the documents hold no longer.
+    report.missing.push(...missingOf(ctx));
+  });
+
+  // 5. The ledger and AGENTS.md.
+  writeLedger(paths, db);
+  const newer = MEMORY_FILES.some(([, file]) => {
+    const memory = join(paths.memory, file);
+    return existsSync(memory) && (!existsSync(paths.agents) || statSync(memory).mtimeMs > statSync(paths.agents).mtimeMs);
+  });
+  report.agents = !existsSync(paths.agents) || newer;
+  if (report.agents) writeFileSync(paths.agents, compileAgentsMd(paths.memory, workspace.manifest, lang));
+  return report;
+}
+
+/** Whether a report holds something the user has to look at: a conflict, a code that appears twice or something that is missing. */
+export function hasProblems(report) {
+  return report.conflicts.length + report.codes.length + report.missing.length > 0;
+}
+
+/** The lines of the groups of problems of a report — the conflicts, the codes that appear twice, what is missing and the issues of the documents — with the count of each; nothing when there is none. */
+export function problemLines(report, lang) {
+  const text = TEXT[lang];
+  return [
+    ...group(text.conflicts, report.conflicts.map((item) => text.conflict(item, statusLabel(item.document, lang), statusLabel(item.store, lang)))),
+    ...group(text.codes, report.codes.map((item) => ISSUE_LINES[lang][item.type](item))),
+    ...group(text.missing, report.missing.map((item) => (item.reason === 'file' ? text.missingFile : text.missingEntry)(item.path, codesOf(item.codes), item.codes.length))),
+    ...group(text.issues, report.issues.map((item) => ISSUE_LINES[lang][item.type](item))),
+  ];
+}
+
+/** The lines of the report of a run of `sync`: the counts, then the groups of problems. */
+export function reportLines(report, lang) {
+  const text = TEXT[lang];
+  const lines = [];
+  if (report.ledger !== undefined) {
+    lines.push(`${text.ledger}${text.colon}${text.inserted} ${report.ledger.inserted}${text.list}${text.updated} ${report.ledger.updated}${text.list}${text.inConflict} ${report.ledger.conflicts.length}`);
+  }
+  lines.push(
+    `${text.registered}${text.colon}${Object.entries(text.kinds).map(([kind, word]) => text.count(word, report.registered[kind])).join(text.list)}`,
+    `${text.adopted} ${report.adopted}${text.list}${text.written} ${report.written}${text.list}${text.moved} ${report.moved}`,
+    `${text.plans}${text.colon}${report.plans === 0 ? text.none : text.planUpdated(report.plans)}`,
+    `${text.agents}${text.colon}${report.agents ? text.regenerated : text.upToDate}`,
+  );
+  lines.push(...problemLines(report, lang));
+  return lines;
+}
+
+/**
+ * `sync`: imports the ledger, registers the requirements, the features, the
+ * tasks and the steps the documents hold, keeps every status in step between
+ * the documents and the store, writes the progress summary of every Plan and
+ * exports the ledger. Returns the exit code: 1 when there is a conflict or
+ * something is missing, as the user has to look at it.
+ */
+export function sync({ args = [], cwd, stdout }) {
+  parseOptions(args, [], 'sync');
+  const workspace = openWorkspace({ cwd });
+  try {
+    const report = syncWorkspace(workspace);
+    const lines = reportLines(report, workspace.lang);
     stdout.write(`${lines.join('\n')}\n`);
-    return report.conflicts.length + report.codes.length + report.missing.length > 0 ? 1 : 0;
+    return hasProblems(report) ? 1 : 0;
   } finally {
     workspace.close();
   }

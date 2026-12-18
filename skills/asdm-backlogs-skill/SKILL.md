@@ -35,14 +35,15 @@ asdm-backlogs ft create --req REQnnn --slug <slug> --title <title>   # the next 
 asdm-backlogs req reserve <number> <slug>                     # keep a number for a requirement that is to come
 asdm-backlogs sync                                            # import the ledger, register, align the statuses, export the ledger
 asdm-backlogs check                                           # report the problems; change nothing
-asdm-backlogs list [--req REQnnn] [--status <status>]         # the entries by level with their status
+asdm-backlogs list [--req REQnnn] [--status <status>]         # the entries by level with their status; a requirement with its plan
 asdm-backlogs renumber REQnnn                                 # a new number for a requirement whose number is in conflict
+asdm-backlogs board                                           # the local board of the personal mode, on http://localhost:5279
 asdm-backlogs --version
 ```
 
-**English.** `init` prepares a workspace: it finds the root that holds `.asdm`, completes the standard skeleton, takes the working language and creates the data directory `.asdm/workspace/.data/` with the tracking store, the settings and the ledger `backlogs.jsonl`. `req create` and `ft create` allocate a number and write the documents from the templates in `assets/templates/`. `sync` is the command that keeps everything in step: it imports the ledger, registers what the documents hold, compares every status of a document with the store and writes the progress summary of every Plan between its two markers; run it after documents were changed by hand, after a pull and before a status is reported. `check` reports the same without changing anything; `list` reads the store. A command ends with exit code 1 when there is a conflict, when something is missing or when it could not be carried out, and with 2 for a command line that is not well formed.
+**English.** `init` prepares a workspace: it finds the root that holds `.asdm`, completes the standard skeleton, takes the working language and creates the data directory `.asdm/workspace/.data/` with the tracking store, the settings and the ledger `backlogs.jsonl`. `req create` and `ft create` allocate a number and write the documents from the templates in `assets/templates/`. `sync` is the command that keeps everything in step: it imports the ledger, registers what the documents hold, compares every status of a document with the store and writes the progress summary of every Plan between its two markers; run it after documents were changed by hand, after a pull and before a status is reported. `check` reports the same without changing anything; `list` reads the store and names the plan a requirement is in. `board` starts the local board on the fixed port 5279 of this machine and prints its address with the access token of this start; the token is also written to `.asdm/workspace/.data/board-token` for a script to read, stays out of Git and is removed when the board stops. The board keeps the workspace in step before it reads and after it writes, changes a status in the document through the write-back of the library, moves a requirement between the plans, creates requirements and plans, and opens a document; its interface answers only to a call that carries the token and names this machine as its host. A command ends with exit code 1 when there is a conflict, when something is missing or when it could not be carried out, and with 2 for a command line that is not well formed.
 
-**中文。** `init` 准备工作区：找到含 `.asdm` 的工作区根目录，补齐标准骨架，确定工作语言，建出数据目录 `.asdm/workspace/.data/`（跟踪库、设置文件与账本 `backlogs.jsonl`）。`req create` 与 `ft create` 取号，并用 `assets/templates/` 里的模板建出文档。`sync` 负责保持一致：导入账本、登记文档里的条目、比较每个条目在文档与跟踪库里的状态、在每个 Plan 的两个标记之间写进度概要；手工改过文档、拉取之后、报告状态之前都运行它。`check` 报告同样的问题但不改动任何东西；`list` 读取跟踪库。有冲突、有缺失或命令无法执行时以退出码 1 结束，命令行写法不对时以 2 结束。
+**中文。** `init` 准备工作区：找到含 `.asdm` 的工作区根目录，补齐标准骨架，确定工作语言，建出数据目录 `.asdm/workspace/.data/`（跟踪库、设置文件与账本 `backlogs.jsonl`）。`req create` 与 `ft create` 取号，并用 `assets/templates/` 里的模板建出文档。`sync` 负责保持一致：导入账本、登记文档里的条目、比较每个条目在文档与跟踪库里的状态、在每个 Plan 的两个标记之间写进度概要；手工改过文档、拉取之后、报告状态之前都运行它。`check` 报告同样的问题但不改动任何东西；`list` 读取跟踪库，并写明需求所在的计划。有冲突、有缺失或命令无法执行时以退出码 1 结束，`board` 在本机固定的 5279 端口启动个人版看板，打印带本次访问令牌的地址；令牌同时写进 `.asdm/workspace/.data/board-token` 供脚本读取，不入库，看板停止时删除。看板在读取之前和写入之后让工作区保持一致，经程序库的写回函数改动文档里的状态，在计划之间移动需求，新建需求与计划，打开文档；接口只应答带着令牌、以本机地址为主机的调用。有冲突、有缺失或命令无法执行时以退出码 1 结束，命令行写法不对时以 2 结束。
 
 ## Library / 程序库
 
@@ -54,6 +55,9 @@ asdm-backlogs --version
 | `scripts/lib/status.mjs` | The status values, their symbols and lines, and the three-way comparison that keeps documents and the store in step / 状态值、符号与状态行，以及保持文档与跟踪库一致的三方比较 |
 | `scripts/lib/ledger.mjs` | Exporting the store to JSON Lines and importing it back with the revision rules / 把跟踪库导出为 JSON Lines，并按修订号规则导入 |
 | `scripts/lib/progress.mjs` | The status line and the progress summary of a Plan / Plan 的状态行与进度概要 |
+| `scripts/lib/backlogs.mjs` | The plans: creating one, putting a requirement into one and taking it out again / 计划：新建、把需求放入计划与移出计划 |
+| `scripts/lib/board/server.mjs` | The local service of the board and the `board` command: the interface of the board on the library, the page, the access token / 看板的本地服务与 `board` 命令：建在程序库之上的看板接口、页面与访问令牌 |
+| `board/` | The page of the board — `index.html`, `app.js` and `style.css` — served as it is, without a build; the plan view with a column for the requirements that are not scheduled and one per plan, and the view of one requirement with its features, tasks and steps / 看板页面——`index.html`、`app.js` 与 `style.css`——不需要构建，由服务原样提供；计划视图有「未排期」一列和每个计划一列，需求详情视图列出需求下的特性、任务与步骤 |
 | `scripts/lib/paths.mjs`, `manifest.mjs`, `workspace.mjs` | The root of the workspace and its paths; the manifest and `AGENTS.md`; opening the store / 工作区根目录与各路径；manifest 与 `AGENTS.md`；打开跟踪库 |
 | `scripts/lib/cli-*.mjs` | The commands above, one module per group of commands / 上面的命令，每组命令一个模块 |
 
@@ -71,3 +75,5 @@ asdm-backlogs --version
    **先 `init`，每次改动后 `sync`。** 在一个工作区里先运行一次 `init`；手工改过文档、拉取之后、报告状态之前运行 `sync`；`check` 说明 `sync` 会处理什么、会把什么留给用户。
 6. **The progress summary of a Plan belongs to `sync`.** Do not edit the table between `<!-- backlogs:progress:start -->` and `<!-- backlogs:progress:end -->` by hand when the status of a task changes: update the status line in the feature document and run `sync`. The columns beyond the third are the Plan's own and are kept.
    **Plan 的进度概要由 `sync` 维护。** 任务状态变化时不要手工修改两个标记之间的表格：改特性文档里的状态行，再运行 `sync`。第三列以外的列属于 Plan，会原样保留。
+7. **The access token of the board never enters a product.** `board` prints the address of the board with the token of this start; a script reads the token from `.asdm/workspace/.data/board-token`. Record its length or its first six characters only, and stop the board when the work with it is done.
+   **看板的访问令牌不进产物。** `board` 打印带本次访问令牌的看板地址；脚本从 `.asdm/workspace/.data/board-token` 读取令牌。只记录它的长度或前六位，用完看板就停掉它。

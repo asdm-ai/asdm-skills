@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { join } from 'node:path';
+import test from 'node:test';
+import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
+import { changeRow, openDatabase } from '../scripts/lib/schema.mjs';
+import { ensureDataIgnored } from '../scripts/lib/manifest.mjs';
+import { openWorkspace } from '../scripts/lib/workspace.mjs';
+import { call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+
+const FEATURE = `# REQ001 特性 1：登录
+
+> **状态：⏳ 待开始**
+
+### TASK1.1: 建页
+
+**状态：⬜ 待开始**
+
+- [ ] **STEP1.1.1**（静态·准备）：准备。
+- [ ] **STEP1.1.2**（静态·检查）：检查。
+
+### TASK1.2: 联调
+
+**状态：⬜ 待开始**
+
+- [ ] **STEP1.2.1**（静态·联调）：联调。
+`;
+
+const TOKEN = 'test-token-of-the-board';
+
+/**
+ * A workspace in a temporary directory — initialized, with a requirement and
+ * a feature document written by hand — and its board on a free port. The
+ * board, the store and the directory close and go away when the test ends,
+ * in that order.
+ */
+async function setup(t, { start = true } = {}) {
+  const made = makeWorkspace();
+  let workspace;
+  let board;
+  t.after(async () => {
+    if (board) await board.close();
+    if (workspace) workspace.close();
+    made.remove();
+  });
+  assert.equal((await call(made.root, ['init', '--lang', 'zh-CN'])).code, 0);
+  assert.equal((await call(made.root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
+  const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
+  const feature = join(suite, 'REQ001-FT01-login.md');
+  const plan = join(suite, 'REQ001-Plan-demo.md');
+  writeFileSync(feature, FEATURE);
+  const opened = [];
+  workspace = openWorkspace({ cwd: made.root });
+  if (start) {
+    board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async (file) => (opened.push(file), true) });
+  }
+  return {
+    root: made.root,
+    suite,
+    feature,
+    plan,
+    workspace,
+    board,
+    opened,
+    read: (file) => readFileSync(file, 'utf8'),
+    data: join(made.root, '.asdm', 'workspace', '.data'),
+    store: () => {
+      const db = openDatabase(join(made.root, '.asdm', 'workspace', '.data', 'backlogs.db'), { readOnly: true });
+      try {
+        return db.prepare('SELECT * FROM item WHERE deleted_at IS NULL ORDER BY kind, code').all();
+      } finally {
+        db.close();
+      }
+    },
+  };
+}
+
+/** A call of the interface of the board; `token` `null` leaves the token out, `headers` replace what the request states by default. */
+function callApi(board, path, { method = 'GET', body, token = TOKEN, headers = {} } = {}) {
+  const { pathname, search } = new URL(path, board.base);
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: '127.0.0.1',
+        port: board.port,
+        path: `${pathname}${search}`,
+        method,
+        headers: {
+          ...(token === null ? {} : { [TOKEN_HEADER]: token }),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...headers,
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          const json = res.headers['content-type']?.startsWith('application/json') ? true : false;
+          resolve({ status: res.statusCode, text, json: json ? JSON.parse(text) : null, headers: res.headers });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+}
+
+const setStatus = (board, code, status, extra = {}) => callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code, status, ...extra } });
+
+test('看板：the board listens on this machine only, on the port it was given', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  assert.equal(board.host, '127.0.0.1');
+  assert.notEqual(board.port, 0);
+  assert.equal(board.url, `http://localhost:${board.port}/?token=${TOKEN}`);
+  assert.equal(board.base, `http://127.0.0.1:${board.port}`);
+  // The host names of this machine are answered.
+  for (const host of [`localhost:${board.port}`, `127.0.0.1:${board.port}`, `[::1]:${board.port}`]) {
+    const result = await callApi(board, '/api/settings', { headers: { host } });
+    assert.equal(result.status, 200, result.text);
+  }
+  // The three files of the page are served as they lie in `board/`, without a build.
+  const script = await callApi(board, '/app.js', { token: null });
+  assert.equal(script.status, 200);
+  assert.match(script.headers['content-type'], /^text\/javascript/);
+  assert.match(script.text, /^\/\/ SPDX-License-Identifier: Apache-2\.0/);
+  const style = await callApi(board, '/style.css', { token: null });
+  assert.equal(style.status, 200);
+  assert.match(style.headers['content-type'], /^text\/css/);
+  assert.match(style.headers['content-security-policy'], /default-src 'self'/);
+});
+
+test('读取：GET /api/tree returns the requirements with their features, tasks and steps', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  const result = await callApi(board, '/api/tree');
+  assert.equal(result.status, 200, result.text);
+  const [requirement] = result.json.requirements;
+  assert.equal(result.json.requirements.length, 1);
+  assert.match(requirement.id, /^[0-9a-f-]{36}$/);
+  const { id, features, ...head } = requirement;
+  assert.deepEqual(head, {
+    code: 'REQ001',
+    status: 'todo',
+    symbol: '⏳',
+    word: '待开始',
+    title: '演示',
+    path: '.asdm/workspace/backlogs/REQ001',
+    reserved: false,
+    slug: null,
+    backlog: null,
+    progress: { tasks: 2, tasksDone: 0, steps: 3, stepsDone: 0 },
+  });
+  assert.equal(features.length, 1);
+  assert.match(features[0].id, /^[0-9a-f-]{36}$/);
+  const { id: featureId, tasks, ...featureHead } = features[0];
+  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⏳', word: '待开始', title: '登录', path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md' });
+  assert.deepEqual(tasks.map((task) => [task.code, task.title, task.status, task.word]), [
+    ['TASK1.1', '建页', 'todo', '待开始'],
+    ['TASK1.2', '联调', 'todo', '待开始'],
+  ]);
+  assert.deepEqual(tasks[0].steps.map((step) => [step.code, step.title, step.status]), [
+    ['STEP1.1.1', '准备', 'todo'],
+    ['STEP1.1.2', '检查', 'todo'],
+  ]);
+  assert.equal(result.json.lang, 'zh-CN');
+  assert.equal(result.json.mode, 'personal');
+  assert.deepEqual(result.json.problems, []);
+  assert.equal(result.headers['cache-control'], 'no-store');
+});
+
+test('写入：POST /api/status changes the status line of the document and keeps the rest of it', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, board, feature, plan, read, data } = await setup(t);
+  const result = await setStatus(board, 'TASK1.1', 'doing');
+  assert.equal(result.status, 200, result.text);
+  assert.equal(result.json.changed, true);
+  // Only the status line of the task changed, byte for byte.
+  assert.equal(read(feature), FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：🔶 进行中**'));
+  assert.match(read(plan), /TASK1\.1: 建页 \| 🔶 进行中 \|/);
+  assert.equal((await callApi(board, '/api/tree')).json.requirements[0].features[0].tasks[0].status, 'doing');
+  // The ledger was exported again.
+  assert.match(read(join(data, 'backlogs.jsonl')), /"code":"TASK1.1"[^\n]*"status":"doing"/);
+  // The same status again changes nothing.
+  const again = await setStatus(board, 'TASK1.1', 'doing');
+  assert.equal(again.json.changed, false);
+  // A feature takes its status line, a step its checkbox.
+  assert.equal((await setStatus(board, 'FT01', 'doing')).status, 200);
+  assert.equal((await setStatus(board, 'STEP1.1.1', 'done')).status, 200);
+  assert.equal(read(feature), FEATURE.replace('> **状态：⏳ 待开始**', '> **状态：🔶 进行中**').replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：🔶 进行中**').replace('- [ ] **STEP1.1.1**', '- [x] **STEP1.1.1**'));
+  assert.equal((await call(root, ['list', '--status', 'doing'])).stdout.split('\n').filter((line) => line.includes('TASK')).length, 1);
+});
+
+test('令牌：a call without the access token, or with a wrong one, is refused with 403', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature, read } = await setup(t);
+  // The page itself is served without a token; the interface never is.
+  const page = await callApi(board, '/', { token: null });
+  assert.equal(page.status, 200);
+  assert.match(page.headers['content-type'], /^text\/html/);
+  assert.match(page.text, /<script type="module" src="\/app.js"><\/script>/);
+  assert.equal((await callApi(board, '/api/tree', { token: null })).status, 403);
+  assert.equal((await callApi(board, '/api/tree', { token: 'another-token' })).status, 403);
+  assert.equal((await callApi(board, '/api/tree', { token: TOKEN.slice(0, -1) })).status, 403);
+  assert.equal((await callApi(board, '/favicon.ico', { token: null })).status, 204);
+  // A write without the token changes nothing.
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.2', status: 'done' }, token: null })).status, 403);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.2', status: 'done' }, token: 'another-token' })).status, 403);
+  assert.equal(read(feature), FEATURE);
+});
+
+test('地址：a request under another host is refused with 403', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  const evil = `evil.example:${board.port}`;
+  assert.equal((await callApi(board, '/api/tree', { headers: { host: evil } })).status, 403);
+  assert.equal((await callApi(board, '/', { headers: { host: evil } })).status, 403);
+  // A write that a page of another site would send is refused as well, token or not.
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'done' }, headers: { origin: 'http://evil.example' } })).status, 403);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'done' }, headers: { origin: `http://localhost:${board.port}` } })).status, 200);
+});
+
+test('冲突：a status the document and the store disagree on is left to the user', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, feature, read, board, workspace } = await setup(t);
+  // The document and the store both changed the status of TASK1.1 since they were last in step.
+  assert.equal((await call(root, ['sync'])).code, 0);
+  const db = openDatabase(join(root, '.asdm', 'workspace', '.data', 'backlogs.db'));
+  try {
+    const item = db.prepare("SELECT id FROM item WHERE code = 'TASK1.1'").get();
+    changeRow(db, 'item', item.id, { status: 'doing' });
+  } finally {
+    db.close();
+  }
+  const document = FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：✅ 已完成**');
+  writeFileSync(feature, document);
+  const result = await setStatus(board, 'TASK1.1', 'done');
+  assert.equal(result.status, 409, result.text);
+  assert.match(result.json.error, /TASK1\.1: the document says .*已完成.*the store says .*进行中.*neither side is changed/);
+  assert.equal(read(feature), document);
+  assert.equal(workspace.db.prepare("SELECT status FROM item WHERE code = 'TASK1.1'").get().status, 'doing');
+});
+
+test('请求：a call that is not well formed ends with 400 and changes nothing', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature, read } = await setup(t);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'STEP1.1.1', status: 'doing' } })).status, 400);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'finished' } })).status, 400);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1' } })).status, 400);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', status: 'done' } })).status, 400);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'done' } })).status, 400);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ009', code: 'TASK1.1', status: 'done' } })).status, 404);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK9.9', status: 'done' } })).status, 404);
+  const raw = await new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: board.port, path: '/api/status', method: 'POST', headers: { [TOKEN_HEADER]: TOKEN, 'content-type': 'application/json' } }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end('not json');
+  });
+  assert.equal(raw.status, 400);
+  assert.equal((await callApi(board, '/api/nothing')).status, 404);
+  assert.equal(read(feature), FEATURE);
+});
+
+test('任务没有状态行：the board does not write a status it cannot put into the document', { skip: NEEDS_SQLITE }, async (t) => {
+  const { feature, read, board, workspace } = await setup(t);
+  writeFileSync(feature, FEATURE.replace('### TASK1.2: 联调\n\n**状态：⬜ 待开始**\n\n', '### TASK1.2: 联调\n\n'));
+  const result = await setStatus(board, 'TASK1.2', 'done');
+  assert.equal(result.status, 409, result.text);
+  assert.match(result.json.error, /TASK1\.2 has no status line/);
+  assert.equal(workspace.db.prepare("SELECT status FROM item WHERE code = 'TASK1.2'").get().status, 'todo');
+  assert.ok(!read(feature).includes('TASK1.2: 联调\n\n**状态'));
+});
+
+test('令牌文件：the access token is written for its owner only while the board runs, and stays out of Git', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, workspace, data } = await setup(t, { start: false });
+  const tokenFile = join(data, 'board-token');
+  const running = await startBoard(workspace, { port: 0, tokenFile });
+  try {
+    assert.equal(readFileSync(tokenFile, 'utf8'), `${running.token}\n`);
+    assert.match(running.token, /^[0-9a-f]{64}$/);
+    if (process.platform !== 'win32') assert.equal(statSync(tokenFile).mode & 0o777, 0o600);
+    // The token file goes with the rules that keep the data files out of Git.
+    const gitignore = join(root, '.asdm', '.gitignore');
+    assert.ok(readFileSync(gitignore, 'utf8').includes('workspace/.data/board-token'));
+    assert.deepEqual(ensureDataIgnored(gitignore), []);
+  } finally {
+    await running.close();
+  }
+  assert.equal(existsSync(tokenFile), false);
+});
+
+test('端口：a port that is taken is an error, and nothing is written for it', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, workspace, data } = await setup(t);
+  const tokenFile = join(data, 'board-token');
+  await assert.rejects(startBoard(workspace, { port: board.port, tokenFile }), { code: 'EADDRINUSE' });
+  assert.equal(existsSync(tokenFile), false);
+});

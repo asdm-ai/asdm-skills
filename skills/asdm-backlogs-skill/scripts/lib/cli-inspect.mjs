@@ -3,6 +3,7 @@
 // The commands that read alone: check, which reports the problems of a workspace without changing anything, and list, which lists the entries with their status.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { assignBacklog, createBacklog, listBacklogs } from './backlogs.mjs';
 import { isReservation, requirementByCode, slugOfReservation } from './cli-create.mjs';
 import { childItem, ISSUE_LINES, missingOf } from './cli-sync.mjs';
 import { formatCode, kindOfCode, mustParseCode } from './codes.mjs';
@@ -29,6 +30,7 @@ const TEXT = {
     conflict: (item, document, store) => `${item.code}：文档里是 ${document}，跟踪库里是 ${store}`,
     missingLine: (item) => `${item.path}：${item.codes.join('、')}（共 ${item.codes.length} 个条目${item.reason === 'entry' ? '，文档里已经没有' : ''}）`,
     reserved: (slug) => `（预留给 ${slug}）`,
+    inPlan: (name) => `  （${name}）`,
     noDocument: '（文档缺失）',
     total: (counts) => `共 ${counts.req + counts.ft + counts.task + counts.step} 个条目：需求 ${counts.req}、特性 ${counts.ft}、任务 ${counts.task}、步骤 ${counts.step}。`,
     unknownStatus: '状态可以是 todo、doing、done、blocked、cancelled，或工作语言里的状态文字',
@@ -45,6 +47,7 @@ const TEXT = {
     conflict: (item, document, store) => `${item.code}: the document says ${document}, the store says ${store}`,
     missingLine: (item) => `${item.path}: ${item.codes.join(', ')} (${item.codes.length} entries${item.reason === 'entry' ? ' that are no longer in the document' : ''})`,
     reserved: (slug) => ` (reserved for ${slug})`,
+    inPlan: (name) => `  (${name})`,
     noDocument: ' (document missing)',
     total: (counts) => `${counts.req + counts.ft + counts.task + counts.step} entries: ${counts.req} requirements, ${counts.ft} features, ${counts.task} tasks, ${counts.step} steps.`,
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
@@ -68,7 +71,7 @@ function statusLabel(status, lang, kind = 'task') {
 }
 
 /** The requirement directories under `backlogs/` with the suite each one holds; anything else there is reported. */
-function suitesOf(paths, root, issues) {
+export function suitesOf(paths, root, issues) {
   let entries = [];
   try {
     entries = readdirSync(paths.backlogs, { withFileTypes: true });
@@ -190,11 +193,31 @@ export function check({ args = [], cwd, stdout }) {
 }
 
 /**
+ * The titles of the entries from the documents — the store holds none — by
+ * the path of the document and the code, as `list` and the board look them up.
+ */
+export function titlesOf(paths, root) {
+  const titles = new Map();
+  for (const suite of suitesOf(paths, root, [])) {
+    titles.set(`${storePath(root, suite.path)}|${suite.code}`, suite.title);
+    for (const feature of suite.features) {
+      titles.set(`${storePath(root, feature.path)}|${feature.code}`, feature.title);
+      for (const task of feature.tasks) {
+        titles.set(`${storePath(root, feature.path)}|${task.code}`, task.title);
+        for (const step of task.steps) titles.set(`${storePath(root, feature.path)}|${step.code}`, step.title);
+      }
+    }
+  }
+  return titles;
+}
+
+/**
  * `list [--req REQnnn] [--status <status>]`: lists the entries of the
  * tracking store by level with their status and the title from their
- * document; a requirement that is reserved is listed with its slug. With
- * `--req` only the entries of that requirement are listed; with `--status`
- * only the entries in that status. The last line states the counts.
+ * document; a requirement that is reserved is listed with its slug, and one
+ * that is in a plan with the name of the plan in brackets. With `--req` only
+ * the entries of that requirement are listed; with `--status` only the
+ * entries in that status. The last line states the counts.
  */
 export function list({ args = [], cwd, stdout }) {
   const options = parseOptions(args, ['req', 'status'], 'list');
@@ -211,18 +234,10 @@ export function list({ args = [], cwd, stdout }) {
     }
     const status = options.status === undefined ? undefined : statusOf(options.status.trim(), lang);
 
-    // The titles come from the documents: the store holds none.
-    const titles = new Map();
-    for (const suite of suitesOf(paths, root, [])) {
-      titles.set(`${storePath(root, suite.path)}|${suite.code}`, suite.title);
-      for (const feature of suite.features) {
-        titles.set(`${storePath(root, feature.path)}|${feature.code}`, feature.title);
-        for (const task of feature.tasks) {
-          titles.set(`${storePath(root, feature.path)}|${task.code}`, task.title);
-          for (const step of task.steps) titles.set(`${storePath(root, feature.path)}|${step.code}`, step.title);
-        }
-      }
-    }
+    // The titles come from the documents: the store holds none. The plan a requirement is in is held by the store.
+    const titles = titlesOf(paths, root);
+    const planOf = new Map();
+    for (const plan of listBacklogs(db)) for (const code of plan.items) planOf.set(code, plan.name);
 
     const items = db.prepare('SELECT * FROM item WHERE deleted_at IS NULL').all();
     const children = new Map();
@@ -238,7 +253,8 @@ export function list({ args = [], cwd, stdout }) {
       if (wanted) {
         counts[item.kind] += 1;
         const title = isReservation(item) ? text.reserved(slugOfReservation(item)) : titles.get(`${item.path}|${item.code}`) ?? text.noDocument;
-        lines.push(`${'  '.repeat(depth)}${item.code}  ${title}  ${statusLabel(item.status, lang, item.kind)}`);
+        const plan = item.kind === 'req' && !isReservation(item) ? planOf.get(item.code) : undefined;
+        lines.push(`${'  '.repeat(depth)}${item.code}  ${title}  ${statusLabel(item.status, lang, item.kind)}${plan === undefined ? '' : text.inPlan(plan)}`);
       }
       for (const child of children.get(item.id) ?? []) walk(child, depth + 1);
     };

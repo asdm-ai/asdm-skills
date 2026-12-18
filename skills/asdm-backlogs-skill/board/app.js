@@ -1,0 +1,519 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. Nothing here is built: the service hands out the three files of this directory as they are.
+
+// How the page reaches its interface; a service that serves the page under other values states them in `window.ASDM_BOARD_CONFIG` before this script loads.
+const CONFIG = { api: '/api', tokenHeader: 'X-Board-Token', tokenKey: 'asdm-backlogs.board.token', ...window.ASDM_BOARD_CONFIG };
+
+// What a click on the status of a feature or of a task does: it goes from not started to in progress to done and back to not started; a blocked or a cancelled entry starts over.
+const CYCLE = { todo: 'doing', doing: 'done', done: 'todo', blocked: 'todo', cancelled: 'todo' };
+
+// The texts of the page in the working languages of a workspace.
+const TEXT = {
+  'zh-CN': {
+    title: 'ASDM backlogs 看板',
+    views: '视图',
+    planView: '计划',
+    detailView: '需求详情',
+    unscheduled: '未排期',
+    newPlan: '新建计划',
+    newReq: '新建需求',
+    planName: '计划名称',
+    planNamePlaceholder: '例如：迭代 1',
+    planKind: '类型',
+    kinds: { sprint: '冲刺', iteration: '迭代', version: '版本' },
+    reqSlug: '简短标识',
+    reqSlugPlaceholder: '小写字母、数字与连字符，例如 login',
+    reqTitle: '标题',
+    reqTitlePlaceholder: '例如：登录页改版',
+    create: '创建',
+    cancel: '取消',
+    moveTo: '移到计划',
+    back: '返回计划',
+    openDoc: '打开文档',
+    copyPath: '复制路径',
+    inPlan: '所在计划',
+    tasks: (done, total) => `任务 ${done}/${total}`,
+    steps: (done, total) => `步骤 ${done}/${total}`,
+    words: { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' },
+    reserved: (slug) => `预留给 ${slug}`,
+    noTitle: '（无标题）',
+    loading: '正在读取…',
+    noToken: '缺少访问令牌：请用 asdm-backlogs board 打印的地址打开看板。',
+    loadFailed: (message) => `看板读取失败：${message}`,
+    failed: (message) => `没有完成：${message}`,
+    statusChanged: (code, word) => `${code} 改为${word}`,
+    moved: (code, name) => `${code} 已移到「${name}」`,
+    leftPlan: (code) => `${code} 已移出计划`,
+    planCreated: (name) => `已新建计划「${name}」`,
+    reqCreated: (code) => `已新建需求 ${code}`,
+    opened: (path) => `已打开 ${path}`,
+    notOpened: (path) => `系统没有打开文档，路径是 ${path}`,
+    copied: (path) => `已复制路径：${path}`,
+    problems: (count) => `同步发现 ${count} 个问题，运行 asdm-backlogs check 查看`,
+    emptyColumn: '把需求卡片拖到这里，或用卡片上的菜单移动',
+    emptyDetail: '这个需求还没有特性文档',
+    columnCount: (count) => `${count} 个需求`,
+  },
+  'en-US': {
+    title: 'ASDM backlogs board',
+    views: 'Views',
+    planView: 'Plans',
+    detailView: 'Requirement',
+    unscheduled: 'Not scheduled',
+    newPlan: 'New plan',
+    newReq: 'New requirement',
+    planName: 'Name of the plan',
+    planNamePlaceholder: 'For example: Iteration 1',
+    planKind: 'Kind',
+    kinds: { sprint: 'Sprint', iteration: 'Iteration', version: 'Version' },
+    reqSlug: 'Slug',
+    reqSlugPlaceholder: 'Lower-case letters, digits and hyphens, for example login',
+    reqTitle: 'Title',
+    reqTitlePlaceholder: 'For example: A new login page',
+    create: 'Create',
+    cancel: 'Cancel',
+    moveTo: 'Move to plan',
+    back: 'Back to the plans',
+    openDoc: 'Open document',
+    copyPath: 'Copy path',
+    inPlan: 'Plan',
+    tasks: (done, total) => `${done}/${total} tasks`,
+    steps: (done, total) => `${done}/${total} steps`,
+    words: { todo: 'not started', doing: 'in progress', done: 'done', blocked: 'blocked', cancelled: 'cancelled' },
+    reserved: (slug) => `Reserved for ${slug}`,
+    noTitle: '(no title)',
+    loading: 'Loading…',
+    noToken: 'The access token is missing: open the board at the address that asdm-backlogs board prints.',
+    loadFailed: (message) => `The board could not be read: ${message}`,
+    failed: (message) => `Not carried out: ${message}`,
+    statusChanged: (code, word) => `${code} is ${word}`,
+    moved: (code, name) => `${code} was moved to "${name}"`,
+    leftPlan: (code) => `${code} left its plan`,
+    planCreated: (name) => `The plan "${name}" was created`,
+    reqCreated: (code) => `The requirement ${code} was created`,
+    opened: (path) => `Opened ${path}`,
+    notOpened: (path) => `The system did not open the document; its path is ${path}`,
+    copied: (path) => `Path copied: ${path}`,
+    problems: (count) => `The last run of sync found ${count} problem(s); run asdm-backlogs check to see them`,
+    emptyColumn: 'Drop a requirement card here, or use the menu on the card',
+    emptyDetail: 'This requirement has no feature document yet',
+    columnCount: (count) => `${count} requirement(s)`,
+  },
+};
+
+const state = { token: null, lang: 'zh-CN', tree: null, backlogs: [], view: 'plan', selected: null, form: null };
+
+const main = document.getElementById('main');
+const find = (selector) => document.querySelector(selector);
+
+/** A text of the page in the working language. */
+function t(key, ...args) {
+  const table = TEXT[state.lang] ?? TEXT['zh-CN'];
+  const value = table[key];
+  return typeof value === 'function' ? value(...args) : value;
+}
+
+/** An element with its attributes and its children; a child that is not a node becomes a text node, and `null`, `undefined` and `false` are left out. */
+function h(tag, attrs, ...children) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs ?? {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (name === 'class') element.className = value;
+    else if (name === 'text') element.textContent = value;
+    else if (name.startsWith('on') && typeof value === 'function') element.addEventListener(name.slice(2).toLowerCase(), value);
+    else if (value === true) element.setAttribute(name, '');
+    else element.setAttribute(name, String(value));
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === undefined || child === null || child === false) continue;
+    element.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return element;
+}
+
+/** The access token of the start: the one the address carries — kept for this tab and taken out of the address — or the one an earlier page of this tab kept. */
+function takeToken() {
+  const fromAddress = new URLSearchParams(window.location.search).get('token');
+  try {
+    if (fromAddress) sessionStorage.setItem(CONFIG.tokenKey, fromAddress);
+    else return sessionStorage.getItem(CONFIG.tokenKey);
+  } catch {
+    // A tab that keeps nothing for the session works until it is reloaded.
+  }
+  if (fromAddress) window.history.replaceState(null, '', window.location.pathname);
+  return fromAddress;
+}
+
+/** A call of the interface with the token of the start; the answer as an object, or an error that carries the message of the service. */
+async function api(path, { method = 'GET', body } = {}) {
+  const response = await fetch(`${CONFIG.api}${path}`, {
+    method,
+    headers: { [CONFIG.tokenHeader]: state.token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
+  return data;
+}
+
+/** Reads the settings, the tree of the entries and the plans anew. */
+async function load() {
+  const [settings, tree, backlogs] = await Promise.all([api('/settings'), api('/tree'), api('/backlogs')]);
+  state.lang = settings.lang ?? 'zh-CN';
+  document.documentElement.lang = state.lang;
+  state.tree = tree;
+  state.backlogs = backlogs.backlogs;
+}
+
+/** A message that shows for a moment; one about a failure stays longer. */
+let toastTimer;
+function toast(message, { failure = false } = {}) {
+  const element = find('[data-testid=toast]');
+  element.textContent = message;
+  element.classList.toggle('is-failure', failure);
+  element.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    element.hidden = true;
+  }, failure ? 6000 : 2500);
+}
+
+/**
+ * Carries out a write, reads everything anew and draws the page again. The
+ * message comes from the answer of the write; `focus` names the element
+ * that gets the focus afterwards and `closeForm` closes the form that is
+ * open. A write that fails is stated and changes nothing.
+ */
+async function perform(write, message, { focus, closeForm = false } = {}) {
+  let result;
+  try {
+    result = await write();
+    await load();
+  } catch (error) {
+    toast(t('failed', error.message), { failure: true });
+    return undefined;
+  }
+  if (closeForm) state.form = null;
+  render();
+  toast(message(result));
+  if (focus) main.querySelector(focus)?.focus();
+  return result;
+}
+
+const planName = (id) => state.backlogs.find((plan) => plan.id === id)?.name ?? t('unscheduled');
+const selected = () => state.tree?.requirements.find((requirement) => requirement.code === state.selected) ?? null;
+
+/** Moves a requirement into the plan `id`, or out of every plan with `null`. */
+const moveTo = (code, id) =>
+  perform(() => api('/assign', { method: 'POST', body: { req: code, backlog: id } }), () => (id === null ? t('leftPlan', code) : t('moved', code, planName(id))), { focus: `[data-move="${code}"]` });
+
+/** Changes the status of an entry of the requirement that is open. */
+const changeStatus = (code, status) =>
+  perform(() => api('/status', { method: 'POST', body: { req: state.selected, code, status } }), () => t('statusChanged', code, t('words')[status]), {
+    focus: `[data-status-of="${code}"]`,
+  });
+
+/** The menu that moves a requirement to a plan, or out of every plan. */
+function moveMenu(requirement) {
+  return h(
+    'select',
+    {
+      'data-move': requirement.code,
+      'aria-label': `${t('moveTo')} ${requirement.code}`,
+      onchange: (event) => moveTo(requirement.code, event.target.value || null),
+    },
+    h('option', { value: '', selected: requirement.backlog === null }, t('unscheduled')),
+    state.backlogs.map((plan) => h('option', { value: plan.id, selected: requirement.backlog?.id === plan.id }, plan.name)),
+  );
+}
+
+/** A card of a requirement in a column of the plan view: it is dragged into another column, or moved with its menu, and it is opened with a click. */
+function card(requirement) {
+  const { progress } = requirement;
+  const total = progress.tasks + progress.steps;
+  const done = progress.tasksDone + progress.stepsDone;
+  const open = () => {
+    if (requirement.reserved) return;
+    state.view = 'detail';
+    state.selected = requirement.code;
+    render();
+  };
+  const element = h(
+    'article',
+    {
+      class: `card${requirement.reserved ? ' is-reserved' : ''}`,
+      'data-testid': 'req-card',
+      'data-req': requirement.code,
+      tabindex: '0',
+      'aria-label': `${requirement.code} ${requirement.title ?? t('reserved', requirement.slug)}`,
+      // A card is dragged from anywhere but its menu; the menu is used with the mouse itself.
+      onmousedown: (event) => {
+        element.draggable = !event.target.closest('select');
+      },
+      ondragstart: (event) => {
+        event.dataTransfer.setData('text/plain', requirement.code);
+        event.dataTransfer.effectAllowed = 'move';
+        element.classList.add('is-dragging');
+      },
+      ondragend: () => {
+        element.classList.remove('is-dragging');
+        element.draggable = false;
+      },
+      onclick: (event) => {
+        if (!event.target.closest('select')) open();
+      },
+      onkeydown: (event) => {
+        if (event.target === element && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          open();
+        }
+      },
+    },
+    h('div', { class: 'card-code' }, requirement.code),
+    h('h3', { class: 'card-title' }, requirement.title ?? (requirement.reserved ? t('reserved', requirement.slug) : t('noTitle'))),
+    h(
+      'div',
+      { class: 'progress' },
+      h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': total === 0 ? 0 : Math.round((done / total) * 100) }, h('span')),
+      h('span', { class: 'progress-text' }, `${t('tasks', progress.tasksDone, progress.tasks)} · ${t('steps', progress.stepsDone, progress.steps)}`),
+    ),
+    h('label', { class: 'move' }, h('span', { class: 'visually-hidden' }, t('moveTo')), moveMenu(requirement)),
+  );
+  element.querySelector('.bar span').style.width = total === 0 ? '0%' : `${(done / total) * 100}%`;
+  return element;
+}
+
+/** A column of the plan view: the requirements that are not scheduled, or the ones of one plan. A card dropped on it moves its requirement. */
+function column(id, name, requirements, { unscheduled = false } = {}) {
+  const element = h(
+    'section',
+    {
+      class: 'column',
+      'data-testid': 'column',
+      'data-backlog': id,
+      'aria-label': name,
+      ondragover: (event) => {
+        if (!event.dataTransfer.types.includes('text/plain')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        element.classList.add('is-over');
+      },
+      ondragleave: (event) => {
+        if (!element.contains(event.relatedTarget)) element.classList.remove('is-over');
+      },
+      ondrop: (event) => {
+        event.preventDefault();
+        element.classList.remove('is-over');
+        const code = event.dataTransfer.getData('text/plain');
+        const requirement = state.tree.requirements.find((candidate) => candidate.code === code);
+        if (!requirement) return;
+        const target = unscheduled ? null : id;
+        if ((requirement.backlog?.id ?? null) !== target) moveTo(code, target);
+      },
+    },
+    h('header', { class: 'column-head' }, h('h2', {}, name), h('span', { class: 'count' }, t('columnCount', requirements.length))),
+    h('div', { class: 'column-body' }, requirements.length === 0 ? h('p', { class: 'empty' }, t('emptyColumn')) : requirements.map(card)),
+  );
+  return element;
+}
+
+/** The form that creates a plan. */
+function planForm() {
+  const name = h('input', { id: 'plan-name', 'data-testid': 'plan-name', required: true, maxlength: '80', placeholder: t('planNamePlaceholder'), autocomplete: 'off' });
+  const kind = h('select', { id: 'plan-kind', 'data-testid': 'plan-kind' }, Object.entries(t('kinds')).map(([value, label]) => h('option', { value }, label)));
+  return h(
+    'form',
+    {
+      class: 'panel',
+      'data-testid': 'plan-form',
+      onsubmit: (event) => {
+        event.preventDefault();
+        perform(() => api('/backlogs', { method: 'POST', body: { name: name.value, kind: kind.value } }), (result) => t('planCreated', result.backlog.name), { focus: '[data-testid=new-plan]', closeForm: true });
+      },
+    },
+    h('label', { for: 'plan-name' }, t('planName')),
+    name,
+    h('label', { for: 'plan-kind' }, t('planKind')),
+    kind,
+    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, t('create')), h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => showForm(null) }, t('cancel'))),
+  );
+}
+
+/** The form that creates a requirement with its documents. */
+function requirementForm() {
+  const slug = h('input', { id: 'req-slug', 'data-testid': 'req-slug', required: true, maxlength: '64', placeholder: t('reqSlugPlaceholder'), autocomplete: 'off', spellcheck: 'false' });
+  const title = h('input', { id: 'req-title', 'data-testid': 'req-title', required: true, maxlength: '200', placeholder: t('reqTitlePlaceholder'), autocomplete: 'off' });
+  return h(
+    'form',
+    {
+      class: 'panel',
+      'data-testid': 'req-form',
+      onsubmit: (event) => {
+        event.preventDefault();
+        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid=new-req]', closeForm: true });
+      },
+    },
+    h('label', { for: 'req-slug' }, t('reqSlug')),
+    slug,
+    h('label', { for: 'req-title' }, t('reqTitle')),
+    title,
+    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, t('create')), h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => showForm(null) }, t('cancel'))),
+  );
+}
+
+/** The plan view: a column for the requirements that are not scheduled and one for every plan, with the form that is open above them. */
+function planView() {
+  const inPlan = (id) => state.tree.requirements.filter((requirement) => (requirement.backlog?.id ?? null) === id);
+  return h(
+    'section',
+    { class: 'board-wrap', 'data-testid': 'board' },
+    state.form === 'plan' ? planForm() : state.form === 'req' ? requirementForm() : null,
+    h('div', { class: 'board' }, column('', t('unscheduled'), inPlan(null), { unscheduled: true }), state.backlogs.map((plan) => column(plan.id, plan.name, inPlan(plan.id)))),
+  );
+}
+
+/** The button that states the status of a feature or of a task; a click moves it on to the next status. */
+function statusButton(entry) {
+  return h(
+    'button',
+    { type: 'button', class: `status status-${entry.status}`, 'data-testid': 'status-button', 'data-status-of': entry.code, 'data-status': entry.status, onclick: () => changeStatus(entry.code, CYCLE[entry.status]) },
+    `${entry.symbol} ${entry.word}`,
+  );
+}
+
+/** The checkbox of a step: ticked when the step is done. */
+function stepBox(step) {
+  return h('input', {
+    type: 'checkbox',
+    'data-testid': 'step-checkbox',
+    'data-status-of': step.code,
+    'data-status': step.status,
+    checked: step.status === 'done',
+    'aria-label': `${step.code} ${step.title ?? ''}`,
+    onchange: (event) => changeStatus(step.code, event.target.checked ? 'done' : 'todo'),
+  });
+}
+
+/** One line of the view of a requirement: a feature, a task or a step with its status, and below a feature its tasks with their steps. */
+function row(entry, level, children = []) {
+  const tools = level === 'ft' ? h('span', { class: 'tools' }, h('button', { type: 'button', class: 'link', onclick: () => openDocument(entry.code) }, t('openDoc'))) : null;
+  return h(
+    'li',
+    { class: `item-row level-${level}`, 'data-testid': 'item-row', 'data-code': entry.code, 'data-level': level },
+    h('div', { class: 'row-main' }, level === 'step' ? stepBox(entry) : statusButton(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), tools),
+    children.length === 0 ? null : h('ol', { class: 'children' }, children),
+  );
+}
+
+/** Opens the document of a requirement — its Plan — or of one of its entries with the application the system opens documents with; the path is stated either way. */
+async function openDocument(code) {
+  try {
+    const result = await api('/open', { method: 'POST', body: { req: state.selected, ...(code === undefined ? {} : { code }) } });
+    toast(result.opened ? t('opened', result.path) : t('notOpened', result.path));
+  } catch (error) {
+    toast(t('failed', error.message), { failure: true });
+  }
+}
+
+/** Copies the path of a document; a tab that may not write to the clipboard states the path instead. */
+async function copyPath(path) {
+  try {
+    await navigator.clipboard.writeText(path);
+    toast(t('copied', path));
+  } catch {
+    toast(t('notOpened', path));
+  }
+}
+
+/** The view of one requirement: its plan, its status, the way to its document and its entries by level. */
+function detailView(requirement) {
+  const rows = requirement.features.map((feature) => row(feature, 'ft', feature.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step'))))));
+  return h(
+    'section',
+    { class: 'detail', 'data-testid': 'detail', 'data-req': requirement.code },
+    h(
+      'header',
+      { class: 'detail-head' },
+      h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => showView('plan') }, `← ${t('back')}`),
+      h(
+        'div',
+        { class: 'detail-title' },
+        h('div', { class: 'card-code' }, `${requirement.code} · ${t('inPlan')} ${requirement.backlog?.name ?? t('unscheduled')}`),
+        h('h1', {}, requirement.title ?? t('noTitle')),
+        h('div', { class: `req-status status-${requirement.status}` }, `${requirement.symbol} ${requirement.word}`),
+      ),
+      h(
+        'div',
+        { class: 'detail-tools' },
+        h('label', { class: 'move' }, t('moveTo'), moveMenu(requirement)),
+        h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => openDocument(undefined) }, t('openDoc')),
+        h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => copyPath(requirement.path) }, t('copyPath')),
+      ),
+    ),
+    h('div', { class: 'detail-body' }, rows.length === 0 ? h('p', { class: 'empty' }, t('emptyDetail')) : h('ol', { class: 'tree' }, rows)),
+  );
+}
+
+/** Shows or hides the notice about the problems the last run of sync found. */
+function showNotice() {
+  const element = find('[data-testid=notice]');
+  const lines = state.tree?.problems ?? [];
+  element.hidden = lines.length === 0;
+  element.replaceChildren(...(lines.length === 0 ? [] : [h('strong', {}, t('problems', lines.length)), h('ul', {}, lines.map((line) => h('li', {}, line)))]));
+}
+
+/** Draws the page from its state: the labels in the working language, the tabs, the notice and the view that is open. */
+function render() {
+  document.title = t('title');
+  find('[data-testid=view-plan]').textContent = t('planView');
+  find('[data-testid=view-detail]').textContent = t('detailView');
+  find('[data-testid=new-plan]').textContent = t('newPlan');
+  find('[data-testid=new-req]').textContent = t('newReq');
+  find('[data-testid=views]').setAttribute('aria-label', t('views'));
+  if (state.tree === null) return;
+  const requirement = selected();
+  if (state.view === 'detail' && !requirement) state.view = 'plan';
+  find('[data-testid=view-plan]').classList.toggle('is-active', state.view === 'plan');
+  const detailTab = find('[data-testid=view-detail]');
+  detailTab.hidden = state.view !== 'detail';
+  detailTab.classList.toggle('is-active', state.view === 'detail');
+  main.replaceChildren(state.view === 'detail' ? detailView(requirement) : planView());
+  showNotice();
+}
+
+/** Opens one view; a requirement that is open stays selected for the way back. */
+function showView(view) {
+  state.view = view;
+  state.form = null;
+  render();
+}
+
+/** Opens one of the two forms — `plan`, `req` or none — and puts the focus on its first field. */
+function showForm(form) {
+  state.form = form;
+  render();
+  if (form) main.querySelector('form input, form select')?.focus();
+}
+
+/** Starts the page: takes the token, reads the workspace and draws it; without a token, or when the service does not answer, the page says so. */
+async function start() {
+  state.token = takeToken();
+  find('[data-testid=new-plan]').addEventListener('click', () => showForm(state.form === 'plan' ? null : 'plan'));
+  find('[data-testid=new-req]').addEventListener('click', () => showForm(state.form === 'req' ? null : 'req'));
+  find('[data-testid=view-plan]').addEventListener('click', () => showView('plan'));
+  find('[data-testid=view-detail]').addEventListener('click', () => showView('detail'));
+  if (!state.token) {
+    main.replaceChildren(h('p', { class: 'empty' }, t('noToken')));
+    return;
+  }
+  try {
+    await load();
+  } catch (error) {
+    main.replaceChildren(h('p', { class: 'empty' }, t('loadFailed', error.message)));
+    return;
+  }
+  render();
+}
+
+start();

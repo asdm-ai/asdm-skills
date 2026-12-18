@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import test from 'node:test';
+import { assignBacklog, createBacklog } from '../scripts/lib/backlogs.mjs';
 import { changeRow, listRows, openDatabase } from '../scripts/lib/schema.mjs';
 import { call, link, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
@@ -162,6 +163,33 @@ test('列表：the filter by status takes a status or its word in the working la
   const unknownRequirement = await call(workspace.root, ['list', '--req', 'REQ009']);
   assert.equal(unknownRequirement.code, 1);
   assert.match(unknownRequirement.stderr, /REQ009 is not registered in the tracking store/);
+});
+
+test('列表：a requirement in a plan is listed with the name of the plan, one that is not scheduled without', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  // REQ001 is put into a plan through the library of the plans, as the board does.
+  const db = openDatabase(workspace.store);
+  let plan;
+  try {
+    plan = createBacklog(db, { name: '迭代 1', kind: 'iteration' });
+    assignBacklog(db, { itemId: db.prepare("SELECT id FROM item WHERE kind = 'req' AND code = 'REQ001'").get().id, backlogId: plan.id });
+  } finally {
+    db.close();
+  }
+  const all = await call(workspace.root, ['list']);
+  assert.equal(all.code, 0, all.stderr);
+  assert.equal(all.stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始  （迭代 1）');
+  assert.match(all.stdout, /^REQ002  另一个  ⏳ 待开始$/m);
+  const one = await call(workspace.root, ['list', '--req', 'REQ001']);
+  assert.equal(one.stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始  （迭代 1）');
+  // Out of the plan again: the line has no plan any more.
+  const again = openDatabase(workspace.store);
+  try {
+    assignBacklog(again, { itemId: again.prepare("SELECT id FROM item WHERE kind = 'req' AND code = 'REQ001'").get().id, backlogId: null });
+  } finally {
+    again.close();
+  }
+  assert.equal((await call(workspace.root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始');
 });
 
 test('重新编号：the directory and the files are renamed, the store follows and the links stay', { skip: NEEDS_SQLITE }, async (t) => {

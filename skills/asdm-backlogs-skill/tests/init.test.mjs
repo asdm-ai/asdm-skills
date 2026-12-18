@@ -124,7 +124,7 @@ test('忽略规则：the rules of the data files are added once', (t) => {
   assert.deepEqual(ensureDataIgnored(file), []);
   assert.equal((readFileSync(file, 'utf8').match(/workspace\/\.data\/\*\.db/g) ?? []).length, 1);
   // A file that holds the rules in another wording and order is left as it is.
-  const present = '.DS_Store\n\n# comment\n*.db-wal\nworkspace/.data/*.db\n*.db-shm\n';
+  const present = '.DS_Store\n\n# comment\n*.db-wal\nworkspace/.data/*.db\n*.db-shm\nworkspace/.data/board-token\n';
   writeFileSync(file, present);
   assert.deepEqual(missingDataRules(present), []);
   assert.deepEqual(ensureDataIgnored(file), []);

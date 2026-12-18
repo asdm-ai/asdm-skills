@@ -60,18 +60,36 @@ export function renderTemplate(lang, name, values) {
   });
 }
 
-function slugFrom(options, command) {
-  const slug = required(options, 'slug', command);
+// The name of the command line in a usage message; the board passes none.
+function prefix(command) {
+  return command === undefined ? '' : `asdm-backlogs ${command}: `;
+}
+
+/**
+ * A slug as every command and the board accept it — lower-case letters,
+ * digits and single hyphens, at most 64 characters long — or a usage error;
+ * `command` names the command line in the message.
+ */
+export function checkedSlug(slug, command) {
   if (!SLUG.test(slug) || slug.length > 64) {
-    throw usage(`--slug must be lower-case letters, digits and single hyphens, and at most 64 characters long: ${slug}`);
+    throw usage(`${prefix(command)}--slug must be lower-case letters, digits and single hyphens, and at most 64 characters long: ${slug}`);
   }
   return slug;
 }
 
+/** A title as every command and the board accept it — one line of at most 200 characters, without leading or trailing blanks — or a usage error. */
+export function checkedTitle(title, command) {
+  const value = String(title).trim();
+  if (/[\r\n]/.test(value) || value.length > 200) throw usage(`${prefix(command)}--title must be one line of text of at most 200 characters`);
+  return value;
+}
+
+function slugFrom(options, command) {
+  return checkedSlug(required(options, 'slug', command), command);
+}
+
 function titleFrom(options, command) {
-  const title = required(options, 'title', command).trim();
-  if (/[\r\n]/.test(title) || title.length > 200) throw usage('--title must be one line of text of at most 200 characters');
-  return title;
+  return checkedTitle(required(options, 'title', command), command);
 }
 
 /** Today's date in the working directory's time zone, as the documents write it. */
@@ -101,6 +119,47 @@ export function isReservation(item) {
 }
 
 /**
+ * Creates a requirement on an open workspace: it allocates the next number
+ * and creates its directory with the Solution, the Plan and the review log
+ * from the templates, all in one transaction with the record of the tracking
+ * store. A number that was reserved for the slug is used. Returns the code,
+ * the directory, the files and whether a reservation was used; the ledger is
+ * not written here.
+ */
+export function createRequirement(workspace, { slug, title }) {
+  const { root, paths, db, lang } = workspace;
+  return transaction(db, () => {
+    const reservation = reservationFor(db, slug);
+    const number = reservation ? parseCode(reservation.code).numbers[0] : nextReqNo(db);
+    const code = formatCode('req', [number]);
+    const dir = join(paths.backlogs, code);
+    if (existsSync(dir)) throw new CommandError(`${dir} already exists`);
+    const values = { REQ_CODE: code, SLUG: slug, TITLE: title, DATE: today(), LANG: lang };
+    const files = [
+      [`${code}-Solution-${slug}.md`, 'solution'],
+      [`${code}-Plan-${slug}.md`, 'plan'],
+      ['review-log.md', 'review-log'],
+    ];
+    mkdirSync(dir);
+    try {
+      for (const [file, template] of files) writeFileSync(join(dir, file), renderTemplate(lang, template, values));
+      const path = storePath(root, dir);
+      if (reservation) {
+        changeRow(db, 'item', reservation.id, { path, seq: number, status: 'todo', doc_status: 'todo' });
+      } else {
+        const id = newGuid();
+        insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code, path, seq: number, status: 'todo', doc_status: 'todo' });
+      }
+      return { code, dir, files: files.map(([file]) => file), reservation: reservation !== undefined };
+    } catch (error) {
+      // Nothing of a requirement stays behind when its documents could not be written.
+      rmSync(dir, { recursive: true, force: true });
+      throw error;
+    }
+  });
+}
+
+/**
  * `req create --slug <slug> --title <title>`: allocates the next number of a
  * requirement and creates its directory with the Solution, the Plan and the
  * review log from the templates, all in one transaction with the record of
@@ -114,35 +173,7 @@ export function reqCreate({ args, cwd, stdout }) {
   const workspace = openWorkspace({ cwd });
   try {
     const { root, paths, db, lang } = workspace;
-    const created = transaction(db, () => {
-      const reservation = reservationFor(db, slug);
-      const number = reservation ? parseCode(reservation.code).numbers[0] : nextReqNo(db);
-      const code = formatCode('req', [number]);
-      const dir = join(paths.backlogs, code);
-      if (existsSync(dir)) throw new CommandError(`${dir} already exists`);
-      const values = { REQ_CODE: code, SLUG: slug, TITLE: title, DATE: today(), LANG: lang };
-      const files = [
-        [`${code}-Solution-${slug}.md`, 'solution'],
-        [`${code}-Plan-${slug}.md`, 'plan'],
-        ['review-log.md', 'review-log'],
-      ];
-      mkdirSync(dir);
-      try {
-        for (const [file, template] of files) writeFileSync(join(dir, file), renderTemplate(lang, template, values));
-        const path = storePath(root, dir);
-        if (reservation) {
-          changeRow(db, 'item', reservation.id, { path, seq: number, status: 'todo', doc_status: 'todo' });
-        } else {
-          const id = newGuid();
-          insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code, path, seq: number, status: 'todo', doc_status: 'todo' });
-        }
-        return { code, dir, files: files.map(([file]) => file), reservation: reservation !== undefined };
-      } catch (error) {
-        // Nothing of a requirement stays behind when its documents could not be written.
-        rmSync(dir, { recursive: true, force: true });
-        throw error;
-      }
-    });
+    const created = createRequirement(workspace, { slug, title });
     writeLedger(paths, db);
     const text = TEXT[lang];
     stdout.write(`${text.created} ${created.code}${text.colon}${storePath(root, created.dir)}${created.reservation ? text.usedReservation : ''}\n`);
@@ -197,6 +228,33 @@ function largestFeatureNumber(dir, reqCode) {
 }
 
 /**
+ * Creates a feature document of a requirement on an open workspace: it
+ * allocates the next feature number inside the requirement and writes the
+ * document from the template, in one transaction with the record of the
+ * tracking store; a feature document the store does not know yet is taken
+ * into account. Returns the code and the path; the ledger is not written here.
+ */
+export function createFeature(workspace, { req, slug, title }) {
+  const { root, paths, db, lang } = workspace;
+  return transaction(db, () => {
+    const requirement = requirementByCode(db, req);
+    if (!requirement) throw new CommandError(`${req} is not registered in the tracking store; run \`asdm-backlogs sync\` first`);
+    if (isReservation(requirement)) throw new CommandError(`${req} is reserved for "${slugOfReservation(requirement)}" and has no documents yet; create it with: req create --slug ${slugOfReservation(requirement)} --title <title>`);
+    const dir = join(root, requirement.path);
+    if (!isDirectory(dir)) throw new CommandError(`the directory of ${req} is missing: ${requirement.path}`);
+    const number = Math.max(nextFtNo(db, requirement.id), largestFeatureNumber(dir, req) + 1);
+    const ftCode = formatCode('ft', [number]);
+    const file = `${req}-${ftCode}-${slug}.md`;
+    const path = join(dir, file);
+    if (existsSync(path)) throw new CommandError(`${path} already exists`);
+    const values = { REQ_CODE: req, FT_CODE: ftCode, FT_NO: String(number), SLUG: slug, TITLE: title, DATE: today(), LANG: lang };
+    writeFileSync(path, renderTemplate(lang, 'feature', values));
+    insertRow(db, 'item', { id: newGuid(), kind: 'ft', parent_id: requirement.id, root_id: requirement.id, code: ftCode, path: storePath(root, path), seq: number, status: 'todo', doc_status: 'todo' });
+    return { code: ftCode, path };
+  });
+}
+
+/**
  * `ft create --req REQnnn --slug <slug> --title <title>`: allocates the next
  * feature number inside the requirement and creates its feature document
  * from the template, in one transaction with the record of the tracking
@@ -213,22 +271,7 @@ export function ftCreate({ args, cwd, stdout }) {
   const workspace = openWorkspace({ cwd });
   try {
     const { root, paths, db, lang } = workspace;
-    const created = transaction(db, () => {
-      const requirement = requirementByCode(db, reqCode);
-      if (!requirement) throw new CommandError(`${reqCode} is not registered in the tracking store; run \`asdm-backlogs sync\` first`);
-      if (isReservation(requirement)) throw new CommandError(`${reqCode} is reserved for "${slugOfReservation(requirement)}" and has no documents yet; create it with: req create --slug ${slugOfReservation(requirement)} --title <title>`);
-      const dir = join(root, requirement.path);
-      if (!isDirectory(dir)) throw new CommandError(`the directory of ${reqCode} is missing: ${requirement.path}`);
-      const number = Math.max(nextFtNo(db, requirement.id), largestFeatureNumber(dir, reqCode) + 1);
-      const ftCode = formatCode('ft', [number]);
-      const file = `${reqCode}-${ftCode}-${slug}.md`;
-      const path = join(dir, file);
-      if (existsSync(path)) throw new CommandError(`${path} already exists`);
-      const values = { REQ_CODE: reqCode, FT_CODE: ftCode, FT_NO: String(number), SLUG: slug, TITLE: title, DATE: today(), LANG: lang };
-      writeFileSync(path, renderTemplate(lang, 'feature', values));
-      insertRow(db, 'item', { id: newGuid(), kind: 'ft', parent_id: requirement.id, root_id: requirement.id, code: ftCode, path: storePath(root, path), seq: number, status: 'todo', doc_status: 'todo' });
-      return { code: ftCode, path };
-    });
+    const created = createFeature(workspace, { req: reqCode, slug, title });
     writeLedger(paths, db);
     const text = TEXT[lang];
     stdout.write(`${text.created} ${created.code}${text.colon}${storePath(root, created.path)}\n${text.syncHint}\n`);
