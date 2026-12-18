@@ -38,7 +38,7 @@ npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 | `req reserve <编号> <简短标识>` | 为以后要做的需求预留一个编号；取号时跳过它。 |
 | `sync` | 导入账本、登记文档里的条目、让文档与跟踪库里的状态保持一致、写每个 Plan 的进度概要、导出账本。 |
 | `check` | 只报告工作区的问题，不改动任何东西。 |
-| `list [--req REQnnn] [--status <状态>]` | 按层级列出条目与状态。 |
+| `list [--req REQnnn] [--status <状态>]` | 按层级列出条目与状态；在计划里的需求写明所在计划。 |
 | `renumber REQnnn` | 为编号冲突的需求取一个新编号，改名目录与文件。 |
 | `board` | 在本机 5279 端口启动个人版看板，打印带本次访问令牌的地址；页面展示计划与需求套件，看板上的每项改动都经程序库写进文档。 |
 

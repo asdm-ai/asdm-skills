@@ -38,7 +38,7 @@ The commands of the personal mode:
 | `req reserve <number> <slug>` | Keeps a number for a requirement that is to come; allocating a number skips it. |
 | `sync` | Imports the ledger, registers what the documents hold, keeps every status in step between the documents and the store, writes the progress summary of every Plan and exports the ledger. |
 | `check` | Reports the problems of the workspace without changing anything. |
-| `list [--req REQnnn] [--status <status>]` | Lists the entries by level with their status. |
+| `list [--req REQnnn] [--status <status>]` | Lists the entries by level with their status; a requirement that is in a plan is listed with the name of the plan. |
 | `renumber REQnnn` | Gives a requirement whose number is in conflict a new number and renames its directory and files. |
 | `board` | Starts the local board of the personal mode on port 5279 of this machine and prints its address with the access token of this start; the page shows the plans and the requirement suites, and every change it makes goes through the library into the documents. |
 

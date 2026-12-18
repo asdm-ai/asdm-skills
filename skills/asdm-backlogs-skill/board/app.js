@@ -182,9 +182,10 @@ function toast(message, { failure = false } = {}) {
 /**
  * Carries out a write, reads everything anew and draws the page again. The
  * message comes from the answer of the write; `focus` names the element
- * that gets the focus afterwards. A write that fails is stated and changes nothing.
+ * that gets the focus afterwards and `closeForm` closes the form that is
+ * open. A write that fails is stated and changes nothing.
  */
-async function perform(write, message, { focus } = {}) {
+async function perform(write, message, { focus, closeForm = false } = {}) {
   let result;
   try {
     result = await write();
@@ -193,6 +194,7 @@ async function perform(write, message, { focus } = {}) {
     toast(t('failed', error.message), { failure: true });
     return undefined;
   }
+  if (closeForm) state.form = null;
   render();
   toast(message(result));
   if (focus) main.querySelector(focus)?.focus();
@@ -327,7 +329,7 @@ function planForm() {
       'data-testid': 'plan-form',
       onsubmit: (event) => {
         event.preventDefault();
-        perform(() => api('/backlogs', { method: 'POST', body: { name: name.value, kind: kind.value } }), (result) => t('planCreated', result.backlog.name), { focus: '[data-testid=new-plan]' });
+        perform(() => api('/backlogs', { method: 'POST', body: { name: name.value, kind: kind.value } }), (result) => t('planCreated', result.backlog.name), { focus: '[data-testid=new-plan]', closeForm: true });
       },
     },
     h('label', { for: 'plan-name' }, t('planName')),
@@ -349,7 +351,7 @@ function requirementForm() {
       'data-testid': 'req-form',
       onsubmit: (event) => {
         event.preventDefault();
-        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid=new-req]' });
+        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid=new-req]', closeForm: true });
       },
     },
     h('label', { for: 'req-slug' }, t('reqSlug')),

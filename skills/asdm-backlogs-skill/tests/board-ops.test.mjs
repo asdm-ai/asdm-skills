@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { join } from 'node:path';
+import test from 'node:test';
+import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
+import { openDatabase } from '../scripts/lib/schema.mjs';
+import { openWorkspace } from '../scripts/lib/workspace.mjs';
+import { call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+
+const FEATURE = `# REQ001 特性 1：登录
+
+> **状态：⏳ 待开始**
+
+### TASK1.1: 建页
+
+**状态：⬜ 待开始**
+
+- [ ] **STEP1.1.1**（静态·准备）：准备。
+`;
+
+const TOKEN = 'test-token-of-the-board';
+
+/**
+ * A workspace in a temporary directory — initialized, with two requirements
+ * and a feature document written by hand — and its board on a free port.
+ * The board, the store and the directory close and go away when the test
+ * ends, in that order.
+ */
+async function setup(t) {
+  const made = makeWorkspace();
+  let workspace;
+  let board;
+  t.after(async () => {
+    if (board) await board.close();
+    if (workspace) workspace.close();
+    made.remove();
+  });
+  assert.equal((await call(made.root, ['init', '--lang', 'zh-CN'])).code, 0);
+  assert.equal((await call(made.root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
+  assert.equal((await call(made.root, ['req', 'create', '--slug', 'other', '--title', '另一个'])).code, 0);
+  const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
+  const feature = join(suite, 'REQ001-FT01-login.md');
+  writeFileSync(feature, FEATURE);
+  const opened = [];
+  workspace = openWorkspace({ cwd: made.root });
+  board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async (file) => (opened.push(file), true) });
+  const data = join(made.root, '.asdm', 'workspace', '.data');
+  return {
+    root: made.root,
+    suite,
+    feature,
+    board,
+    opened,
+    data,
+    backlogs: join(made.root, '.asdm', 'workspace', 'backlogs'),
+    read: (file) => readFileSync(file, 'utf8'),
+    ledger: () => readFileSync(join(data, 'backlogs.jsonl'), 'utf8'),
+    api: (path, body) => callApi(board, path, body),
+    // The rows of the plans and of their memberships as the store holds them.
+    plans: () => {
+      const db = openDatabase(join(data, 'backlogs.db'), { readOnly: true });
+      try {
+        return { backlogs: db.prepare('SELECT * FROM backlog ORDER BY created_at, name').all(), memberships: db.prepare('SELECT * FROM backlog_item ORDER BY added_at, removed_at').all() };
+      } finally {
+        db.close();
+      }
+    },
+  };
+}
+
+/** A call of the interface of the board with the token; a body makes it a write. */
+function callApi(board, path, body) {
+  const write = body !== undefined;
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: board.port, path, method: write ? 'POST' : 'GET', headers: { [TOKEN_HEADER]: TOKEN, ...(write ? { 'content-type': 'application/json' } : {}) } }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8'), json: res.headers['content-type']?.startsWith('application/json') ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null }));
+    });
+    req.on('error', reject);
+    req.end(write ? JSON.stringify(body) : undefined);
+  });
+}
+
+test('计划：a plan is created through the board, carried by the ledger, and a second one of the same name is refused', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, ledger, plans } = await setup(t);
+  const created = await api('/api/backlogs', { name: ' 迭代 1 ', kind: 'iteration' });
+  assert.equal(created.status, 200, created.text);
+  assert.equal(created.json.backlog.name, '迭代 1');
+  assert.equal(created.json.backlog.kind, 'iteration');
+  assert.equal(created.json.backlog.status, 'planning');
+  assert.match(created.json.backlog.id, /^[0-9a-f-]{36}$/);
+  // The ledger is exported again after the write.
+  assert.match(ledger(), new RegExp(`"table":"backlog","id":"${created.json.backlog.id}","rev":1,"data":\\{[^\\n]*"name":"迭代 1"[^\\n]*"kind":"iteration"`));
+  // A plan of that name exists already: the write is refused and nothing is added.
+  const again = await api('/api/backlogs', { name: '迭代 1' });
+  assert.equal(again.status, 409);
+  assert.match(again.json.error, /a plan named "迭代 1" exists already/);
+  assert.equal(plans().backlogs.length, 1);
+  // The kind defaults to a sprint; a name or a kind that is not well formed is a request that is not well formed.
+  const sprint = await api('/api/backlogs', { name: '冲刺 1' });
+  assert.equal(sprint.json.backlog.kind, 'sprint');
+  for (const body of [{ name: '' }, { name: '   ' }, { name: '两\n行' }, { name: 'x'.repeat(81) }, { name: '计划 2', kind: 'release' }, { name: '计划 2', kind: 3 }]) {
+    assert.equal((await api('/api/backlogs', body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await api('/api/backlogs', {})).status, 400);
+  assert.equal(plans().backlogs.length, 2);
+});
+
+test('排期：a requirement is put into a plan, moved to another and taken out; the history stays and the ledger follows', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, ledger, plans, root } = await setup(t);
+  const first = (await api('/api/backlogs', { name: '迭代 1' })).json.backlog;
+  const second = (await api('/api/backlogs', { name: '迭代 2' })).json.backlog;
+  // Both requirements are not scheduled.
+  const listed = await api('/api/backlogs');
+  assert.deepEqual(listed.json.backlogs.map((plan) => [plan.name, plan.items]), [
+    ['迭代 1', []],
+    ['迭代 2', []],
+  ]);
+  assert.equal((await api('/api/tree')).json.requirements.find((requirement) => requirement.code === 'REQ001').backlog, null);
+  // Into the first plan.
+  const into = await api('/api/assign', { req: 'REQ001', backlog: first.id });
+  assert.equal(into.status, 200, into.text);
+  assert.deepEqual(into.json, { req: 'REQ001', backlog: { id: first.id, name: '迭代 1' }, problems: [] });
+  const [membership] = plans().memberships;
+  assert.equal(membership.backlog_id, first.id);
+  assert.equal(membership.removed_at, null);
+  assert.match(ledger(), /"table":"backlog_item"/);
+  // The tree and the list name the plan.
+  assert.deepEqual((await api('/api/tree')).json.requirements.find((requirement) => requirement.code === 'REQ001').backlog, { id: first.id, name: '迭代 1', kind: 'sprint' });
+  assert.equal((await call(root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始  （迭代 1）');
+  // Into the first plan again: nothing changes.
+  assert.equal((await api('/api/assign', { req: 'REQ001', backlog: first.id })).status, 200);
+  assert.equal(plans().memberships.length, 1);
+  // On to the second plan: the first membership gets its time of removal and stays.
+  const moved = await api('/api/assign', { req: 'REQ001', backlog: second.id });
+  assert.equal(moved.json.backlog.name, '迭代 2');
+  const history = plans().memberships;
+  assert.equal(history.length, 2);
+  assert.equal(history[0].backlog_id, first.id);
+  assert.notEqual(history[0].removed_at, null);
+  assert.equal(history[1].backlog_id, second.id);
+  assert.equal(history[1].removed_at, null);
+  assert.deepEqual((await api('/api/backlogs')).json.backlogs.map((plan) => plan.items), [[], ['REQ001']]);
+  // Out of every plan.
+  const out = await api('/api/assign', { req: 'REQ001', backlog: null });
+  assert.deepEqual(out.json, { req: 'REQ001', backlog: null, problems: [] });
+  assert.equal(plans().memberships.filter((record) => record.removed_at === null).length, 0);
+  assert.equal((await call(root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始');
+  assert.equal((await call(root, ['list'])).stdout.includes('（迭代'), false);
+  // A requirement that is not registered, or a plan that does not exist, is refused and nothing changes.
+  assert.equal((await api('/api/assign', { req: 'REQ009', backlog: first.id })).status, 404);
+  assert.equal((await api('/api/assign', { req: 'REQ001', backlog: 'no-such-plan' })).status, 409);
+  assert.equal((await api('/api/assign', { req: 'TASK1.1', backlog: first.id })).status, 400);
+  assert.equal((await api('/api/assign', { req: 'REQ001', backlog: 7 })).status, 400);
+  assert.equal((await api('/api/assign', { req: 'REQ001' })).status, 200);
+  // It was in no plan: nothing was added.
+  assert.equal(plans().memberships.length, 2);
+});
+
+test('新建需求：a requirement is created through the board with its documents, as req create does', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, root, backlogs, ledger } = await setup(t);
+  // A number that was reserved for the slug is used.
+  assert.equal((await call(root, ['req', 'reserve', '004', 'alink-entry'])).code, 0);
+  const created = await api('/api/requirements', { slug: 'alink-entry', title: ' 入口调整 ' });
+  assert.equal(created.status, 200, created.text);
+  assert.equal(created.json.code, 'REQ004');
+  assert.equal(created.json.reservation, true);
+  assert.equal(created.json.path, '.asdm/workspace/backlogs/REQ004');
+  assert.ok(existsSync(join(backlogs, 'REQ004')));
+  for (const file of ['REQ004-Solution-alink-entry.md', 'REQ004-Plan-alink-entry.md', 'review-log.md']) assert.ok(existsSync(join(backlogs, 'REQ004', file)), file);
+  assert.match(readFileSync(join(backlogs, 'REQ004', 'REQ004-Solution-alink-entry.md'), 'utf8'), /入口调整/);
+  const next = await api('/api/requirements', { slug: 'export', title: '导出' });
+  assert.equal(next.json.code, 'REQ005');
+  // The new requirements are registered, in the tree and in the ledger.
+  const tree = (await api('/api/tree')).json;
+  assert.deepEqual(tree.requirements.map((requirement) => [requirement.code, requirement.title, requirement.features.length]), [
+    ['REQ001', '演示', 1],
+    ['REQ002', '另一个', 0],
+    ['REQ004', '入口调整', 0],
+    ['REQ005', '导出', 0],
+  ]);
+  assert.match(ledger(), /"code":"REQ005"/);
+  // A slug or a title that is not well formed is refused, and nothing is created.
+  for (const body of [{ slug: 'Demo', title: '标题' }, { slug: 'a--b', title: '标题' }, { slug: 'ok', title: '两\n行' }, { slug: 'ok', title: '' }, { slug: '', title: '标题' }, { title: '没有简短标识' }, { slug: 7, title: '标题' }]) {
+    assert.equal((await api('/api/requirements', body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await api('/api/tree')).json.requirements.length, 4);
+  assert.deepEqual(readdirSync(backlogs).sort(), ['REQ001', 'REQ002', 'REQ004', 'REQ005']);
+});
+
+test('打开文档：the document of a requirement, of a feature and of a step is handed to the opener', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, opened, root, feature } = await setup(t);
+  const plan = await api('/api/open', { req: 'REQ001' });
+  assert.deepEqual(plan.json, { path: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md', opened: true });
+  const featureDocument = await api('/api/open', { req: 'REQ001', code: 'FT01' });
+  assert.deepEqual(featureDocument.json, { path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', opened: true });
+  assert.equal((await api('/api/open', { req: 'REQ001', code: 'STEP1.1.1' })).status, 200);
+  assert.deepEqual(opened, [join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), feature, feature]);
+  // An entry that does not exist, or a document that is gone, is reported and nothing is opened.
+  assert.equal((await api('/api/open', { req: 'REQ001', code: 'FT09' })).status, 404);
+  assert.equal((await api('/api/open', { req: 'REQ009' })).status, 404);
+  assert.equal((await api('/api/open', { req: 'TASK1.1' })).status, 400);
+  rmSync(feature);
+  const gone = await api('/api/open', { req: 'REQ001', code: 'FT01' });
+  assert.equal(gone.status, 404);
+  assert.match(gone.json.error, /the document is missing/);
+  assert.equal(opened.length, 3);
+});
+
+test('读取：the settings and the plans are read without a token in the address', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api } = await setup(t);
+  const settings = await api('/api/settings');
+  assert.deepEqual(settings.json, { lang: 'zh-CN', mode: 'personal' });
+  const backlogs = await api('/api/backlogs');
+  assert.deepEqual(backlogs.json, { backlogs: [] });
+  await api('/api/backlogs', { name: '迭代 2' });
+  await api('/api/backlogs', { name: '迭代 1' });
+  // The plans come in the order they were created, whatever their names.
+  assert.deepEqual((await api('/api/backlogs')).json.backlogs.map((plan) => plan.name), ['迭代 2', '迭代 1']);
+});
+
+test('一致：after the changes of the board the documents, the store and the ledger are in step', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, root, feature, read } = await setup(t);
+  const plan = (await api('/api/backlogs', { name: '迭代 1' })).json.backlog;
+  assert.equal((await api('/api/assign', { req: 'REQ001', backlog: plan.id })).status, 200);
+  assert.equal((await api('/api/status', { req: 'REQ001', code: 'TASK1.1', status: 'done' })).status, 200);
+  assert.equal((await api('/api/status', { req: 'REQ001', code: 'STEP1.1.1', status: 'done' })).status, 200);
+  assert.equal((await api('/api/status', { req: 'REQ001', code: 'FT01', status: 'done' })).status, 200);
+  // The document took the three statuses through the write-back of the status module.
+  assert.equal(read(feature), FEATURE.replace('> **状态：⏳ 待开始**', '> **状态：✅ 已完成**').replace('**状态：⬜ 待开始**', '**状态：✅ 已完成**').replace('- [ ] **STEP1.1.1**', '- [x] **STEP1.1.1**'));
+  // Nothing is left for a run of sync, and check finds no problem.
+  const check = await call(root, ['check']);
+  assert.equal(check.code, 0, check.stderr);
+  assert.equal(check.stdout, '没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、账本记录 0 条\n');
+  const sync = await call(root, ['sync']);
+  assert.equal(sync.code, 0, sync.stderr);
+  assert.match(sync.stdout, /采用文档 0、写入文档 0、位置更新 0\n进度概要：无\n/);
+  assert.match(read(join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md')), /TASK1\.1: 建页 \| ✅ 已完成 \|/);
+  // The ledger holds the statuses and the plan with their records.
+  const ledger = read(join(root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'));
+  assert.match(ledger, /"code":"TASK1.1"[^\n]*"status":"done"/);
+  assert.match(ledger, /"name":"迭代 1"/);
+  // The ledger holds a record per entry, plus the plan and its membership.
+  const total = Number(/共 (\d+) 个条目/.exec((await call(root, ['list'])).stdout)[1]);
+  assert.equal(ledger.trim().split('\n').length, total + 2);
+});
