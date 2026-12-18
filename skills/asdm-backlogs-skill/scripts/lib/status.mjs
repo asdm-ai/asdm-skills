@@ -45,8 +45,7 @@ export function formatStatusLine(status, { lang = 'zh-CN', todoSymbol } = {}) {
   if (label === undefined) throw new RangeError(`unknown language: ${lang}`);
   const colon = lang === 'zh-CN' ? '：' : ': ';
   return `**${label}${colon}${symbolOf(status, { todoSymbol })} ${wordsOf(status, lang)}**`;
-} 
-
+}
 
 /** The checkbox of a step: `[ ]` when it is `todo`, `[x]` when it is `done`. */
 export function checkboxOf(status) {
