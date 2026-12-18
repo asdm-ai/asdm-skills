@@ -40,6 +40,7 @@ The commands of the personal mode:
 | `check` | Reports the problems of the workspace without changing anything. |
 | `list [--req REQnnn] [--status <status>]` | Lists the entries by level with their status. |
 | `renumber REQnnn` | Gives a requirement whose number is in conflict a new number and renames its directory and files. |
+| `board` | Starts the local board of the personal mode on port 5279 of this machine and prints its address with the access token of this start; the page shows the plans and the requirement suites, and every change it makes goes through the library into the documents. |
 
 ## Library
 
@@ -53,6 +54,8 @@ The personal mode stores its data in SQLite through the shared data model of ASD
 | `scripts/lib/status.mjs` | The status values, their symbols and lines, and the three-way comparison that keeps documents and the store in step. |
 | `scripts/lib/ledger.mjs` | Exporting the store to JSON Lines and importing it back under the revision rules. |
 | `scripts/lib/progress.mjs` | The status line and the progress summary of a Plan. |
+| `scripts/lib/backlogs.mjs` | The plans: creating one, putting a requirement into one and taking it out again. |
+| `scripts/lib/board/server.mjs` | The local service of the board and the `board` command; the page of the board is in `board/` and needs no build. |
 | `scripts/lib/cli-*.mjs` | The commands, one module per group of commands. |
 
 ## Development

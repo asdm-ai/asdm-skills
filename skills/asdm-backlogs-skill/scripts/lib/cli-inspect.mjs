@@ -68,7 +68,7 @@ function statusLabel(status, lang, kind = 'task') {
 }
 
 /** The requirement directories under `backlogs/` with the suite each one holds; anything else there is reported. */
-function suitesOf(paths, root, issues) {
+export function suitesOf(paths, root, issues) {
   let entries = [];
   try {
     entries = readdirSync(paths.backlogs, { withFileTypes: true });
@@ -190,6 +190,25 @@ export function check({ args = [], cwd, stdout }) {
 }
 
 /**
+ * The titles of the entries from the documents — the store holds none — by
+ * the path of the document and the code, as `list` and the board look them up.
+ */
+export function titlesOf(paths, root) {
+  const titles = new Map();
+  for (const suite of suitesOf(paths, root, [])) {
+    titles.set(`${storePath(root, suite.path)}|${suite.code}`, suite.title);
+    for (const feature of suite.features) {
+      titles.set(`${storePath(root, feature.path)}|${feature.code}`, feature.title);
+      for (const task of feature.tasks) {
+        titles.set(`${storePath(root, feature.path)}|${task.code}`, task.title);
+        for (const step of task.steps) titles.set(`${storePath(root, feature.path)}|${step.code}`, step.title);
+      }
+    }
+  }
+  return titles;
+}
+
+/**
  * `list [--req REQnnn] [--status <status>]`: lists the entries of the
  * tracking store by level with their status and the title from their
  * document; a requirement that is reserved is listed with its slug. With
@@ -212,17 +231,7 @@ export function list({ args = [], cwd, stdout }) {
     const status = options.status === undefined ? undefined : statusOf(options.status.trim(), lang);
 
     // The titles come from the documents: the store holds none.
-    const titles = new Map();
-    for (const suite of suitesOf(paths, root, [])) {
-      titles.set(`${storePath(root, suite.path)}|${suite.code}`, suite.title);
-      for (const feature of suite.features) {
-        titles.set(`${storePath(root, feature.path)}|${feature.code}`, feature.title);
-        for (const task of feature.tasks) {
-          titles.set(`${storePath(root, feature.path)}|${task.code}`, task.title);
-          for (const step of task.steps) titles.set(`${storePath(root, feature.path)}|${step.code}`, step.title);
-        }
-      }
-    }
+    const titles = titlesOf(paths, root);
 
     const items = db.prepare('SELECT * FROM item WHERE deleted_at IS NULL').all();
     const children = new Map();

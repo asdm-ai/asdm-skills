@@ -51,6 +51,7 @@ export function workspacePaths(root) {
     store: join(data, 'backlogs.db'),
     ledger: join(data, 'backlogs.jsonl'),
     settings: join(data, 'settings.json'),
+    boardToken: join(data, 'board-token'),
     agents: join(root, 'AGENTS.md'),
   };
 }

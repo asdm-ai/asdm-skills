@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+// The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill and serves the page of the board. It listens on this machine only, and every call of its interface carries the access token of this start.
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join, sep } from 'node:path';
+import { assignBacklog, backlogOf, checkedKind, checkedName, createBacklog, listBacklogs } from '../backlogs.mjs';
+import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
+import { titlesOf } from '../cli-inspect.mjs';
+import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
+import { kindOfCode } from '../codes.mjs';
+import { findSuiteEntry, scanSuite } from '../docs.mjs';
+import { ensureDataIgnored } from '../manifest.mjs';
+import { CommandError, parseOptions } from '../options.mjs';
+import { storePath } from '../paths.mjs';
+import { changeRow, getMeta, listRows, transaction } from '../schema.mjs';
+import { decideSync, STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
+import { openWorkspace } from '../workspace.mjs';
+
+/** The port of the board; it is fixed, as the conventions of a workspace name it. */
+export const BOARD_PORT = 5279;
+
+/** The address the board listens on: this machine only. */
+export const BOARD_HOST = '127.0.0.1';
+
+/** The header that carries the access token in a call of the interface. */
+export const TOKEN_HEADER = 'x-board-token';
+
+/** The name of the file in the data directory that holds the access token while the board runs. */
+export const TOKEN_FILE = 'board-token';
+
+// The page of the board, served as it lies in the directory `board/` of the skill; it is not built.
+const PAGE_DIR = new URL('../../../board/', import.meta.url);
+const PAGES = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/index.html', ['index.html', 'text/html; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+]);
+
+const MAX_BODY = 64 * 1024;
+const SECURITY_HEADERS = {
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+};
+
+// The texts of the command in the working languages.
+const TEXT = {
+  'zh-CN': {
+    board: '看板',
+    workspace: '工作区',
+    listens: (address) => `只监听本机（${address}）；按 Ctrl+C 停止。`,
+    token: '访问令牌只出现在这个地址里，不写进文档、日志或产物。',
+    ignored: (file, count) => `${file}：补上 ${count} 条忽略规则（看板的访问令牌不入库）。\n`,
+    portTaken: (port) => `端口 ${port} 已被占用：这个工作区的看板可能已经在运行，先停掉它再启动。`,
+  },
+  'en-US': {
+    board: 'Board',
+    workspace: 'Workspace',
+    listens: (address) => `It listens on this machine only (${address}); stop it with Ctrl+C.`,
+    token: 'The access token appears in this address only; it does not go into documents, logs or products.',
+    ignored: (file, count) => `${file}: ${count} ignore rule(s) added (the access token of the board stays out of Git).\n`,
+    portTaken: (port) => `Port ${port} is taken: the board of this workspace may be running already; stop it before starting it again.`,
+  },
+};
+
+/** An error that ends a call of the interface with a status and a message. */
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const badRequest = (message) => new HttpError(400, message);
+const notFound = (message) => new HttpError(404, message);
+
+/** A new access token: 32 bytes as 64 hexadecimal characters, different at every start. */
+export function newToken() {
+  return randomBytes(32).toString('hex');
+}
+
+/** Whether two texts are equal, in an amount of time that does not depend on where they differ. */
+function sameSecret(given, expected) {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** The status and the message a failed call answers with: the error of the interface as it is, a command error as a request that is not well formed (400) or that cannot be carried out (409), anything else as a failure of the service (500). */
+function failure(error) {
+  if (error instanceof HttpError) return { status: error.status, message: error.message };
+  if (error instanceof CommandError) return { status: error.exitCode === 2 ? 400 : 409, message: error.message };
+  return { status: 500, message: error?.message ?? String(error) };
+}
+
+/** The value of a text field of the body of a call; a field that is required and missing, or not text, is a request that is not well formed. */
+function textOf(body, name, { required = true } = {}) {
+  const value = body[name];
+  if (value === undefined || value === null || value === '') {
+    if (required) throw badRequest(`${name} is required`);
+    return undefined;
+  }
+  if (typeof value !== 'string') throw badRequest(`${name} must be text`);
+  return value;
+}
+
+/** Reads the body of a request as text; a body that is too large ends the call. */
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(new HttpError(413, 'the body of the request is too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+/** The body of a call as an object; an empty body is an empty object, anything else that is not a JSON object is a request that is not well formed. */
+function parseJson(text) {
+  if (text.trim() === '') return {};
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw badRequest('the body of the request is not JSON');
+  }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw badRequest('the body of the request must be a JSON object');
+  return data;
+}
+
+function send(res, status, data, headers) {
+  if (res.headersSent) return;
+  res.writeHead(status, { ...SECURITY_HEADERS, ...headers });
+  res.end(data);
+}
+
+const sendJson = (res, status, value) => send(res, status, JSON.stringify(value), { 'content-type': 'application/json; charset=utf-8' });
+
+/** The status of an entry as a line of a message states it: the symbol and the word in the working language. */
+function labelOf(status, lang) {
+  return `${symbolOf(status, { todoSymbol: '⬜' })} ${wordsOf(status, lang)}`;
+}
+
+/** `GET /api/tree`: the requirements with their features, tasks and steps, the plan each requirement is in and its progress, after the workspace was kept in step; the problems the run found go along. */
+function tree(ctx) {
+  const { db, root, paths, lang } = ctx.workspace;
+  const report = syncWorkspace(ctx.workspace);
+  const titles = titlesOf(paths, root);
+  const children = new Map();
+  for (const item of listRows(db, 'item')) {
+    if (item.deleted_at !== null) continue;
+    if (!children.has(item.parent_id)) children.set(item.parent_id, []);
+    children.get(item.parent_id).push(item);
+  }
+  for (const group of children.values()) group.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.code.localeCompare(b.code));
+  const kids = (id) => children.get(id) ?? [];
+  const view = (item) => ({
+    id: item.id,
+    code: item.code,
+    status: item.status,
+    symbol: symbolOf(item.status, { todoSymbol: item.kind === 'req' || item.kind === 'ft' ? TODO_SYMBOL : '⬜' }),
+    word: wordsOf(item.status, lang),
+    title: titles.get(`${item.path}|${item.code}`) ?? null,
+    path: item.path,
+  });
+  const count = (entries, status) => entries.filter((entry) => entry.status === status).length;
+  const requirements = kids(null)
+    .filter((item) => item.kind === 'req')
+    .map((item) => {
+      const plan = backlogOf(db, item.id);
+      const reserved = isReservation(item);
+      const features = kids(item.id)
+        .filter((child) => child.kind === 'ft')
+        .map((feature) => {
+          const tasks = kids(feature.id)
+            .filter((child) => child.kind === 'task')
+            .map((task) => ({ ...view(task), steps: kids(task.id).filter((child) => child.kind === 'step').map(view) }));
+          return { ...view(feature), tasks };
+        });
+      const tasks = features.flatMap((feature) => feature.tasks);
+      const steps = tasks.flatMap((task) => task.steps);
+      return {
+        ...view(item),
+        title: reserved ? null : view(item).title,
+        reserved,
+        slug: reserved ? slugOfReservation(item) : null,
+        backlog: plan ? { id: plan.id, name: plan.name, kind: plan.kind } : null,
+        progress: { tasks: tasks.length, tasksDone: count(tasks, 'done'), steps: steps.length, stepsDone: count(steps, 'done') },
+        features,
+      };
+    });
+  return { lang, mode: getMeta(db, 'mode') ?? 'personal', requirements, problems: problemLines(report, lang), inConflict: hasProblems(report) };
+}
+
+/** The requirement a call names, after the workspace was kept in step; one that is not registered cannot be addressed. */
+function requirementOf(ctx, req) {
+  if (kindOfCode(req) !== 'req') throw badRequest('req must be the code of a requirement, for example REQ001');
+  syncWorkspace(ctx.workspace);
+  const requirement = requirementByCode(ctx.workspace.db, req);
+  if (!requirement) throw notFound(`${req} is not registered in the tracking store`);
+  return requirement;
+}
+
+/**
+ * `POST /api/status` `{ req, code, status }`: changes the status of a feature,
+ * a task or a step. The store takes the status first; the run of `sync` that
+ * follows writes it into the document through the write-back of the status
+ * module — the status line or the checkbox — and exports the ledger. A status
+ * the document and the store disagree on is a conflict and is left alone.
+ */
+function setStatus(ctx, body) {
+  const { db, root, lang } = ctx.workspace;
+  const req = textOf(body, 'req');
+  const code = textOf(body, 'code');
+  const status = textOf(body, 'status');
+  const kind = kindOfCode(code);
+  if (!kind || kind === 'req') throw badRequest('code must be the code of a feature, a task or a step, for example TASK1.1');
+  const allowed = kind === 'step' ? STEP_STATUSES : ['todo', 'doing', 'done', 'blocked', 'cancelled'];
+  if (!allowed.includes(status)) throw badRequest(kind === 'step' ? 'a step is either todo or done' : 'status is todo, doing, done, blocked or cancelled');
+  const requirement = requirementOf(ctx, req);
+  const item = childItem(db, requirement.id, code);
+  if (!item) throw notFound(`there is no entry ${code} in ${req}`);
+  if (item.status === status) return { code, status, changed: false, path: item.path, problems: [] };
+  // The document has to be able to take the status, and it must agree with the store on the current one.
+  const entry = findSuiteEntry(scanSuite(join(root, requirement.path)), code);
+  if (!entry) throw notFound(`the document of ${req} no longer holds ${code}`);
+  if (kind !== 'step' && entry.statusLine === null) throw new HttpError(409, `${code} has no status line in its document; write one before its status is changed here`);
+  if (decideSync(entry.status, item.doc_status, item.status) === 'conflict') {
+    throw new HttpError(409, `${code}: the document says ${labelOf(entry.status, lang)}, the store says ${labelOf(item.status, lang)}; neither side is changed until the user decides`);
+  }
+  transaction(db, () => changeRow(db, 'item', item.id, { status }));
+  const report = syncWorkspace(ctx.workspace);
+  const notWritten = report.issues.find((issue) => issue.type === 'cannot-write' && issue.code === code);
+  if (notWritten) {
+    // The document could not be written: the store goes back to the status the document has.
+    transaction(db, () => changeRow(db, 'item', item.id, { status: item.status }));
+    syncWorkspace(ctx.workspace);
+    throw new HttpError(409, notWritten.message);
+  }
+  return { code, status, changed: true, path: item.path, problems: problemLines(report, lang) };
+}
+
+/** `POST /api/backlogs` `{ name, kind }`: creates a plan and exports the ledger. */
+function createPlan(ctx, body) {
+  const { db, lang } = ctx.workspace;
+  const name = checkedName(textOf(body, 'name'));
+  const kind = checkedKind(textOf(body, 'kind', { required: false }));
+  const backlog = createBacklog(db, { name, kind });
+  const report = syncWorkspace(ctx.workspace);
+  return { backlog: { id: backlog.id, name: backlog.name, kind: backlog.kind, status: backlog.status }, problems: problemLines(report, lang) };
+}
+
+/** `POST /api/assign` `{ req, backlog }`: puts a requirement into the plan `backlog` names by its identifier, or — with `null` — takes it out of the plan it is in; the ledger is exported. */
+function assign(ctx, body) {
+  const { db, lang } = ctx.workspace;
+  const req = textOf(body, 'req');
+  const backlogId = body.backlog ?? null;
+  if (backlogId !== null && typeof backlogId !== 'string') throw badRequest('backlog is the identifier of a plan, or null to leave every plan');
+  const requirement = requirementOf(ctx, req);
+  const plan = assignBacklog(db, { itemId: requirement.id, backlogId });
+  const report = syncWorkspace(ctx.workspace);
+  return { req, backlog: plan ? { id: plan.id, name: plan.name } : null, problems: problemLines(report, lang) };
+}
+
+/** `POST /api/requirements` `{ slug, title }`: creates a requirement with its documents as `req create` does; the ledger is exported. */
+function createReq(ctx, body) {
+  const { root, lang } = ctx.workspace;
+  const slug = checkedSlug(textOf(body, 'slug'));
+  const title = checkedTitle(textOf(body, 'title'));
+  syncWorkspace(ctx.workspace);
+  const created = createRequirement(ctx.workspace, { slug, title });
+  const report = syncWorkspace(ctx.workspace);
+  return { code: created.code, path: storePath(root, created.dir), reservation: created.reservation, problems: problemLines(report, lang) };
+}
+
+/** `POST /api/open` `{ req, code }`: opens the document of an entry with the application the system opens Markdown files with — the Plan of a requirement, or the feature document of a feature, a task or a step. */
+async function openDocument(ctx, body) {
+  const { db, root, paths } = ctx.workspace;
+  const req = textOf(body, 'req');
+  const code = textOf(body, 'code', { required: false });
+  if (code !== undefined && !kindOfCode(code)) throw badRequest('code must be a code, for example FT01 or TASK1.1');
+  const requirement = requirementOf(ctx, req);
+  if (isReservation(requirement)) throw notFound(`${req} is reserved and has no documents yet`);
+  let relative;
+  if (code === undefined) {
+    const plan = scanSuite(join(root, requirement.path)).files.plan;
+    if (plan === null) throw notFound(`${req} has no Plan`);
+    relative = `${requirement.path}/${plan}`;
+  } else {
+    const item = childItem(db, requirement.id, code);
+    if (!item) throw notFound(`there is no entry ${code} in ${req}`);
+    relative = item.path;
+  }
+  // Only a document of the requirement suites is opened, whatever the store says.
+  const file = join(root, relative);
+  if (!file.startsWith(`${paths.backlogs}${sep}`) || !existsSync(file)) throw notFound(`the document is missing: ${relative}`);
+  return { path: relative, opened: await ctx.openDocument(file) };
+}
+
+/** Answers a call of the interface: the reads, then the writes with the body of the request. */
+async function route(ctx, req, url) {
+  const key = `${req.method} ${url.pathname}`;
+  if (key === 'GET /api/tree') return tree(ctx);
+  if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db) };
+  if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal' };
+  const writes = {
+    'POST /api/status': setStatus,
+    'POST /api/backlogs': createPlan,
+    'POST /api/assign': assign,
+    'POST /api/requirements': createReq,
+    'POST /api/open': openDocument,
+  };
+  if (!(key in writes)) throw notFound('there is no such call of the interface');
+  return writes[key](ctx, parseJson(await readBody(req)));
+}
+
+/** Answers one request: the page without a token, the interface with the token of this start, and nothing to any other address than this machine. */
+async function handle(ctx, req, res) {
+  try {
+    let url;
+    try {
+      url = new URL(req.url, 'http://board.internal');
+    } catch {
+      throw badRequest('the request has no address the service can read');
+    }
+    // The host names this machine: a page that reached the service under another name is refused.
+    if (typeof req.headers.host !== 'string' || !ctx.hosts.has(req.headers.host.toLowerCase())) throw new HttpError(403, 'the board is not served at this address');
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      const given = req.headers[TOKEN_HEADER];
+      if (typeof given !== 'string' || !sameSecret(given, ctx.token)) throw new HttpError(403, 'the access token is missing or wrong');
+      // A write also comes from a page of the board, never from another site.
+      if (req.method !== 'GET') {
+        const origin = req.headers.origin;
+        if (origin !== undefined && !ctx.origins.has(origin)) throw new HttpError(403, 'the call does not come from the board');
+      }
+      sendJson(res, 200, await route(ctx, req, url));
+      return;
+    }
+    const page = PAGES.get(url.pathname);
+    if (!page || req.method !== 'GET') throw notFound('there is nothing at this address');
+    const file = new URL(page[0], PAGE_DIR);
+    if (!existsSync(file)) throw notFound('the page of the board is not installed');
+    send(res, 200, readFileSync(file), { 'content-type': page[1] });
+  } catch (error) {
+    const { status, message } = failure(error);
+    if (status === 500) process.stderr.write(`asdm-backlogs: board: ${message}\n`);
+    sendJson(res, status, { error: message });
+  }
+}
+
+/** How a document is opened on a system: the application that opens files of its kind; `false` when the system has no such command or it did not start. */
+function openWithSystem(file) {
+  const openers = { darwin: ['open', [file]], win32: ['rundll32', ['url.dll,FileProtocolHandler', file]], linux: ['xdg-open', [file]] };
+  const opener = openers[process.platform];
+  return new Promise((resolve) => {
+    if (!opener) {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const settle = (opened) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(opened);
+    };
+    const child = spawn(opener[0], opener[1], { stdio: 'ignore' });
+    // A command that starts and does not end at once did its work: some openers wait for the application.
+    const timer = setTimeout(() => settle(true), 3000);
+    child.once('error', () => settle(false));
+    child.once('exit', (code) => settle(code === 0));
+  });
+}
+
+/** The service around an open workspace: the addresses it answers at are set once it listens. */
+function createBoard(workspace, { token, openDocument }) {
+  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set() };
+  return {
+    /** The host headers and the origins the service answers to: this machine under its three names, at the port it listens on. */
+    setPort(port) {
+      ctx.hosts = new Set(['localhost', '127.0.0.1', '[::1]'].map((name) => `${name}:${port}`));
+      ctx.origins = new Set(['localhost', '127.0.0.1', '[::1]'].map((name) => `http://${name}:${port}`));
+    },
+    handle: (req, res) => handle(ctx, req, res),
+  };
+}
+
+/**
+ * Starts the board of an open workspace and returns when it listens: its
+ * address with the access token, the token, the port and a function that
+ * stops it. The token is written to `tokenFile` — readable by its owner
+ * only — while the board runs and removed when it stops. `port` 0 takes a
+ * free port; `openDocument` opens a document for `POST /api/open`.
+ */
+export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, token = newToken(), tokenFile = null, openDocument = openWithSystem } = {}) {
+  const board = createBoard(workspace, { token, openDocument });
+  const server = createServer((req, res) => {
+    board.handle(req, res).catch(() => sendJson(res, 500, { error: 'the call could not be carried out' }));
+  });
+  await new Promise((resolve, reject) => {
+    const failed = (error) => {
+      server.off('listening', ready);
+      reject(error);
+    };
+    const ready = () => {
+      server.off('error', failed);
+      resolve();
+    };
+    server.once('error', failed);
+    server.once('listening', ready);
+    server.listen(port, host);
+  });
+  const address = server.address();
+  board.setPort(address.port);
+  const base = `http://${BOARD_HOST}:${address.port}`;
+  if (tokenFile !== null) {
+    writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
+    chmodSync(tokenFile, 0o600);
+  }
+  let closing;
+  return {
+    url: `http://localhost:${address.port}/?token=${token}`,
+    base,
+    token,
+    port: address.port,
+    host: address.address,
+    close() {
+      closing ??= (async () => {
+        await new Promise((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        });
+        if (tokenFile !== null && existsSync(tokenFile) && readFileSync(tokenFile, 'utf8').trim() === token) rmSync(tokenFile);
+      })();
+      return closing;
+    },
+  };
+}
+
+// The signals that stop the board.
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
+/**
+ * `board`: starts the board of the workspace on the fixed port, prints its
+ * address with the access token and runs until it is stopped. The token file
+ * stays out of Git, as the store does. Returns 0 after a clean stop, and 1
+ * when the port is taken.
+ */
+export async function board({ args = [], cwd, stdout } = {}) {
+  parseOptions(args, [], 'board');
+  const workspace = openWorkspace({ cwd });
+  try {
+    const { root, paths, db, lang } = workspace;
+    const text = TEXT[lang];
+    // Another process — a command of the skill — may write to the store while the board runs.
+    db.exec('PRAGMA busy_timeout = 5000');
+    const ignored = ensureDataIgnored(paths.gitignore, lang);
+    let running;
+    try {
+      running = await startBoard(workspace, { tokenFile: paths.boardToken });
+    } catch (error) {
+      if (error?.code === 'EADDRINUSE') throw new CommandError(text.portTaken(BOARD_PORT));
+      throw error;
+    }
+    stdout.write(`${text.board}：${running.url}\n${text.workspace}：${root}\n${text.listens(`${BOARD_HOST}:${running.port}`)}\n${text.token}\n`);
+    if (ignored.length > 0) stdout.write(text.ignored(storePath(root, paths.gitignore), ignored.length));
+    // The workspace is kept in step before the first read, and what the run found is stated here.
+    const lines = problemLines(syncWorkspace(workspace), lang);
+    if (lines.length > 0) stdout.write(`${lines.join('\n')}\n`);
+    await new Promise((resolve) => {
+      const stop = () => {
+        for (const signal of STOP_SIGNALS) process.off(signal, stop);
+        resolve();
+      };
+      for (const signal of STOP_SIGNALS) process.once(signal, stop);
+    });
+    await running.close();
+    return 0;
+  } finally {
+    workspace.close();
+  }
+}
