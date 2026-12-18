@@ -349,6 +349,11 @@ async function handle(ctx, req, res) {
       sendJson(res, 200, await route(ctx, req, url));
       return;
     }
+    // The board has no icon; an empty answer keeps the browser from reporting a missing file.
+    if (url.pathname === '/favicon.ico') {
+      send(res, 204, '');
+      return;
+    }
     const page = PAGES.get(url.pathname);
     if (!page || req.method !== 'GET') throw notFound('there is nothing at this address');
     const file = new URL(page[0], PAGE_DIR);

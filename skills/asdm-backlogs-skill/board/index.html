@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright (c) 2026 asdm.ai -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ASDM backlogs</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">ASDM backlogs</span>
+    </div>
+    <nav class="views" aria-label="视图" data-testid="views">
+      <button type="button" class="tab is-active" data-view="plan" data-testid="view-plan">计划</button>
+      <button type="button" class="tab" data-view="detail" data-testid="view-detail" hidden>需求详情</button>
+    </nav>
+    <div class="tools">
+      <button type="button" class="btn" data-action="toggle-plan-form" data-testid="new-plan">新建计划</button>
+      <button type="button" class="btn" data-action="toggle-req-form" data-testid="new-req">新建需求</button>
+    </div>
+  </header>
+
+  <div class="notice" data-testid="notice" role="alert" hidden></div>
+
+  <main class="content" id="main" data-testid="main">
+    <p class="loading" data-testid="loading">正在读取…</p>
+  </main>
+
+  <div class="toast" data-testid="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

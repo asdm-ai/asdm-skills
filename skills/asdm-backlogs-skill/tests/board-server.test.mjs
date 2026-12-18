@@ -117,11 +117,20 @@ test('看板：the board listens on this machine only, on the port it was given'
   assert.notEqual(board.port, 0);
   assert.equal(board.url, `http://localhost:${board.port}/?token=${TOKEN}`);
   assert.equal(board.base, `http://127.0.0.1:${board.port}`);
-  // The host names of this machine are answered, the page is served without a token.
+  // The host names of this machine are answered.
   for (const host of [`localhost:${board.port}`, `127.0.0.1:${board.port}`, `[::1]:${board.port}`]) {
     const result = await callApi(board, '/api/settings', { headers: { host } });
     assert.equal(result.status, 200, result.text);
   }
+  // The three files of the page are served as they lie in `board/`, without a build.
+  const script = await callApi(board, '/app.js', { token: null });
+  assert.equal(script.status, 200);
+  assert.match(script.headers['content-type'], /^text\/javascript/);
+  assert.match(script.text, /^\/\/ SPDX-License-Identifier: Apache-2\.0/);
+  const style = await callApi(board, '/style.css', { token: null });
+  assert.equal(style.status, 200);
+  assert.match(style.headers['content-type'], /^text\/css/);
+  assert.match(style.headers['content-security-policy'], /default-src 'self'/);
 });
 
 test('读取：GET /api/tree returns the requirements with their features, tasks and steps', { skip: NEEDS_SQLITE }, async (t) => {
@@ -185,11 +194,15 @@ test('写入：POST /api/status changes the status line of the document and keep
 
 test('令牌：a call without the access token, or with a wrong one, is refused with 403', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, feature, read } = await setup(t);
-  // The page itself is served without a token once it is installed; the interface never is.
+  // The page itself is served without a token; the interface never is.
+  const page = await callApi(board, '/', { token: null });
+  assert.equal(page.status, 200);
+  assert.match(page.headers['content-type'], /^text\/html/);
+  assert.match(page.text, /<script type="module" src="\/app.js"><\/script>/);
   assert.equal((await callApi(board, '/api/tree', { token: null })).status, 403);
   assert.equal((await callApi(board, '/api/tree', { token: 'another-token' })).status, 403);
   assert.equal((await callApi(board, '/api/tree', { token: TOKEN.slice(0, -1) })).status, 403);
-  assert.equal((await callApi(board, '/', { token: null })).status, 404);
+  assert.equal((await callApi(board, '/favicon.ico', { token: null })).status, 204);
   // A write without the token changes nothing.
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.2', status: 'done' }, token: null })).status, 403);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.2', status: 'done' }, token: 'another-token' })).status, 403);
