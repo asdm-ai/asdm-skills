@@ -105,13 +105,17 @@ test('a failed transaction is rolled back', { skip: NEEDS_SQLITE }, () => {
 
 test('a store in a file is created with its directory', { skip: NEEDS_SQLITE }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'asdm-backlogs-'));
+  let store;
   try {
     const file = join(dir, 'data', 'backlogs.db');
-    const db = openDatabase(file);
-    setMeta(db, 'lang', 'zh-CN');
-    db.close();
-    assert.equal(readMeta(openDatabase(file)).lang, 'zh-CN');
+    store = openDatabase(file);
+    setMeta(store, 'lang', 'zh-CN');
+    store.close();
+    store = openDatabase(file);
+    assert.equal(readMeta(store).lang, 'zh-CN');
   } finally {
+    // Windows cannot remove a file while a store holds it open.
+    store?.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
