@@ -103,6 +103,15 @@ function lineAt(text, number) {
 }
 
 /**
+ * Replaces the status span of a line with the status line of `status`; the
+ * rest of the line stays. A line that holds no status span is returned as it is.
+ */
+export function setStatusInLine(line, status, { lang = 'zh-CN', todoSymbol } = {}) {
+  if (!STATUSES.includes(status)) throw new RangeError(`unknown status: ${status}`);
+  return line.replace(STATUS_SPAN, formatStatusLine(status, { lang, todoSymbol }));
+}
+
+/**
  * Writes a status back into a feature document: the status line of a feature
  * or of a task, or the checkbox of a step. Only the target line changes; when
  * the entry already has the status, the text is returned as it is. The
@@ -126,5 +135,5 @@ export function writeStatus(text, code, status, { lang = 'zh-CN' } = {}) {
   const current = parseStatusLine(lineAt(text, entry.statusLine));
   // A feature that has not started is marked `⏳`; any other entry keeps the symbol of `todo` its line has.
   const todoSymbol = kind === 'ft' || current?.symbol === TODO_SYMBOL ? TODO_SYMBOL : '⬜';
-  return replaceLine(text, entry.statusLine, (line) => line.replace(STATUS_SPAN, formatStatusLine(status, { lang, todoSymbol })));
+  return replaceLine(text, entry.statusLine, (line) => setStatusInLine(line, status, { lang, todoSymbol }));
 }

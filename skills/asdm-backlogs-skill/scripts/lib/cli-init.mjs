@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+// The init command: locating the workspace, completing its standard skeleton, choosing the working language and creating the data directory of the personal mode.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { compileAgentsMd, ensureDataIgnored, ensureManifest } from './manifest.mjs';
+import { CommandError, parseOptions, usage } from './options.mjs';
+import { MEMORY_FILES, storePath, workspacePaths } from './paths.mjs';
+import { getMeta, newGuid, openDatabase, setMeta } from './schema.mjs';
+import { importLedger } from './ledger.mjs';
+import { isLang, LANGS, readSettings, requireWorkspaceRoot, writeSettings } from './workspace.mjs';
+
+// The question for the working language is bilingual: the language is not known yet.
+const PROMPT = '工作语言 / Working language（zh-CN 或 en-US）：';
+const RETRY = '没有这个语言；输入 zh-CN 或 en-US。 / There is no such language; enter zh-CN or en-US.';
+const CANNOT_ASK = 'the working language could not be asked; give it with --lang zh-CN or --lang en-US';
+
+// The texts of the command and the files it creates when they are missing.
+const TEXT = {
+  'zh-CN': {
+    colon: '：',
+    list: '、',
+    semicolon: '；',
+    workspace: '工作区',
+    completed: '补齐',
+    nothing: '无',
+    data: '数据目录',
+    language: '工作语言',
+    mode: '模式',
+    personal: '个人模式',
+    imported: '导入账本',
+    inserted: '新增',
+    updated: '更新',
+    conflicts: '冲突',
+    ignored: '补上忽略规则',
+    compiled: '重新生成',
+    memory: {
+      'project.md': '# Project\n\n（这里记项目的共享记忆：产品与站点、仓库、管理区的概况。）\n',
+      'conventions.md': '# Conventions\n\n（这里记工作区的执行约定：工具与路径、命令行写法、提交与拉取请求的做法。）\n',
+      'lessons.md': '# Lessons\n\n执行过程中确认的经验记在这里：一条一个问题，写明现象、原因和以后的做法。\n',
+    },
+  },
+  'en-US': {
+    colon: ': ',
+    list: ', ',
+    semicolon: '; ',
+    workspace: 'Workspace',
+    completed: 'Completed',
+    nothing: 'nothing',
+    data: 'Data directory',
+    language: 'Working language',
+    mode: 'Mode',
+    personal: 'personal mode',
+    imported: 'Ledger imported',
+    inserted: 'inserted',
+    updated: 'updated',
+    conflicts: 'in conflict',
+    ignored: 'Ignore rules added',
+    compiled: 'compiled again',
+    memory: {
+      'project.md': '# Project\n\n(The shared memory of the project goes here: the products and sites, the repositories and the management area.)\n',
+      'conventions.md': '# Conventions\n\n(The conventions of the workspace go here: tools and paths, the command line, commits and pull requests.)\n',
+      'lessons.md': '# Lessons\n\nRecord here what an execution confirmed: one lesson per entry, stating what happened, why, and what to do from now on.\n',
+    },
+  },
+};
+
+/**
+ * Reads the lines of a stream one by one. A line that arrived before it was
+ * asked for is kept for the next read; when the input ends, a read that is
+ * waiting is rejected.
+ */
+function lineReader(stdin) {
+  const lines = createInterface({ input: stdin, terminal: false });
+  const arrived = [];
+  const waiting = [];
+  let ended = false;
+  const rejectWaiting = () => {
+    ended = true;
+    for (const next of waiting.splice(0)) next.reject(new Error('closed'));
+  };
+  lines.on('line', (line) => {
+    const next = waiting.shift();
+    if (next) next.resolve(line);
+    else arrived.push(line);
+  });
+  lines.once('close', rejectWaiting);
+  lines.once('error', rejectWaiting);
+  return {
+    read() {
+      if (arrived.length > 0) return Promise.resolve(arrived.shift());
+      if (ended) return Promise.reject(new Error('closed'));
+      return new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+    },
+    close() {
+      lines.close();
+    },
+  };
+}
+
+/** The working language a workspace already states: the one in its settings, or the one in its store. */
+function storedLanguage(paths) {
+  const fromSettings = readSettings(paths.settings).lang;
+  if (isLang(fromSettings)) return fromSettings;
+  if (!existsSync(paths.store)) return undefined;
+  const db = openDatabase(paths.store, { readOnly: true });
+  try {
+    return getMeta(db, 'lang');
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * The working language of the workspace: the one the command line gives,
+ * then the one the workspace already states, and otherwise the answer to a
+ * question. Without an answer the command stops and names the option to give.
+ */
+export async function chooseLanguage(asked, { paths, stdin = process.stdin, stdout = process.stdout }) {
+  if (asked !== undefined) {
+    if (!isLang(asked)) throw usage(`unknown language: ${asked}; choose ${LANGS.join(' or ')}`);
+    return asked;
+  }
+  const stored = storedLanguage(paths);
+  if (isLang(stored)) return stored;
+  // A question needs a terminal; a caller that is not on one passes the language as an option.
+  if (stdin === process.stdin && !stdin.isTTY) throw new CommandError(CANNOT_ASK);
+  const reader = lineReader(stdin);
+  try {
+    for (;;) {
+      stdout.write(PROMPT);
+      const answer = (await reader.read()).trim();
+      if (isLang(answer)) return answer;
+      stdout.write(`${RETRY}\n`);
+    }
+  } catch (error) {
+    if (error.message === 'closed') throw new CommandError(CANNOT_ASK);
+    throw error;
+  } finally {
+    reader.close();
+  }
+}
+
+/**
+ * Prepares the workspace for tracking: completes the standard skeleton,
+ * chooses the working language, creates the data directory with the store,
+ * the settings and the ledger of the personal mode, makes sure the store
+ * stays out of Git and compiles `AGENTS.md`. A ledger that exists is
+ * imported into the store. Running the command again keeps what exists.
+ */
+export async function init({ args = [], cwd = process.cwd(), stdin = process.stdin, stdout = process.stdout } = {}) {
+  const options = parseOptions(args, ['lang'], 'init');
+  const root = requireWorkspaceRoot(cwd);
+  const paths = workspacePaths(root);
+  // The language comes first: the files of the skeleton are written in it.
+  const lang = await chooseLanguage(options.lang, { paths, stdin, stdout });
+  const text = TEXT[lang];
+  const completed = [];
+
+  // The standard skeleton.
+  for (const dir of [join(root, 'artifacts'), join(root, 'services'), paths.workspace, paths.backlogs, paths.memory]) {
+    if (existsSync(dir)) continue;
+    mkdirSync(dir, { recursive: true });
+    completed.push(storePath(root, dir));
+  }
+  for (const [, file] of MEMORY_FILES) {
+    const target = join(paths.memory, file);
+    if (existsSync(target)) continue;
+    writeFileSync(target, text.memory[file]);
+    completed.push(storePath(root, target));
+  }
+  const { manifest, created } = ensureManifest(paths.config);
+  if (created) completed.push(storePath(root, paths.config));
+
+  // The data directory of the personal mode.
+  mkdirSync(paths.data, { recursive: true });
+  const db = openDatabase(paths.store);
+  let imported;
+  try {
+    setMeta(db, 'lang', lang);
+    setMeta(db, 'mode', 'personal');
+    if (getMeta(db, 'backlogs_id') === undefined) setMeta(db, 'backlogs_id', newGuid());
+    writeSettings(paths.settings, { ...readSettings(paths.settings), lang });
+    if (existsSync(paths.ledger)) imported = importLedger(db, readFileSync(paths.ledger, 'utf8'));
+    else writeFileSync(paths.ledger, '');
+  } finally {
+    db.close();
+  }
+
+  const ignored = ensureDataIgnored(paths.gitignore, lang);
+  writeFileSync(paths.agents, compileAgentsMd(paths.memory, manifest, lang));
+
+  const report = [
+    `${text.workspace}${text.colon}${root}`,
+    `${text.completed}${text.colon}${completed.length === 0 ? text.nothing : completed.join(text.list)}`,
+    `${text.data}${text.colon}${storePath(root, paths.data)}`,
+    `${text.language}${text.colon}${lang}${text.semicolon}${text.mode}${text.colon}${text.personal}`,
+  ];
+  if (imported !== undefined) report.push(`${text.imported}${text.colon}${text.inserted} ${imported.inserted}${text.list}${text.updated} ${imported.updated}${text.list}${text.conflicts} ${imported.conflicts.length}`);
+  if (ignored.length > 0) report.push(`${text.ignored}${text.colon}${ignored.length}`);
+  report.push(`AGENTS.md${text.colon}${text.compiled}`);
+  stdout.write(`${report.join('\n')}\n`);
+  return 0;
+}

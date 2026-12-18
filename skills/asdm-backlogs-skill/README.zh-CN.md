@@ -28,11 +28,22 @@ skills/asdm-backlogs-skill/bin/asdm-backlogs --version
 npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 ```
 
-0.1.0 版只响应 `--version`；命令在后续版本里陆续加入。
+个人模式的命令：
+
+| 命令 | 作用 |
+|---|---|
+| `init [--lang zh-CN \| en-US]` | 准备工作区：补齐标准骨架、确定工作语言，建出数据目录 `.asdm/workspace/.data/`（跟踪库与账本）。 |
+| `req create --slug <简短标识> --title <标题>` | 取下一个需求编号，建出需求目录及 Solution、Plan 与评审记录。 |
+| `ft create --req REQnnn --slug <简短标识> --title <标题>` | 在需求内取下一个特性编号，建出特性文档。 |
+| `req reserve <编号> <简短标识>` | 为以后要做的需求预留一个编号；取号时跳过它。 |
+| `sync` | 导入账本、登记文档里的条目、让文档与跟踪库里的状态保持一致、写每个 Plan 的进度概要、导出账本。 |
+| `check` | 只报告工作区的问题，不改动任何东西。 |
+| `list [--req REQnnn] [--status <状态>]` | 按层级列出条目与状态。 |
+| `renumber REQnnn` | 为编号冲突的需求取一个新编号，改名目录与文件。 |
 
 ## 程序库
 
-0.1.0 版提供的是 ASDM backlogs 的共用数据模型程序库，位于 `scripts/lib/`。个人模式经它把数据存进 SQLite，后续版本的命令都建在它之上。
+个人模式经 `scripts/lib/` 下的 ASDM backlogs 共用数据模型程序库把数据存进 SQLite；命令都建在它之上。
 
 | 模块 | 内容 |
 |---|---|
@@ -41,6 +52,8 @@ npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 | `scripts/lib/docs.mjs` | 从文档里读出需求套件；按“文档路径 + 编号”定位条目。 |
 | `scripts/lib/status.mjs` | 状态值、符号与状态行，以及保持文档与跟踪库一致的三方比较。 |
 | `scripts/lib/ledger.mjs` | 把跟踪库导出为 JSON Lines，并按修订号规则导入。 |
+| `scripts/lib/progress.mjs` | Plan 的状态行与进度概要。 |
+| `scripts/lib/cli-*.mjs` | 各命令，每组命令一个模块。 |
 
 ## 开发
 

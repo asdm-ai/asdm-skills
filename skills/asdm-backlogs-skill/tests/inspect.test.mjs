@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+import assert from 'node:assert/strict';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import test from 'node:test';
+import { changeRow, listRows, openDatabase } from '../scripts/lib/schema.mjs';
+import { call, link, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+
+const FEATURE = `# REQ001 特性 1：登录
+
+> **状态：⏳ 待开始**
+
+### TASK1.1: 建页
+
+**状态：⬜ 待开始**
+
+- [ ] **STEP1.1.1**（静态·准备）：准备。
+`;
+
+/** A workspace with two requirements, the first with a hand-written feature document, after a run of sync. */
+async function setup(t) {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  assert.equal((await call(root, ['init', '--lang', 'zh-CN'])).code, 0);
+  assert.equal((await call(root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
+  assert.equal((await call(root, ['req', 'create', '--slug', 'other', '--title', '另一个'])).code, 0);
+  const backlogs = join(root, '.asdm', 'workspace', 'backlogs');
+  const suite = join(backlogs, 'REQ001');
+  const feature = join(suite, 'REQ001-FT01-login.md');
+  writeFileSync(feature, FEATURE);
+  const store = join(root, '.asdm', 'workspace', '.data', 'backlogs.db');
+  const sync = async () => assert.equal((await call(root, ['sync'])).code, 0);
+  await sync();
+  const items = () => {
+    const db = openDatabase(store, { readOnly: true });
+    try {
+      return db.prepare('SELECT * FROM item ORDER BY rowid').all();
+    } finally {
+      db.close();
+    }
+  };
+  return {
+    root,
+    backlogs,
+    suite,
+    feature,
+    store,
+    sync,
+    items,
+    storeStatus: (code, status) => {
+      const db = openDatabase(store);
+      try {
+        changeRow(db, 'item', db.prepare('SELECT id FROM item WHERE code = ?').get(code).id, { status });
+      } finally {
+        db.close();
+      }
+    },
+    // The content and the modification times of every file that a read-only command must leave alone.
+    snapshot: () => {
+      const files = [store, ...readdirSync(suite).map((file) => join(suite, file))];
+      return Object.fromEntries(
+        files.map((file) => [file, `${statSync(file).mtimeMs}:${createHash('sha256').update(readFileSync(file)).digest('hex')}`]),
+      );
+    },
+  };
+}
+
+test('检查：a clean workspace has no problem, and a run changes nothing', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  const before = workspace.snapshot();
+  const result = await call(workspace.root, ['check']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout, '没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、账本记录 0 条\n');
+  assert.deepEqual(workspace.snapshot(), before);
+  // What sync would settle is counted, not reported as a problem.
+  writeFileSync(workspace.feature, FEATURE.replace('**状态：⬜ 待开始**', '**状态：🔶 进行中**'));
+  const changed = workspace.snapshot();
+  const pending = await call(workspace.root, ['check']);
+  assert.equal(pending.code, 0, pending.stderr);
+  assert.match(pending.stdout, /^没有发现问题。\n待同步（运行 sync 处理）：状态 1 处、进度概要 1 份、账本记录 0 条\n$/);
+  assert.deepEqual(workspace.snapshot(), changed);
+});
+
+test('检查：missing documents and codes that appear twice are reported', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  const copy = join(workspace.suite, 'REQ001-FT01-copy.md');
+  copyFileSync(workspace.feature, copy);
+  const twice = await call(workspace.root, ['check']);
+  assert.equal(twice.code, 1);
+  // The document that sorts last is the duplicate; the one that sorts first stays.
+  assert.match(twice.stdout, /^编号冲突（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-login\.md：特性 FT01 出现两次，只登记了排在前面的那份\n待同步（运行 sync 处理）：状态 0 处、进度概要 1 份、账本记录 0 条\n/);
+  rmSync(copy);
+  rmSync(workspace.feature);
+  const gone = await call(workspace.root, ['check']);
+  assert.equal(gone.code, 1);
+  assert.match(gone.stdout, /^文件缺失（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-login\.md：FT01、TASK1\.1、STEP1\.1\.1（共 3 个条目）\n/);
+  // The ledger of another clone names a requirement whose code is held by another record.
+  writeFileSync(workspace.feature, FEATURE);
+  const ledger = join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl');
+  const id = '33333333-3333-4333-8333-333333333333';
+  writeFileSync(ledger, `${readFileSync(ledger, 'utf8')}${JSON.stringify({ table: 'item', id, rev: 1, data: { id, kind: 'req', parent_id: null, root_id: id, code: 'REQ002', path: '.asdm/workspace/backlogs/REQ002', seq: 2, status: 'todo', doc_status: 'todo' } })}\n`);
+  const taken = await call(workspace.root, ['check']);
+  assert.equal(taken.code, 1);
+  assert.match(taken.stdout, /^编号冲突（1）\n- REQ002 的编号已被另一条记录占用，账本里的这条记录没有导入（标识 33333333-3333-4333-8333-333333333333）\n/);
+});
+
+test('检查：a status that changed on both sides is reported as a conflict and nothing changes', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  writeFileSync(workspace.feature, FEATURE.replace('**状态：⬜ 待开始**', '**状态：🔶 进行中**'));
+  workspace.storeStatus('TASK1.1', 'done');
+  const before = workspace.snapshot();
+  const result = await call(workspace.root, ['check']);
+  assert.equal(result.code, 1);
+  assert.match(result.stdout, /^状态冲突（1）\n- TASK1\.1：文档里是 🔶 进行中，跟踪库里是 ✅ 已完成\n/);
+  assert.deepEqual(workspace.snapshot(), before);
+});
+
+test('列表：the entries are listed by level with their status and the title from their document', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  assert.equal((await call(workspace.root, ['req', 'reserve', '003', 'alink-entry'])).code, 0);
+  workspace.storeStatus('TASK1.1', 'done');
+  const result = await call(workspace.root, ['list', '--req', 'REQ001']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(
+    result.stdout,
+    [
+      'REQ001  演示  ⏳ 待开始',
+      '  FT01  登录  ⏳ 待开始',
+      '    TASK1.1  建页  ✅ 已完成',
+      '      STEP1.1.1  准备  ⬜ 待开始',
+      '共 4 个条目：需求 1、特性 1、任务 1、步骤 1。',
+      '',
+    ].join('\n'),
+  );
+  const all = await call(workspace.root, ['list']);
+  assert.equal(all.code, 0, all.stderr);
+  assert.equal(all.stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始');
+  assert.match(all.stdout, /^REQ002  另一个  ⏳ 待开始$/m);
+  assert.match(all.stdout, /^REQ003  （预留给 alink-entry）  ⏳ 待开始$/m);
+  assert.match(all.stdout, /共 6 个条目：需求 3、特性 1、任务 1、步骤 1。\n$/);
+  // The listing ends with the total, so that the lines of the ledger and of a listing can be counted against each other.
+  assert.equal(readFileSync(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'), 'utf8').trim().split('\n').length, 6);
+});
+
+test('列表：the filter by status takes a status or its word in the working language', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  workspace.storeStatus('TASK1.1', 'done');
+  workspace.storeStatus('FT01', 'blocked');
+  const done = await call(workspace.root, ['list', '--status', 'done']);
+  assert.equal(done.stdout, '    TASK1.1  建页  ✅ 已完成\n共 1 个条目：需求 0、特性 0、任务 1、步骤 0。\n');
+  const word = await call(workspace.root, ['list', '--status', '已完成', '--req', 'REQ001']);
+  assert.equal(word.stdout, '    TASK1.1  建页  ✅ 已完成\n共 1 个条目：需求 0、特性 0、任务 1、步骤 0。\n');
+  const blocked = await call(workspace.root, ['list', '--status', '阻塞']);
+  assert.equal(blocked.stdout, '  FT01  登录  ⛔ 阻塞\n共 1 个条目：需求 0、特性 1、任务 0、步骤 0。\n');
+  const todo = await call(workspace.root, ['list', '--status', 'todo', '--req', 'REQ002']);
+  assert.equal(todo.stdout, 'REQ002  另一个  ⏳ 待开始\n共 1 个条目：需求 1、特性 0、任务 0、步骤 0。\n');
+  const unknown = await call(workspace.root, ['list', '--status', 'later']);
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.stderr, /状态可以是 todo、doing、done、blocked、cancelled/);
+  const unknownRequirement = await call(workspace.root, ['list', '--req', 'REQ009']);
+  assert.equal(unknownRequirement.code, 1);
+  assert.match(unknownRequirement.stderr, /REQ009 is not registered in the tracking store/);
+});
+
+test('重新编号：the directory and the files are renamed, the store follows and the links stay', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  const byCode = (code) => workspace.items().find((item) => item.code === code && item.kind !== 'req' && item.kind !== 'ft');
+  const req = workspace.items().find((item) => item.code === 'REQ001');
+  const ft = workspace.items().find((item) => item.code === 'FT01');
+  const task = byCode('TASK1.1');
+  const step = byCode('STEP1.1.1');
+  const other = workspace.items().find((item) => item.code === 'REQ002');
+  const db = openDatabase(workspace.store);
+  try {
+    link(db, task.id, other.id);
+  } finally {
+    db.close();
+  }
+  const before = workspace.items().length;
+  const result = await call(workspace.root, ['renumber', 'REQ001']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /^REQ001 已改为 REQ003：目录与 4 个文件已改名，跟踪库随之更新，关联关系保持不变\n文档内容里还有 \d+ 处写着 REQ001（标题与链接），需要手工修改\n$/);
+  // The old code is gone from the names of the directory and the files.
+  assert.deepEqual(readdirSync(workspace.backlogs).sort(), ['REQ002', 'REQ003']);
+  assert.deepEqual(
+    readdirSync(join(workspace.backlogs, 'REQ003')).sort(),
+    ['REQ003-FT01-login.md', 'REQ003-Plan-demo.md', 'REQ003-Solution-demo.md', 'review-log.md'],
+  );
+  assert.equal(existsSync(workspace.suite), false);
+  const items = workspace.items();
+  assert.equal(items.length, before);
+  const requirement = items.find((item) => item.id === req.id);
+  assert.deepEqual([requirement.code, requirement.path, requirement.seq], ['REQ003', '.asdm/workspace/backlogs/REQ003', 3]);
+  assert.equal(items.find((item) => item.id === ft.id).path, '.asdm/workspace/backlogs/REQ003/REQ003-FT01-login.md');
+  assert.equal(items.find((item) => item.id === step.id).path, '.asdm/workspace/backlogs/REQ003/REQ003-FT01-login.md');
+  // The links name identifiers and are untouched.
+  const again = openDatabase(workspace.store, { readOnly: true });
+  try {
+    assert.deepEqual(listRows(again, 'link').map((row) => [row.from_id, row.to_id]), [[task.id, other.id]]);
+  } finally {
+    again.close();
+  }
+  assert.equal(readFileSync(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'), 'utf8').includes('"code":"REQ003"'), true);
+  // The renamed suite reads back as the new requirement, and sync agrees.
+  const synced = await call(workspace.root, ['sync']);
+  assert.equal(synced.code, 0, synced.stdout);
+  assert.match(synced.stdout, /登记：需求 0、特性 0、任务 0、步骤 0\n/);
+  const listed = await call(workspace.root, ['list', '--req', 'REQ003']);
+  assert.equal(listed.stdout.split('\n')[0], 'REQ003  演示  ⏳ 待开始');
+  // The number that was given up is not handed out again.
+  assert.equal((await call(workspace.root, ['req', 'create', '--slug', 'third', '--title', '第三个'])).code, 0);
+  assert.ok(existsSync(join(workspace.backlogs, 'REQ004')));
+});
+
+test('重新编号：a directory with the files of two requirements is refused, and nothing changes', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  copyFileSync(join(workspace.suite, 'REQ001-Plan-demo.md'), join(workspace.suite, 'REQ001-Plan-second.md'));
+  const before = workspace.snapshot();
+  const result = await call(workspace.root, ['renumber', 'REQ001']);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /the directory of REQ001 holds 2 Plan\(s\) and 1 Solution\(s\): it holds the files of more than one requirement/);
+  assert.deepEqual(workspace.snapshot(), before);
+  rmSync(join(workspace.suite, 'REQ001-Plan-second.md'));
+  for (const [args, code, message] of [
+    [['renumber'], 2, /renumber takes the code of a requirement/],
+    [['renumber', 'FT01'], 2, /renumber takes the code of a requirement/],
+    [['renumber', 'REQ009'], 1, /REQ009 is not registered in the tracking store/],
+    [['renumber', 'REQ003'], 1, /REQ003 is a reserved number without documents/],
+  ]) {
+    await call(workspace.root, ['req', 'reserve', '003', 'alink-entry']);
+    const refused = await call(workspace.root, args);
+    assert.equal(refused.code, code, `${args.join(' ')}: ${refused.stderr}`);
+    assert.match(refused.stderr, message);
+  }
+  assert.deepEqual(readdirSync(workspace.backlogs).sort(), ['REQ001', 'REQ002']);
+});
+
+test('an English workspace reports in English', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  assert.equal((await call(root, ['init', '--lang', 'en-US'])).code, 0);
+  assert.equal((await call(root, ['req', 'create', '--slug', 'demo', '--title', 'A Demo'])).code, 0);
+  const suite = join(root, '.asdm', 'workspace', 'backlogs', 'REQ001');
+  mkdirSync(suite, { recursive: true });
+  writeFileSync(join(suite, 'REQ001-FT01-first.md'), '# REQ001 Feature 1: The First\n\n> **Status: ⏳ Not started**\n\n### TASK1.1: Build\n\n**Status: ⬜ Not started**\n');
+  assert.equal((await call(root, ['sync'])).code, 0);
+  const check = await call(root, ['check']);
+  assert.equal(check.code, 0, check.stderr);
+  assert.match(check.stdout, /^No problems were found\.\nWaiting for a run of sync: 0 statuses, 0 progress summaries, 0 records of the ledger\n$/);
+  const list = await call(root, ['list']);
+  assert.equal(list.stdout, 'REQ001  A Demo  ⏳ Not started\n  FT01  The First  ⏳ Not started\n    TASK1.1  Build  ⬜ Not started\n3 entries: 1 requirements, 1 features, 1 tasks, 0 steps.\n');
+});

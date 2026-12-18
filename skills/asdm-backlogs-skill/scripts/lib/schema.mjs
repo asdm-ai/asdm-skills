@@ -182,17 +182,48 @@ export function applySchema(db) {
   }
 }
 
+/** The tables of the store are checked, not applied: a file that is not a store of this module's version is an error. */
+function assertStore(db, file) {
+  let version;
+  try {
+    version = getMeta(db, 'schema_version');
+  } catch (error) {
+    if (/no such table/.test(error.message)) version = undefined;
+    else throw new Error(`the file ${file} is not a tracking store: ${error.message}`);
+  }
+  if (version === undefined) throw new Error(`the tracking store at ${file} has no table structure; run \`asdm-backlogs init\` on a workspace whose store can be written`);
+  if (Number(version) !== SCHEMA_VERSION) {
+    throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}`);
+  }
+}
+
 /**
- * Opens the tracking store at `file` (`:memory:` by default), creates the table structure
- * when it is missing and returns the database.
+ * Opens the tracking store at `file` (`:memory:` by default), creates the
+ * table structure when it is missing and returns the database. With
+ * `readOnly` the store is opened for reading only: nothing is created, and
+ * the file has to be a store of the table structure of this module.
  */
-export function openDatabase(file = ':memory:') {
+export function openDatabase(file = ':memory:', { readOnly = false } = {}) {
   if (typeof file !== 'string' || file.length === 0) throw new TypeError('the path of the tracking store must be a string');
   if (!DatabaseSync) throw new Error('node:sqlite is not available; asdm-backlogs needs Node.js 22.13 or later');
-  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
+  if (file !== ':memory:' && !readOnly) mkdirSync(dirname(file), { recursive: true });
+  let db;
+  try {
+    db = readOnly ? new DatabaseSync(file, { readOnly: true }) : new DatabaseSync(file);
+  } catch (error) {
+    throw new Error(`the tracking store at ${file} cannot be opened: ${error.message}`);
+  }
   db.exec('PRAGMA foreign_keys = ON');
-  applySchema(db);
+  if (readOnly) {
+    try {
+      assertStore(db, file);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  } else {
+    applySchema(db);
+  }
   return db;
 }
 

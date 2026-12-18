@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import test from 'node:test';
+import { compileAgentsMd, DATA_IGNORE_RULES, ensureDataIgnored, MANIFEST_KIND, missingDataRules, readManifest } from '../scripts/lib/manifest.mjs';
+import { findWorkspaceRoot, storePath, workspacePaths } from '../scripts/lib/paths.mjs';
+import { listRows, openDatabase } from '../scripts/lib/schema.mjs';
+import { call, makeBareDirectory, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+
+const DATA_FILES = ['backlogs.db', 'backlogs.jsonl', 'settings.json'];
+
+/** The `meta` table of the store of a workspace, read only and closed again. */
+function metaOf(root) {
+  const db = openDatabase(workspacePaths(root).store, { readOnly: true });
+  try {
+    return Object.fromEntries(db.prepare('SELECT key, value FROM meta').all().map((row) => [row.key, row.value]));
+  } finally {
+    db.close();
+  }
+}
+
+test('定位：the root of a workspace is found from a directory below it', (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  mkdirSync(join(root, 'repos', 'demo'), { recursive: true });
+  assert.equal(findWorkspaceRoot(join(root, 'repos', 'demo', 'src', 'deep')), root);
+  assert.equal(findWorkspaceRoot(root), root);
+});
+
+test('定位：there is no workspace root without a management area', (t) => {
+  const { dir, remove } = makeBareDirectory();
+  t.after(remove);
+  assert.equal(findWorkspaceRoot(dir), null);
+});
+
+test('定位：a path under the root is named relative to it with forward slashes', (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  assert.equal(storePath(root, join(root, '.asdm', 'workspace', 'backlogs', 'REQ001')), '.asdm/workspace/backlogs/REQ001');
+  assert.equal(storePath(root, root), '.');
+  assert.equal(storePath(root, workspacePaths(root).store), '.asdm/workspace/.data/backlogs.db');
+});
+
+test('补齐：missing directories, memory files and the manifest are completed', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const result = await call(join(root, 'repos'), ['init', '--lang', 'zh-CN']);
+  assert.equal(result.code, 0, result.stderr);
+  for (const entry of ['artifacts', 'services', '.asdm/workspace/backlogs', '.asdm/memory/project.md', '.asdm/memory/conventions.md', '.asdm/memory/lessons.md', '.asdm/config.json', ...DATA_FILES.map((file) => `.asdm/workspace/.data/${file}`)]) {
+    assert.ok(existsSync(join(root, entry)), entry);
+  }
+  const manifest = readManifest(join(root, '.asdm', 'config.json'));
+  assert.equal(manifest.kind, MANIFEST_KIND);
+  assert.deepEqual(manifest.repos, []);
+  assert.match(readFileSync(join(root, '.asdm', 'memory', 'lessons.md'), 'utf8'), /^# Lessons\n\n/);
+  assert.match(result.stdout, /工作语言：zh-CN；模式：个人模式/);
+});
+
+test('没有 .asdm：init stops with a hint and creates nothing', async (t) => {
+  const { dir, remove } = makeBareDirectory();
+  t.after(remove);
+  const result = await call(dir, ['init', '--lang', 'zh-CN']);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /no \.asdm directory in or above/);
+  assert.match(result.stderr, /clone it as \.asdm/);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('语言：the language is written to the store and to the settings', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const first = await call(root, ['init', '--lang', 'en-US']);
+  assert.equal(first.code, 0, first.stderr);
+  assert.match(first.stdout, /Working language: en-US; Mode: personal mode/);
+  const meta = metaOf(root);
+  assert.equal(meta.lang, 'en-US');
+  assert.equal(meta.mode, 'personal');
+  assert.match(meta.backlogs_id, /^[0-9a-f-]{36}$/);
+  assert.equal(meta.schema_version, '1');
+  assert.deepEqual(JSON.parse(readFileSync(join(root, '.asdm', 'workspace', '.data', 'settings.json'), 'utf8')), { lang: 'en-US' });
+  // The language is changed when it is given again.
+  const second = await call(root, ['init', '--lang', 'zh-CN']);
+  assert.equal(second.code, 0, second.stderr);
+  assert.equal(metaOf(root).lang, 'zh-CN');
+  assert.equal(metaOf(root).backlogs_id, meta.backlogs_id);
+});
+
+test('语言：an unknown language is a usage error and nothing is created', async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const result = await call(root, ['init', '--lang', 'fr']);
+  assert.equal(result.code, 2);
+  assert.match(result.stderr, /unknown language: fr/);
+  assert.equal(existsSync(join(root, '.asdm', 'workspace')), false);
+});
+
+test('询问：the language is asked for when the workspace states none', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const stdin = new PassThrough();
+  const pending = call(root, ['init'], { stdin });
+  stdin.end('fr\nen-US\n');
+  const result = await pending;
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(metaOf(root).lang, 'en-US');
+  // The question was printed twice: once before the unknown answer and once again.
+  assert.equal((result.stdout.match(/Working language（/g) ?? []).length, 2);
+  assert.equal((result.stdout.match(/There is no such language/g) ?? []).length, 1);
+  assert.match(result.stdout, /Working language: en-US/);
+  // A workspace that states its language is not asked again.
+  const again = await call(root, ['init']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal((again.stdout.match(/Working language（/g) ?? []).length, 0);
+});
+
+test('忽略规则：the rules of the data files are added once', (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const file = join(root, '.asdm', '.gitignore');
+  assert.deepEqual(ensureDataIgnored(file), [...DATA_IGNORE_RULES]);
+  assert.deepEqual(ensureDataIgnored(file), []);
+  assert.equal((readFileSync(file, 'utf8').match(/workspace\/\.data\/\*\.db/g) ?? []).length, 1);
+  // A file that holds the rules in another wording and order is left as it is.
+  const present = '.DS_Store\n\n# comment\n*.db-wal\nworkspace/.data/*.db\n*.db-shm\n';
+  writeFileSync(file, present);
+  assert.deepEqual(missingDataRules(present), []);
+  assert.deepEqual(ensureDataIgnored(file), []);
+  assert.equal(readFileSync(file, 'utf8'), present);
+  // A file without a final newline gets one before the block.
+  writeFileSync(file, '.DS_Store');
+  ensureDataIgnored(file);
+  assert.match(readFileSync(file, 'utf8'), /^\.DS_Store\n\n# /);
+});
+
+test('重复运行：a second init keeps the identifier, the files that exist and the rules', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  assert.equal((await call(root, ['init', '--lang', 'zh-CN'])).code, 0);
+  const before = metaOf(root);
+  const conventions = join(root, '.asdm', 'memory', 'conventions.md');
+  writeFileSync(conventions, '# Conventions\n\nMy conventions.\n');
+  const gitignore = readFileSync(join(root, '.asdm', '.gitignore'), 'utf8');
+  const second = await call(root, ['init']);
+  assert.equal(second.code, 0, second.stderr);
+  assert.match(second.stdout, /补齐：无/);
+  assert.deepEqual(metaOf(root), before);
+  assert.equal(readFileSync(conventions, 'utf8'), '# Conventions\n\nMy conventions.\n');
+  assert.equal(readFileSync(join(root, '.asdm', '.gitignore'), 'utf8'), gitignore);
+});
+
+test('AGENTS.md：compiled from the memory files and the manifest', (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const memory = join(root, 'memory');
+  mkdirSync(memory);
+  writeFileSync(join(memory, 'project.md'), '# Project\n\nFirst line.\nSecond line.\n');
+  writeFileSync(join(memory, 'conventions.md'), '# Conventions\n\n- One\n- Two\n\n');
+  const manifest = { repos: [{ name: 'demo', url: 'git@example.com:demo.git' }, { name: 'no-url' }] };
+  assert.equal(
+    compileAgentsMd(memory, manifest, 'zh-CN'),
+    [
+      '# Environment Workspace',
+      '',
+      '本工作根是标准化工作区：各仓库位于 `repos/` 下，登记在管理区 `.asdm/config.json`；管理区 `.asdm/` 放共享的文档、工具集与记忆，工作区根目录本身不是 git 仓库。',
+      '仓库清单：',
+      '- `demo` ← git@example.com:demo.git',
+      '- `no-url`',
+      '',
+      '以下是项目共享记忆汇编（源：`.asdm/memory/`）：',
+      '',
+      '## Project',
+      '',
+      'First line.',
+      'Second line.',
+      '',
+      '## Conventions',
+      '',
+      '- One',
+      '- Two',
+      '',
+      '## Lessons',
+      '',
+      '',
+    ].join('\n'),
+  );
+  assert.match(compileAgentsMd(memory, manifest, 'en-US'), /^# Environment Workspace\n\nThis working root is a standard workspace/);
+  assert.match(compileAgentsMd(memory, manifest, 'en-US'), /\n## Lessons\n\n$/);
+  assert.throws(() => compileAgentsMd(memory, manifest, 'fr'), /unknown language/);
+});
+
+test('AGENTS.md：init compiles the file of the workspace root', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  mkdirSync(join(root, '.asdm', 'memory'), { recursive: true });
+  writeFileSync(join(root, '.asdm', 'memory', 'project.md'), '# Project\n\nMy project.\n');
+  const result = await call(root, ['init', '--lang', 'zh-CN']);
+  assert.equal(result.code, 0, result.stderr);
+  const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+  assert.match(agents, /^# Environment Workspace\n\n本工作根是标准化工作区/);
+  assert.match(agents, /\n## Project\n\nMy project\.\n\n## Conventions\n\n（这里记工作区的执行约定/);
+  assert.match(agents, /\n## Lessons\n\n执行过程中确认的经验记在这里/);
+});
+
+test('账本：a new ledger is empty and a ledger that exists is imported, not overwritten', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const paths = workspacePaths(root);
+  assert.equal((await call(root, ['init', '--lang', 'zh-CN'])).code, 0);
+  assert.equal(readFileSync(paths.ledger, 'utf8'), '');
+  // Another clone wrote a requirement into the ledger; this clone has no store yet.
+  const id = '11111111-1111-4111-8111-111111111111';
+  const record = { table: 'item', id, rev: 1, data: { id, kind: 'req', parent_id: null, root_id: id, code: 'REQ001', path: '.asdm/workspace/backlogs/REQ001', seq: 1, status: 'todo', doc_status: 'todo' } };
+  writeFileSync(paths.ledger, `${JSON.stringify(record)}\n`);
+  rmSync(paths.store);
+  const again = await call(root, ['init']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /导入账本：新增 1、更新 0、冲突 0/);
+  const db = openDatabase(paths.store, { readOnly: true });
+  try {
+    assert.deepEqual(listRows(db, 'item').map((row) => row.code), ['REQ001']);
+  } finally {
+    db.close();
+  }
+  assert.equal(readFileSync(paths.ledger, 'utf8'), `${JSON.stringify(record)}\n`);
+});
+
+test('a store that cannot be read is reported, not created, when it is opened for reading only', { skip: NEEDS_SQLITE }, (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const paths = workspacePaths(root);
+  mkdirSync(paths.data, { recursive: true });
+  writeFileSync(paths.store, 'not a database');
+  assert.throws(() => openDatabase(paths.store, { readOnly: true }), /cannot be opened|not a tracking store/);
+  writeFileSync(paths.store, '');
+  assert.throws(() => openDatabase(paths.store, { readOnly: true }), /no table structure/);
+  rmSync(paths.store);
+  assert.throws(() => openDatabase(paths.store, { readOnly: true }), /cannot be opened/);
+  assert.equal(existsSync(paths.store), false);
+});
