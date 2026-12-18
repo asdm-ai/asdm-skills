@@ -3,7 +3,7 @@
 // The commands that allocate a number and create documents from the templates: req create, req reserve and ft create.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatCode, mustParseCode, nextFtNo, nextReqNo, parseCode } from './codes.mjs';
+import { formatCode, mustParseCode, nextFtNo, nextLetter, nextReqNo, parseCode } from './codes.mjs';
 import { classifyFile } from './docs.mjs';
 import { CommandError, parseOptions, required, usage } from './options.mjs';
 import { isDirectory, storePath } from './paths.mjs';
@@ -227,14 +227,27 @@ function largestFeatureNumber(dir, reqCode) {
     .reduce((largest, kind) => Math.max(largest, parseCode(kind.code).numbers[0]), 0);
 }
 
+/** The feature codes of a requirement that the store holds or that lie in its directory, with the letters of the features of one number. */
+function featuresKnown(db, rootId, dir, reqCode) {
+  const codes = [
+    ...db.prepare("SELECT code FROM item WHERE kind = 'ft' AND root_id = ? AND deleted_at IS NULL").all(rootId).map((row) => row.code),
+    ...readdirSync(dir)
+      .map((file) => classifyFile(file))
+      .filter((kind) => kind.type === 'feature' && kind.req === reqCode)
+      .map((kind) => kind.code),
+  ];
+  return { codes, lettersOf: (number) => new Set(codes.map((code) => parseCode(code)).filter((code) => code && code.numbers[0] === number && code.letter).map((code) => code.letter)) };
+}
+
 /**
  * Creates a feature document of a requirement on an open workspace: it
- * allocates the next feature number inside the requirement and writes the
- * document from the template, in one transaction with the record of the
+ * allocates the next feature number inside the requirement — or, with `after`,
+ * a letter after the number of the feature it is inserted after — and writes
+ * the document from the template, in one transaction with the record of the
  * tracking store; a feature document the store does not know yet is taken
  * into account. Returns the code and the path; the ledger is not written here.
  */
-export function createFeature(workspace, { req, slug, title }) {
+export function createFeature(workspace, { req, slug, title, after = null }) {
   const { root, paths, db, lang } = workspace;
   return transaction(db, () => {
     const requirement = requirementByCode(db, req);
@@ -242,12 +255,23 @@ export function createFeature(workspace, { req, slug, title }) {
     if (isReservation(requirement)) throw new CommandError(`${req} is reserved for "${slugOfReservation(requirement)}" and has no documents yet; create it with: req create --slug ${slugOfReservation(requirement)} --title <title>`);
     const dir = join(root, requirement.path);
     if (!isDirectory(dir)) throw new CommandError(`the directory of ${req} is missing: ${requirement.path}`);
-    const number = Math.max(nextFtNo(db, requirement.id), largestFeatureNumber(dir, req) + 1);
-    const ftCode = formatCode('ft', [number]);
+    let number;
+    let letter;
+    if (after === null) {
+      number = Math.max(nextFtNo(db, requirement.id), largestFeatureNumber(dir, req) + 1);
+    } else {
+      // An inserted feature does not change the numbers of the features around it: it takes the next letter after the feature it follows.
+      const known = featuresKnown(db, requirement.id, dir, req);
+      if (!known.codes.includes(after)) throw new CommandError(`there is no feature ${after} in ${req} to insert after`);
+      number = parseCode(after).numbers[0];
+      letter = nextLetter(known.lettersOf(number));
+    }
+    const ftCode = formatCode('ft', [number], { letter });
     const file = `${req}-${ftCode}-${slug}.md`;
     const path = join(dir, file);
     if (existsSync(path)) throw new CommandError(`${path} already exists`);
-    const values = { REQ_CODE: req, FT_CODE: ftCode, FT_NO: String(number), SLUG: slug, TITLE: title, DATE: today(), LANG: lang };
+    // The number of the feature without padding, with the letter of an inserted feature.
+    const values = { REQ_CODE: req, FT_CODE: ftCode, FT_NO: `${number}${letter ?? ''}`, SLUG: slug, TITLE: title, DATE: today(), LANG: lang };
     writeFileSync(path, renderTemplate(lang, 'feature', values));
     insertRow(db, 'item', { id: newGuid(), kind: 'ft', parent_id: requirement.id, root_id: requirement.id, code: ftCode, path: storePath(root, path), seq: number, status: 'todo', doc_status: 'todo' });
     return { code: ftCode, path };
@@ -255,23 +279,31 @@ export function createFeature(workspace, { req, slug, title }) {
 }
 
 /**
- * `ft create --req REQnnn --slug <slug> --title <title>`: allocates the next
- * feature number inside the requirement and creates its feature document
- * from the template, in one transaction with the record of the tracking
- * store. A feature document that is not registered yet is taken into account.
+ * `ft create --req REQnnn --slug <slug> --title <title> [--after FTnn]`:
+ * allocates the next feature number inside the requirement — or, with
+ * `--after`, the next letter after the feature it is inserted after
+ * (`FT04A` follows `FT04`) — and creates its feature document from the
+ * template, in one transaction with the record of the tracking store. A
+ * feature document that is not registered yet is taken into account.
  */
 export function ftCreate({ args, cwd, stdout }) {
   const command = 'ft create';
-  const options = parseOptions(args, ['req', 'slug', 'title'], command);
+  const options = parseOptions(args, ['req', 'slug', 'title', 'after'], command);
   const code = mustParseCode(required(options, 'req', command));
   if (code.kind !== 'req') throw usage('--req takes the code of a requirement, for example REQ001');
   const reqCode = formatCode('req', code.numbers);
+  let after = null;
+  if (options.after !== undefined) {
+    const feature = mustParseCode(options.after.trim());
+    if (feature.kind !== 'ft') throw usage('--after takes the code of a feature, for example FT04');
+    after = formatCode('ft', feature.numbers, { letter: feature.letter });
+  }
   const slug = slugFrom(options, command);
   const title = titleFrom(options, command);
   const workspace = openWorkspace({ cwd });
   try {
     const { root, paths, db, lang } = workspace;
-    const created = createFeature(workspace, { req: reqCode, slug, title });
+    const created = createFeature(workspace, { req: reqCode, slug, title, after });
     writeLedger(paths, db);
     const text = TEXT[lang];
     stdout.write(`${text.created} ${created.code}${text.colon}${storePath(root, created.path)}\n${text.syncHint}\n`);

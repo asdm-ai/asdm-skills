@@ -128,6 +128,34 @@ test('文件：the documents are listed in the order of their numbers, and a dup
   }
 });
 
+test('插入：a feature with a letter after its number is read like any feature and sorts after the one it follows', () => {
+  const LATE = `# REQ001 特性 2A：后插入的特性
+
+> **状态：⏳ 待开始**
+
+### TASK2A.1: 补做
+
+**状态：⬜ 待开始**
+
+- [ ] **STEP2A.1.1**（静态·准备）：准备。
+`;
+  const THIRD = SECOND.replace(/特性 2/g, '特性 3').replace(/TASK2\.1/g, 'TASK3.1').replace(/STEP2\.1\.1/g, 'STEP3.1.1');
+  const dir = writeSuite({ ...FILES, 'REQ001-FT03-third.md': THIRD, 'REQ001-FT02A-late.md': LATE });
+  try {
+    assert.deepEqual(classifyFile('REQ001-FT02A-late.md'), { type: 'feature', req: 'REQ001', code: 'FT02A' });
+    assert.deepEqual(classifyFile('REQ001-FT2A-short.md'), { type: 'other', req: null, code: null });
+    assert.deepEqual(classifyFile('REQ001-FT02AA-two.md'), { type: 'other', req: null, code: null });
+    const suite = scanSuite(dir);
+    assert.deepEqual(suite.features.map((feature) => feature.code), ['FT01', 'FT02', 'FT02A', 'FT03']);
+    assert.deepEqual(suite.features[2].tasks.map((task) => [task.code, task.steps.map((step) => step.code)]), [['TASK2A.1', ['STEP2A.1.1']]]);
+    assert.deepEqual(suite.issues, []);
+    assert.equal(findSuiteEntry(suite, 'STEP2A.1.1').title, '准备');
+    assert.equal(findSuiteEntry(suite, 'TASK2A.1').status, 'todo');
+  } finally {
+    remove(dir);
+  }
+});
+
 test('the title and the status line of a task are read', () => {
   const doc = parseFeatureDoc(FIRST, { code: 'FT01' });
   assert.equal(doc.title, '第一特性');

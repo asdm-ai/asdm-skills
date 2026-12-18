@@ -34,7 +34,7 @@ The commands of the personal mode:
 |---|---|
 | `init [--lang zh-CN \| en-US]` | Prepares the workspace: completes its standard skeleton, takes the working language and creates the data directory `.asdm/workspace/.data/` with the tracking store and the ledger. |
 | `req create --slug <slug> --title <title>` | Allocates the next requirement number and creates its directory with the Solution, the Plan and the review log. |
-| `ft create --req REQnnn --slug <slug> --title <title>` | Allocates the next feature number inside a requirement and creates its feature document. |
+| `ft create --req REQnnn --slug <slug> --title <title> [--after FTnn]` | Allocates the next feature number inside a requirement and creates its feature document; with `--after`, the feature is inserted after the one named and takes the next letter after its number (`FT04A` follows `FT04`). |
 | `req reserve <number> <slug>` | Keeps a number for a requirement that is to come; allocating a number skips it. |
 | `sync` | Imports the ledger, registers what the documents hold, keeps every status in step between the documents and the store, writes the progress summary of every Plan and exports the ledger. |
 | `check` | Reports the problems of the workspace without changing anything. |

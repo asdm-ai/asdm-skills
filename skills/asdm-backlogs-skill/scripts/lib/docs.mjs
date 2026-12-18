@@ -3,7 +3,7 @@
 // Reading a requirement suite out of its documents and locating an entry by document path and code.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { kindOfCode, parseCode } from './codes.mjs';
+import { compareCodes, kindOfCode } from './codes.mjs';
 
 /** The five statuses of an item; a step only takes `todo` and `done`. */
 export const STATUSES = ['todo', 'doing', 'done', 'blocked', 'cancelled'];
@@ -31,8 +31,9 @@ const FURTHER_WORDS = { 待执行: 'todo', 执行中: 'doing' };
 // A status line is a bold span at the start of a line (after `>` when the line
 // is a quotation) that starts with `状态` or `Status`.
 const STATUS_LINE = /^\s*(?:>\s*)?\*\*\s*(?:状态|Status)\s*[:：]\s*([^*]*?)\s*\*\*/;
-const TASK_HEADING = /^###\s+(TASK\d+\.\d+)\s*[:：]\s*(.*)$/;
-const STEP_ITEM = /^[-*]\s+\[( |x|X)\]\s+\*\*(STEP\d+\.\d+\.\d+)\*\*(.*)$/;
+// A feature that was inserted after another one carries a letter after its number, and so do its tasks and steps.
+const TASK_HEADING = /^###\s+(TASK\d+[A-Z]?\.\d+)\s*[:：]\s*(.*)$/;
+const STEP_ITEM = /^[-*]\s+\[( |x|X)\]\s+\*\*(STEP\d+[A-Z]?\.\d+\.\d+)\*\*(.*)$/;
 // A heading of the first three levels ends the task above it; the fourth level belongs to a task.
 const HEADING_ABOVE_TASK = /^#{1,3}\s/;
 const TITLE = /^#\s+(.*)$/;
@@ -148,7 +149,7 @@ export function parseFeatureDoc(text, { path = null, code = null } = {}) {
 const FILE_NAMES = [
   ['plan', /^(REQ\d{3})-Plan-[a-z0-9-]+\.md$/],
   ['solution', /^(REQ\d{3})-Solution-[a-z0-9-]+\.md$/],
-  ['feature', /^(REQ\d{3})-(FT\d{2})-[a-z0-9-]+\.md$/],
+  ['feature', /^(REQ\d{3})-(FT\d{2}[A-Z]?)-[a-z0-9-]+\.md$/],
   ['draft', /^(REQ\d{3})-Draft-[a-z0-9-]+\.md$/],
 ];
 
@@ -159,10 +160,6 @@ export function classifyFile(name) {
     if (match) return { type, req: match[1], code: type === 'feature' ? match[2] : null };
   }
   return { type: 'other', req: null, code: null };
-}
-
-function numberOf(code) {
-  return parseCode(code)?.numbers[0] ?? 0;
 }
 
 /**
@@ -206,7 +203,8 @@ export function scanSuite(dir) {
       if (kind.type === 'solution' && solutions.length === 0) solutions.push(readFileSync(path, 'utf8'));
     }
   }
-  suite.features.sort((a, b) => numberOf(a.code) - numberOf(b.code));
+  // By the number of the features, an inserted feature (`FT04A`) after the one it follows (`FT04`) and before the next (`FT05`).
+  suite.features.sort((a, b) => compareCodes(a.code, b.code));
   for (const feature of suite.features) {
     suite.tasks.push(...feature.tasks);
     suite.steps.push(...feature.tasks.flatMap((task) => task.steps));

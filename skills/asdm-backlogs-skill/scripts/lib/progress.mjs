@@ -42,9 +42,9 @@ function cellsOf(line) {
 
 /** The code a row of the progress summary belongs to: the feature in the first column, or the task in the second. */
 function keyOf(cells) {
-  const feature = /\bFT\d{2}\b/.exec(cells[0] ?? '');
+  const feature = /\bFT\d{2}[A-Z]?\b/.exec(cells[0] ?? '');
   if (feature) return feature[0];
-  const task = /\bTASK\d+\.\d+\b/.exec(cells[1] ?? '');
+  const task = /\bTASK\d+[A-Z]?\.\d+\b/.exec(cells[1] ?? '');
   return task ? task[0] : null;
 }
 

@@ -204,6 +204,58 @@ test('建文档：a feature takes the next number inside its requirement, starti
   assert.match(afterHandWritten.stdout, /^已创建 FT08：/);
 });
 
+test('插入：ft create --after gives an inserted feature the next letter after the feature it follows', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await ready(t);
+  const root = workspace.root;
+  const create = (...args) => call(root, ['ft', 'create', '--req', 'REQ001', ...args]);
+  assert.equal((await call(root, ['req', 'create', '--slug', 'one', '--title', '一'])).code, 0);
+  assert.equal((await create('--slug', 'first', '--title', '第一')).code, 0);
+  assert.equal((await create('--slug', 'second', '--title', '第二')).code, 0);
+  const a = await create('--slug', 'late', '--title', '补上', '--after', 'FT01');
+  assert.equal(a.code, 0, a.stderr);
+  assert.match(a.stdout, /^已创建 FT01A：\.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01A-late\.md\n/);
+  const b = await create('--slug', 'more', '--title', '再补', '--after', 'FT01');
+  assert.match(b.stdout, /^已创建 FT01B：/);
+  // After an inserted feature itself.
+  const c = await create('--slug', 'last', '--title', '最后', '--after', 'FT01B');
+  assert.match(c.stdout, /^已创建 FT01C：/);
+  // A feature document the store does not know yet is taken into account.
+  writeFileSync(join(workspace.suite('REQ001'), 'REQ001-FT01D-hand-written.md'), '# REQ001 特性 1D：手写的\n');
+  const d = await create('--slug', 'after-hand', '--title', '手写之后', '--after', 'FT01');
+  assert.match(d.stdout, /^已创建 FT01E：/);
+  // The document of an inserted feature carries the letter in its title and in the codes of its tasks and steps.
+  const document = readFileSync(join(workspace.suite('REQ001'), 'REQ001-FT01A-late.md'), 'utf8');
+  assert.match(document, /^# REQ001 特性 1A：补上\n/);
+  assert.match(document, /^### TASK1A\.1:/m);
+  assert.match(document, /\*\*STEP1A\.1\.1\*\*/);
+  // A feature that is not inserted still takes the next number.
+  const next = await create('--slug', 'third', '--title', '第三');
+  assert.match(next.stdout, /^已创建 FT03：/);
+  // The inserted features are registered.
+  assert.deepEqual(
+    workspace
+      .items()
+      .filter((item) => item.kind === 'ft')
+      .map((item) => [item.code, item.seq])
+      .sort(),
+    [
+      ['FT01', 1],
+      ['FT01A', 1],
+      ['FT01B', 1],
+      ['FT01C', 1],
+      ['FT01E', 1],
+      ['FT02', 2],
+      ['FT03', 3],
+    ],
+  );
+  // A feature that does not exist, or a code that is not a feature, is refused and nothing is written.
+  const missing = await create('--slug', 'x', '--title', 'x', '--after', 'FT09');
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /there is no feature FT09 in REQ001 to insert after/);
+  assert.equal((await create('--slug', 'x', '--title', 'x', '--after', 'TASK1.1')).code, 2);
+  assert.equal(existsSync(join(workspace.suite('REQ001'), 'REQ001-FT01F-x.md')), false);
+});
+
 test('建文档：a directory that is in the way stops the command, and nothing is written', { skip: NEEDS_SQLITE }, async (t) => {
   const workspace = await ready(t);
   assert.equal((await call(workspace.root, ['req', 'create', '--slug', 'first', '--title', '第一'])).code, 0);
