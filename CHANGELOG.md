@@ -11,6 +11,7 @@ Each skill is versioned on its own; a skill's changes are listed in the `CHANGEL
 
 - A release workflow that records the version of a skill, tags the commit, writes the release notes and publishes the npm package; the release process is documented in the contribution guide.
 - A user guide in English and Chinese, and the README in English with a Chinese counterpart.
+- `asdm-backlogs-skill` with the `asdm-backlogs` command line: the shared data model of ASDM backlogs — the tracking store, the codes, the document parser, the status rules and the ledger. It uses the SQLite that Node.js ships and requires Node.js 22.13 or later.
 
 ### Changed
 
