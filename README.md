@@ -15,6 +15,7 @@ The official collection of agent skills published by asdm.ai. Each skill is a di
 | Skill | What it does |
 |---|---|
 | [`azure-devops-skill`](skills/azure-devops-skill/) | Operates Azure DevOps Services (the cloud) and Azure DevOps Server (on-premises) with one command line: pull requests and branch policies, pipelines and their runs, repositories, branches and files, work items, service connections and agent pools. It calls the REST APIs directly, so it needs nothing but Node.js and works where the `az devops` extension cannot connect. |
+| [`asdm-backlogs-skill`](skills/asdm-backlogs-skill/) | Tracks the requirement suites of a workspace with the `asdm-backlogs` command line: the codes of requirements, features, tasks and steps, the status kept in step between the documents and a tracking store, plans and the ledger that carries the tracking data through Git. It uses the SQLite that Node.js ships, so it needs Node.js 22.13 or later and no third-party packages. |
 
 ## Quick start
 

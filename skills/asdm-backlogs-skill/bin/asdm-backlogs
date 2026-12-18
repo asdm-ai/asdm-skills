@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 asdm.ai
+# Runs the asdm-backlogs-skill command line from this repository checkout.
+exec node "$(dirname "$0")/../scripts/asdm-backlogs.mjs" "$@"

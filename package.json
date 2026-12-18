@@ -8,7 +8,8 @@
     "node": ">=20"
   },
   "bin": {
-    "asdm-ado": "./skills/azure-devops-skill/scripts/asdm-ado.mjs"
+    "asdm-ado": "./skills/azure-devops-skill/scripts/asdm-ado.mjs",
+    "asdm-backlogs": "./skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs"
   },
   "files": [
     "skills/",

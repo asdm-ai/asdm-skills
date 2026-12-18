@@ -15,6 +15,7 @@ asdm.ai 官方发布的 agent skill 集合。每个 skill 是一个带 `SKILL.md
 | Skill | 功能 |
 |---|---|
 | [`azure-devops-skill`](skills/azure-devops-skill/) | 用一套命令行操作云端的 Azure DevOps Services 与本地部署的 Azure DevOps Server：拉取请求与分支策略、流水线及其运行、仓库、分支与文件、工作项、服务连接和代理池。直接调用 REST 接口，除了 Node.js 什么都不需要，在 `az devops` 扩展连不上的地方同样可用。 |
+| [`asdm-backlogs-skill`](skills/asdm-backlogs-skill/) | 用 `asdm-backlogs` 命令行跟踪工作区里的需求套件：需求、特性、任务、步骤的编号，文档与跟踪库之间保持一致的状态，计划，以及经 Git 同步跟踪数据的账本。它使用 Node.js 自带的 SQLite，因此需要 Node.js 22.13 或更高版本，没有第三方依赖。 |
 
 ## 快速开始
 
