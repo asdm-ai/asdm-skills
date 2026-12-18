@@ -16,3 +16,5 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   `scripts/lib/schema.mjs` 里的跟踪库：五张表（`meta`、`item`、`backlog`、`backlog_item`、`link`），索引保证需求的编号唯一、其余三级的编号在同一个需求里唯一；另有 `meta` 表、事务，以及每次变更都给记录的修订号加一的行操作。
 - The codes in `scripts/lib/codes.mjs`: parsing and formatting of `REQ001`, `FT01`, `TASK1.1` and `STEP1.1.1`, and the allocation of the next requirement number and of the next feature number inside a requirement, both inside a transaction.
   `scripts/lib/codes.mjs` 里的编号：`REQ001`、`FT01`、`TASK1.1`、`STEP1.1.1` 的解析与格式化，以及在事务里取下一个需求编号与需求内的下一个特性编号。
+- The document parser in `scripts/lib/docs.mjs`: the files of a suite are classified by name (Plan, Solution, feature documents and drafts); a feature document is read into its tasks under level-three headings, their status lines and the steps as checkbox items; an entry is located by document path and code. The symbols and the words of the five statuses are read here as well.
+  `scripts/lib/docs.mjs` 里的文档解析：按文件名识别套件里的文件（Plan、Solution、特性文档与草案）；把特性文档读成三级标题下的任务、它们的状态行与勾选项形式的步骤；按“文档路径 + 编号”定位条目。五种状态的符号与文字也在这里读出。
