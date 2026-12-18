@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { readManifest } from './manifest.mjs';
 import { CommandError } from './options.mjs';
 import { findWorkspaceRoot, MANAGER, workspacePaths } from './paths.mjs';
+import { exportLedger } from './ledger.mjs';
 import { getMeta, openDatabase } from './schema.mjs';
 
 /** The working languages of a workspace: the language of the documents the skill generates and of the words it writes into them. */
@@ -70,4 +71,15 @@ export function openWorkspace({ cwd, readOnly = false } = {}) {
   const settings = readSettings(paths.settings);
   const lang = getMeta(db, 'lang') ?? settings.lang;
   return { root, paths, manifest, db, settings, lang: isLang(lang) ? lang : 'zh-CN', close() { db.close(); } };
+}
+
+/**
+ * Writes the ledger of the workspace out of the store. A file that already
+ * holds the ledger is left as it is; returns whether the file was written.
+ */
+export function writeLedger(paths, db) {
+  const text = exportLedger(db);
+  if (existsSync(paths.ledger) && readFileSync(paths.ledger, 'utf8') === text) return false;
+  writeFileSync(paths.ledger, text);
+  return true;
 }

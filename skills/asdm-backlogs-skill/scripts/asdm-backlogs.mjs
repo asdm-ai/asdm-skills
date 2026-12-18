@@ -45,21 +45,33 @@ export function skillVersion() {
   return readSkillMeta().metadata?.version ?? '0.0.0';
 }
 
-// The commands of the skill. A module is loaded when its command runs, so that
-// `--version` and `--help` do not load node:sqlite.
-const COMMANDS = {
-  init: { usage: 'init [--lang zh-CN | en-US]', description: 'Prepare the workspace for tracking and create its data directory', load: () => import('./lib/cli-init.mjs').then((module) => module.init) },
-};
+// The commands of the skill by the words that name them. A module is loaded
+// when its command runs, so that `--version` and `--help` do not load node:sqlite.
+const COMMANDS = [
+  { words: ['init'], usage: 'init [--lang zh-CN | en-US]', description: 'Prepare the workspace for tracking and create its data directory', load: () => import('./lib/cli-init.mjs').then((module) => module.init) },
+  { words: ['req', 'create'], usage: 'req create --slug <slug> --title <title>', description: 'Allocate the next requirement number and create its documents', load: () => import('./lib/cli-create.mjs').then((module) => module.reqCreate) },
+  { words: ['req', 'reserve'], usage: 'req reserve <number> <slug>', description: 'Reserve a requirement number for a requirement that is to come', load: () => import('./lib/cli-create.mjs').then((module) => module.reqReserve) },
+  { words: ['ft', 'create'], usage: 'ft create --req REQnnn --slug <slug> --title <title>', description: 'Allocate the next feature number of a requirement and create its document', load: () => import('./lib/cli-create.mjs').then((module) => module.ftCreate) },
+];
 
-const HELP_WIDTH = Math.max(...Object.values(COMMANDS).map((command) => command.usage.length), '--version, -v'.length) + 3;
+const HELP_WIDTH = Math.max(...COMMANDS.map((command) => command.usage.length), '--version, -v'.length) + 3;
 
 /** The help text: one line per command and for the two options. */
 const USAGE = `Usage: asdm-backlogs <command> [options]
 
 Commands:
-${Object.values(COMMANDS).map((command) => `  ${command.usage.padEnd(HELP_WIDTH)}${command.description}`).join('\n')}
+${COMMANDS.map((command) => `  ${command.usage.padEnd(HELP_WIDTH)}${command.description}`).join('\n')}
   ${'--version, -v'.padEnd(HELP_WIDTH)}Print the version of the skill
   ${'--help, -h'.padEnd(HELP_WIDTH)}Print this help`;
+
+/** The command a command line names: the one whose words start the arguments, with the arguments that follow them. */
+function resolve(argv) {
+  const ordered = [...COMMANDS].sort((a, b) => b.words.length - a.words.length);
+  for (const command of ordered) {
+    if (command.words.every((word, index) => argv[index] === word)) return { command, args: argv.slice(command.words.length) };
+  }
+  return undefined;
+}
 
 /**
  * Runs the command line with the given arguments, streams and working
@@ -67,19 +79,18 @@ ${Object.values(COMMANDS).map((command) => `  ${command.usage.padEnd(HELP_WIDTH)
  * 1 when it could not be, and 2 for a command line that is not well formed.
  */
 export async function run(argv, { stdout = process.stdout, stderr = process.stderr, stdin = process.stdin, cwd = process.cwd() } = {}) {
-  const [name, ...args] = argv;
   try {
-    if (args.length === 0 && (name === '--version' || name === '-v')) {
+    if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) {
       stdout.write(`asdm-backlogs ${skillVersion()}\n`);
       return 0;
     }
-    if (args.length === 0 && (name === '--help' || name === '-h')) {
+    if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
       stdout.write(`${USAGE}\n`);
       return 0;
     }
-    const command = name === undefined ? undefined : COMMANDS[name];
-    if (!command) throw usage(`unknown command or option: ${name ?? ''}`);
-    return await (await command.load())({ args, cwd, stdin, stdout, stderr });
+    const resolved = resolve(argv);
+    if (!resolved) throw usage(`unknown command or option: ${argv.join(' ')}`);
+    return await (await resolved.command.load())({ args: resolved.args, cwd, stdin, stdout, stderr });
   } catch (error) {
     if (!(error instanceof CommandError)) throw error;
     stderr.write(`asdm-backlogs: ${error.message}\n${error.exitCode === 2 ? `${USAGE}\n` : ''}`);
