@@ -32,8 +32,8 @@ export const BACKLOG_STATUSES = ['planning', 'active', 'closed'];
 /** The types of a link between two items. */
 export const LINK_TYPES = ['depends_on', 'relates_to'];
 
-/** The tables that hold records with a revision number, in the order the ledger exports them. */
-export const RECORD_TABLES = ['item', 'backlog', 'backlog_item', 'link'];
+/** The tables that hold records with a revision number, sorted by name; the ledger exports them in this order. */
+export const RECORD_TABLES = ['backlog', 'backlog_item', 'item', 'link'];
 
 /** Every table of the store. */
 export const TABLES = ['meta', ...RECORD_TABLES];
