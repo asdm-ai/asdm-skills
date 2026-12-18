@@ -16,7 +16,7 @@ import { decideSync, symbolOf, wordsOf, writeStatus } from './status.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 
 // How the issues of a document are reported, by their type.
-const ISSUE_LINES = {
+export const ISSUE_LINES = {
   'zh-CN': {
     'file-of-another-requirement': (issue) => `${issue.path}：文件名里的需求编号是 ${issue.found}，目录是 ${issue.expected}`,
     'duplicate-file': (issue) => `${issue.path}：这个需求有两份${issue.kind === 'plan' ? ' Plan' : ' Solution'}`,
@@ -30,6 +30,7 @@ const ISSUE_LINES = {
     'ledger-conflict': (conflict) => `账本里 ${conflict.code ?? conflict.id} 的修订号 ${conflict.rev} 与跟踪库里的记录不一致，这条记录没有导入`,
     'code-taken': (conflict) => `${conflict.code} 的编号已被另一条记录占用，账本里的这条记录没有导入（标识 ${conflict.id}）`,
     'code-duplicate': (issue) => `${issue.path}：特性 ${issue.code} 出现两次，只登记了排在前面的那份`,
+    'ledger-unreadable': (issue) => `账本无法读取：${issue.message}`,
   },
   'en-US': {
     'file-of-another-requirement': (issue) => `${issue.path}: its name carries the requirement ${issue.found}; the directory is ${issue.expected}`,
@@ -44,6 +45,7 @@ const ISSUE_LINES = {
     'ledger-conflict': (conflict) => `revision ${conflict.rev} of ${conflict.code ?? conflict.id} in the ledger differs from the record in the store, so the record was not imported`,
     'code-taken': (conflict) => `${conflict.code} is taken by another record, so this record of the ledger was not imported (identifier ${conflict.id})`,
     'code-duplicate': (issue) => `${issue.path}: feature ${issue.code} appears twice; only the one that sorts first was registered`,
+    'ledger-unreadable': (issue) => `the ledger cannot be read: ${issue.message}`,
   },
 };
 
@@ -377,7 +379,7 @@ function group(title, entries) {
  * document (`entry`). The children of a requirement whose directory is gone
  * are covered by the line of the requirement.
  */
-function missingOf(ctx) {
+export function missingOf(ctx) {
   const { db, root, seen } = ctx;
   const items = listRows(db, 'item').filter((item) => item.deleted_at === null && !seen.has(item.id) && !isReservation(item));
   const exists = (item) => existsSync(join(root, item.path));

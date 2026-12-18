@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+// The commands that read alone: check, which reports the problems of a workspace without changing anything, and list, which lists the entries with their status.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { isReservation, requirementByCode, slugOfReservation } from './cli-create.mjs';
+import { childItem, ISSUE_LINES, missingOf } from './cli-sync.mjs';
+import { formatCode, kindOfCode, mustParseCode } from './codes.mjs';
+import { scanSuite, statusFromWords } from './docs.mjs';
+import { CommandError, parseOptions, usage } from './options.mjs';
+import { storePath } from './paths.mjs';
+import { planStatus, writeProgress } from './progress.mjs';
+import { parseLedger } from './ledger.mjs';
+import { decideSync, symbolOf, TODO_SYMBOL, wordsOf } from './status.mjs';
+import { openWorkspace } from './workspace.mjs';
+
+export const STATUS_KEYS = Object.freeze(['todo', 'doing', 'done', 'blocked', 'cancelled']);
+
+// The texts of the reports in the working languages.
+const TEXT = {
+  'zh-CN': {
+    list: '、',
+    conflicts: '状态冲突',
+    codes: '编号冲突',
+    missing: '文件缺失',
+    issues: '文档问题',
+    clean: '没有发现问题。',
+    pending: (status, plans, ledger) => `待同步（运行 sync 处理）：状态 ${status} 处、进度概要 ${plans} 份、账本记录 ${ledger} 条`,
+    conflict: (item, document, store) => `${item.code}：文档里是 ${document}，跟踪库里是 ${store}`,
+    missingLine: (item) => `${item.path}：${item.codes.join('、')}（共 ${item.codes.length} 个条目${item.reason === 'entry' ? '，文档里已经没有' : ''}）`,
+    reserved: (slug) => `（预留给 ${slug}）`,
+    noDocument: '（文档缺失）',
+    total: (counts) => `共 ${counts.req + counts.ft + counts.task + counts.step} 个条目：需求 ${counts.req}、特性 ${counts.ft}、任务 ${counts.task}、步骤 ${counts.step}。`,
+    unknownStatus: '状态可以是 todo、doing、done、blocked、cancelled，或工作语言里的状态文字',
+    unknownRequirement: (code) => `${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`,
+  },
+  'en-US': {
+    list: ', ',
+    conflicts: 'Status conflicts',
+    codes: 'Code conflicts',
+    missing: 'Missing files',
+    issues: 'Document issues',
+    clean: 'No problems were found.',
+    pending: (status, plans, ledger) => `Waiting for a run of sync: ${status} statuses, ${plans} progress summaries, ${ledger} records of the ledger`,
+    conflict: (item, document, store) => `${item.code}: the document says ${document}, the store says ${store}`,
+    missingLine: (item) => `${item.path}: ${item.codes.join(', ')} (${item.codes.length} entries${item.reason === 'entry' ? ' that are no longer in the document' : ''})`,
+    reserved: (slug) => ` (reserved for ${slug})`,
+    noDocument: ' (document missing)',
+    total: (counts) => `${counts.req + counts.ft + counts.task + counts.step} entries: ${counts.req} requirements, ${counts.ft} features, ${counts.task} tasks, ${counts.step} steps.`,
+    unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
+    unknownRequirement: (code) => `${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`,
+  },
+};
+
+/** The lines of one group of a report: its title with the count and one line per entry; nothing when the group is empty. */
+function group(title, entries) {
+  return entries.length === 0 ? [] : [`${title}（${entries.length}）`, ...entries.map((entry) => `- ${entry}`)];
+}
+
+/**
+ * The status of an entry as a line of a report states it. A requirement and
+ * a feature that has not started are marked `⏳`, as their documents mark
+ * them; a status that cannot be read is shown as a dash.
+ */
+function statusLabel(status, lang, kind = 'task') {
+  if (status === undefined || status === null) return '—';
+  return `${symbolOf(status, { todoSymbol: kind === 'req' || kind === 'ft' ? TODO_SYMBOL : '⬜' })} ${wordsOf(status, lang)}`;
+}
+
+/** The requirement directories under `backlogs/` with the suite each one holds; anything else there is reported. */
+function suitesOf(paths, root, issues) {
+  let entries = [];
+  try {
+    entries = readdirSync(paths.backlogs, { withFileTypes: true });
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const suites = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const path = join(paths.backlogs, entry.name);
+    if (entry.isDirectory() && kindOfCode(entry.name) === 'req') suites.push(scanSuite(path));
+    else issues.push({ type: 'unrecognized', path: storePath(root, path) });
+  }
+  return suites;
+}
+
+/** The status a filter names: one of the five, or its word in the working language. */
+function statusOf(value, lang) {
+  const status = STATUS_KEYS.includes(value) ? value : statusFromWords(value);
+  if (status === undefined) throw usage(`${TEXT[lang].unknownStatus}: ${value}`);
+  return status;
+}
+
+/**
+ * `check`: reports, without changing anything, the problems of the
+ * workspace — issues of the documents, entries and documents that are gone,
+ * codes that appear twice or that the ledger holds for another record, and
+ * statuses that changed on both sides. What a run of `sync` would settle is
+ * counted apart. Returns the exit code 1 when there is a problem.
+ */
+export function check({ args = [], cwd, stdout }) {
+  parseOptions(args, [], 'check');
+  const workspace = openWorkspace({ cwd, readOnly: true });
+  const { db, root, paths, lang } = workspace;
+  const text = TEXT[lang];
+  const report = { missing: [], codes: [], conflicts: [], issues: [], stale: 0, pending: 0, ledger: 0 };
+  const seen = new Set();
+  try {
+    // The ledger against the store.
+    if (existsSync(paths.ledger)) {
+      let records;
+      try {
+        records = parseLedger(readFileSync(paths.ledger, 'utf8'));
+      } catch (error) {
+        report.issues.push({ type: 'ledger-unreadable', message: error.message });
+      }
+      for (const record of records ?? []) {
+        if (record.table === 'item' && record.data.kind === 'req') {
+          const holder = requirementByCode(db, record.data.code);
+          if (holder && holder.id !== record.data.id) {
+            report.codes.push({ type: 'code-taken', code: record.data.code, id: record.data.id });
+            continue;
+          }
+        }
+        if (record.table === 'item' && !db.prepare('SELECT id FROM item WHERE id = ?').get(record.data.id)) report.ledger += 1;
+      }
+    }
+    // The documents against the store.
+    const compare = (item, document) => {
+      const decision = decideSync(document, item.doc_status, item.status);
+      if (decision === 'conflict') report.conflicts.push({ code: item.code, document, store: item.status });
+      else if (decision !== 'none') report.pending += 1;
+    };
+    for (const suite of suitesOf(paths, root, report.issues)) {
+      for (const issue of suite.issues) {
+        if (issue.type === 'duplicate-feature') report.codes.push({ type: 'code-duplicate', path: storePath(root, issue.path), code: issue.code });
+        else report.issues.push({ ...issue, path: storePath(root, issue.path ?? suite.path) });
+      }
+      const requirement = requirementByCode(db, suite.code);
+      if (!requirement || isReservation(requirement)) continue;
+      seen.add(requirement.id);
+      const plan = suite.files.plan === null ? undefined : readFileSync(join(suite.path, suite.files.plan), 'utf8');
+      if (plan !== undefined) compare(requirement, planStatus(plan).status);
+      const unreadable = new Set(suite.issues.filter((issue) => issue.type === 'unknown-status').map((issue) => issue.code));
+      const duplicated = new Set(suite.issues.filter((issue) => issue.type === 'duplicate-feature').map((issue) => issue.path));
+      const duplicatedCodes = new Set(suite.issues.filter((issue) => issue.type === 'duplicate-feature').map((issue) => issue.code));
+      const visit = (code, status, path) => {
+        const item = childItem(db, requirement.id, code);
+        if (!item) return;
+        seen.add(item.id);
+        compare(item, unreadable.has(code) ? undefined : status);
+        // A code that appears twice is a conflict of its own; which document holds it is not a change waiting for sync.
+        if (path !== undefined && !duplicatedCodes.has(code) && item.path !== storePath(root, path)) report.pending += 1;
+        return item;
+      };
+      for (const feature of suite.features) {
+        // A feature document whose code appears twice is a conflict of its own; its entries are not a change waiting for sync.
+        if (duplicated.has(feature.path)) continue;
+        const disputed = duplicatedCodes.has(feature.code);
+        if (!visit(feature.code, feature.status, disputed ? undefined : feature.path)) continue;
+        for (const task of feature.tasks) {
+          if (!visit(task.code, task.status, disputed ? undefined : feature.path)) continue;
+          for (const step of task.steps) visit(step.code, step.status, disputed ? undefined : feature.path);
+        }
+      }
+      // The progress summary against the feature documents.
+      if (plan !== undefined) {
+        const features = suite.features.filter((feature) => !duplicated.has(feature.path)).map((feature) => ({ ...feature, lines: readFileSync(feature.path, 'utf8').split(/\r?\n/) }));
+        const updated = writeProgress(plan, features, { lang });
+        if (updated === null) report.issues.push({ type: 'no-markers', path: storePath(root, join(suite.path, suite.files.plan)) });
+        else if (updated !== plan) report.stale += 1;
+      }
+    }
+    report.missing.push(...missingOf({ db, root, seen }));
+
+    const problems = report.conflicts.length + report.codes.length + report.missing.length + report.issues.length;
+    const lines = [
+      ...group(text.conflicts, report.conflicts.map((item) => text.conflict(item, statusLabel(item.document, lang), statusLabel(item.store, lang)))),
+      ...group(text.codes, report.codes.map((item) => ISSUE_LINES[lang][item.type](item))),
+      ...group(text.missing, report.missing.map((item) => text.missingLine(item))),
+      ...group(text.issues, report.issues.map((item) => ISSUE_LINES[lang][item.type](item))),
+    ];
+    if (lines.length === 0) lines.push(text.clean);
+    lines.push(text.pending(report.pending, report.stale, report.ledger));
+    stdout.write(`${lines.join('\n')}\n`);
+    return problems > 0 ? 1 : 0;
+  } finally {
+    workspace.close();
+  }
+}
+
+/**
+ * `list [--req REQnnn] [--status <status>]`: lists the entries of the
+ * tracking store by level with their status and the title from their
+ * document; a requirement that is reserved is listed with its slug. With
+ * `--req` only the entries of that requirement are listed; with `--status`
+ * only the entries in that status. The last line states the counts.
+ */
+export function list({ args = [], cwd, stdout }) {
+  const options = parseOptions(args, ['req', 'status'], 'list');
+  const workspace = openWorkspace({ cwd, readOnly: true });
+  const { db, root, paths, lang } = workspace;
+  const text = TEXT[lang];
+  try {
+    let requirement;
+    if (options.req !== undefined) {
+      const code = mustParseCode(options.req);
+      if (code.kind !== 'req') throw usage('--req takes the code of a requirement, for example REQ001');
+      requirement = requirementByCode(db, formatCode('req', code.numbers));
+      if (!requirement) throw new CommandError(TEXT[lang].unknownRequirement(formatCode('req', code.numbers)));
+    }
+    const status = options.status === undefined ? undefined : statusOf(options.status.trim(), lang);
+
+    // The titles come from the documents: the store holds none.
+    const titles = new Map();
+    for (const suite of suitesOf(paths, root, [])) {
+      titles.set(`${storePath(root, suite.path)}|${suite.code}`, suite.title);
+      for (const feature of suite.features) {
+        titles.set(`${storePath(root, feature.path)}|${feature.code}`, feature.title);
+        for (const task of feature.tasks) {
+          titles.set(`${storePath(root, feature.path)}|${task.code}`, task.title);
+          for (const step of task.steps) titles.set(`${storePath(root, feature.path)}|${step.code}`, step.title);
+        }
+      }
+    }
+
+    const items = db.prepare('SELECT * FROM item WHERE deleted_at IS NULL').all();
+    const children = new Map();
+    for (const item of items) {
+      if (!children.has(item.parent_id)) children.set(item.parent_id, []);
+      children.get(item.parent_id).push(item);
+    }
+    for (const group of children.values()) group.sort((a, b) => a.seq - b.seq || a.code.localeCompare(b.code));
+    const counts = { req: 0, ft: 0, task: 0, step: 0 };
+    const lines = [];
+    const walk = (item, depth) => {
+      const wanted = (requirement === undefined || item.root_id === requirement.id) && (status === undefined || item.status === status);
+      if (wanted) {
+        counts[item.kind] += 1;
+        const title = isReservation(item) ? text.reserved(slugOfReservation(item)) : titles.get(`${item.path}|${item.code}`) ?? text.noDocument;
+        lines.push(`${'  '.repeat(depth)}${item.code}  ${title}  ${statusLabel(item.status, lang, item.kind)}`);
+      }
+      for (const child of children.get(item.id) ?? []) walk(child, depth + 1);
+    };
+    for (const item of children.get(null) ?? []) walk(item, 0);
+    lines.push(text.total(counts));
+    stdout.write(`${lines.join('\n')}\n`);
+    return 0;
+  } finally {
+    workspace.close();
+  }
+}

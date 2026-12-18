@@ -53,6 +53,9 @@ const COMMANDS = [
   { words: ['req', 'reserve'], usage: 'req reserve <number> <slug>', description: 'Reserve a requirement number for a requirement that is to come', load: () => import('./lib/cli-create.mjs').then((module) => module.reqReserve) },
   { words: ['ft', 'create'], usage: 'ft create --req REQnnn --slug <slug> --title <title>', description: 'Allocate the next feature number of a requirement and create its document', load: () => import('./lib/cli-create.mjs').then((module) => module.ftCreate) },
   { words: ['sync'], usage: 'sync', description: 'Import the ledger, register the documents, align the statuses and export the ledger', load: () => import('./lib/cli-sync.mjs').then((module) => module.sync) },
+  { words: ['check'], usage: 'check', description: 'Report the problems of the workspace without changing anything', load: () => import('./lib/cli-inspect.mjs').then((module) => module.check) },
+  { words: ['list'], usage: 'list [--req REQnnn] [--status <status>]', description: 'List the entries with their status', load: () => import('./lib/cli-inspect.mjs').then((module) => module.list) },
+  { words: ['renumber'], usage: 'renumber REQnnn', description: 'Give a requirement a new number and rename its directory and files', load: () => import('./lib/cli-renumber.mjs').then((module) => module.renumber) },
 ];
 
 const HELP_WIDTH = Math.max(...COMMANDS.map((command) => command.usage.length), '--version, -v'.length) + 3;

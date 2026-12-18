@@ -28,11 +28,22 @@ skills/asdm-backlogs-skill/bin/asdm-backlogs --version
 npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 ```
 
-Version 0.1.0 answers `--version` only; the commands are added in later versions.
+The commands of the personal mode:
+
+| Command | What it does |
+|---|---|
+| `init [--lang zh-CN \| en-US]` | Prepares the workspace: completes its standard skeleton, takes the working language and creates the data directory `.asdm/workspace/.data/` with the tracking store and the ledger. |
+| `req create --slug <slug> --title <title>` | Allocates the next requirement number and creates its directory with the Solution, the Plan and the review log. |
+| `ft create --req REQnnn --slug <slug> --title <title>` | Allocates the next feature number inside a requirement and creates its feature document. |
+| `req reserve <number> <slug>` | Keeps a number for a requirement that is to come; allocating a number skips it. |
+| `sync` | Imports the ledger, registers what the documents hold, keeps every status in step between the documents and the store, writes the progress summary of every Plan and exports the ledger. |
+| `check` | Reports the problems of the workspace without changing anything. |
+| `list [--req REQnnn] [--status <status>]` | Lists the entries by level with their status. |
+| `renumber REQnnn` | Gives a requirement whose number is in conflict a new number and renames its directory and files. |
 
 ## Library
 
-Version 0.1.0 holds the shared data model of ASDM backlogs as a library under `scripts/lib/`. The personal mode stores the data in SQLite through this library, and the commands of the later versions are built on it.
+The personal mode stores its data in SQLite through the shared data model of ASDM backlogs, a library under `scripts/lib/`; the commands are built on it.
 
 | Module | Contents |
 |---|---|
@@ -41,6 +52,8 @@ Version 0.1.0 holds the shared data model of ASDM backlogs as a library under `s
 | `scripts/lib/docs.mjs` | Reading a requirement suite out of its documents; locating an entry by document path and code. |
 | `scripts/lib/status.mjs` | The status values, their symbols and lines, and the three-way comparison that keeps documents and the store in step. |
 | `scripts/lib/ledger.mjs` | Exporting the store to JSON Lines and importing it back under the revision rules. |
+| `scripts/lib/progress.mjs` | The status line and the progress summary of a Plan. |
+| `scripts/lib/cli-*.mjs` | The commands, one module per group of commands. |
 
 ## Development
 

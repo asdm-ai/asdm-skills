@@ -29,12 +29,20 @@ allowed-tools: Bash(node:*), Bash(git:*), Read, Edit
 下文的 `asdm-backlogs` 指 `node skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs`，在仓库检出中也可以用 `skills/asdm-backlogs-skill/bin/asdm-backlogs`。
 
 ```bash
+asdm-backlogs init [--lang zh-CN | en-US]                      # once in a workspace
+asdm-backlogs req create --slug <slug> --title <title>         # the next requirement number, with its documents
+asdm-backlogs ft create --req REQnnn --slug <slug> --title <title>   # the next feature number of a requirement
+asdm-backlogs req reserve <number> <slug>                     # keep a number for a requirement that is to come
+asdm-backlogs sync                                            # import the ledger, register, align the statuses, export the ledger
+asdm-backlogs check                                           # report the problems; change nothing
+asdm-backlogs list [--req REQnnn] [--status <status>]         # the entries by level with their status
+asdm-backlogs renumber REQnnn                                 # a new number for a requirement whose number is in conflict
 asdm-backlogs --version
 ```
 
-**English.** Version 0.1.0 answers `--version` only. It holds the shared data model as a library under `scripts/lib/`; the commands are added on top of that library in later versions.
+**English.** `init` prepares a workspace: it finds the root that holds `.asdm`, completes the standard skeleton, takes the working language and creates the data directory `.asdm/workspace/.data/` with the tracking store, the settings and the ledger `backlogs.jsonl`. `req create` and `ft create` allocate a number and write the documents from the templates in `assets/templates/`. `sync` is the command that keeps everything in step: it imports the ledger, registers what the documents hold, compares every status of a document with the store and writes the progress summary of every Plan between its two markers; run it after documents were changed by hand, after a pull and before a status is reported. `check` reports the same without changing anything; `list` reads the store. A command ends with exit code 1 when there is a conflict, when something is missing or when it could not be carried out, and with 2 for a command line that is not well formed.
 
-**中文。** 0.1.0 版只响应 `--version`。这一版提供的是 `scripts/lib/` 下的共用数据模型程序库；命令在后续版本里陆续加在程序库之上。
+**中文。** `init` 准备工作区：找到含 `.asdm` 的工作区根目录，补齐标准骨架，确定工作语言，建出数据目录 `.asdm/workspace/.data/`（跟踪库、设置文件与账本 `backlogs.jsonl`）。`req create` 与 `ft create` 取号，并用 `assets/templates/` 里的模板建出文档。`sync` 负责保持一致：导入账本、登记文档里的条目、比较每个条目在文档与跟踪库里的状态、在每个 Plan 的两个标记之间写进度概要；手工改过文档、拉取之后、报告状态之前都运行它。`check` 报告同样的问题但不改动任何东西；`list` 读取跟踪库。有冲突、有缺失或命令无法执行时以退出码 1 结束，命令行写法不对时以 2 结束。
 
 ## Library / 程序库
 
@@ -45,6 +53,9 @@ asdm-backlogs --version
 | `scripts/lib/docs.mjs` | Reading a requirement suite out of its documents and locating an entry by document path and code / 从文档里读出需求套件，按“文档路径 + 编号”定位条目 |
 | `scripts/lib/status.mjs` | The status values, their symbols and lines, and the three-way comparison that keeps documents and the store in step / 状态值、符号与状态行，以及保持文档与跟踪库一致的三方比较 |
 | `scripts/lib/ledger.mjs` | Exporting the store to JSON Lines and importing it back with the revision rules / 把跟踪库导出为 JSON Lines，并按修订号规则导入 |
+| `scripts/lib/progress.mjs` | The status line and the progress summary of a Plan / Plan 的状态行与进度概要 |
+| `scripts/lib/paths.mjs`, `manifest.mjs`, `workspace.mjs` | The root of the workspace and its paths; the manifest and `AGENTS.md`; opening the store / 工作区根目录与各路径；manifest 与 `AGENTS.md`；打开跟踪库 |
+| `scripts/lib/cli-*.mjs` | The commands above, one module per group of commands / 上面的命令，每组命令一个模块 |
 
 ## Rules the agent must follow / agent 必须遵守的规则
 
@@ -56,3 +67,7 @@ asdm-backlogs --version
    **写文档时只改动目标行。** 文档的其余内容逐字节保持不变。
 4. **Evidence is kept as it was produced; credentials never enter a product.** Archive the output of a command with its exit code; a token, a password or a key never goes into a document, a log or a ledger.
    **证据按原样保存，凭据不进产物。** 归档命令的输出与退出码；令牌、密码、密钥不写进文档、日志或账本。
+5. **`init` comes first; `sync` follows every change.** Run `init` once in a workspace. Run `sync` after documents were changed by hand, after a pull and before a status is reported; `check` tells what `sync` would settle and what it would leave for the user.
+   **先 `init`，每次改动后 `sync`。** 在一个工作区里先运行一次 `init`；手工改过文档、拉取之后、报告状态之前运行 `sync`；`check` 说明 `sync` 会处理什么、会把什么留给用户。
+6. **The progress summary of a Plan belongs to `sync`.** Do not edit the table between `<!-- backlogs:progress:start -->` and `<!-- backlogs:progress:end -->` by hand when the status of a task changes: update the status line in the feature document and run `sync`. The columns beyond the third are the Plan's own and are kept.
+   **Plan 的进度概要由 `sync` 维护。** 任务状态变化时不要手工修改两个标记之间的表格：改特性文档里的状态行，再运行 `sync`。第三列以外的列属于 Plan，会原样保留。
