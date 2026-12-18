@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+// The sync command: import the ledger, register what the documents hold, keep the status in the documents and in the tracking store in step, write the progress summary of every Plan and export the ledger.
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { kindOfCode, parseCode } from './codes.mjs';
+import { isReservation, requirementByCode } from './cli-create.mjs';
+import { scanSuite } from './docs.mjs';
+import { importLedger } from './ledger.mjs';
+import { compileAgentsMd } from './manifest.mjs';
+import { parseOptions } from './options.mjs';
+import { isDirectory, MEMORY_FILES, storePath } from './paths.mjs';
+import { planStatus, writePlanStatus, writeProgress } from './progress.mjs';
+import { changeRow, getRow, insertRow, listRows, newGuid, transaction } from './schema.mjs';
+import { decideSync, symbolOf, wordsOf, writeStatus } from './status.mjs';
+import { openWorkspace, writeLedger } from './workspace.mjs';
+
+// How the issues of a document are reported, by their type.
+const ISSUE_LINES = {
+  'zh-CN': {
+    'file-of-another-requirement': (issue) => `${issue.path}：文件名里的需求编号是 ${issue.found}，目录是 ${issue.expected}`,
+    'duplicate-file': (issue) => `${issue.path}：这个需求有两份${issue.kind === 'plan' ? ' Plan' : ' Solution'}`,
+    'step-outside-task': (issue) => `${issue.path} 第 ${issue.line} 行：${issue.code} 不在它的任务下面`,
+    'unknown-status': (issue) => `${issue.path} 第 ${issue.line} 行：${issue.code} 的状态读不出来`,
+    'directory-unreadable': (issue) => `${issue.path} 无法读取：${issue.message}`,
+    unrecognized: (issue) => `${issue.path}：不是需求目录，已忽略`,
+    'no-markers': (issue) => `${issue.path}：没有进度概要的两个标记，进度概要没有生成`,
+    'no-status-line': (issue) => `${issue.path}：${issue.code} 没有状态行，按待开始登记`,
+    'cannot-write': (issue) => `${issue.code}：${issue.message}`,
+    'ledger-conflict': (conflict) => `账本里 ${conflict.code ?? conflict.id} 的修订号 ${conflict.rev} 与跟踪库里的记录不一致，这条记录没有导入`,
+    'code-taken': (conflict) => `${conflict.code} 的编号已被另一条记录占用，账本里的这条记录没有导入（标识 ${conflict.id}）`,
+    'code-duplicate': (issue) => `${issue.path}：特性 ${issue.code} 出现两次，只登记了排在前面的那份`,
+  },
+  'en-US': {
+    'file-of-another-requirement': (issue) => `${issue.path}: its name carries the requirement ${issue.found}; the directory is ${issue.expected}`,
+    'duplicate-file': (issue) => `${issue.path}: the requirement has two ${issue.kind === 'plan' ? 'Plans' : 'Solutions'}`,
+    'step-outside-task': (issue) => `${issue.path}, line ${issue.line}: ${issue.code} is not under its task`,
+    'unknown-status': (issue) => `${issue.path}, line ${issue.line}: the status of ${issue.code} cannot be read`,
+    'directory-unreadable': (issue) => `${issue.path} cannot be read: ${issue.message}`,
+    unrecognized: (issue) => `${issue.path}: not a requirement directory; left out`,
+    'no-markers': (issue) => `${issue.path}: it has no markers of the progress summary, so none was written`,
+    'no-status-line': (issue) => `${issue.path}: ${issue.code} has no status line; it was registered as not started`,
+    'cannot-write': (issue) => `${issue.code}: ${issue.message}`,
+    'ledger-conflict': (conflict) => `revision ${conflict.rev} of ${conflict.code ?? conflict.id} in the ledger differs from the record in the store, so the record was not imported`,
+    'code-taken': (conflict) => `${conflict.code} is taken by another record, so this record of the ledger was not imported (identifier ${conflict.id})`,
+    'code-duplicate': (issue) => `${issue.path}: feature ${issue.code} appears twice; only the one that sorts first was registered`,
+  },
+};
+
+// The texts of the report in the working languages.
+const TEXT = {
+  'zh-CN': {
+    colon: '：',
+    list: '、',
+    ledger: '导入账本',
+    inserted: '新增',
+    updated: '更新',
+    registered: '登记',
+    kinds: { req: '需求', ft: '特性', task: '任务', step: '步骤' },
+    count: (word, count) => `${word} ${count}`,
+    adopted: '采用文档',
+    written: '写入文档',
+    moved: '位置更新',
+    plans: '进度概要',
+    none: '无',
+    planUpdated: (count) => `更新了 ${count} 份 Plan`,
+    agents: 'AGENTS.md',
+    regenerated: '已重新生成',
+    upToDate: '无需更新',
+    conflicts: '状态冲突',
+    inConflict: '冲突',
+    codes: '编号冲突',
+    missing: '文件缺失',
+    issues: '文档问题',
+    unreadable: '读不出的状态',
+    conflict: (item, document, store) => `${item.code}：文档里是 ${document}，跟踪库里是 ${store}；两边都不改，等人工决定`,
+    missingFile: (path, codes, count) => `${path}：${codes}（共 ${count} 个条目）`,
+    missingEntry: (path, codes, count) => `${path}：${codes}（共 ${count} 个条目，文档里已经没有）`,
+  },
+  'en-US': {
+    colon: ': ',
+    list: ', ',
+    ledger: 'Ledger imported',
+    inserted: 'inserted',
+    updated: 'updated',
+    registered: 'Registered',
+    kinds: { req: 'requirements', ft: 'features', task: 'tasks', step: 'steps' },
+    count: (word, count) => `${count} ${word}`,
+    adopted: 'taken from the documents',
+    written: 'written into the documents',
+    moved: 'relocated',
+    plans: 'Progress summary',
+    none: 'none',
+    planUpdated: (count) => `${count} Plan(s) updated`,
+    agents: 'AGENTS.md',
+    regenerated: 'compiled again',
+    upToDate: 'up to date',
+    conflicts: 'Status conflicts',
+    inConflict: 'in conflict',
+    codes: 'Code conflicts',
+    missing: 'Missing files',
+    issues: 'Document issues',
+    unreadable: 'a status that cannot be read',
+    conflict: (item, document, store) => `${item.code}: the document says ${document}, the store says ${store}; neither side is changed until the user decides`,
+    missingFile: (path, codes, count) => `${path}: ${codes} (${count} entries)`,
+    missingEntry: (path, codes, count) => `${path}: ${codes} (${count} entries that are no longer in the document)`,
+  },
+};
+
+/** The entries of a directory; none when the directory does not exist. */
+function entriesOf(dir) {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+/** The item of a feature, a task or a step of a requirement that is not deleted and holds the code; `undefined` when there is none. */
+export function childItem(db, rootId, code) {
+  return db.prepare('SELECT * FROM item WHERE root_id = ? AND code = ? AND deleted_at IS NULL').get(rootId, code);
+}
+
+/** The report of one run of the command. */
+function newReport() {
+  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0 }, adopted: 0, written: 0, moved: 0, conflicts: [], missing: [], codes: [], issues: [], plans: 0, agents: false };
+}
+
+/** The status of an entry as a line of the report states it. */
+function statusLabel(status, lang) {
+  if (status === undefined || status === null) return TEXT[lang].unreadable;
+  return `${symbolOf(status)} ${wordsOf(status, lang)}`;
+}
+
+/** The codes of the missing entries of a document, shortened when there are many. */
+function codesOf(codes) {
+  return codes.length > 6 ? `${codes.slice(0, 5).join('、')}…` : codes.join('、');
+}
+
+/**
+ * Compares the status of an entry in its document with the one in the
+ * tracking store and applies the result: the store takes the status of the
+ * document, the document takes the status of the store through `write`, or
+ * a conflict is reported and neither side changes. `document` is `undefined`
+ * when the status of the document cannot be read.
+ */
+function align(ctx, item, document, write) {
+  const { db, report } = ctx;
+  const decision = decideSync(document, item.doc_status, item.status);
+  if (decision === 'none') return;
+  if (decision === 'conflict') {
+    report.conflicts.push({ code: item.code, document, store: item.status });
+    return;
+  }
+  if (decision === 'use-document') {
+    changeRow(db, 'item', item.id, { status: document, doc_status: document });
+    report.adopted += 1;
+    return;
+  }
+  try {
+    write();
+  } catch (error) {
+    report.issues.push({ type: 'cannot-write', code: item.code, message: error.message });
+    return;
+  }
+  changeRow(db, 'item', item.id, { doc_status: item.status });
+  report.written += 1;
+}
+
+/** Registers an entry of a requirement that the store does not know yet and returns it. */
+function register(ctx, { parent, kind, code, path, seq, status }) {
+  const id = newGuid();
+  insertRow(ctx.db, 'item', { id, kind, parent_id: parent.id, root_id: parent.root_id, code, path: storePath(ctx.root, path), seq, status: status ?? 'todo', doc_status: status ?? null });
+  ctx.report.registered[kind] += 1;
+  return getRow(ctx.db, 'item', id);
+}
+
+/**
+ * Registers one requirement suite and keeps the statuses of its documents
+ * and of the store in step. An entry the store knows already follows a
+ * document that was renamed.
+ */
+function syncSuite(ctx, suite) {
+  const { db, root, report, seen, textOf, write, lang } = ctx;
+  const suitePath = storePath(root, suite.path);
+  const planPath = suite.files.plan === null ? null : join(suite.path, suite.files.plan);
+  const planDocument = planPath === null ? undefined : planStatus(textOf(planPath)).status;
+
+  // The requirement. A number that was reserved and whose documents appeared becomes the requirement itself.
+  let requirement = requirementByCode(db, suite.code);
+  let fresh = false;
+  if (requirement && isReservation(requirement)) {
+    changeRow(db, 'item', requirement.id, { path: suitePath, status: planDocument ?? 'todo', doc_status: planDocument ?? null });
+    requirement = getRow(db, 'item', requirement.id);
+    report.registered.req += 1;
+  } else if (requirement && requirement.path !== suitePath) {
+    changeRow(db, 'item', requirement.id, { path: suitePath });
+    requirement = getRow(db, 'item', requirement.id);
+    report.moved += 1;
+  } else if (!requirement) {
+    const id = newGuid();
+    insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code: suite.code, path: suitePath, seq: parseCode(suite.code).numbers[0], status: planDocument ?? 'todo', doc_status: planDocument ?? null });
+    requirement = getRow(db, 'item', id);
+    report.registered.req += 1;
+    fresh = true;
+  }
+  seen.add(requirement.id);
+  if (!fresh) {
+    // A requirement that was registered now takes the status of its Plan as it is.
+    align(ctx, requirement, planDocument, planPath === null ? null : () => write(planPath, writePlanStatus(textOf(planPath), requirement.status, { lang })));
+  }
+
+  // The features with their tasks and steps. A feature document whose code appears twice is left to the first one.
+  const duplicated = new Set(suite.issues.filter((issue) => issue.type === 'duplicate-feature').map((issue) => issue.path));
+  const unreadable = new Set(suite.issues.filter((issue) => issue.type === 'unknown-status').map((issue) => issue.code));
+  for (const [index, feature] of suite.features.entries()) {
+    if (duplicated.has(feature.path)) continue;
+    const featurePath = storePath(root, feature.path);
+    let ft = childItem(db, requirement.id, feature.code);
+    let registered = false;
+    if (!ft) {
+      ft = register(ctx, { parent: requirement, kind: 'ft', code: feature.code, path: feature.path, seq: index + 1, status: feature.status });
+      registered = true;
+      if (feature.status === undefined) report.issues.push({ type: 'no-status-line', path: featurePath, code: feature.code });
+    } else if (ft.path !== featurePath) {
+      changeRow(db, 'item', ft.id, { path: featurePath });
+      ft = getRow(db, 'item', ft.id);
+      report.moved += 1;
+    }
+    seen.add(ft.id);
+    if (!registered) {
+      align(ctx, ft, unreadable.has(feature.code) ? undefined : feature.status, () => write(feature.path, writeStatus(textOf(feature.path), feature.code, ft.status, { lang })));
+    }
+    for (const task of feature.tasks) {
+      let item = childItem(db, requirement.id, task.code);
+      registered = false;
+      if (!item) {
+        item = register(ctx, { parent: ft, kind: 'task', code: task.code, path: feature.path, seq: task.seq, status: task.status });
+        registered = true;
+      } else if (item.path !== featurePath) {
+        changeRow(db, 'item', item.id, { path: featurePath });
+        item = getRow(db, 'item', item.id);
+        report.moved += 1;
+      }
+      seen.add(item.id);
+      if (!registered) {
+        align(ctx, item, unreadable.has(task.code) ? undefined : task.status, () => write(feature.path, writeStatus(textOf(feature.path), task.code, item.status, { lang })));
+      }
+      for (const step of task.steps) {
+        let entry = childItem(db, requirement.id, step.code);
+        registered = false;
+        if (!entry) {
+          entry = register(ctx, { parent: item, kind: 'step', code: step.code, path: feature.path, seq: step.seq, status: step.status });
+          registered = true;
+        } else if (entry.path !== featurePath) {
+          changeRow(db, 'item', entry.id, { path: featurePath });
+          entry = getRow(db, 'item', entry.id);
+          report.moved += 1;
+        }
+        seen.add(entry.id);
+        if (!registered) {
+          align(ctx, entry, step.status, () => write(feature.path, writeStatus(textOf(feature.path), step.code, entry.status, { lang })));
+        }
+      }
+    }
+  }
+
+  // The progress summary of the Plan, from the status lines as they are now.
+  if (planPath !== null) {
+    const features = suite.features.filter((feature) => !duplicated.has(feature.path)).map((feature) => ({ ...feature, lines: textOf(feature.path).split(/\r?\n/) }));
+    const plan = textOf(planPath);
+    const updated = writeProgress(plan, features, { lang });
+    if (updated === null) report.issues.push({ type: 'no-markers', path: storePath(root, planPath) });
+    else if (updated !== plan) {
+      write(planPath, updated);
+      report.plans += 1;
+    }
+  }
+}
+
+/**
+ * `sync`: imports the ledger, registers the requirements, the features, the
+ * tasks and the steps the documents hold, keeps every status in step between
+ * the documents and the store, writes the progress summary of every Plan and
+ * exports the ledger. Returns the exit code: 1 when there is a conflict or
+ * something is missing, as the user has to look at it.
+ */
+export function sync({ args = [], cwd, stdout }) {
+  parseOptions(args, [], 'sync');
+  const workspace = openWorkspace({ cwd });
+  const { root, paths, db, lang } = workspace;
+  const text = TEXT[lang];
+  const report = newReport();
+  // Every document is read once per run and written back as it stands now.
+  const texts = new Map();
+  const textOf = (path) => {
+    if (!texts.has(path)) texts.set(path, readFileSync(path, 'utf8'));
+    return texts.get(path);
+  };
+  const write = (path, content) => {
+    texts.set(path, content);
+    writeFileSync(path, content);
+  };
+  const seen = new Set();
+  const ctx = { db, root, report, seen, textOf, write, lang };
+  try {
+    transaction(db, () => {
+      // 1. The ledger.
+      if (existsSync(paths.ledger)) {
+        const ledger = readFileSync(paths.ledger, 'utf8');
+        if (ledger.trim() !== '') {
+          report.ledger = importLedger(db, ledger);
+          for (const conflict of report.ledger.conflicts) {
+            if (conflict.reason === 'code') report.codes.push({ type: 'code-taken', ...conflict });
+            else report.issues.push({ type: 'ledger-conflict', ...conflict });
+          }
+        }
+      }
+      // 2 and 3. The documents.
+      for (const entry of entriesOf(paths.backlogs).sort((a, b) => a.name.localeCompare(b.name))) {
+        const path = join(paths.backlogs, entry.name);
+        if (entry.isDirectory() && kindOfCode(entry.name) === 'req') {
+          const suite = scanSuite(path);
+          for (const issue of suite.issues) {
+            if (issue.type === 'duplicate-feature') report.codes.push({ type: 'code-duplicate', path: storePath(root, issue.path), code: issue.code });
+            else report.issues.push({ ...issue, path: storePath(root, issue.path ?? path) });
+          }
+          syncSuite(ctx, suite);
+        } else {
+          report.issues.push({ type: 'unrecognized', path: storePath(root, path) });
+        }
+      }
+      // What the store holds and the documents hold no longer.
+      report.missing.push(...missingOf(ctx));
+    });
+
+    // 5. The ledger and AGENTS.md.
+    writeLedger(paths, db);
+    const newer = MEMORY_FILES.some(([, file]) => {
+      const memory = join(paths.memory, file);
+      return existsSync(memory) && (!existsSync(paths.agents) || statSync(memory).mtimeMs > statSync(paths.agents).mtimeMs);
+    });
+    report.agents = !existsSync(paths.agents) || newer;
+    if (report.agents) writeFileSync(paths.agents, compileAgentsMd(paths.memory, workspace.manifest, lang));
+
+    // 6. The summary.
+    const lines = [];
+    if (report.ledger !== undefined) {
+      lines.push(`${text.ledger}${text.colon}${text.inserted} ${report.ledger.inserted}${text.list}${text.updated} ${report.ledger.updated}${text.list}${text.inConflict} ${report.ledger.conflicts.length}`);
+    }
+    lines.push(
+      `${text.registered}${text.colon}${Object.entries(text.kinds).map(([kind, word]) => text.count(word, report.registered[kind])).join(text.list)}`,
+      `${text.adopted} ${report.adopted}${text.list}${text.written} ${report.written}${text.list}${text.moved} ${report.moved}`,
+      `${text.plans}${text.colon}${report.plans === 0 ? text.none : text.planUpdated(report.plans)}`,
+      `${text.agents}${text.colon}${report.agents ? text.regenerated : text.upToDate}`,
+    );
+    lines.push(...group(text.conflicts, report.conflicts.map((item) => text.conflict(item, statusLabel(item.document, lang), statusLabel(item.store, lang)))));
+    lines.push(...group(text.codes, report.codes.map((item) => ISSUE_LINES[lang][item.type](item))));
+    lines.push(...group(text.missing, report.missing.map((item) => (item.reason === 'file' ? text.missingFile : text.missingEntry)(item.path, codesOf(item.codes), item.codes.length))));
+    lines.push(...group(text.issues, report.issues.map((item) => ISSUE_LINES[lang][item.type](item))));
+    stdout.write(`${lines.join('\n')}\n`);
+    return report.conflicts.length + report.codes.length + report.missing.length > 0 ? 1 : 0;
+  } finally {
+    workspace.close();
+  }
+}
+
+/** The lines of one group of the report: its title with the count and one line per entry; nothing when the group is empty. */
+function group(title, entries) {
+  return entries.length === 0 ? [] : [`${title}（${entries.length}）`, ...entries.map((entry) => `- ${entry}`)];
+}
+
+/**
+ * The entries of the store that the documents hold no longer, grouped by
+ * the file that is missing (`file`) or by the entry that is no longer in its
+ * document (`entry`). The children of a requirement whose directory is gone
+ * are covered by the line of the requirement.
+ */
+function missingOf(ctx) {
+  const { db, root, seen } = ctx;
+  const items = listRows(db, 'item').filter((item) => item.deleted_at === null && !seen.has(item.id) && !isReservation(item));
+  const exists = (item) => existsSync(join(root, item.path));
+  const rootsGone = new Set(items.filter((item) => item.kind === 'req' && !exists(item)).map((item) => item.id));
+  const gone = new Map();
+  for (const item of items) {
+    if (rootsGone.has(item.root_id) && item.kind !== 'req') continue;
+    const present = exists(item);
+    if (!gone.has(item.path)) gone.set(item.path, { path: item.path, reason: present ? 'entry' : 'file', codes: [] });
+    gone.get(item.path).codes.push(item.code);
+  }
+  return [...gone.values()];
+}

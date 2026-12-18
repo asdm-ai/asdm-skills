@@ -52,6 +52,7 @@ const COMMANDS = [
   { words: ['req', 'create'], usage: 'req create --slug <slug> --title <title>', description: 'Allocate the next requirement number and create its documents', load: () => import('./lib/cli-create.mjs').then((module) => module.reqCreate) },
   { words: ['req', 'reserve'], usage: 'req reserve <number> <slug>', description: 'Reserve a requirement number for a requirement that is to come', load: () => import('./lib/cli-create.mjs').then((module) => module.reqReserve) },
   { words: ['ft', 'create'], usage: 'ft create --req REQnnn --slug <slug> --title <title>', description: 'Allocate the next feature number of a requirement and create its document', load: () => import('./lib/cli-create.mjs').then((module) => module.ftCreate) },
+  { words: ['sync'], usage: 'sync', description: 'Import the ledger, register the documents, align the statuses and export the ledger', load: () => import('./lib/cli-sync.mjs').then((module) => module.sync) },
 ];
 
 const HELP_WIDTH = Math.max(...COMMANDS.map((command) => command.usage.length), '--version, -v'.length) + 3;
