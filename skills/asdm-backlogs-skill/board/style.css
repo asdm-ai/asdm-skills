@@ -509,41 +509,39 @@ select {
   align-items: stretch;
 }
 
-/* The requirements of the plan that is selected, at the right: cards in rows that fill the width */
+/* The requirements of the plan that is selected, at the right: a list of rows, drawn like the list of the page of a requirement */
 .plan-requirements-body {
   display: block;
   padding: 12px 16px 24px;
 }
 
-.req-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 10px;
-  align-items: start;
+.level-req > .row-main {
+  padding: 8px 20px;
 }
 
-.card {
-  position: relative;
-  padding: 12px 14px 12px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow);
+.item-row.level-req {
   cursor: pointer;
 }
 
-.card:hover {
-  border-color: var(--accent);
+.item-row.level-req:hover > .row-main {
+  background: var(--surface-2);
 }
 
-.card.is-dragging {
+.item-row.is-dragging {
   opacity: 0.5;
 }
 
-.card.is-reserved {
-  border-left-color: var(--todo);
-  cursor: grab;
+.item-row.is-reserved .title {
+  color: var(--text-2);
+}
+
+/* The status of a requirement in the list of a plan: it is stated, not changed here */
+.status.is-static {
+  cursor: default;
+}
+
+.status.is-static:hover {
+  border-color: var(--border);
 }
 
 .card-code {
@@ -551,34 +549,6 @@ select {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.4px;
-}
-
-.card-title {
-  margin: 2px 0 10px;
-  font-size: 15px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.progress {
-  display: grid;
-  gap: 4px;
-  margin-bottom: 10px;
-}
-
-.bar {
-  height: 6px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  overflow: hidden;
-}
-
-.bar span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), var(--done));
-  transition: width 0.2s ease;
 }
 
 .progress-text {
@@ -594,8 +564,9 @@ select {
   color: var(--text-2);
 }
 
-.card .move select {
-  width: 100%;
+.row-main .move select {
+  min-width: 150px;
+  max-width: 220px;
   font-size: 13px;
 }
 

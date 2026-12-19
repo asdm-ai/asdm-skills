@@ -369,61 +369,63 @@ function moveMenu(requirement) {
   );
 }
 
-/** A card of a requirement in a column of the plan view: it is dragged into another column, or moved with its menu, and it is opened with a click. */
-function card(requirement) {
+/**
+ * A requirement of the plan that is selected, as one row of a list — the rows
+ * of the page of a requirement: its status, which is not changed here, its
+ * code, its title, its progress and the menu that moves it to another plan.
+ * The row is dragged onto a plan at the left, and opened with a click: the
+ * page of the requirement.
+ */
+function requirementRow(requirement) {
   const { progress } = requirement;
-  const total = progress.tasks + progress.steps;
-  const done = progress.tasksDone + progress.stepsDone;
   const open = () => {
     if (requirement.reserved) return;
-    state.selected = requirement.code;
-    showView('detail');
+    navigate(routeOf(requirement.code));
   };
-  const element = h(
-    'article',
+  return h(
+    'li',
     {
-      class: `card${requirement.reserved ? ' is-reserved' : ''}`,
-      'data-testid': 'req-card',
+      class: `item-row level-req${requirement.reserved ? ' is-reserved' : ''}`,
+      'data-testid': 'req-row',
       'data-req': requirement.code,
+      'data-status': requirement.status,
       tabindex: '0',
       'aria-label': `${requirement.code} ${requirement.title ?? t('reserved', requirement.slug)}`,
-      // A card is dragged from anywhere but its menu; the menu is used with the mouse itself.
+      // A row is dragged from anywhere but its menu; the menu is used with the mouse itself.
       onmousedown: (event) => {
-        element.draggable = !event.target.closest('select');
+        event.currentTarget.draggable = !event.target.closest('select');
       },
       ondragstart: (event) => {
         event.dataTransfer.setData('text/plain', requirement.code);
         event.dataTransfer.effectAllowed = 'move';
-        element.classList.add('is-dragging');
+        event.currentTarget.classList.add('is-dragging');
       },
-      ondragend: () => {
-        element.classList.remove('is-dragging');
-        element.draggable = false;
-        // A change that was told while the card was dragged waits for the drag to be over.
+      ondragend: (event) => {
+        event.currentTarget.classList.remove('is-dragging');
+        event.currentTarget.draggable = false;
+        // A change that was told while the row was dragged waits for the drag to be over.
         applyPending();
       },
       onclick: (event) => {
         if (!event.target.closest('select')) open();
       },
       onkeydown: (event) => {
-        if (event.target === element && (event.key === 'Enter' || event.key === ' ')) {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault();
           open();
         }
       },
     },
-    h('div', { class: 'card-code' }, requirement.code),
-    h('h3', { class: 'card-title' }, requirement.title ?? (requirement.reserved ? t('reserved', requirement.slug) : t('noTitle'))),
     h(
       'div',
-      { class: 'progress' },
-      h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': total === 0 ? 0 : Math.round((done / total) * 100) }, h('span')),
+      { class: 'row-main' },
+      h('span', { class: `status status-${requirement.status} is-static`, 'data-testid': 'req-status' }, `${requirement.symbol} ${requirement.word}`),
+      h('span', { class: 'code' }, requirement.code),
+      h('span', { class: 'title' }, requirement.title ?? (requirement.reserved ? t('reserved', requirement.slug) : t('noTitle'))),
       h('span', { class: 'progress-text' }, `${t('tasks', progress.tasksDone, progress.tasks)} · ${t('steps', progress.stepsDone, progress.steps)}`),
+      h('label', { class: 'move' }, h('span', { class: 'visually-hidden' }, t('moveTo')), moveMenu(requirement)),
     ),
-    h('label', { class: 'move' }, h('span', { class: 'visually-hidden' }, t('moveTo')), moveMenu(requirement)),
   );
-  element.querySelector('.bar span').style.width = total === 0 ? '0%' : `${(done / total) * 100}%`;
-  return element;
 }
 
 // ---- The plan page: the workspace, the plans at the left and the requirements of the selected plan at the right
@@ -696,7 +698,7 @@ function planPane() {
   );
 }
 
-/** The requirements of the plan that is selected at the right: their cards are dragged onto a plan at the left, moved with their menu, or opened. */
+/** The requirements of the plan that is selected at the right, as a list of rows like the list of a requirement: a row is dragged onto a plan at the left, moved with its menu, or opened. */
 function requirementsPane(plan) {
   const requirements = inPlan(state.plan ?? null);
   return h(
@@ -708,7 +710,7 @@ function requirementsPane(plan) {
       h('div', { class: 'doc-title' }, h('span', { class: 'code' }, plan?.name ?? t('unscheduled')), h('span', { class: 'visually-hidden' }, t('plans')), plan ? h('span', { class: `plan-status ${plan.status}` }, t('planStatuses')[plan.status]) : null, plan ? h('span', { class: 'plan-period' }, periodText(plan)) : null),
       h('span', { class: 'count' }, t('columnCount', requirements.length)),
     ),
-    h('div', { class: 'plan-requirements-body' }, requirements.length === 0 ? h('p', { class: 'empty' }, t('emptyPlan', plan?.name ?? t('unscheduled'))) : h('div', { class: 'req-list' }, requirements.map(card))),
+    h('div', { class: 'plan-requirements-body' }, requirements.length === 0 ? h('p', { class: 'empty' }, t('emptyPlan', plan?.name ?? t('unscheduled'))) : h('ol', { class: 'tree', 'data-testid': 'plan-req-list' }, requirements.map(requirementRow))),
   );
 }
 
