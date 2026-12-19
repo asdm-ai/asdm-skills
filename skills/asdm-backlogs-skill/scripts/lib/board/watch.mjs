@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // Watching the files of a workspace for the board of the personal mode. The documents under `backlogs/` are watched — the directory itself and every directory of a requirement suite in it — and so are the ledger and the settings in the data directory. Saves that follow each other closely are told as one change, and a save that renames a temporary file over the document is seen as well: a directory is watched, never the file.
-import { existsSync, readdirSync, watch } from 'node:fs';
+import { existsSync, readdirSync, watch as fsWatch } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
 import { isDirectory } from '../paths.mjs';
 
@@ -23,10 +23,11 @@ const DATA_FILES = new Set(['backlogs.jsonl', 'settings.json']);
  * once for every run of changes — once the files have stayed quiet for a
  * moment, and at the latest a second after the run began. Only the ledger and
  * the settings count in the data directory. The directory of the suites may
- * not exist yet; it is watched from the moment it appears. Returns a
- * function that stops the watching.
+ * not exist yet; it is watched from the moment it appears. `watch` is the
+ * function that watches a directory, `fs.watch` unless a test puts its own in
+ * its place. Returns a function that stops the watching.
  */
-export function watchWorkspace({ backlogs, data }, onChange) {
+export function watchWorkspace({ backlogs, data }, onChange, { watch = fsWatch } = {}) {
   const watchers = new Map();
   const parent = dirname(backlogs);
   const rootName = basename(backlogs);
@@ -63,6 +64,8 @@ export function watchWorkspace({ backlogs, data }, onChange) {
       watcher = watch(dir, (eventType, filename) => {
         // A directory that appears does so as a rename in the directory above it.
         if (eventType === 'rename') lookSoon();
+        // Windows tells of a change inside a directory as a change of the directory itself, in the directory above it. That is not counted: the directories that matter are watched by themselves, and the ones below them are left out on purpose.
+        if (eventType === 'change' && filename !== null && isDirectory(join(dir, basename(filename)))) return;
         if (relevant(dir, filename)) changed();
       });
     } catch {

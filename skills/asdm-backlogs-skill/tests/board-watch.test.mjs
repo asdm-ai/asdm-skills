@@ -194,3 +194,39 @@ test('监听：a file whose name starts with a dot does not count, and nothing i
   await sleep(SETTLED_MS);
   assert.equal(told.length, 0, 'nothing is told once the watching ended');
 });
+
+test('监听：a change inside a directory that the system reports to the directory above it is not counted twice', async (t) => {
+  const { dirs, suite } = made(t);
+  mkdirSync(suite, { recursive: true });
+  // Windows tells of a change inside a directory as a change of the directory itself, in the directory above it: the system is put in the place of `fs.watch`, so that the rule is tried on every system in the same way.
+  const watchers = new Map();
+  const fake = (dir, listener) => {
+    const watcher = { listener, on() {}, close() {} };
+    watchers.set(dir, watcher);
+    return watcher;
+  };
+  const told = [];
+  const stop = watchWorkspace(dirs, () => told.push(Date.now()), { watch: fake });
+  t.after(stop);
+  assert.ok(watchers.has(dirs.backlogs) && watchers.has(suite) && watchers.has(dirs.data));
+  watchers.get(suite).listener('change', 'REQ001-Plan-demo.md');
+  assert.equal(await until(() => told.length >= 1), true, 'a document that changed is told');
+  await sleep(SETTLED_MS);
+  told.length = 0;
+  // The same change as the directory above it sees it on Windows.
+  watchers.get(dirs.backlogs).listener('change', 'REQ001');
+  await sleep(SETTLED_MS);
+  assert.equal(told.length, 0, 'the directory itself is not a change');
+  // A file that lies in the directory of the suites itself is a change, as is a directory that appears in it.
+  watchers.get(dirs.backlogs).listener('change', 'REQ000-Plan-x.md');
+  assert.equal(await until(() => told.length >= 1), true, 'a file of the directory itself is told');
+  await sleep(SETTLED_MS);
+  const before = told.length;
+  watchers.get(dirs.backlogs).listener('rename', 'REQ002');
+  assert.equal(await until(() => told.length > before), true, 'a directory that appears is told');
+  // A change of the tracking store is not a change, as the watcher of the data directory tells of it.
+  told.length = 0;
+  watchers.get(dirs.data).listener('change', 'backlogs.db');
+  await sleep(SETTLED_MS);
+  assert.equal(told.length, 0);
+});
