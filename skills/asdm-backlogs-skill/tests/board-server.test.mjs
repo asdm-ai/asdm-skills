@@ -131,6 +131,11 @@ test('看板：the board listens on this machine only, on the port it was given'
   assert.equal(style.status, 200);
   assert.match(style.headers['content-type'], /^text\/css/);
   assert.match(style.headers['content-security-policy'], /default-src 'self'/);
+  // The official mark of asdm.ai is served for the top left of the page and as the icon of the tab.
+  const logo = await callApi(board, '/asdm-logo.svg', { token: null });
+  assert.equal(logo.status, 200);
+  assert.match(logo.headers['content-type'], /^image\/svg\+xml/);
+  assert.match(logo.text, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]*viewBox="0 0 128 128"/);
 });
 
 test('读取：GET /api/tree returns the requirements with their features, tasks and steps', { skip: NEEDS_SQLITE }, async (t) => {
