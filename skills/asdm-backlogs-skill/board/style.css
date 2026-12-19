@@ -1540,7 +1540,7 @@ select {
   cursor: pointer;
 }
 
-/* The way to the document of an entry is its line; the button that does the same is reached with the keyboard and takes no place until it has the focus */
+/* The way to the document of an entry is its line; the button that does the same is reached with the keyboard and takes no place until it has the focus — it shows whenever it is focused, as a pointer cannot reach it while it takes no place */
 .row-main .row-open {
   position: absolute;
   width: 1px;
@@ -1551,7 +1551,7 @@ select {
   white-space: nowrap;
 }
 
-.row-main .row-open:focus-visible {
+.row-main .row-open:focus {
   position: static;
   width: auto;
   height: auto;
