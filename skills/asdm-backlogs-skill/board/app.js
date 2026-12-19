@@ -121,6 +121,11 @@ const TEXT = {
     columnActions: '操作',
     priorityHint: '此编号仅代表当前优先级',
     reordered: '已更新需求的顺序',
+    outline: '目录',
+    outlineTitle: '文档里的标题：点击一个，文档就移到那里',
+    foldOutline: '向右折叠目录',
+    showOutline: '展开目录',
+    outlineEmpty: '文档里没有标题',
   },
   'en-US': {
     title: 'ASDM backlogs board',
@@ -226,6 +231,11 @@ const TEXT = {
     columnActions: 'Actions',
     priorityHint: 'This number states the current priority only',
     reordered: 'The order of the requirements is updated',
+    outline: 'Outline',
+    outlineTitle: 'The headings of the document: click one to move the document there',
+    foldOutline: 'Fold the outline away to the right',
+    showOutline: 'Show the outline',
+    outlineEmpty: 'The document has no headings',
   },
 };
 
@@ -268,6 +278,10 @@ const state = {
   objectUrls: [],
   // How far the tree of the entries was scrolled when the page was drawn last.
   treeScroll: 0,
+  // Whether the outline of the document is folded away to the right: it is shown when a document opens. How far it was scrolled when the page was drawn last, and the heading the page stood at then — the outline is scrolled to a heading only when the page comes to another one.
+  outlineFolded: false,
+  outlineScroll: 0,
+  outlineAt: undefined,
   // The channel through which the service tells of a change of the workspace: `off` before it opens, `connecting`, `on`, `lost` while it is opened again, or `refused` when the service did not take the token.
   live: { status: 'off', controller: null, delay: 0, timer: undefined, seen: 0 },
   // A change that was told while the page could not be drawn again — the user works in a form or drags a card — and waits; `refreshing` while the workspace is being read anew.
@@ -635,6 +649,10 @@ const ICONS = {
   clock: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M8 4.5V8l2.5 1.5' }],
   workspace: [{ d: 'M2 2.5h12v11H2z' }, { d: 'M2 6.5h12' }, { d: 'M6.5 6.5v7' }],
   inbox: [{ d: 'M2 9.5l2-7h8l2 7v4H2z' }, { d: 'M2 9.5h4l1 2h2l1-2h4' }],
+  // The outline of a document — lines of which the one in the middle is indented — and the two ways of its button: folding the outline away to the right, and showing it again.
+  outline: [{ d: 'M2.5 3.5h11M5.5 8h8M2.5 12.5h11' }],
+  'chevrons-right': [{ d: 'M3.5 4l4 4-4 4' }, { d: 'M8.5 4l4 4-4 4' }],
+  'chevrons-left': [{ d: 'M12.5 4l-4 4 4 4' }, { d: 'M7.5 4l-4 4 4 4' }],
 };
 
 /** The picture of a level, by the code of an entry: a plan, a requirement, a feature, a task or a Hotfix entry. */
@@ -1342,7 +1360,7 @@ function detailView(requirement) {
             ? null
             : h('section', { class: 'group', 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, svgIcon(ICONS.hotfix), t('hotfix')), h('ol', { class: 'tree' }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
         )
-      : h('div', { class: 'split', 'data-testid': 'split' }, treePane(requirement), documentPane()),
+      : readingView(requirement),
   );
 }
 
@@ -1494,6 +1512,96 @@ function documentPane() {
   );
 }
 
+// ---- The outline of the document: its headings at the right of the document
+
+// The items of the outline as they were drawn, each with the heading of the document it leads to.
+let outline = [];
+
+/** The reading view: the tree of the entries at the left, the document, and the outline of the document at the right. */
+function readingView(requirement) {
+  const pane = documentPane();
+  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}`, 'data-testid': 'split' }, treePane(requirement), pane, outlinePane(pane.querySelector('[data-testid=doc-body]')));
+}
+
+/**
+ * The outline at the right of the document: the headings of the document —
+ * three levels deep, below its title — each one indented by its level; a
+ * click moves the document to that heading. The outline stands beside the
+ * document from the moment the document opens. Its button folds it away to
+ * the right, and the button that then remains brings it back.
+ */
+function outlinePane(body) {
+  const folded = state.outlineFolded;
+  const label = t(folded ? 'showOutline' : 'foldOutline');
+  const button = h('button', { type: 'button', class: 'icon-button', 'data-testid': folded ? 'outline-show' : 'outline-fold', title: label, 'aria-label': label, 'aria-expanded': folded ? 'false' : 'true', onclick: toggleOutline }, svgIcon(ICONS[folded ? 'chevrons-left' : 'chevrons-right']));
+  if (folded) {
+    outline = [];
+    return h('aside', { class: 'outline-pane is-folded', 'data-testid': 'outline-pane', 'aria-label': t('outline') }, h('header', { class: 'outline-head' }, button));
+  }
+  outline = outlineOf(body);
+  const list = h('ol', { class: 'outline-list' });
+  for (const item of outline) {
+    // The level of the heading indents its line and tells the headings of the first level apart — by an attribute, for the service refuses styles written into the page; a long heading is cut off, so it is named in full in its tip.
+    item.element = h('li', { class: 'outline-item', 'data-depth': item.depth }, h('button', { type: 'button', 'data-testid': 'outline-item', title: item.text, onclick: () => goToBlock(item.node) }, item.text));
+    list.append(item.element);
+  }
+  return h(
+    'aside',
+    { class: 'outline-pane', 'data-testid': 'outline-pane', 'aria-label': t('outline') },
+    h('header', { class: 'outline-head' }, h('span', { class: 'outline-label' }, svgIcon(ICONS.outline), t('outline')), button),
+    // While the document is being read it has no headings yet: the outline says that it is being read, and names its lack of headings once it is read.
+    h('nav', { class: 'outline-view', 'data-testid': 'outline-view', 'aria-label': t('outlineTitle') }, outline.length === 0 ? h('p', { class: 'outline-empty' }, t(state.doc.text === undefined ? 'loadingDoc' : 'outlineEmpty')) : list),
+  );
+}
+
+/**
+ * The headings a document lists in its outline, in the order of the document:
+ * three levels of headings counted from the first one below the title. The
+ * title — a heading of the first level that stands first, which the head of
+ * the document names already — is left out; a document without such a title
+ * counts from its shallowest heading. Each heading comes with its text, the
+ * line it starts at and how far it is indented.
+ */
+function outlineOf(body) {
+  const headings = [...(body?.querySelectorAll('h1, h2, h3, h4, h5, h6') ?? [])].map((node) => ({ node, level: Number(node.tagName.slice(1)), line: Number(node.dataset.line), text: node.textContent.replace(/\s+/g, ' ').trim() }));
+  const listed = headings[0]?.level === 1 ? headings.slice(1) : headings;
+  const base = Math.min(...listed.map((heading) => heading.level));
+  return listed.filter((heading) => heading.level < base + 3).map((heading) => ({ ...heading, depth: heading.level - base }));
+}
+
+/** Folds the outline away to the right, or shows it again; the document keeps its place. */
+function toggleOutline() {
+  state.outlineFolded = !state.outlineFolded;
+  render();
+}
+
+/**
+ * Marks the heading of the outline that the page stands at — the last one
+ * above the first block that shows below the head of the document — and,
+ * when the page came to another heading, scrolls the outline so that it shows.
+ */
+function updateOutline() {
+  const view = main.querySelector('[data-testid=outline-view]');
+  if (view === null || outline.length === 0) return;
+  const limit = main.getBoundingClientRect().top + documentHeadHeight() + barHeight(main.scrollTop) + 1;
+  let current = null;
+  for (const item of outline) {
+    // A heading the page was moved to stands in the gap below the head of the document: the document stands at it from there.
+    if (item.node.getBoundingClientRect().top >= limit + BLOCK_GAP) break;
+    current = item;
+  }
+  for (const item of outline) item.element.classList.toggle('is-current', item === current);
+  const line = current?.line;
+  if (line === state.outlineAt) return;
+  state.outlineAt = line;
+  if (current === null) return;
+  // The heading the page came to lies outside the outline: it is brought in, just inside its edge.
+  const place = current.element.getBoundingClientRect();
+  const frame = view.getBoundingClientRect();
+  if (place.top < frame.top) view.scrollTop += place.top - frame.top - 8;
+  else if (place.bottom > frame.bottom) view.scrollTop += place.bottom - frame.bottom + 8;
+}
+
 /**
  * Shows the document of an entry beside the tree of the entries, at the
  * entry's place. A feature, a task or a Hotfix entry has a page of its own at
@@ -1541,6 +1649,11 @@ function putDocument(entry) {
   state.openedAt = Date.now();
   const known = state.doc?.path === entry.path && state.doc.text !== undefined;
   if (!known) revokeImages();
+  // A document whose text has to be read starts with its outline at its first heading.
+  if (!known) {
+    state.outlineScroll = 0;
+    state.outlineAt = undefined;
+  }
   state.doc = { path: entry.path, line: entry.line ?? 1, code: entry.code, locate: true, ...(known ? { text: state.doc.text } : {}) };
   return known;
 }
@@ -1657,15 +1770,23 @@ function followDocumentLink(link) {
   if (href.startsWith('#') && body) {
     const target = body.querySelector(`#${CSS.escape(decodeURIComponent(href.slice(1)))}`);
     if (!target) return;
-    markTarget(target);
-    const place = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - documentHeadHeight() - 16;
-    const top = place - barHeight(place);
-    scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
+    goToBlock(target);
     return;
   }
   const path = resolveDocumentPath(href);
   if (path && /\.md$/i.test(path)) showDocument({ path, line: 1, code: path.split('/').pop() });
   else window.open(href, '_blank', 'noopener,noreferrer');
+}
+
+/** The room between the head of the document and the block the page was moved to. */
+const BLOCK_GAP = 16;
+
+/** Moves the page so that a block of the document — the one a link inside the document or an item of the outline names — stands below the head of the document, and marks it. */
+function goToBlock(block) {
+  markTarget(block);
+  const place = block.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - documentHeadHeight() - BLOCK_GAP;
+  const top = place - barHeight(place);
+  scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
 }
 
 /** Marks the block of the document that an entry was opened at — or that a link inside the document goes to — and keeps what identifies the block, so that the mark is put back when the document is drawn again. */
@@ -1755,8 +1876,9 @@ function draw() {
   const anchor = drawn ? captureAnchor() : null;
   const planDrawn = state.view === 'plan' && main.querySelector('[data-testid=board]') !== null;
   const planScroll = main.scrollTop;
-  // The tree of the entries keeps how far it was scrolled. The document keeps its place when the view is drawn again in the reading view: the block that is being read shows at the same place afterwards.
+  // The tree of the entries keeps how far it was scrolled, and so does the outline of the document. The document keeps its place when the view is drawn again in the reading view: the block that is being read shows at the same place afterwards.
   state.treeScroll = (state.view === 'detail' ? main.querySelector('.tree-view')?.scrollTop : undefined) ?? state.treeScroll;
+  state.outlineScroll = main.querySelector('[data-testid=outline-view]')?.scrollTop ?? state.outlineScroll;
   if (reading) {
     state.doc.scrollTop = main.scrollTop;
     if (state.doc.text !== undefined && main.querySelector('[data-testid=doc-pane]')) state.doc.anchor = captureDocAnchor();
@@ -1778,10 +1900,14 @@ function draw() {
     return;
   }
   if (main.querySelector('.tree-view')) main.querySelector('.tree-view').scrollTop = state.treeScroll;
+  const outlineView = main.querySelector('[data-testid=outline-view]');
+  if (outlineView) outlineView.scrollTop = state.outlineScroll;
   updateCompactHead();
   if (reading) {
     placeDocument();
     updateCompactHead();
+    // The outline marks the heading the document stands at.
+    updateOutline();
     state.scrollMode = 'auto';
     return;
   }
@@ -2180,10 +2306,11 @@ function checkLive() {
 /** Starts the page: takes the token, reads the workspace and draws it; without a token, or when the service does not answer, the page says so. */
 async function start() {
   state.token = takeToken();
-  // The page stops moving by itself once the user moves it.
+  // The page stops moving by itself once the user moves it. The outline follows the page.
   main.addEventListener('scroll', () => {
     pageMovedByUser();
     updateCompactHead();
+    updateOutline();
   });
   main.addEventListener('click', (event) => {
     const link = event.target.closest?.('a[data-document]');

@@ -6,6 +6,13 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Added / 新增
+
+- The outline of a document at the right of the reading view of the board. It lists the headings of the document — three levels deep below its title — each one indented by its level; a click moves the document to that heading, the outline marks the heading the document stands at and follows the page, and its button folds it away to the right, leaving the button that brings it back. The outline is shown when a document opens (REQ000 HOTFIX18).
+  看板的阅读视图在文档的右侧显示文档的目录。目录列出文档里的标题——大标题之下取三级——按层级缩进；点击一个标题，文档移到那里；目录标出文档所在的标题并随页面滚动；目录上的按钮把它向右折叠，只留下把它展开的按钮。目录在打开文档时默认展开（REQ000 的 HOTFIX18）。
+
 ## [0.1.20261219-2] - 2026-12-19
 
 ### Fixed / 修复

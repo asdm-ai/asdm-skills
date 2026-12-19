@@ -1065,12 +1065,22 @@ select {
   font-size: 12px;
 }
 
-/* The reading view: the entries as a compact tree at the left, the document at the right, separated by a line */
+/* The reading view: the entries as a compact tree at the left, the document in the middle and the outline of the document at the right, separated by lines */
 .split {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
   gap: 0;
   align-items: start;
+}
+
+/* The outline of the document takes a column of its own at the right of the document */
+.split.is-reading {
+  grid-template-columns: 300px minmax(0, 1fr) 264px;
+}
+
+/* The outline folded away to the right: only its button remains, as wide as the button */
+.split.is-reading.is-outline-folded {
+  grid-template-columns: 300px minmax(0, 1fr) 40px;
 }
 
 /* What sticks below the bar of the requirement while that bar is shown */
@@ -1304,6 +1314,113 @@ select {
   flex: none;
   align-items: center;
   gap: 8px;
+}
+
+/* The outline of the document at the right of the document: it sticks below the bar of the requirement while that bar is shown, as the tree of the entries does at the left */
+.outline-pane {
+  position: sticky;
+  top: var(--compact-top, 0px);
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 62px - var(--compact-top, 0px));
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  /* On the ground of the page, so that what stands in it is told from the page */
+  background: var(--bg);
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.outline-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--bar-height);
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+/* Folded away to the right, the outline is its button alone */
+.outline-pane.is-folded .outline-head {
+  justify-content: center;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.outline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.outline-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 0 10px;
+}
+
+.outline-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A heading of the outline: one line; the rest of a long heading is cut off. The level of the heading indents the line by an attribute, for the service refuses styles written into the page */
+.outline-item > button {
+  display: block;
+  width: 100%;
+  padding: 4px 10px 4px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.outline-item[data-depth='1'] > button {
+  padding-left: 26px;
+}
+
+.outline-item[data-depth='2'] > button {
+  padding-left: 40px;
+}
+
+.outline-item > button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* The headings of the first level */
+.outline-item[data-depth='0'] > button {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* The heading the document stands at */
+.outline-item.is-current > button {
+  background: var(--highlight-soft);
+  box-shadow: inset 3px 0 0 var(--highlight);
+  color: var(--text);
+}
+
+.outline-empty {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--text-2);
+  font-size: 13px;
 }
 
 /* How many requirements the selected plan holds: the same size of letters as the button beside it, and level with it */
