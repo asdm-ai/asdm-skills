@@ -3,7 +3,7 @@
 // The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. Nothing here is built: the service hands out the three files of this directory as they are.
 
 // How the page reaches its interface; a service that serves the page under other values states them in `window.ASDM_BOARD_CONFIG` before this script loads.
-const CONFIG = { api: '/api', tokenHeader: 'X-Board-Token', tokenKey: 'asdm-backlogs.board.token', ...window.ASDM_BOARD_CONFIG };
+const CONFIG = { api: '/api', tokenHeader: 'X-Board-Token', tokenKey: 'asdm-backlogs.board.token', autoScrollKey: 'asdm-backlogs.board.autoScroll', ...window.ASDM_BOARD_CONFIG };
 
 // What a click on the status of a feature or of a task does: it goes from not started to in progress to done and back to not started; a blocked or a cancelled entry starts over.
 const CYCLE = { todo: 'doing', doing: 'done', done: 'todo', blocked: 'todo', cancelled: 'todo' };
@@ -38,6 +38,11 @@ const TEXT = {
     words: { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' },
     hotfixWords: { todo: '待排查', doing: '修复中', done: '已落位' },
     hotfix: 'Hotfix',
+    autoScroll: '自动滚动',
+    autoScrollTitle: '打开需求详情时，页面滚动到下一个待处理的条目；手动滚动页面后不再自动滚动',
+    expand: '展开',
+    collapse: '折叠',
+    nextEntry: '下一个待处理的条目',
     reserved: (slug) => `预留给 ${slug}`,
     noTitle: '（无标题）',
     loading: '正在读取…',
@@ -85,6 +90,11 @@ const TEXT = {
     words: { todo: 'not started', doing: 'in progress', done: 'done', blocked: 'blocked', cancelled: 'cancelled' },
     hotfixWords: { todo: 'to triage', doing: 'being fixed', done: 'landed' },
     hotfix: 'Hotfix',
+    autoScroll: 'Auto-scroll',
+    autoScrollTitle: 'When a requirement opens, the page scrolls to the next entry to work on; once you scroll yourself it stops',
+    expand: 'Expand',
+    collapse: 'Fold',
+    nextEntry: 'Next entry to work on',
     reserved: (slug) => `Reserved for ${slug}`,
     noTitle: '(no title)',
     loading: 'Loading…',
@@ -106,7 +116,23 @@ const TEXT = {
   },
 };
 
-const state = { token: null, lang: 'zh-CN', tree: null, backlogs: [], view: 'plan', selected: null, form: null };
+const state = {
+  token: null,
+  lang: 'zh-CN',
+  tree: null,
+  backlogs: [],
+  view: 'plan',
+  selected: null,
+  form: null,
+  // Whether the page scrolls to the next entry to work on by itself, and whether it may still do so: the user scrolling the page stops it until the requirement is opened again or the switch is turned on.
+  autoScroll: readAutoScroll(),
+  autoScrollArmed: true,
+  scrollMode: 'auto',
+  programmaticScroll: 0,
+  programmaticTimer: undefined,
+  // What the user chose for a feature or a task that can be folded: `true` to show its children, `false` to fold them away. Without a choice, a node that is done is folded.
+  overrides: new Map(),
+};
 
 const main = document.getElementById('main');
 const find = (selector) => document.querySelector(selector);
@@ -201,7 +227,7 @@ async function perform(write, message, { focus, closeForm = false } = {}) {
   if (closeForm) state.form = null;
   render();
   toast(message(result));
-  if (focus) main.querySelector(focus)?.focus();
+  if (focus) main.querySelector(focus)?.focus({ preventScroll: true });
   return result;
 }
 
@@ -239,9 +265,8 @@ function card(requirement) {
   const done = progress.tasksDone + progress.stepsDone;
   const open = () => {
     if (requirement.reserved) return;
-    state.view = 'detail';
     state.selected = requirement.code;
-    render();
+    showView('detail');
   };
   const element = h(
     'article',
@@ -399,16 +424,139 @@ function stepBox(step) {
   });
 }
 
-/** One line of the view of a requirement: a feature, a task or a step with its status, and below a feature its tasks with their steps. */
+/** How many of the entries of a list are done. */
+const doneOf = (entries) => entries.filter((entry) => entry.status === 'done').length;
+
+/** Whether a node with children is folded: as the user chose for it, or — by default — when it is done. */
+function isFolded(entry) {
+  return state.overrides.has(entry.code) ? !state.overrides.get(entry.code) : entry.status === 'done';
+}
+
+/** The button that folds the children of a feature, a task or a Hotfix entry away and shows them again. */
+function foldButton(entry, folded) {
+  return h('button', {
+    type: 'button',
+    class: 'fold',
+    'data-testid': 'fold',
+    'data-fold': entry.code,
+    'aria-expanded': String(!folded),
+    'aria-label': `${folded ? t('expand') : t('collapse')} ${entry.code}`,
+    onclick: (event) => {
+      event.stopPropagation();
+      state.overrides.set(entry.code, folded);
+      state.scrollMode = 'keep';
+      render();
+    },
+  });
+}
+
+/**
+ * One line of the view of a requirement: a feature, a task, a Hotfix entry or
+ * a step with its status and — for a node that has children — a button that
+ * folds them away, with how many of them are done. Below a node that is not
+ * folded, its children.
+ */
 function row(entry, level, children = []) {
+  const foldable = children.length > 0;
+  const folded = foldable && isFolded(entry);
+  const tasks = level === 'ft' ? entry.tasks : children;
+  const steps = level === 'ft' ? tasks.flatMap((task) => task.steps) : [];
+  const progress = level === 'step' ? null : h('span', { class: 'progress-text' }, level === 'ft' ? `${t('tasks', doneOf(tasks), tasks.length)} · ${t('steps', doneOf(steps), steps.length)}` : t('steps', doneOf(children), children.length));
   const tools = level === 'ft' ? h('span', { class: 'tools' }, h('button', { type: 'button', class: 'link', onclick: () => openDocument(entry.code) }, t('openDoc'))) : null;
   return h(
     'li',
-    { class: `item-row level-${level}`, 'data-testid': 'item-row', 'data-code': entry.code, 'data-level': level },
-    h('div', { class: 'row-main' }, level === 'step' ? stepBox(entry) : statusButton(entry, level), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), tools),
-    children.length === 0 ? null : h('ol', { class: 'children' }, children),
+    { class: `item-row level-${level}${folded ? ' is-folded' : ''}`, 'data-testid': 'item-row', 'data-code': entry.code, 'data-level': level, 'data-status': entry.status },
+    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepBox(entry) : statusButton(entry, level), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), progress, tools),
+    foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
 }
+
+// ---- Scrolling of the view of a requirement
+
+/** Whether the page scrolls to the next entry to work on by itself; the switch keeps its state in this browser. */
+function readAutoScroll() {
+  try {
+    return localStorage.getItem(CONFIG.autoScrollKey) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function storeAutoScroll(on) {
+  try {
+    localStorage.setItem(CONFIG.autoScrollKey, on ? 'on' : 'off');
+  } catch {
+    // A browser that keeps nothing for the page still works until it is reloaded.
+  }
+}
+
+/** Scrolls the page without taking it for a move of the user: the scroll events this causes are expected. */
+function scrollProgrammatically(change) {
+  state.programmaticScroll += 1;
+  change();
+  clearTimeout(state.programmaticTimer);
+  state.programmaticTimer = setTimeout(() => {
+    state.programmaticScroll = 0;
+  }, 250);
+}
+
+/** The first row of the view of a requirement that is not folded away and still waits for work: not done and not cancelled. */
+function nextRow() {
+  for (const row of main.querySelectorAll('[data-testid=item-row]')) {
+    if (row.closest('[hidden]')) continue;
+    if (row.dataset.status !== 'done' && row.dataset.status !== 'cancelled') return row;
+  }
+  return null;
+}
+
+/** Marks the first row that waits for work, so that the user sees where the page stands; the row, or `null` when every entry is done. */
+function markNext() {
+  main.querySelectorAll('.is-next').forEach((marked) => marked.classList.remove('is-next'));
+  const row = nextRow();
+  row?.classList.add('is-next');
+  return row ?? null;
+}
+
+/** Scrolls the view so that the first row that waits for work stands at the top of the page; whether there was one. */
+function scrollToNext() {
+  const row = markNext();
+  if (!row) return false;
+  const top = row.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 12;
+  scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
+  return true;
+}
+
+/** Where the page stands before it is drawn again: the row the user works on, or else the first row in view, with its distance from the top of the page. */
+function captureAnchor() {
+  const top = main.getBoundingClientRect().top;
+  const rows = [...main.querySelectorAll('[data-testid=item-row]')].filter((row) => !row.closest('[hidden]'));
+  const active = document.activeElement?.closest?.('[data-testid=item-row]');
+  const row = rows.includes(active) ? active : rows.find((candidate) => candidate.getBoundingClientRect().bottom > top);
+  return { code: row?.dataset.code ?? null, offset: row ? row.getBoundingClientRect().top - top : 0, scrollTop: main.scrollTop };
+}
+
+/** Puts the page back where it stood before it was drawn again, with the anchored row at the same distance from the top. */
+function restoreAnchor(anchor) {
+  const row = anchor.code === null ? null : [...main.querySelectorAll(`[data-testid=item-row][data-code="${anchor.code}"]`)].find((candidate) => !candidate.closest('[hidden]'));
+  if (!row) {
+    scrollProgrammatically(() => {
+      main.scrollTop = anchor.scrollTop;
+    });
+    return;
+  }
+  const top = row.getBoundingClientRect().top - main.getBoundingClientRect().top;
+  scrollProgrammatically(() => {
+    main.scrollTop += top - anchor.offset;
+  });
+}
+
+/** The user moved the page: it stops moving by itself until the requirement is opened again or the switch is turned on. */
+function pageMovedByUser() {
+  if (state.programmaticScroll > 0) return;
+  state.autoScrollArmed = false;
+}
+
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 /** Opens the document of a requirement — its Plan — or of one of its entries with the application the system opens documents with; the path is stated either way. */
 async function openDocument(code) {
@@ -491,14 +639,44 @@ function render() {
   const detailTab = find('[data-testid=view-detail]');
   detailTab.hidden = state.view !== 'detail';
   detailTab.classList.toggle('is-active', state.view === 'detail');
+  // The switch for scrolling by itself belongs to the view of a requirement.
+  const autoScrollSwitch = find('[data-testid=auto-scroll-switch]');
+  autoScrollSwitch.hidden = state.view !== 'detail';
+  autoScrollSwitch.title = t('autoScrollTitle');
+  find('[data-testid=auto-scroll-label]').textContent = t('autoScroll');
+  const switchInput = find('[data-testid=auto-scroll]');
+  switchInput.checked = state.autoScroll;
+  // Before the view is drawn again, where the page stands is kept, so that it can be put back when the page does not move by itself.
+  const drawn = state.view === 'detail' && main.querySelector('[data-testid=detail]') !== null;
+  const anchor = drawn ? captureAnchor() : null;
   main.replaceChildren(state.view === 'detail' ? detailView(requirement) : planView());
   showNotice();
+  if (state.view !== 'detail') return;
+  // The page moves to the next entry to work on when it may still do so — after the requirement was opened or a status changed — and stays where it is otherwise: the user folded a node, or had moved the page.
+  // The next entry to work on is always marked, so that the user sees where the page stands.
+  if (state.autoScroll && state.autoScrollArmed && state.scrollMode !== 'keep') {
+    scrollToNext();
+  } else {
+    if (anchor) restoreAnchor(anchor);
+    else {
+      scrollProgrammatically(() => {
+        main.scrollTop = 0;
+      });
+    }
+    markNext();
+  }
+  state.scrollMode = 'auto';
 }
 
 /** Opens one view; a requirement that is open stays selected for the way back. */
 function showView(view) {
   state.view = view;
   state.form = null;
+  // Opening a requirement lets the page move to the next entry to work on again.
+  if (view === 'detail') {
+    state.autoScrollArmed = true;
+    state.scrollMode = 'auto';
+  }
   render();
 }
 
@@ -516,6 +694,23 @@ async function start() {
   find('[data-testid=new-req]').addEventListener('click', () => showForm(state.form === 'req' ? null : 'req'));
   find('[data-testid=view-plan]').addEventListener('click', () => showView('plan'));
   find('[data-testid=view-detail]').addEventListener('click', () => showView('detail'));
+  // The page stops moving by itself once the user moves it.
+  main.addEventListener('scroll', pageMovedByUser);
+  main.addEventListener('wheel', pageMovedByUser, { passive: true });
+  main.addEventListener('touchmove', pageMovedByUser, { passive: true });
+  main.addEventListener('keydown', (event) => {
+    if (SCROLL_KEYS.has(event.key)) pageMovedByUser();
+  });
+  const autoScrollSwitch = find('[data-testid=auto-scroll]');
+  autoScrollSwitch.checked = state.autoScroll;
+  autoScrollSwitch.addEventListener('change', () => {
+    state.autoScroll = autoScrollSwitch.checked;
+    storeAutoScroll(state.autoScroll);
+    if (state.autoScroll && state.view === 'detail') {
+      state.autoScrollArmed = true;
+      scrollToNext();
+    }
+  });
   if (!state.token) {
     main.replaceChildren(h('p', { class: 'empty' }, t('noToken')));
     return;
