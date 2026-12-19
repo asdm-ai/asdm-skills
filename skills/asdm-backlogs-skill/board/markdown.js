@@ -2,7 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 // A small renderer of Markdown into nodes of the page, for the documents of the requirement suites. It builds elements and text — never HTML — so that a document cannot bring markup of its own; and every block states the line of the source it starts at (`data-line`), so that the page can open a document at one of its entries.
 //
-// It reads what these documents are written with: headings, paragraphs, quotations, lists with nested lists and checkboxes, tables, fenced code, rules, and inline code, emphasis, links and images. Anything else is shown as it is written.
+// It reads what these documents are written with: headings, paragraphs, quotations, lists with nested lists and checkboxes, tables, fenced code, rules, HTML comments (which show nothing), and inline code, emphasis, links and images. Anything else is shown as it is written.
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+-]*)\s*$/;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
@@ -11,6 +11,9 @@ const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(\[[ xX]\]\s+)?(.*)$/;
 const ROW = /^\s*\|.*\|\s*$/;
 const DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
 const QUOTE = /^\s{0,3}> ?/;
+// An HTML comment starts on a line of its own and ends on the line that closes it.
+const COMMENT_START = /^\s{0,3}<!--/;
+const COMMENT_END = /-->/;
 const SPACE = /\s/;
 
 function element(tag, line, className) {
@@ -91,15 +94,33 @@ function blocks(parent, lines, start, end, state) {
       index = listBlock(parent, lines, index, end, state);
       continue;
     }
+    // An HTML comment is a block of its own and shows nothing. It ends on the line that closes it — the line it
+    // started on or a later one — and the line after it starts a new block: the progress summary of a Plan
+    // stands directly below the marker that opens it, and is a table all the same. What stands after the
+    // closing `-->` on that line is no comment and is shown as it is written.
+    if (COMMENT_START.test(line)) {
+      let close = index;
+      while (close < end && !COMMENT_END.test(lines[close])) close += 1;
+      if (close < end) {
+        const after = lines[close].slice(lines[close].indexOf('-->') + 3).trim();
+        if (after !== '') {
+          const paragraph = element('p', close + 1);
+          paragraph.textContent = after;
+          parent.append(paragraph);
+        }
+      }
+      index = Math.min(close + 1, end);
+      continue;
+    }
     if (ROW.test(line) && index + 1 < end && DELIMITER.test(lines[index + 1])) {
       index = tableBlock(parent, lines, index, end, state);
       continue;
     }
-    // A paragraph: the lines up to the next blank line or the next block of another kind.
+    // A paragraph: the lines up to the next blank line or the next block of another kind — a comment that starts a block of its own ends it as well.
     const paragraph = element('p', number);
     const text = [line.trim()];
     let close = index + 1;
-    while (close < end && lines[close].trim() !== '' && !FENCE.test(lines[close]) && !HEADING.test(lines[close]) && !RULE.test(lines[close]) && !QUOTE.test(lines[close])) {
+    while (close < end && lines[close].trim() !== '' && !FENCE.test(lines[close]) && !HEADING.test(lines[close]) && !RULE.test(lines[close]) && !QUOTE.test(lines[close]) && !COMMENT_START.test(lines[close])) {
       text.push(lines[close].trim());
       close += 1;
     }

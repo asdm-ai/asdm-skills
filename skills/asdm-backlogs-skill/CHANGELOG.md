@@ -6,6 +6,13 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased / 未发布]
+
+### Fixed / 修复
+
+- The reading view of the board shows the progress summary of a Plan as a table. An HTML comment is a block of its own and shows nothing, so the table that follows the marker `<!-- backlogs:progress:start -->` directly is read as a table and no longer as a paragraph of its rows (REQ000 HOTFIX17).
+  看板的阅读视图把 Plan 的进度概要显示为表格。HTML 注释是独立的一块、不显示，紧跟着标记 `<!-- backlogs:progress:start -->` 的表格按表格读取，不再并成一段带竖线的文字（REQ000 的 HOTFIX17）。
+
 ## [0.1.20261219-1] - 2026-12-19
 
 ### Added / 新增
