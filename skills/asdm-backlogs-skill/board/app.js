@@ -541,9 +541,29 @@ function markNext() {
 function scrollToNext() {
   const row = markNext();
   if (!row) return false;
-  const top = row.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 12;
+  const place = row.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 12;
+  const top = place - barHeight(place);
   scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
   return true;
+}
+
+/**
+ * How much of the top of the page the bar of the requirement covers when the
+ * page stands at `scrollTop`: the bar is shown once the head of the
+ * requirement has scrolled away, and what the page scrolls to has to stay
+ * below it.
+ */
+function barHeight(scrollTop) {
+  const head = main.querySelector('.detail-head');
+  const bar = main.querySelector('[data-testid=compact-head]');
+  return head && bar && scrollTop >= head.offsetHeight - 1 ? bar.offsetHeight : 0;
+}
+
+/** Shows the bar of the requirement once its head has scrolled away, and hides it again at the top of the page; what sticks in the page follows the bar. */
+function updateCompactHead() {
+  const shown = barHeight(main.scrollTop) > 0;
+  main.querySelector('[data-testid=compact-head]')?.classList.toggle('is-shown', shown);
+  main.style.setProperty('--compact-top', shown ? `${barHeight(main.scrollTop)}px` : '0px');
 }
 
 /** Where the page stands before it is drawn again: the row the user works on, or else the first row in view, with its distance from the top of the page. */
@@ -622,6 +642,15 @@ function detailView(requirement) {
         h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, t('openDoc')),
         h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => copyPath(requirement.path) }, t('copyPath')),
       ),
+    ),
+    // Once the head has scrolled away, a bar of one line takes its place.
+    h(
+      'div',
+      { class: 'compact-head', 'data-testid': 'compact-head' },
+      h('button', { type: 'button', class: 'btn btn-ghost', 'aria-label': t('back'), onclick: () => showView('plan') }, '←'),
+      h('span', { class: 'head-code' }, requirement.code),
+      h('h2', {}, requirement.title ?? t('noTitle')),
+      h('span', { class: `req-status status-${requirement.status}` }, `${requirement.symbol} ${requirement.word}`),
     ),
     // By default the entries are the list; once a document was opened, they shrink into a tree at the left and the document stands at the right.
     state.doc === null
@@ -763,8 +792,14 @@ function locateInDocument() {
   body.querySelectorAll('.is-target').forEach((node) => node.classList.remove('is-target'));
   if (!target) return;
   target.classList.add('is-target');
-  const top = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 60;
+  const place = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - documentHeadHeight() - 16;
+  const top = place - barHeight(place);
   scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
+}
+
+/** The height of the head of the document — the line with its name and its links — which stays above the document while the page scrolls. */
+function documentHeadHeight() {
+  return main.querySelector('.doc-head')?.offsetHeight ?? 0;
 }
 
 /** Where a document is in the workspace: the directory of the requirement suites. */
@@ -816,7 +851,8 @@ function followDocumentLink(link) {
     if (!target) return;
     body.querySelectorAll('.is-target').forEach((node) => node.classList.remove('is-target'));
     target.classList.add('is-target');
-    const top = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 60;
+    const place = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - documentHeadHeight() - 16;
+    const top = place - barHeight(place);
     scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
     return;
   }
@@ -876,11 +912,14 @@ function render() {
   if (reading) state.doc.scrollTop = main.scrollTop;
   // The addresses of the images of a document belong to the view that shows them.
   if (main.querySelector('[data-testid=doc-pane]')) revokeImages();
+  main.classList.toggle('is-detail', state.view === 'detail');
   main.replaceChildren(state.view === 'detail' ? detailView(requirement) : planView());
   showNotice();
   if (state.view !== 'detail') return;
+  updateCompactHead();
   if (reading) {
     placeDocument();
+    updateCompactHead();
     state.scrollMode = 'auto';
     return;
   }
@@ -897,6 +936,7 @@ function render() {
     }
     markNext();
   }
+  updateCompactHead();
   state.scrollMode = 'auto';
 }
 
@@ -932,7 +972,10 @@ async function start() {
   find('[data-testid=view-plan]').addEventListener('click', () => showView('plan'));
   find('[data-testid=view-detail]').addEventListener('click', () => showView('detail'));
   // The page stops moving by itself once the user moves it.
-  main.addEventListener('scroll', pageMovedByUser);
+  main.addEventListener('scroll', () => {
+    pageMovedByUser();
+    updateCompactHead();
+  });
   main.addEventListener('click', (event) => {
     const link = event.target.closest?.('a[data-document]');
     if (!link) return;

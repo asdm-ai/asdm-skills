@@ -229,6 +229,11 @@ select {
   overflow: auto;
 }
 
+/* The view of a requirement has no blank space around it: its regions touch each other and are told apart by lines */
+.content.is-detail {
+  padding: 0;
+}
+
 .loading,
 .empty {
   margin: 0;
@@ -539,31 +544,81 @@ select {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-/* The view of a requirement takes the whole width of the page */
+/* The view of a requirement takes the whole width of the page; its regions are separated by lines, not by blank space */
 .detail {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 0;
 }
 
-/* The reading view: the entries as a compact tree at the left, the document at the right */
+/* The bar that takes the place of the head of the requirement once the head has scrolled away: one line with what is needed to know where the page is */
+.compact-head {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  margin-top: -44px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  transform: translateY(-100%);
+  visibility: hidden;
+  transition:
+    transform 0.15s ease,
+    visibility 0.15s;
+}
+
+.compact-head.is-shown {
+  transform: none;
+  visibility: visible;
+}
+
+.compact-head .head-code {
+  flex: none;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.compact-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-head .req-status {
+  flex: none;
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+/* The reading view: the entries as a compact tree at the left, the document at the right, separated by a line */
 .split {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 0;
   align-items: start;
 }
 
+/* What sticks below the bar of the requirement while that bar is shown */
 .tree-pane {
   position: sticky;
-  top: 0;
+  top: var(--compact-top, 0px);
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 82px);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  max-height: calc(100vh - 62px - var(--compact-top, 0px));
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
   background: var(--surface);
-  box-shadow: var(--shadow);
+  box-shadow: none;
   overflow: hidden;
 }
 
@@ -698,15 +753,15 @@ select {
 /* The document at the right of the tree */
 .doc-pane {
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 0;
+  border-radius: 0;
   background: var(--surface);
-  box-shadow: var(--shadow);
+  box-shadow: none;
 }
 
 .doc-head {
   position: sticky;
-  top: 0;
+  top: var(--compact-top, 0px);
   z-index: 2;
   display: flex;
   align-items: center;
@@ -714,7 +769,7 @@ select {
   gap: 12px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--border);
-  border-radius: var(--radius) var(--radius) 0 0;
+  border-radius: 0;
   background: var(--surface);
 }
 
@@ -886,11 +941,12 @@ select {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 16px;
-  padding: 16px 20px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: 12px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
   background: var(--surface);
-  box-shadow: var(--shadow);
+  box-shadow: none;
 }
 
 .detail-title {
@@ -922,6 +978,23 @@ select {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* In the view of a requirement the list of the entries is a region of the page: no card around it, a line between the rows */
+.detail-body > .tree,
+.detail-body .group > .tree {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.detail-body .row-main {
+  padding-right: 20px;
+  padding-left: 20px;
+}
+
+.detail-body .group-title {
+  margin-left: 20px;
 }
 
 .tree {
