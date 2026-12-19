@@ -654,12 +654,18 @@ function levelIcon(code) {
   return 'home';
 }
 
-/** An icon as an inline picture of 16 pixels. */
+/**
+ * An icon as an inline picture of 16 pixels, drawn from the shapes of its
+ * paths. A name of `ICONS` is taken as well: shapes that are a string are
+ * not paths — a string that reaches this function is a name, and drawing
+ * nothing of it would break the page in a browser that refuses an attribute
+ * named `0`.
+ */
 function svgIcon(shapes) {
   const namespace = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(namespace, 'svg');
   for (const [attribute, value] of Object.entries({ viewBox: '0 0 16 16', class: 'icon', 'aria-hidden': 'true' })) svg.setAttribute(attribute, value);
-  for (const attributes of shapes) {
+  for (const attributes of typeof shapes === 'string' ? ICONS[shapes] ?? [] : shapes) {
     const shape = document.createElementNS(namespace, 'path');
     for (const [attribute, value] of Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...attributes })) shape.setAttribute(attribute, String(value));
     svg.append(shape);
@@ -1477,13 +1483,15 @@ function treeNode(entry, level, children = []) {
 function documentPane() {
   const doc = state.doc;
   const body = doc.text === undefined ? emptyNote( t('loadingDoc')) : doc.text === null ? emptyNote( t('failed', doc.error ?? '')) : renderMarkdown(doc.text);
+  // The picture of the entry whose document is shown — a feature, a task, a Hotfix entry; a document that is not the page of an entry has the picture of a file.
+  const kind = levelIcon(doc.code);
   return h(
     'section',
     { class: 'doc-pane', 'data-testid': 'doc-pane', 'data-path': doc.path },
     h(
       'header',
       { class: 'doc-head' },
-      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, svgIcon(levelIcon(doc.code) === 'home' ? 'file' : levelIcon(doc.code)), doc.code), h('span', { class: 'doc-name' }, svgIcon(ICONS.file), doc.path.split('/').pop()), h('span', { class: 'visually-hidden' }, t('document'))),
+      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, svgIcon(ICONS[kind === 'home' ? 'file' : kind]), doc.code), h('span', { class: 'doc-name' }, svgIcon(ICONS.file), doc.path.split('/').pop()), h('span', { class: 'visually-hidden' }, t('document'))),
       h(
         'div',
         { class: 'doc-tools' },
