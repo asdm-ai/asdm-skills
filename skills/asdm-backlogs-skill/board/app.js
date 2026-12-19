@@ -38,7 +38,7 @@ const TEXT = {
     statTasks: '任务',
     statSteps: '步骤',
     close: '关闭',
-    dragHint: '拖到左侧的计划上，即可放进那个计划',
+    dragHint: '拖到左侧的计划上，即可放进那个计划；拖到另一行的上方或下方，即可调整顺序',
     workspaceName: '工作区名称',
     workspaceDescription: '工作区说明',
     workspaceDescriptionPlaceholder: '这个工作区是做什么的（可选）',
@@ -117,6 +117,14 @@ const TEXT = {
     problems: (count) => `同步发现 ${count} 个问题，运行 asdm-backlogs check 查看`,
     emptyDetail: '这个需求还没有特性文档',
     columnCount: (count) => `${count} 个需求`,
+    columnOrder: '顺序',
+    columnStatus: '状态',
+    columnCode: '编号',
+    columnRequirement: '需求',
+    columnProgress: '进度',
+    columnActions: '操作',
+    priorityHint: '此编号仅代表当前优先级',
+    reordered: '已更新需求的顺序',
   },
   'en-US': {
     title: 'ASDM backlogs board',
@@ -136,7 +144,7 @@ const TEXT = {
     statTasks: 'Tasks',
     statSteps: 'Steps',
     close: 'Close',
-    dragHint: 'Drag onto a plan at the left to put it into that plan',
+    dragHint: 'Drag onto a plan at the left to put it into that plan; drop on another row, above or below it, to change the order',
     workspaceName: 'Name of the workspace',
     workspaceDescription: 'Description of the workspace',
     workspaceDescriptionPlaceholder: 'What this workspace is for (optional)',
@@ -215,6 +223,14 @@ const TEXT = {
     problems: (count) => `The last run of sync found ${count} problem(s); run asdm-backlogs check to see them`,
     emptyDetail: 'This requirement has no feature document yet',
     columnCount: (count) => `${count} requirement(s)`,
+    columnOrder: 'Order',
+    columnStatus: 'Status',
+    columnCode: 'Code',
+    columnRequirement: 'Requirement',
+    columnProgress: 'Progress',
+    columnActions: 'Actions',
+    priorityHint: 'This number states the current priority only',
+    reordered: 'The order of the requirements is updated',
   },
 };
 
@@ -415,12 +431,14 @@ function moveMenu(requirement) {
 
 /**
  * A requirement of the plan that is selected, as one row of a list — the rows
- * of the page of a requirement: its status, which is not changed here, its
- * code, its title, its progress and the menu that moves it to another plan.
- * The row is dragged onto a plan at the left, and opened with a click: the
- * page of the requirement.
+ * of the page of a plan: its place in the list, which only states the
+ * priority of the moment; its status, which is not changed here; its code;
+ * its title; its progress and the menu that moves it to another plan. The row
+ * is dragged onto a plan at the left, or onto another row of the list — above
+ * or below it — to change the order; it is opened with a click: the page of
+ * the requirement.
  */
-function requirementRow(requirement) {
+function requirementRow(requirement, index, list) {
   const { progress } = requirement;
   const open = () => {
     if (requirement.reserved) return;
@@ -450,6 +468,26 @@ function requirementRow(requirement) {
         // A change that was told while the row was dragged waits for the drag to be over.
         applyPending();
       },
+      // A requirement dragged over the row shows where it would land: above or below the row, by the place of the pointer.
+      ondragover: (event) => {
+        if (!event.dataTransfer.types.includes('text/plain')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        const { top, bottom } = event.currentTarget.getBoundingClientRect();
+        const side = event.clientY < (top + bottom) / 2 ? 'is-drop-before' : 'is-drop-after';
+        if (event.currentTarget.classList.contains(side)) return;
+        event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+        event.currentTarget.classList.add(side);
+      },
+      ondragleave: (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+      },
+      ondrop: (event) => {
+        event.preventDefault();
+        const above = event.currentTarget.classList.contains('is-drop-before');
+        event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+        reorder(draggedRequirement(event), requirement, above, list);
+      },
       onclick: (event) => {
         if (!event.target.closest('select')) open();
       },
@@ -463,13 +501,44 @@ function requirementRow(requirement) {
     h(
       'div',
       { class: 'row-main' },
+      h('span', { class: 'order', 'data-testid': 'req-order' }, String(index + 1)),
       h('span', { class: 'with-icon grip', 'aria-hidden': 'true', title: t('dragHint') }, svgIcon(ICONS.grip)),
-      h('span', { class: `status status-${requirement.status} is-static`, 'data-testid': 'req-status' }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
+      h('span', { class: `status status-${requirement.status} is-static`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word)),
       h('span', { class: 'code' }, requirement.code),
       h('span', { class: 'title' }, requirement.title ?? (requirement.reserved ? t('reserved', requirement.slug) : t('noTitle'))),
       h('span', { class: 'progress-text' }, `${t('tasks', progress.tasksDone, progress.tasks)} · ${t('steps', progress.stepsDone, progress.steps)}`),
       h('label', { class: 'move' }, h('span', { class: 'visually-hidden' }, t('moveTo')), svgIcon(ICONS.move), moveMenu(requirement)),
     ),
+  );
+}
+
+/**
+ * Puts the requirement `dragged` above — or, with `above` false, below — the
+ * requirement `target` in the list `list`, and sends the order of the whole
+ * list to the service. A drag that carries no requirement, a requirement
+ * dropped on itself, or a drop that leaves the list as it is changes nothing.
+ */
+function reorder(dragged, target, above, list) {
+  if (!dragged || dragged.code === target.code) return;
+  const others = list.filter((requirement) => requirement.code !== dragged.code);
+  const at = others.findIndex((requirement) => requirement.code === target.code) + (above ? 0 : 1);
+  const order = [...others.slice(0, at), dragged, ...others.slice(at)];
+  if (order.every((requirement, position) => requirement.code === list[position].code)) return;
+  perform(() => api('/order', { method: 'POST', body: { reqs: order.map((requirement) => requirement.code) } }), () => t('reordered'));
+}
+
+/** The head of the list of the requirements of a plan: the name of every column, over the place the column takes in a row. The number of the first column only states the priority of the moment, which a drag of a row changes. */
+function requirementsHead() {
+  return h(
+    'div',
+    { class: 'list-head', 'data-testid': 'plan-req-head' },
+    h('span', { class: 'order', title: t('priorityHint') }, t('columnOrder')),
+    h('span', { class: 'grip-space', 'aria-hidden': 'true' }),
+    h('span', { class: 'cell-status' }, t('columnStatus')),
+    h('span', { class: 'cell-code' }, t('columnCode')),
+    h('span', { class: 'cell-title' }, t('columnRequirement')),
+    h('span', { class: 'cell-progress' }, t('columnProgress')),
+    h('span', { class: 'cell-actions' }, t('columnActions')),
   );
 }
 
@@ -902,7 +971,7 @@ function planPane() {
   );
 }
 
-/** The requirements of the plan that is selected at the right, as a list of rows like the list of a requirement: a row is dragged onto a plan at the left, moved with its menu, or opened. The head of the list states how many there are and holds the way to make a requirement. */
+/** The requirements of the plan that is selected at the right, as a list of rows like the list of a requirement: a row is dragged onto a plan at the left, onto another row of the list to change the order, moved with its menu, or opened; the head of the list names the columns. The head of the pane states how many there are and holds the way to make a requirement. */
 function requirementsPane(plan) {
   const requirements = inPlan(state.plan ?? null);
   return h(
@@ -921,7 +990,13 @@ function requirementsPane(plan) {
       ),
       h('span', { class: 'doc-tools' }, h('span', { class: 'count head-count', 'data-testid': 'req-count' }, svgIcon(ICONS.req), t('columnCount', requirements.length)), h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, svgIcon(ICONS.plus), t('newReq'))),
     ),
-    h('div', { class: 'plan-requirements-body' }, requirements.length === 0 ? emptyNote(t('emptyPlan', plan?.name ?? t('unscheduled'))) : h('ol', { class: 'tree', 'data-testid': 'plan-req-list' }, requirements.map(requirementRow))),
+    h(
+      'div',
+      { class: 'plan-requirements-body' },
+      requirements.length === 0
+        ? emptyNote(t('emptyPlan', plan?.name ?? t('unscheduled')))
+        : h('div', { class: 'tree' }, requirementsHead(), h('ol', { class: 'list-rows', 'data-testid': 'plan-req-list' }, requirements.map(requirementRow))),
+    ),
   );
 }
 
@@ -1060,7 +1135,9 @@ function foldButton(entry, folded) {
  * One line of the view of a requirement: a feature, a task, a Hotfix entry or
  * a step with its status and — for a node that has children — a button that
  * folds them away, with how many of them are done. Below a node that is not
- * folded, its children.
+ * folded, its children. A click on the line of an entry opens its document
+ * in the reading view; the button that does the same is for the keyboard and
+ * takes no place until it has the focus.
  */
 function row(entry, level, children = []) {
   const foldable = children.length > 0;
@@ -1068,12 +1145,24 @@ function row(entry, level, children = []) {
   const tasks = level === 'ft' ? entry.tasks : children;
   const steps = level === 'ft' ? tasks.flatMap((task) => task.steps) : [];
   const progress = level === 'step' ? null : h('span', { class: 'progress-text' }, level === 'ft' ? [withIcon('task', t('tasks', doneOf(tasks), tasks.length)), h('span', { 'aria-hidden': 'true' }, '·'), withIcon('list', t('steps', doneOf(steps), steps.length))] : [withIcon('list', t('steps', doneOf(children), children.length))]);
-  // Every entry has the way to its document: the page shows the document beside a tree of the entries, at the entry's place.
-  const tools = entry.path ? h('span', { class: 'tools' }, h('button', { type: 'button', class: 'link', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc'))) : null;
+  const open = entry.path ? h('button', { type: 'button', class: 'link row-open', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc')) : null;
   return h(
     'li',
-    { class: `item-row level-${level}${folded ? ' is-folded' : ''}`, 'data-testid': 'item-row', 'data-code': entry.code, 'data-level': level, 'data-status': entry.status },
-    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepBox(entry) : statusButton(entry, level), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), progress, tools),
+    {
+      class: `item-row level-${level}${folded ? ' is-folded' : ''}`,
+      'data-testid': 'item-row',
+      'data-code': entry.code,
+      'data-level': level,
+      'data-status': entry.status,
+      // Only a click on the line of the entry itself opens its document: not a click on one of its controls, nor one on an entry below it.
+      onclick: (event) => {
+        const line = event.currentTarget.querySelector(':scope > .row-main');
+        if (!line?.contains(event.target) || event.target.closest('button, input, select, textarea, a, label')) return;
+        // A click that ends a selection of text is not meant to open the document.
+        if (entry.path && String(document.getSelection?.() ?? '') === '') showDocument(entry);
+      },
+    },
+    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepBox(entry) : statusButton(entry, level), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), progress, open),
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
 }

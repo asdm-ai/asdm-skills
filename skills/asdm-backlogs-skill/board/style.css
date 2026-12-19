@@ -664,8 +664,146 @@ select {
   padding: 12px 16px 24px;
 }
 
+/* The requirements of the plan that is selected stand in columns: the head of the list names them, over the place each one takes in a row. A column that has room keeps one width in every row, so that the rows line up; when the pane is narrow the progress and the menu give way before the title does */
+.plan-requirements .tree {
+  overflow: hidden;
+}
+
+.list-head,
 .level-req > .row-main {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
   padding: 8px 20px;
+}
+
+.list-head {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.list-head > span {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The place of a requirement in the list: it only states the priority of the moment */
+.order {
+  flex: none;
+  width: 40px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.list-head .order {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grip-space {
+  flex: none;
+  width: 16px;
+}
+
+.list-head .cell-status,
+.level-req > .row-main .status {
+  min-width: 120px;
+}
+
+.list-head .cell-code,
+.level-req > .row-main .code {
+  min-width: 72px;
+}
+
+.list-head .cell-title {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.list-head .cell-progress,
+.level-req > .row-main .progress-text {
+  flex: 0 1 auto;
+  width: 176px;
+  min-width: 4rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-head .cell-actions,
+.level-req > .row-main .move {
+  flex: 0 1 auto;
+  width: 195px;
+  min-width: 8rem;
+}
+
+.level-req > .row-main .move select {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+
+/* When the pane is too narrow for every column, the progress is left out, the status is stated by its picture alone and the menu takes less room, so that the title keeps its place */
+.plan-requirements-body {
+  container: requirements / inline-size;
+}
+
+@container requirements (max-width: 680px) {
+  .list-head .cell-progress,
+  .level-req > .row-main .progress-text {
+    display: none;
+  }
+
+  .level-req > .row-main .status {
+    min-width: 34px;
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  .list-head .cell-status {
+    min-width: 34px;
+    font-size: 0;
+  }
+
+  .level-req > .row-main .status-word {
+    display: none;
+  }
+
+  .list-head .cell-actions,
+  .level-req > .row-main .move {
+    width: 9.5rem;
+  }
+}
+
+/* A requirement dragged over a row of the list shows where it would land: a line above or below the row */
+.level-req {
+  position: relative;
+}
+
+.level-req.is-drop-before::before,
+.level-req.is-drop-after::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.level-req.is-drop-before::before {
+  top: -1px;
+}
+
+.level-req.is-drop-after::after {
+  bottom: -1px;
 }
 
 .item-row.level-req {
@@ -1377,7 +1515,8 @@ select {
 
 
 .tree,
-.children {
+.children,
+.list-rows {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1394,6 +1533,32 @@ select {
 .detail-body .row-main {
   padding-right: 20px;
   padding-left: 20px;
+}
+
+/* The line of an entry opens its document: the pointer says so over the line, away from its controls */
+.detail-body .item-row > .row-main {
+  cursor: pointer;
+}
+
+/* The way to the document of an entry is its line; the button that does the same is reached with the keyboard and takes no place until it has the focus */
+.row-main .row-open {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.row-main .row-open:focus-visible {
+  position: static;
+  width: auto;
+  height: auto;
+  padding: 2px 8px;
+  overflow: visible;
+  clip-path: none;
+  white-space: normal;
 }
 
 .detail-body .group-title {

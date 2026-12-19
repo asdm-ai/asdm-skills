@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The plans of a workspace on the tracking store: creating one, changing it, removing it, putting a requirement into one and taking it out again. What a plan is for is stated in its name and its description; a plan has no kind.
+// The plans of a workspace on the tracking store: creating one, changing it, removing it, putting a requirement into one and taking it out again, and the order of the requirements. What a plan is for is stated in its name and its description; a plan has no kind.
 import { CommandError } from './options.mjs';
-import { BACKLOG_STATUSES, changeRow, getRow, insertRow, newGuid, nowIso, transaction } from './schema.mjs';
+import { BACKLOG_STATUSES, changeRow, getRow, insertRow, listRows, newGuid, nowIso, transaction } from './schema.mjs';
 
 /** How long the description of a plan or of the workspace may be. */
 export const MAX_DESCRIPTION = 2000;
@@ -134,6 +134,40 @@ export function assignBacklog(db, { itemId, backlogId = null }) {
     if (backlogId === null) return null;
     insertRow(db, 'backlog_item', { id: newGuid(), backlog_id: backlogId, item_id: itemId, added_at: now });
     return plan;
+  });
+}
+
+/**
+ * Changes the order of the requirements of the workspace — their priority of
+ * the moment. The requirements `codes` names take, in the order they are
+ * named, the place of the group they form in the order of the workspace; the
+ * requirements that are not named keep their places around it. The order is
+ * kept in the tracking store alone, in the sequence number of each
+ * requirement: `sync` sets it once, when it registers a requirement, and
+ * does not touch it afterwards. Every requirement is numbered afresh from 1;
+ * one whose number did not change is not written. A code that is not
+ * registered, or that is named twice, is a usage error. Returns the codes of
+ * the requirements of the workspace in their order from then on.
+ */
+export function orderRequirements(db, codes) {
+  if (new Set(codes).size !== codes.length) throw new CommandError('a requirement is named twice in the order', 2);
+  return transaction(db, () => {
+    const items = listRows(db, 'item')
+      .filter((item) => item.kind === 'req' && item.deleted_at === null)
+      .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.code.localeCompare(b.code));
+    const placeOf = new Map(items.map((item, index) => [item.code, index]));
+    for (const code of codes) {
+      if (!placeOf.has(code)) throw new CommandError(`${code} is not registered in the tracking store`);
+    }
+    if (codes.length === 0) return items.map((item) => item.code);
+    // The group stands where its first member stood; the rest close ranks around it.
+    const at = Math.min(...codes.map((code) => placeOf.get(code)));
+    const rest = items.filter((item) => !codes.includes(item.code));
+    const order = [...rest.slice(0, at), ...codes.map((code) => items[placeOf.get(code)]), ...rest.slice(at)];
+    order.forEach((item, index) => {
+      if (item.seq !== index + 1) changeRow(db, 'item', item.id, { seq: index + 1 });
+    });
+    return order.map((item) => item.code);
   });
 }
 

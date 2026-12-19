@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, join, sep } from 'node:path';
-import { assignBacklog, backlogOf, checkedName, createBacklog, listBacklogs, removeBacklog, updateBacklog } from '../backlogs.mjs';
+import { assignBacklog, backlogOf, checkedName, createBacklog, listBacklogs, orderRequirements, removeBacklog, updateBacklog } from '../backlogs.mjs';
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
 import { suitesOf, titlesOf } from '../cli-inspect.mjs';
 import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
@@ -365,6 +365,17 @@ function assign(ctx, body) {
   return { req, backlog: plan ? { id: plan.id, name: plan.name } : null, problems: problemLines(report, lang) };
 }
 
+/** `POST /api/order` `{ reqs }`: sets the order of the requirements — the priority of the moment — to the order the codes name, in the tracking store; the ledger is exported. */
+function order(ctx, body) {
+  const { db, lang } = ctx.workspace;
+  const reqs = body.reqs;
+  if (!Array.isArray(reqs) || !reqs.every((code) => typeof code === 'string')) throw badRequest('reqs must be the codes of the requirements, in their order');
+  syncWorkspace(ctx.workspace);
+  const result = orderRequirements(db, reqs);
+  const report = syncWorkspace(ctx.workspace);
+  return { order: result, problems: problemLines(report, lang) };
+}
+
 /** `POST /api/requirements` `{ slug, title }`: creates a requirement with its documents as `req create` does; the ledger is exported. */
 function createReq(ctx, body) {
   const { root, lang } = ctx.workspace;
@@ -446,6 +457,7 @@ async function route(ctx, req, url) {
     'POST /api/backlog/delete': deletePlan,
     'POST /api/workspace': changeWorkspace,
     'POST /api/assign': assign,
+    'POST /api/order': order,
     'POST /api/requirements': createReq,
     'POST /api/open': openDocument,
   };

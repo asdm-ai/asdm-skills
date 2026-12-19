@@ -163,6 +163,63 @@ test('排期：a requirement is put into a plan, moved to another and taken out;
   assert.equal(plans().memberships.length, 2);
 });
 
+test('排序：the requirements are ordered through the board; the order lives in the tracking store, outlasts a run of sync and is carried by the ledger', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, root, data, ledger } = await setup(t);
+  // A third requirement, and a plan that holds two of the three.
+  assert.equal((await call(root, ['req', 'create', '--slug', 'third', '--title', '第三个'])).code, 0);
+  const plan = (await api('/api/backlogs', { name: '迭代 1' })).json.backlog;
+  await api('/api/assign', { req: 'REQ001', backlog: plan.id });
+  await api('/api/assign', { req: 'REQ003', backlog: plan.id });
+  const codes = async () => (await api('/api/tree')).json.requirements.map((requirement) => requirement.code);
+  // The sequence number and the revision number of every requirement, as the store holds them.
+  const numbers = () => {
+    const db = openDatabase(join(data, 'backlogs.db'), { readOnly: true });
+    try {
+      return Object.fromEntries(db.prepare("SELECT code, seq, rev FROM item WHERE kind = 'req' AND deleted_at IS NULL").all().map((row) => [row.code, [row.seq, row.rev]]));
+    } finally {
+      db.close();
+    }
+  };
+  // The requirements stand in the order of their numbers, as sync registered them.
+  assert.deepEqual(await codes(), ['REQ001', 'REQ002', 'REQ003']);
+  const before = numbers();
+  // Within the plan REQ003 goes in front of REQ001; REQ002, which is in no plan, keeps its place after the two.
+  const first = await api('/api/order', { reqs: ['REQ003', 'REQ001'] });
+  assert.deepEqual(first.json, { order: ['REQ003', 'REQ001', 'REQ002'], problems: [] });
+  assert.deepEqual(await codes(), ['REQ003', 'REQ001', 'REQ002']);
+  // Every requirement is numbered afresh from 1, and the revision number of each one that was written goes up.
+  assert.deepEqual(numbers(), { REQ001: [2, before.REQ001[1] + 1], REQ002: [3, before.REQ002[1] + 1], REQ003: [1, before.REQ003[1] + 1] });
+  const record = (code) => ledger().split('\n').filter((line) => line.includes('"item"')).map((line) => JSON.parse(line)).find((entry) => entry.data.code === code);
+  assert.deepEqual([record('REQ003').data.seq, record('REQ003').rev], [1, before.REQ003[1] + 1]);
+  // An order that is the order there, or no requirement at all, changes nothing.
+  const kept = numbers();
+  assert.deepEqual((await api('/api/order', { reqs: ['REQ003', 'REQ001'] })).json.order, ['REQ003', 'REQ001', 'REQ002']);
+  assert.deepEqual((await api('/api/order', { reqs: [] })).json.order, ['REQ003', 'REQ001', 'REQ002']);
+  assert.deepEqual(numbers(), kept);
+  // The order lives in the tracking store: a run of sync leaves it as it is, and check finds nothing left to do.
+  assert.equal((await call(root, ['sync'])).code, 0);
+  assert.deepEqual(await codes(), ['REQ003', 'REQ001', 'REQ002']);
+  const check = await call(root, ['check']);
+  assert.equal(check.code, 0, check.stderr);
+  assert.match(check.stdout, /账本记录 0 条/);
+  // Requirements that are named take their places together: REQ002 — which stands last — goes in front of REQ003, which is named after it; REQ001, which is not named, closes ranks behind them.
+  assert.deepEqual((await api('/api/order', { reqs: ['REQ002', 'REQ003'] })).json.order, ['REQ002', 'REQ003', 'REQ001']);
+  assert.deepEqual(await codes(), ['REQ002', 'REQ003', 'REQ001']);
+  // A body that does not name the requirements well, a requirement named twice or one that is not registered: refused, and nothing changes.
+  const stable = numbers();
+  for (const body of [{}, { reqs: 'REQ001' }, { reqs: ['REQ001', 7] }, { reqs: { code: 'REQ001' } }]) {
+    assert.equal((await api('/api/order', body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await api('/api/order', { reqs: ['REQ001', 'REQ001'] })).status, 400);
+  assert.match((await api('/api/order', { reqs: ['REQ001', 'REQ001'] })).json.error, /named twice/);
+  for (const code of ['REQ009', 'TASK1.1']) {
+    const missing = await api('/api/order', { reqs: [code] });
+    assert.equal(missing.status, 409, code);
+    assert.match(missing.json.error, /is not registered in the tracking store/);
+  }
+  assert.deepEqual(numbers(), stable);
+});
+
 test('新建需求：a requirement is created through the board with its documents, as req create does', { skip: NEEDS_SQLITE }, async (t) => {
   const { api, root, backlogs, ledger } = await setup(t);
   // A number that was reserved for the slug is used.
