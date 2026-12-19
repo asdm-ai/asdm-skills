@@ -133,10 +133,13 @@ select {
   flex: none;
   align-items: center;
   gap: 4px;
-  margin-left: 4px;
+  margin-left: auto;
 }
 
 .topbar-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 4px 10px;
   border-radius: 8px;
   color: var(--text-2);
@@ -191,6 +194,9 @@ select {
 }
 
 .tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 5px 14px;
   border: 0;
   border-radius: 999px;
@@ -649,7 +655,7 @@ select {
 
 /* The head of the list of the selected plan takes the tint of the selected plan's card, so that the two are seen to belong together */
 .plan-requirements .doc-head {
-  background: var(--signal-soft);
+  background: var(--bg);
 }
 
 /* The requirements of the plan that is selected, at the right: a list of rows, drawn like the list of the page of a requirement */
@@ -736,9 +742,11 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-right: 8px;
+  margin: 0 6px 0 2px;
+  padding: 3px 8px;
+  border-radius: 6px;
   color: var(--text-2);
-  font-size: 14px;
+  font-size: 13px;
   cursor: pointer;
   user-select: none;
 }
@@ -1144,8 +1152,8 @@ select {
   padding: 0 16px;
   border-bottom: 1px solid var(--border);
   border-radius: 0;
-  /* The head of the document takes the tint of the signal: it names what the page is open at */
-  background: var(--signal-soft);
+  /* The head of the document stands on the ground of the page, like the head of the tree at the left */
+  background: var(--bg);
 }
 
 .doc-title {

@@ -1012,14 +1012,17 @@ function setFoldMode(mode) {
 // The shapes of the three buttons of the tree, drawn with lines that follow the colour of the button.
 const BUTTON_ICONS = {
   'fold-all': [
-    ['path', { d: 'M8.5 4l4 4-4 4' }],
-    ['path', { d: 'M3.5 4l4 4-4 4' }],
+    ['path', { d: 'M8 4L4 8l4 4' }],
+    ['path', { d: 'M12.5 4L8.5 8l4 4' }],
   ],
   'expand-all': [
-    ['path', { d: 'M4 6.5l4 4 4-4' }],
-    ['path', { d: 'M4 2.5l4 4 4-4' }],
+    ['path', { d: 'M3.5 4l4 4-4 4' }],
+    ['path', { d: 'M8 4l4 4-4 4' }],
   ],
-  'fold-done': [['path', { d: 'M3 4l4 4-4 4' }], ['path', { d: 'M8.5 8.6l2 2 3.5-4' }]],
+  'fold-done': [
+    ['path', { d: 'M3 3.5h10v9H3z' }],
+    ['path', { d: 'M5.5 8.2l1.8 1.8 3.4-3.8' }],
+  ],
 };
 
 /** One of the icon buttons at the head of the tree: a picture of 16 pixels, the words of its doing as its tool tip, and the state of the way of folding it stands for. */
@@ -1271,11 +1274,31 @@ function requirementToolbar(requirement) {
     'div',
     { class: 'req-toolbar', 'data-testid': 'req-toolbar', role: 'toolbar', 'aria-label': t('toolbar') },
     h('div', { class: 'icon-group', role: 'group', 'aria-label': t('folding') }, foldButtonIcon('fold-all', 'foldAll', 'all'), foldButtonIcon('expand-all', 'expandAll', 'none'), foldButtonIcon('fold-done', 'foldDone', 'done')),
+    // In the reading view the page stands on the document, so the switch for scrolling by itself is not shown.
+    state.doc === null ? autoScrollSwitch() : null,
     h('span', { class: 'spacer' }),
     h('label', { class: 'move' }, withIcon('move', t('moveTo')), moveMenu(requirement)),
     h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, svgIcon(ICONS.file), t('openDoc')),
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'copy-plan-path', onclick: () => copyPath(requirement.path) }, svgIcon(ICONS.copy), t('copyPath')),
   );
+}
+
+/** The switch that lets the page scroll to the next entry to work on by itself: its name first, then the switch; the state is kept in the browser. */
+function autoScrollSwitch() {
+  const input = h('input', {
+    type: 'checkbox',
+    'data-testid': 'auto-scroll',
+    checked: state.autoScroll,
+    onchange: () => {
+      state.autoScroll = input.checked;
+      storeAutoScroll(state.autoScroll);
+      if (state.autoScroll && state.view === 'detail') {
+        state.autoScrollArmed = true;
+        scrollToNext();
+      }
+    },
+  });
+  return h('label', { class: 'switch', 'data-testid': 'auto-scroll-switch', title: t('autoScrollTitle') }, h('span', { class: 'switch-label', 'data-testid': 'auto-scroll-label' }, svgIcon(ICONS.clock), t('autoScroll')), input, h('span', { class: 'switch-track', 'aria-hidden': 'true' }));
 }
 
 // ---- The reading view: the tree of the entries and the document
@@ -1291,7 +1314,7 @@ function treePane(requirement) {
       'header',
       { class: 'tree-pane-head' },
       withIcon('list', t('entries')),
-      h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: backToList }, svgIcon(ICONS.list), t('listView'))),
+      h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: (event) => (isEcho(event) ? undefined : backToList()) }, svgIcon(ICONS.list), t('listView'))),
     ),
     h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: 'tree-group' }, t('hotfix'), h('ol', { class: 'children' }, hotfixes)))),
   );
@@ -1377,7 +1400,7 @@ function documentPane() {
         { class: 'doc-tools' },
         h('button', { type: 'button', class: 'link', onclick: () => openDocument(doc.code === selected().code ? undefined : doc.code) }, svgIcon(ICONS.external), t('openWithSystem')),
         h('button', { type: 'button', class: 'link', onclick: () => copyPath(doc.path) }, svgIcon(ICONS.copy), t('copyPath')),
-        h('button', { type: 'button', class: 'link', 'data-testid': 'close-doc', onclick: backToList }, svgIcon(ICONS.close), t('closeDoc')),
+        h('button', { type: 'button', class: 'link', 'data-testid': 'close-doc', onclick: (event) => (isEcho(event) ? undefined : backToList()) }, svgIcon(ICONS.close), t('closeDoc')),
       ),
     ),
     h('article', { class: 'doc-body', 'data-testid': 'doc-body' }, body),
@@ -1414,8 +1437,21 @@ function showDocument(entry) {
   if (!known) loadDocument(state.doc);
 }
 
+/**
+ * Whether a click on a control of the reading view is an echo of the click
+ * that opened the document: the second click of a double click, or a click
+ * within a moment after the document was opened. "Open document" in a list
+ * and "Close document" in the reading view lie at the same place, so such
+ * a click would close the document as soon as it opened.
+ */
+function isEcho(event) {
+  return event.detail > 1 || Date.now() - (state.openedAt ?? 0) < 400;
+}
+
 /** Puts the document of an entry in the reading view, at the entry's place, without drawing the page; returns whether its text has to be read first. */
 function putDocument(entry) {
+  // When the document was opened: a click that closes it right away is an echo of the click that opened it.
+  state.openedAt = Date.now();
   const known = state.doc?.path === entry.path && state.doc.text !== undefined;
   if (!known) revokeImages();
   state.doc = { path: entry.path, line: entry.line ?? 1, code: entry.code, locate: true, ...(known ? { text: state.doc.text } : {}) };
@@ -1625,15 +1661,8 @@ function draw() {
     }
   }
   drawTrail();
-  // The switch for scrolling by itself belongs to the view of a requirement.
-  const autoScrollSwitch = find('[data-testid=auto-scroll-switch]');
-  // In the reading view the page stands on the document, so the switch for scrolling by itself is not shown.
+  // In the reading view the page stands on the document.
   const reading = state.view === 'detail' && state.doc !== null;
-  autoScrollSwitch.hidden = state.view !== 'detail' || reading;
-  autoScrollSwitch.title = t('autoScrollTitle');
-  find('[data-testid=auto-scroll-label]').replaceChildren(svgIcon(ICONS.clock), t('autoScroll'));
-  const switchInput = find('[data-testid=auto-scroll]');
-  switchInput.checked = state.autoScroll;
   // Before the view is drawn again, where the page stands is kept, so that it can be put back when the page does not move by itself.
   const drawn = state.view === 'detail' && main.querySelector('[data-testid=detail]') !== null;
   const anchor = drawn ? captureAnchor() : null;
@@ -2079,16 +2108,6 @@ async function start() {
   main.addEventListener('touchmove', pageMovedByUser, { passive: true });
   main.addEventListener('keydown', (event) => {
     if (SCROLL_KEYS.has(event.key)) pageMovedByUser();
-  });
-  const autoScrollSwitch = find('[data-testid=auto-scroll]');
-  autoScrollSwitch.checked = state.autoScroll;
-  autoScrollSwitch.addEventListener('change', () => {
-    state.autoScroll = autoScrollSwitch.checked;
-    storeAutoScroll(state.autoScroll);
-    if (state.autoScroll && state.view === 'detail') {
-      state.autoScrollArmed = true;
-      scrollToNext();
-    }
   });
   if (!state.token) {
     main.replaceChildren(emptyNote( t('noToken')));
