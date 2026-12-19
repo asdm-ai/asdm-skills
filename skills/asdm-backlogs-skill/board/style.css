@@ -4,7 +4,7 @@
 
 :root {
   color-scheme: light dark;
-  /* The palette follows the main site (asdm-ai-2026, src/index.css): a neutral base — a near-black primary colour, white surfaces, light grey borders — and one warm colour, the amber "signal", for what is to be seen; the statuses take their colours from the chart palette of the site. */
+  /* The palette follows the main site (asdm-ai-2026, src/index.css): a neutral base — a near-black primary colour, white surfaces, light grey borders — and one quiet colour for what is to be seen: a muted petrol blue from the chart palette of the site (the amber "signal" of the site was tried first and proved too loud on the board); the statuses take their colours from the same chart palette. */
   --bg: #f7f7f7;
   --surface: #ffffff;
   --surface-2: #f5f5f5;
@@ -13,11 +13,11 @@
   --text-2: #626366;
   --primary: #171717;
   --primary-foreground: #fafafa;
-  /* What the user can act on is stated in the primary colour; what is to be seen carries the signal. */
+  /* What the user can act on is stated in the primary colour; what is to be seen carries the highlight. */
   --accent: #171717;
-  --accent-soft: #fdf3d6;
-  --signal: #f0bb3b;
-  --signal-soft: #fdf3d6;
+  --accent-soft: #e9eef0;
+  --highlight: #3c6b77;
+  --highlight-soft: #e9eef0;
   --todo: #626366;
   --todo-soft: #f0f0f0;
   --doing: #946200;
@@ -49,9 +49,9 @@
     --primary: #e5e5e5;
     --primary-foreground: #141414;
     --accent: #e5e5e5;
-    --accent-soft: #2f2610;
-    --signal: #f0bb3b;
-    --signal-soft: #2f2610;
+    --accent-soft: #1e2b2f;
+    --highlight: #8fb8c2;
+    --highlight-soft: #1e2b2f;
     --todo: #a1a1a1;
     --todo-soft: #26272b;
     --doing: #f2c14e;
@@ -123,7 +123,7 @@ select {
   align-items: center;
   gap: 16px;
   padding: 10px 20px;
-  background: linear-gradient(90deg, var(--surface) 0%, var(--surface) 35%, var(--signal-soft) 100%);
+  background: linear-gradient(90deg, var(--surface) 0%, var(--surface) 35%, var(--highlight-soft) 100%);
   border-bottom: 1px solid var(--border);
 }
 
@@ -587,7 +587,7 @@ select {
 
 .plan-card.is-current,
 .plan-card.is-over {
-  background: var(--signal-soft);
+  background: var(--highlight-soft);
 }
 
 .plan-card-head {
@@ -849,7 +849,7 @@ select {
 
 /* The row the page was scrolled to: the first entry that waits for work */
 .item-row.is-next > .row-main {
-  box-shadow: inset 3px 0 0 var(--signal);
+  box-shadow: inset 3px 0 0 var(--highlight);
 }
 
 /* The view of a requirement takes the whole width of the page; its regions are separated by lines, not by blank space */
@@ -1122,8 +1122,8 @@ select {
 }
 
 .tree-node.is-current > .node-main {
-  background: var(--signal-soft);
-  box-shadow: inset 3px 0 0 var(--signal);
+  background: var(--highlight-soft);
+  box-shadow: inset 3px 0 0 var(--highlight);
   color: var(--text);
 }
 
@@ -1194,12 +1194,12 @@ select {
 }
 
 .btn-add:hover {
-  background: var(--signal-soft);
+  background: var(--highlight-soft);
   border-color: transparent;
 }
 
 .btn-add svg {
-  color: var(--signal);
+  color: var(--highlight);
 }
 
 .doc-body {
@@ -1340,8 +1340,8 @@ select {
 /* The block of the document that the entry opened it for */
 .doc-body [data-line].is-target {
   border-radius: 0 6px 6px 0;
-  background: var(--signal-soft);
-  box-shadow: inset 3px 0 0 var(--signal);
+  background: var(--highlight-soft);
+  box-shadow: inset 3px 0 0 var(--highlight);
   transition: background 0.6s ease;
 }
 
@@ -1553,7 +1553,7 @@ input[type='checkbox'] {
 }
 
 .workspace-head h1 .with-icon > svg {
-  color: var(--signal);
+  color: var(--highlight);
 }
 
 .plan-name {
@@ -1661,7 +1661,7 @@ input[type='checkbox'] {
   flex: none;
   width: 18px;
   height: 18px;
-  color: var(--signal);
+  color: var(--highlight);
 }
 
 /* The message that shows for a moment states with a picture whether it is about a failure */
@@ -1694,7 +1694,7 @@ input[type='checkbox'] {
 }
 
 .modal-head > span > svg {
-  color: var(--signal);
+  color: var(--highlight);
 }
 
 /* The names of the fields in a form carry the picture of what they ask */
