@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill and serves the page of the board. It listens on this machine only, and every call of its interface carries the access token of this start.
+// The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill, serves the page of the board and tells it when the files of the workspace changed. It listens on this machine only, and every call of its interface carries the access token of this start.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -18,6 +18,7 @@ import { storePath } from '../paths.mjs';
 import { changeRow, getMeta, listRows, transaction } from '../schema.mjs';
 import { decideSync, STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
 import { openWorkspace } from '../workspace.mjs';
+import { watchWorkspace } from './watch.mjs';
 
 /** The port of the board; it is fixed, as the conventions of a workspace name it. */
 export const BOARD_PORT = 5279;
@@ -43,6 +44,9 @@ const PAGES = new Map([
 ]);
 
 const MAX_BODY = 64 * 1024;
+
+// How often a word is written to every open channel of the page, so that a connection that died is noticed by both sides.
+const HEARTBEAT_MS = 25_000;
 
 // The kinds of images a document may hold, by the end of their file names.
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
@@ -390,6 +394,40 @@ async function route(ctx, req, url) {
   return writes[key](ctx, parseJson(await readBody(req)));
 }
 
+// ---- The channel that tells the page of a change of the workspace
+
+/** One message of the channel, in the form of server-sent events; `false` when the connection is gone. */
+function writeEvent(res, name, data) {
+  if (res.writableEnded || res.destroyed) return false;
+  return res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+/**
+ * `GET /api/events`: the channel through which the service tells the page
+ * that the files of the workspace changed. It is a connection that stays
+ * open and carries messages one way — from the service to the page — in the
+ * form of server-sent events; the access token is checked with it as with
+ * every call, in the header `X-Board-Token`. The page reads it with `fetch`
+ * rather than an `EventSource`, which cannot carry a header: the token never
+ * stands in an address. The first message says that the channel is open; a
+ * comment follows now and then, so that a connection that died is noticed.
+ */
+function openEvents(ctx, res) {
+  const stream = { res };
+  ctx.streams.add(stream);
+  res.on('close', () => ctx.streams.delete(stream));
+  res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': 'text/event-stream; charset=utf-8', 'x-accel-buffering': 'no' });
+  writeEvent(res, 'ready', { changes: ctx.changes });
+}
+
+/** Tells every open channel that the files of the workspace changed; a channel that cannot be written to any more is dropped. */
+function notify(ctx) {
+  ctx.changes += 1;
+  for (const stream of ctx.streams) {
+    if (!writeEvent(stream.res, 'change', { changes: ctx.changes })) ctx.streams.delete(stream);
+  }
+}
+
 /** Answers one request: the page without a token, the interface with the token of this start, and nothing to any other address than this machine. */
 async function handle(ctx, req, res) {
   try {
@@ -409,13 +447,17 @@ async function handle(ctx, req, res) {
         const origin = req.headers.origin;
         if (origin !== undefined && !ctx.origins.has(origin)) throw new HttpError(403, 'the call does not come from the board');
       }
-      if (url.pathname === '/api/doc-image') {
-        sendImage(ctx, res, url);
-        return;
-      }
-      sendJson(res, 200, await route(ctx, req, url));
+    if (req.method === 'GET' && url.pathname === '/api/events') {
+      openEvents(ctx, res);
       return;
     }
+    if (url.pathname === '/api/doc-image') {
+      sendImage(ctx, res, url);
+      return;
+    }
+    sendJson(res, 200, await route(ctx, req, url));
+    return;
+  }
     // The board has no icon; an empty answer keeps the browser from reporting a missing file.
     if (url.pathname === '/favicon.ico') {
       send(res, 204, '');
@@ -457,9 +499,9 @@ function openWithSystem(file) {
   });
 }
 
-/** The service around an open workspace: the addresses it answers at are set once it listens. */
+/** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. */
 function createBoard(workspace, { token, openDocument }) {
-  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set() };
+  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0 };
   return {
     /** The host headers and the origins the service answers to: this machine under its three names, at the port it listens on. */
     setPort(port) {
@@ -467,15 +509,32 @@ function createBoard(workspace, { token, openDocument }) {
       ctx.origins = new Set(['localhost', '127.0.0.1', '[::1]'].map((name) => `http://${name}:${port}`));
     },
     handle: (req, res) => handle(ctx, req, res),
+    /** Tells the pages that are open of a change of the files of the workspace. */
+    notify: () => notify(ctx),
+    /** How many channels of the page are open. */
+    connections: () => ctx.streams.size,
+    /** Ends every open channel of the page. */
+    endChannels: () => {
+      for (const stream of ctx.streams) stream.res.end();
+    },
+    /** Writes a word to every open channel of the page; one that cannot be written to any more is dropped. */
+    ping: () => {
+      for (const stream of ctx.streams) {
+        if (!writeEvent(stream.res, ': ping\n\n')) ctx.streams.delete(stream);
+      }
+    },
   };
 }
 
 /**
  * Starts the board of an open workspace and returns when it listens: its
- * address with the access token, the token, the port and a function that
- * stops it. The token is written to `tokenFile` — readable by its owner
- * only — while the board runs and removed when it stops. `port` 0 takes a
- * free port; `openDocument` opens a document for `POST /api/open`.
+ * address with the access token, the token, the port, how many channels of
+ * the page are open and a function that stops it. The token is written to
+ * `tokenFile` — readable by its owner only — while the board runs and
+ * removed when it stops. `port` 0 takes a free port; `openDocument` opens a
+ * document for `POST /api/open`. While the board runs, the files of the
+ * workspace are watched and a change is told to the pages that are open
+ * (`GET /api/events`); stopping the board ends those channels.
  */
 export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, token = newToken(), tokenFile = null, openDocument = openWithSystem } = {}) {
   const board = createBoard(workspace, { token, openDocument });
@@ -502,6 +561,10 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
     writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
     chmodSync(tokenFile, 0o600);
   }
+  // The files of the workspace are watched once the board listens, so that a board that could not start watches nothing.
+  const stopWatching = watchWorkspace({ backlogs: workspace.paths.backlogs, data: workspace.paths.data }, board.notify);
+  // A word now and then on every open channel, so that one that died is noticed and dropped.
+  const heartbeat = setInterval(board.ping, HEARTBEAT_MS);
   let closing;
   return {
     url: `http://localhost:${address.port}/?token=${token}`,
@@ -509,8 +572,12 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
     token,
     port: address.port,
     host: address.address,
+    connections: board.connections,
     close() {
       closing ??= (async () => {
+        clearInterval(heartbeat);
+        stopWatching();
+        board.endChannels();
         await new Promise((resolve) => {
           server.close(() => resolve());
           server.closeAllConnections();

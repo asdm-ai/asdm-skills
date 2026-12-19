@@ -340,3 +340,117 @@ test('文档：the text of a Markdown document of the requirement suites is read
   assert.equal((await callApi(board, '/api/doc-image?path=.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md')).status, 404);
   assert.equal(feature.endsWith('login.md'), true);
 });
+
+/**
+ * Opens the channel of the board — `GET /api/events` — and collects the
+ * names of the events it tells; `token` `null` leaves the token out. The
+ * answer of the service is `response`; `ended` tells whether the channel was
+ * closed, by the page (`close()`) or by the service.
+ */
+function openEvents(board, { token = TOKEN } = {}) {
+  let text = '';
+  const channel = { events: [], ended: false, response: null };
+  const req = request({ host: '127.0.0.1', port: board.port, path: '/api/events', method: 'GET', headers: token === null ? {} : { [TOKEN_HEADER]: token } }, (res) => {
+    channel.response = { status: res.statusCode, headers: res.headers };
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => {
+      text += chunk;
+      let end;
+      while ((end = text.indexOf('\n\n')) !== -1) {
+        const frame = text.slice(0, end);
+        text = text.slice(end + 2);
+        const event = /^event: (\S+)$/m.exec(frame);
+        if (event) channel.events.push(event[1]);
+      }
+    });
+    res.on('end', () => (channel.ended = true));
+    res.on('close', () => (channel.ended = true));
+  });
+  req.end();
+  channel.close = () => req.destroy();
+  return channel;
+}
+
+/** Waits until the channel told `count` changes, for as long as `limit`. */
+async function changesTold(channel, count, limit = 3000) {
+  const end = Date.now() + limit;
+  while (channel.events.filter((event) => event === 'change').length < count) {
+    if (Date.now() > end) return false;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return true;
+}
+
+const changesOn = (channel) => channel.events.filter((event) => event === 'change').length;
+
+/**
+ * Waits until a change of `file` is told on the channel, and returns how
+ * many changes were told. The change is made again and again until it was
+ * told: the watching needs a moment before it reports changes to a
+ * watching that just began — longer on a busy machine — and what a change
+ * in that moment brought is left to arrive in full before the count begins.
+ */
+async function armed(channel, file) {
+  const end = Date.now() + 15000;
+  while (changesOn(channel) === 0) {
+    writeFileSync(file, `${Date.now()}\n`);
+    await changesTold(channel, 1, 1000);
+    assert.ok(changesOn(channel) >= 1 || Date.now() < end, 'the channel tells of a change');
+  }
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  return changesOn(channel);
+}
+
+test('通道：the channel tells the page of a change of the workspace, once the access token was checked', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature, read, data, suite } = await setup(t);
+  // The token travels in the header of the channel as in every call; a channel without it, or with a wrong one, is refused.
+  assert.equal((await callApi(board, '/api/events', { token: null })).status, 403);
+  assert.equal((await callApi(board, '/api/events', { token: 'another-token' })).status, 403);
+  const channel = openEvents(board);
+  t.after(channel.close);
+  // The service states what it sends and that a proxy does not buffer it; the first message says that the channel is open.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(channel.response.status, 200);
+  assert.match(channel.response.headers['content-type'], /^text\/event-stream/);
+  assert.equal(channel.response.headers['x-accel-buffering'], 'no');
+  assert.equal(channel.response.headers['cache-control'], 'no-store');
+  assert.equal(channel.events[0], 'ready');
+  assert.equal(board.connections(), 1);
+  await armed(channel, join(suite, 'REQ001-Solution-demo.md'));
+  // A change made outside the board — a status line written by hand — is told within two seconds.
+  const start = Date.now();
+  writeFileSync(feature, FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：✅ 已完成**'));
+  assert.equal(await changesTold(channel, changesOn(channel) + 1), true, 'the change is told');
+  assert.ok(Date.now() - start < 2000);
+  // The page reads the tree after the change was told, and the service keeps the workspace in step before it answers: the store took the status of the document and the ledger states it.
+  assert.equal((await callApi(board, '/api/tree')).json.requirements[0].features[0].tasks[0].status, 'done');
+  assert.match(read(join(data, 'backlogs.jsonl')), /"code":"TASK1.1"[^\n]*"status":"done"/);
+  // A change made on the board is told as well.
+  assert.equal((await setStatus(board, 'TASK1.2', 'doing')).status, 200);
+  assert.equal(await changesTold(channel, changesOn(channel) + 1), true, 'the change made on the board is told');
+  // The page closing its channel takes it off the service: nothing stays open.
+  channel.close();
+  const end = Date.now() + 3000;
+  while (board.connections() > 0 && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(board.connections(), 0);
+  assert.equal(read(feature), FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：✅ 已完成**').replace('### TASK1.2: 联调\n\n**状态：⬜ 待开始**', '### TASK1.2: 联调\n\n**状态：🔶 进行中**'));
+});
+
+test('通道：stopping the board closes the channels of the pages', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature } = await setup(t);
+  const channel = openEvents(board);
+  t.after(channel.close);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(board.connections(), 1);
+  const told = await armed(channel, feature);
+  await board.close();
+  assert.equal(board.connections(), 0);
+  // The service ends the channel, and the page is told of it.
+  const end = Date.now() + 3000;
+  while (!channel.ended && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(channel.ended, true);
+  // A change after the board stopped is not told: the watching ended with the board.
+  writeFileSync(feature, `${FEATURE}\n`);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(changesOn(channel), told);
+});

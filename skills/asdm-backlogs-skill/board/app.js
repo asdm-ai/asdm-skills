@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. Nothing here is built: the service hands out the three files of this directory as they are.
+// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are.
 
 import { renderMarkdown } from './markdown.js';
 
@@ -163,6 +163,17 @@ const state = {
   // The document shown at the right of the tree of the entries: its path, the entry it was opened for, the line to show first, and its text once it was read.
   doc: null,
   objectUrls: [],
+  // How far the tree of the entries was scrolled when the page was drawn last.
+  treeScroll: 0,
+  // The channel through which the service tells of a change of the workspace: `off` before it opens, `connecting`, `on`, `lost` while it is opened again, or `refused` when the service did not take the token.
+  live: { status: 'off', controller: null, delay: 0, timer: undefined, seen: 0 },
+  // A change that was told while the page could not be drawn again — the user works in a form or drags a card — and waits; `refreshing` while the workspace is being read anew.
+  stale: false,
+  refreshing: false,
+  // How many writes of the page are under way; the page is not drawn again for a change while one is.
+  writing: 0,
+  // What the page showed when it was drawn last, as against what the workspace holds now.
+  drawn: null,
 };
 
 const main = document.getElementById('main');
@@ -227,6 +238,9 @@ async function load() {
   state.backlogs = backlogs.backlogs;
 }
 
+/** What the page shows of the workspace at this moment, as one text: it is compared with what was drawn, and only a difference is drawn. */
+const shown = () => JSON.stringify([state.lang, state.tree, state.backlogs, state.doc?.path ?? null, state.doc?.text ?? null]);
+
 /** A message that shows for a moment; one about a failure stays longer. */
 let toastTimer;
 function toast(message, { failure = false } = {}) {
@@ -248,17 +262,21 @@ function toast(message, { failure = false } = {}) {
  */
 async function perform(write, message, { focus, closeForm = false } = {}) {
   let result;
+  state.writing += 1;
   try {
     result = await write();
     await load();
   } catch (error) {
     toast(t('failed', error.message), { failure: true });
     return undefined;
+  } finally {
+    state.writing -= 1;
   }
   if (closeForm) state.form = null;
   render();
   toast(message(result));
   if (focus) main.querySelector(focus)?.focus({ preventScroll: true });
+  applyPending();
   return result;
 }
 
@@ -319,6 +337,8 @@ function card(requirement) {
       ondragend: () => {
         element.classList.remove('is-dragging');
         element.draggable = false;
+        // A change that was told while the card was dragged waits for the drag to be over.
+        applyPending();
       },
       onclick: (event) => {
         if (!event.target.closest('select')) open();
@@ -888,9 +908,11 @@ function locateInDocument() {
     if (block.line > doc.line) break;
     target = block.node;
   }
-  body.querySelectorAll('.is-target').forEach((node) => node.classList.remove('is-target'));
-  if (!target) return;
-  target.classList.add('is-target');
+  if (!target) {
+    markTarget(null);
+    return;
+  }
+  markTarget(target);
   // A document opened at its first line is shown from the top of the page.
   if (doc.line <= 1) {
     scrollProgrammatically(() => main.scrollTo({ top: 0, behavior: 'auto' }));
@@ -957,8 +979,7 @@ function followDocumentLink(link) {
   if (href.startsWith('#') && body) {
     const target = body.querySelector(`#${CSS.escape(decodeURIComponent(href.slice(1)))}`);
     if (!target) return;
-    body.querySelectorAll('.is-target').forEach((node) => node.classList.remove('is-target'));
-    target.classList.add('is-target');
+    markTarget(target);
     const place = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - documentHeadHeight() - 16;
     const top = place - barHeight(place);
     scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
@@ -969,14 +990,46 @@ function followDocumentLink(link) {
   else window.open(href, '_blank', 'noopener,noreferrer');
 }
 
+/** Marks the block of the document that an entry was opened at — or that a link inside the document goes to — and keeps what identifies the block, so that the mark is put back when the document is drawn again. */
+function markTarget(block) {
+  main.querySelector('[data-testid=doc-body]')?.querySelectorAll('.is-target').forEach((node) => node.classList.remove('is-target'));
+  if (state.doc === null) return;
+  block?.classList.add('is-target');
+  state.doc.target = block ? blockAnchor(block) : null;
+}
+
+/** What identifies a block of the document: the line it starts at and the beginning of its text, so that the block is found again after the document changed — by its text when lines were added above it, by its line when its own text changed. */
+function blockAnchor(block) {
+  return { line: Number(block.dataset.line), text: block.textContent.slice(0, 120) };
+}
+
+/** The block of the document that an anchor names, or `null` when the document no longer holds it. */
+function findBlock(anchor) {
+  const blocks = [...(main.querySelector('[data-testid=doc-body]')?.querySelectorAll('[data-line]') ?? [])];
+  return blocks.find((block) => Number(block.dataset.line) === anchor.line && blockAnchor(block).text === anchor.text) ?? blocks.find((block) => blockAnchor(block).text === anchor.text) ?? blocks.find((block) => Number(block.dataset.line) === anchor.line) ?? null;
+}
+
+/** Where the document stands before it is drawn again: the first block that shows in the page and its distance from the top of the page, so that the same block shows at the same place afterwards. */
+function captureDocAnchor() {
+  const limit = main.getBoundingClientRect().top + documentHeadHeight() + barHeight(main.scrollTop) + 1;
+  for (const block of main.querySelector('[data-testid=doc-body]')?.querySelectorAll('[data-line]') ?? []) {
+    if (block.getBoundingClientRect().bottom > limit) return { ...blockAnchor(block), offset: block.getBoundingClientRect().top - main.getBoundingClientRect().top };
+  }
+  return null;
+}
+
 /** After the view was drawn: a document that was opened for an entry is placed at the entry, and its images are read. */
 function placeDocument() {
   if (state.doc?.text === undefined) return;
   if (state.doc.locate) locateInDocument();
   else {
+    // The document keeps its place: the block that was being read shows at the same place, even when lines were added above it.
+    const anchor = state.doc.anchor;
+    const block = anchor ? findBlock(anchor) : null;
     scrollProgrammatically(() => {
-      main.scrollTop = state.doc.scrollTop ?? main.scrollTop;
+      main.scrollTop = block ? main.scrollTop + block.getBoundingClientRect().top - main.getBoundingClientRect().top - anchor.offset : (state.doc.scrollTop ?? main.scrollTop);
     });
+    markTarget(state.doc.target ? findBlock(state.doc.target) : null);
   }
   loadImages();
 }
@@ -990,7 +1043,7 @@ function showNotice() {
 }
 
 /** Draws the page from its state: the labels in the working language, the tabs, the notice and the view that is open. */
-function render() {
+function draw() {
   document.title = t('title');
   find('[data-testid=view-plan]').textContent = t('planView');
   find('[data-testid=view-detail]').textContent = t('detailView');
@@ -999,7 +1052,14 @@ function render() {
   find('[data-testid=views]').setAttribute('aria-label', t('views'));
   if (state.tree === null) return;
   const requirement = selected();
-  if (state.view === 'detail' && !requirement) state.view = 'plan';
+  // A requirement that is gone — removed or renumbered while it was open, which a live update can bring — closes the view of it, and the document with it.
+  if (state.view === 'detail' && !requirement) {
+    state.view = 'plan';
+    if (state.doc !== null) {
+      revokeImages();
+      state.doc = null;
+    }
+  }
   find('[data-testid=view-plan]').classList.toggle('is-active', state.view === 'plan');
   const detailTab = find('[data-testid=view-detail]');
   detailTab.hidden = state.view !== 'detail';
@@ -1016,14 +1076,29 @@ function render() {
   // Before the view is drawn again, where the page stands is kept, so that it can be put back when the page does not move by itself.
   const drawn = state.view === 'detail' && main.querySelector('[data-testid=detail]') !== null;
   const anchor = drawn ? captureAnchor() : null;
-  // The document keeps its place when the view is drawn again in the reading view.
-  if (reading) state.doc.scrollTop = main.scrollTop;
+  const planDrawn = state.view === 'plan' && main.querySelector('[data-testid=board]') !== null;
+  const planScroll = main.scrollTop;
+  // The tree of the entries keeps how far it was scrolled. The document keeps its place when the view is drawn again in the reading view: the block that is being read shows at the same place afterwards.
+  state.treeScroll = main.querySelector('.tree-view')?.scrollTop ?? state.treeScroll;
+  if (reading) {
+    state.doc.scrollTop = main.scrollTop;
+    if (state.doc.text !== undefined && main.querySelector('[data-testid=doc-pane]')) state.doc.anchor = captureDocAnchor();
+  }
   // The addresses of the images of a document belong to the view that shows them.
   if (main.querySelector('[data-testid=doc-pane]')) revokeImages();
   main.classList.toggle('is-detail', state.view === 'detail');
   main.replaceChildren(state.view === 'detail' ? detailView(requirement) : planView());
   showNotice();
-  if (state.view !== 'detail') return;
+  if (state.view !== 'detail') {
+    // The plan view stays where the user left it when a change draws it again.
+    if (planDrawn) {
+      scrollProgrammatically(() => {
+        main.scrollTop = planScroll;
+      });
+    }
+    return;
+  }
+  if (main.querySelector('.tree-view')) main.querySelector('.tree-view').scrollTop = state.treeScroll;
   updateCompactHead();
   if (reading) {
     placeDocument();
@@ -1048,6 +1123,12 @@ function render() {
   state.scrollMode = 'auto';
 }
 
+/** Draws the page and keeps what was drawn: a change of the workspace is drawn only when it differs from that. */
+function render() {
+  draw();
+  state.drawn = shown();
+}
+
 /** Opens one view; a requirement that is open stays selected for the way back. */
 function showView(view) {
   state.view = view;
@@ -1065,11 +1146,168 @@ function showView(view) {
   render();
 }
 
-/** Opens one of the two forms — `plan`, `req` or none — and puts the focus on its first field. */
+/** Opens one of the two forms — `plan`, `req` or none — and puts the focus on its first field. A change that waited while the form was open is drawn when the form closes. */
 function showForm(form) {
   state.form = form;
   render();
   if (form) main.querySelector('form input, form select')?.focus();
+  else applyPending();
+}
+
+// ---- Live updates: the channel of the service and reading the workspace anew
+
+// The controls of the page in which the user types or chooses; a page that is drawn again would lose what was typed and close what was chosen.
+const EDITABLE = 'input:not([type=checkbox]), textarea, select';
+
+// How soon the page opens the channel again after it was lost, at first and at most; and after how long a silence of the channel it is opened again.
+const RETRY_MIN_MS = 1000;
+const RETRY_MAX_MS = 10000;
+const SILENT_MS = 60000;
+
+/** Whether the user is working in a form of the page — typing, choosing in a menu, or dragging a card. */
+function busy() {
+  const active = document.activeElement;
+  return state.form !== null || state.writing > 0 || main.querySelector('.is-dragging') !== null || (active !== null && main.contains(active) && active.matches(EDITABLE));
+}
+
+/** Draws in a change that waited while the user was working in a form, now that they are done. */
+function applyPending() {
+  if (!state.stale || busy()) return;
+  state.stale = false;
+  refresh();
+}
+
+/** What has the focus inside the page, as a selector that finds the element again after the page was drawn; nothing for a control of a form, which is never replaced while it has the focus. */
+function captureFocus() {
+  const active = document.activeElement;
+  if (active === null || !main.contains(active)) return null;
+  const marked = active.closest('[data-status-of], [data-move], [data-fold], [data-doc-of], [data-code], [data-testid]');
+  if (!marked) return null;
+  for (const name of ['status-of', 'move', 'fold', 'doc-of', 'code', 'testid']) {
+    const value = marked.getAttribute(`data-${name}`);
+    if (value !== null) return `[data-${name}="${CSS.escape(value)}"]`;
+  }
+  return null;
+}
+
+/**
+ * Reads the workspace anew — the service keeps it in step before it answers
+ * — and draws the page again when something changed: the settings, the tree
+ * of the entries, the plans, or the text of the document that is shown. What
+ * the user did stays as it was: the place of the page, the way the nodes are
+ * folded, the requirement and the document that are open, the block of the
+ * document that is being read and the element that has the focus. Nothing is
+ * drawn while the user works in a form or drags a card: the change waits
+ * until they are done.
+ */
+async function refresh() {
+  // A change that comes while the workspace is being read anew, or before the page drew it the first time, is read afterwards.
+  if (state.refreshing || state.tree === null) {
+    state.stale = true;
+    return;
+  }
+  state.stale = false;
+  state.refreshing = true;
+  try {
+    await load();
+    // A document that is shown is read anew; one that cannot be read any more stays as it was.
+    if (state.doc !== null && state.doc.text !== undefined) {
+      const result = await api(`/doc?path=${encodeURIComponent(state.doc.path)}`).catch(() => null);
+      if (result !== null) state.doc.text = result.text;
+    }
+  } catch {
+    // The service does not answer: the channel is opened again and the next change reads the workspace anew.
+  } finally {
+    state.refreshing = false;
+  }
+  // Nothing is drawn while the user works in a form or drags a card: the change waits until they are done.
+  if (busy()) {
+    state.stale = true;
+    return;
+  }
+  // Only a difference from what was drawn is drawn — a change the board made itself, or one that was read already, leaves the page as it is.
+  if (shown() !== state.drawn) {
+    const focus = captureFocus();
+    state.scrollMode = 'keep';
+    render();
+    if (focus) main.querySelector(focus)?.focus({ preventScroll: true });
+  }
+  applyPending();
+}
+
+/** The name of the event a message of the channel carries, in the form of server-sent events; a comment carries none. */
+function eventOf(message) {
+  for (const line of message.split('\n')) {
+    if (line.startsWith('event:')) return line.slice(6).trim();
+  }
+  return null;
+}
+
+function setLive(status) {
+  state.live.status = status;
+  // Stated on the page as well, so that a test of the page can tell how the channel stands.
+  document.body.dataset.live = status;
+}
+
+/**
+ * Reads the channel through which the service tells of a change of the
+ * workspace, and reads the workspace anew at every message. The channel is
+ * read with `fetch`, because an `EventSource` cannot carry the access token
+ * in a header; its body is read in the form of server-sent events. A channel
+ * that is lost — the service stopped, or the machine slept — is opened
+ * again, each time after a longer wait. A service that refuses the token is
+ * not tried again: the board was started anew and this page belongs to the
+ * earlier start.
+ */
+async function connectEvents() {
+  if (!state.token || state.live.status === 'refused') return;
+  clearTimeout(state.live.timer);
+  const controller = new AbortController();
+  // A channel that was open before is left to the newer try, whichever way it ends.
+  state.live.controller?.abort();
+  state.live.controller = controller;
+  setLive('connecting');
+  try {
+    const response = await fetch(`${CONFIG.api}/events`, { headers: { [CONFIG.tokenHeader]: state.token }, signal: controller.signal });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw Object.assign(new Error(data.error ?? `HTTP ${response.status}`), { refused: response.status === 403 });
+    }
+    state.live.delay = 0;
+    setLive('on');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      state.live.seen = Date.now();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let end;
+      while ((end = buffer.indexOf('\n\n')) !== -1) {
+        const message = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (eventOf(message) === 'change') refresh();
+      }
+    }
+    throw new Error('the channel was closed');
+  } catch (error) {
+    if (state.live.controller !== controller) return;
+    state.live.controller = null;
+    if (error.refused) {
+      setLive('refused');
+      toast(t('loadFailed', error.message), { failure: true });
+      return;
+    }
+    setLive('lost');
+    state.live.delay = Math.min(state.live.delay === 0 ? RETRY_MIN_MS : state.live.delay * 2, RETRY_MAX_MS);
+    state.live.timer = setTimeout(connectEvents, state.live.delay);
+  }
+}
+
+/** Opens the channel anew when it has been silent for longer than the service lets it be: the machine slept, or the connection died without the page being told. */
+function checkLive() {
+  if (state.live.status === 'on' && Date.now() - state.live.seen > SILENT_MS) connectEvents();
 }
 
 /** Starts the page: takes the token, reads the workspace and draws it; without a token, or when the service does not answer, the page says so. */
@@ -1109,6 +1347,23 @@ async function start() {
     main.replaceChildren(h('p', { class: 'empty' }, t('noToken')));
     return;
   }
+  // A change that was told while a control of a form had the focus is drawn once the focus leaves it.
+  main.addEventListener('focusout', () => setTimeout(applyPending, 0));
+  // The channel ends with the page, and is opened again when the page comes back or the network does.
+  window.addEventListener('pagehide', () => {
+    clearTimeout(state.live.timer);
+    state.live.controller?.abort();
+    state.live.controller = null;
+    setLive('off');
+  });
+  window.addEventListener('pageshow', () => {
+    if (state.live.controller === null) connectEvents();
+  });
+  window.addEventListener('online', connectEvents);
+  document.addEventListener('visibilitychange', checkLive);
+  setInterval(checkLive, 10000);
+  // The channel opens before the workspace is read, so that a change that comes in between is told as well.
+  connectEvents();
   try {
     await load();
   } catch (error) {
@@ -1116,6 +1371,7 @@ async function start() {
     return;
   }
   render();
+  applyPending();
 }
 
 start();
