@@ -107,14 +107,52 @@ select {
   border: 0;
 }
 
-/* The bar on top */
+/* The bar on top: it takes a faint tint of the accent colour towards the right, so that the page is told from a bare document */
 .topbar {
   display: flex;
   align-items: center;
   gap: 16px;
   padding: 10px 20px;
-  background: var(--surface);
+  background: linear-gradient(90deg, var(--surface) 0%, var(--surface) 35%, var(--accent-soft) 100%);
   border-bottom: 1px solid var(--border);
+}
+
+/* The links at the top right: the site of asdm.ai, the organization on GitHub and the way to report back */
+.topbar-links {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+}
+
+.topbar-link {
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.topbar-link:hover {
+  background: var(--surface);
+  color: var(--accent);
+}
+
+/* The foot of the page: the version of the skill and the copyright, on the second surface */
+.footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+  padding: 6px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
 }
 
 .brand {
@@ -348,6 +386,7 @@ select {
 }
 
 .stat-value {
+  color: var(--accent);
   font-size: 20px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -439,9 +478,36 @@ select {
   color: var(--done);
 }
 
-/* The list of the plans at the left: groups with their statistics at the top, and cards that take a requirement dropped on them */
+/* The list of the plans at the left: on the ground of the page, so that its cards — which take a requirement dropped on them — stand out as things to drop onto */
+.tree-pane.plan-pane {
+  background: var(--bg);
+}
+
 .plan-list {
   padding: 0 0 8px;
+}
+
+.plan-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The title of a group of plans carries a dot in the colour of its status */
+.plan-group-title::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--todo);
+  content: '';
+}
+
+.plan-group[data-group='active'] .plan-group-title::before {
+  background: var(--doing);
+}
+
+.plan-group[data-group='closed'] .plan-group-title::before {
+  background: var(--done);
 }
 
 .plan-group + .plan-group {
@@ -569,6 +635,11 @@ select {
 .plan > .split {
   flex: 1;
   align-items: stretch;
+}
+
+/* The head of the list of the selected plan takes the tint of the selected plan's card, so that the two are seen to belong together */
+.plan-requirements .doc-head {
+  background: var(--accent-soft);
 }
 
 /* The requirements of the plan that is selected, at the right: a list of rows, drawn like the list of the page of a requirement */
@@ -1082,7 +1153,29 @@ select {
 .doc-tools {
   display: flex;
   flex: none;
-  gap: 14px;
+  align-items: center;
+  gap: 8px;
+}
+
+/* How many requirements the selected plan holds: the same size of letters as the button beside it, and level with it */
+.head-count {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The ways to make something — a plan, a requirement — invite the move with the colour of the accent */
+/* The ways to make something take the size of letters of the bars they stand in */
+.btn-add {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.btn-add:hover {
+  background: var(--accent-soft);
+  border-color: transparent;
 }
 
 .doc-body {

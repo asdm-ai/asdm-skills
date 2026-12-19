@@ -89,6 +89,15 @@ class HttpError extends Error {
 const badRequest = (message) => new HttpError(400, message);
 const notFound = (message) => new HttpError(404, message);
 
+/** The version of the skill as SKILL.md states it, for the foot of the page; `null` when it cannot be read. */
+export function skillVersion() {
+  try {
+    return /^\s*version:\s*"([^"]+)"/m.exec(readFileSync(new URL('../../../SKILL.md', import.meta.url), 'utf8'))?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** A new access token: 32 bytes as 64 hexadecimal characters, different at every start. */
 export function newToken() {
   return randomBytes(32).toString('hex');
@@ -428,7 +437,7 @@ async function route(ctx, req, url) {
   if (key === 'GET /api/tree') return tree(ctx);
   // The plans as the interface states them everywhere, each with the codes of the requirements it holds.
   if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db).map((plan) => ({ ...planOf(plan), items: plan.items })) };
-  if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal', workspace: workspaceOf(ctx.workspace) };
+  if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal', workspace: workspaceOf(ctx.workspace), version: skillVersion() };
   if (key === 'GET /api/doc') return documentOf(ctx, url);
   const writes = {
     'POST /api/status': setStatus,

@@ -5,7 +5,15 @@
 import { renderMarkdown } from './markdown.js';
 
 // How the page reaches its interface; a service that serves the page under other values states them in `window.ASDM_BOARD_CONFIG` before this script loads.
-const CONFIG = { api: '/api', tokenHeader: 'X-Board-Token', tokenKey: 'asdm-backlogs.board.token', autoScrollKey: 'asdm-backlogs.board.autoScroll', ...window.ASDM_BOARD_CONFIG };
+const CONFIG = {
+  api: '/api',
+  tokenHeader: 'X-Board-Token',
+  tokenKey: 'asdm-backlogs.board.token',
+  autoScrollKey: 'asdm-backlogs.board.autoScroll',
+  // Where the links at the top right of the page lead: the site of asdm.ai, the organization on GitHub, and the way to report back.
+  links: { site: 'https://asdm.ai', github: 'https://github.com/asdm-ai', feedback: 'https://github.com/asdm-ai/asdm-skills/issues/new/choose' },
+  ...window.ASDM_BOARD_CONFIG,
+};
 
 // What a click on the status of a feature or of a task does: it goes from not started to in progress to done and back to not started; a blocked or a cancelled entry starts over.
 const CYCLE = { todo: 'doing', doing: 'done', done: 'todo', blocked: 'todo', cancelled: 'todo' };
@@ -16,6 +24,11 @@ const TEXT = {
     title: 'ASDM backlogs 看板',
     trail: '所在位置',
     planView: '计划',
+    links: '相关链接',
+    github: 'GitHub',
+    feedback: '提交反馈',
+    version: (value) => `版本 ${value}`,
+    copyright: (year) => `© ${year} asdm.ai`,
     plans: '计划',
     editWorkspace: '编辑工作区',
     editPlan: '编辑计划',
@@ -48,7 +61,7 @@ const TEXT = {
     remove: '删除',
     confirmRemove: '确认删除',
     save: '保存',
-    emptyPlan: (name) => `「${name}」里还没有需求。从别的计划里把需求卡片拖到左侧的这个计划上，或用卡片上的菜单移动。`,
+    emptyPlan: (name) => `「${name}」里还没有需求。从别的计划里把需求那一行拖到左侧的这个计划上，或用列表里的菜单移动。`,
     reqSlug: '简短标识',
     reqSlugPlaceholder: '小写字母、数字与连字符，例如 login',
     reqTitle: '标题',
@@ -106,6 +119,11 @@ const TEXT = {
     title: 'ASDM backlogs board',
     trail: 'Where you are',
     planView: 'Plans',
+    links: 'Related links',
+    github: 'GitHub',
+    feedback: 'Report an issue',
+    version: (value) => `Version ${value}`,
+    copyright: (year) => `© ${year} asdm.ai`,
     plans: 'Plans',
     editWorkspace: 'Edit the workspace',
     editPlan: 'Edit the plan',
@@ -201,6 +219,8 @@ const state = {
   backlogs: [],
   // The workspace as a whole: its name, its description and the directory the skill was initialized in.
   workspace: null,
+  // The version of the skill the service runs, for the foot of the page.
+  version: null,
   // The plan selected in the list of the plans, by its identifier; `null` for the requirements that are not scheduled, which is the plan the page opens with.
   plan: null,
   // The form of a plan that is open in the list of the plans: `null` when none is; otherwise the plan it changes, or `null` in `id` for a plan that is made.
@@ -301,6 +321,7 @@ async function load() {
   state.lang = settings.lang ?? 'zh-CN';
   document.documentElement.lang = state.lang;
   state.workspace = settings.workspace;
+  state.version = settings.version ?? null;
   state.tree = tree;
   state.backlogs = backlogs.backlogs;
 }
@@ -766,11 +787,12 @@ function planGroup(group) {
   return h(
     'section',
     { class: 'plan-group', 'data-testid': 'plan-group', 'data-group': group },
-    h(
-      'header',
-      group === 'unscheduled'
-        ? head
-        : {
+    // The requirements that are not scheduled are one card at the top; a group of plans has a head above its cards.
+    group === 'unscheduled'
+      ? null
+      : h(
+          'header',
+          {
             ...head,
             role: 'button',
             tabindex: '0',
@@ -782,10 +804,10 @@ function planGroup(group) {
               toggleGroup(group);
             },
           },
-      group === 'unscheduled' ? null : h('span', { class: 'fold', 'aria-hidden': 'true' }, groupFolded(group) ? '▸' : '▾'),
-      group === 'unscheduled' ? null : h('span', { class: 'plan-group-title' }, label),
-      group === 'unscheduled' ? null : h('span', { class: 'plan-group-count' }, stats),
-    ),
+          h('span', { class: 'fold', 'aria-hidden': 'true' }, groupFolded(group) ? '▸' : '▾'),
+          h('span', { class: 'plan-group-title' }, label),
+          h('span', { class: 'plan-group-count' }, stats),
+        ),
     h(
       'div',
       { class: 'plan-group-body', hidden: group !== 'unscheduled' && groupFolded(group) },
@@ -807,8 +829,8 @@ function toggleGroup(group) {
 function planPane() {
   return h(
     'aside',
-    { class: 'tree-pane', 'data-testid': 'plan-pane' },
-    h('header', { class: 'tree-pane-head' }, h('span', {}, t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'new-plan', onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id: null }; state.confirmRemove = null; }) }, `＋ ${t('newPlan')}`))),
+    { class: 'tree-pane plan-pane', 'data-testid': 'plan-pane' },
+    h('header', { class: 'tree-pane-head' }, h('span', {}, t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-plan', onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id: null }; state.confirmRemove = null; }) }, `＋ ${t('newPlan')}`))),
     h('nav', { class: 'tree-view plan-list', 'aria-label': t('plans') }, PLAN_GROUPS.map(planGroup)),
   );
 }
@@ -818,12 +840,12 @@ function requirementsPane(plan) {
   const requirements = inPlan(state.plan ?? null);
   return h(
     'section',
-    { class: 'doc-pane', 'data-testid': 'plan-requirements' },
+    { class: 'doc-pane plan-requirements', 'data-testid': 'plan-requirements' },
     h(
       'header',
       { class: 'doc-head' },
       h('div', { class: 'doc-title' }, h('span', { class: 'code' }, plan?.name ?? t('unscheduled')), h('span', { class: 'visually-hidden' }, t('plans')), plan ? h('span', { class: `plan-status ${plan.status}` }, t('planStatuses')[plan.status]) : null, plan ? h('span', { class: 'plan-period' }, periodText(plan)) : null),
-      h('span', { class: 'doc-tools' }, h('span', { class: 'count' }, t('columnCount', requirements.length)), h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, `＋ ${t('newReq')}`)),
+      h('span', { class: 'doc-tools' }, h('span', { class: 'count head-count', 'data-testid': 'req-count' }, t('columnCount', requirements.length)), h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, `＋ ${t('newReq')}`)),
     ),
     h('div', { class: 'plan-requirements-body' }, requirements.length === 0 ? h('p', { class: 'empty' }, t('emptyPlan', plan?.name ?? t('unscheduled'))) : h('ol', { class: 'tree', 'data-testid': 'plan-req-list' }, requirements.map(requirementRow))),
   );
@@ -1493,9 +1515,23 @@ function showNotice() {
   element.replaceChildren(...(lines.length === 0 ? [] : [h('strong', {}, t('problems', lines.length)), h('ul', {}, lines.map((line) => h('li', {}, line)))]));
 }
 
+/** Draws what stands around the pages — the links at the top right and the foot of the page — in the working language; the foot names the version of the skill. */
+function drawFrame() {
+  const links = find('[data-testid=topbar-links]');
+  links.setAttribute('aria-label', t('links'));
+  for (const [testid, key, text] of [['link-site', 'site', 'asdm.ai'], ['link-github', 'github', t('github')], ['link-feedback', 'feedback', t('feedback')]]) {
+    const link = links.querySelector(`[data-testid=${testid}]`);
+    link.href = CONFIG.links[key];
+    link.textContent = text;
+  }
+  find('[data-testid=footer-version]').textContent = state.version === null ? '' : t('version', state.version);
+  find('[data-testid=footer-copyright]').textContent = t('copyright', new Date().getFullYear());
+}
+
 /** Draws the page from its state: the labels in the working language, the way to the page at the top, the notice and the view that is open. */
 function draw() {
   document.title = t('title');
+  drawFrame();
   if (state.tree === null) return;
   const requirement = selected();
   // A requirement that is gone — removed or renumbered while it was open, which a live update can bring — closes the view of it, and the document with it.

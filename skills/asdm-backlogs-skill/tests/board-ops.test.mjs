@@ -7,6 +7,7 @@ import { basename, join } from 'node:path';
 import test from 'node:test';
 import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
 import { openDatabase } from '../scripts/lib/schema.mjs';
+import { skillVersion } from '../scripts/asdm-backlogs.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
 import { call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
@@ -216,7 +217,9 @@ test('读取：the settings — with the workspace — and the plans are read wi
   const { api, root } = await setup(t);
   const settings = await api('/api/settings');
   // The workspace is shown with the name of the directory of the workspace, as no other name is saved, and with that directory.
-  assert.deepEqual(settings.json, { lang: 'zh-CN', mode: 'personal', workspace: { name: basename(root), description: '', root: root } });
+  assert.deepEqual(settings.json, { lang: 'zh-CN', mode: 'personal', workspace: { name: basename(root), description: '', root: root }, version: skillVersion() });
+  // The version is the one SKILL.md states, for the foot of the page.
+  assert.match(settings.json.version, /^\d+\.\d+\.\d+$/);
   const backlogs = await api('/api/backlogs');
   assert.deepEqual(backlogs.json, { backlogs: [] });
   await api('/api/backlogs', { name: '迭代 2' });
