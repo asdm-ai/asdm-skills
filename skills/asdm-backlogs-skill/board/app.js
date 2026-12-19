@@ -56,6 +56,7 @@ const TEXT = {
     expandAll: '全部展开',
     foldDone: '折叠已完成',
     folding: '折叠方式',
+    toolbar: '需求的工具栏',
     reserved: (slug) => `预留给 ${slug}`,
     noTitle: '（无标题）',
     loading: '正在读取…',
@@ -119,6 +120,7 @@ const TEXT = {
     expandAll: 'Expand all',
     foldDone: 'Fold completed',
     folding: 'Folding',
+    toolbar: 'Tools of the requirement',
     reserved: (slug) => `Reserved for ${slug}`,
     noTitle: '(no title)',
     loading: 'Loading…',
@@ -682,14 +684,9 @@ function detailView(requirement) {
         h('h1', {}, requirement.title ?? t('noTitle')),
         h('div', { class: `req-status status-${requirement.status}` }, `${requirement.symbol} ${requirement.word}`),
       ),
-      h(
-        'div',
-        { class: 'detail-tools' },
-        h('label', { class: 'move' }, t('moveTo'), moveMenu(requirement)),
-        h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, t('openDoc')),
-        h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => copyPath(requirement.path) }, t('copyPath')),
-      ),
     ),
+    // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only.
+    requirementToolbar(requirement),
     // Once the head has scrolled away, a bar of one line takes its place.
     h(
       'div',
@@ -715,6 +712,26 @@ function detailView(requirement) {
   );
 }
 
+// ---- The toolbar of the requirement and the reading view
+
+/**
+ * The toolbar below the head of the requirement, in the list and in the
+ * reading view alike: the three ways of folding the nodes at the left, and
+ * the tools of the requirement at the right — the plan it is in, its
+ * document and the way to copy the path of that document.
+ */
+function requirementToolbar(requirement) {
+  return h(
+    'div',
+    { class: 'req-toolbar', 'data-testid': 'req-toolbar', role: 'toolbar', 'aria-label': t('toolbar') },
+    h('div', { class: 'icon-group', role: 'group', 'aria-label': t('folding') }, foldButtonIcon('fold-all', 'foldAll', 'all'), foldButtonIcon('expand-all', 'expandAll', 'none'), foldButtonIcon('fold-done', 'foldDone', 'done')),
+    h('span', { class: 'spacer' }),
+    h('label', { class: 'move' }, t('moveTo'), moveMenu(requirement)),
+    h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, t('openDoc')),
+    h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'copy-plan-path', onclick: () => copyPath(requirement.path) }, t('copyPath')),
+  );
+}
+
 // ---- The reading view: the tree of the entries and the document
 
 /** The compact tree at the left of the reading view: every entry of the requirement on one line, which opens its document at the entry's place when it is clicked. */
@@ -728,12 +745,7 @@ function treePane(requirement) {
       'header',
       { class: 'tree-pane-head' },
       h('span', {}, t('entries')),
-      h(
-        'div',
-        { class: 'tree-pane-tools' },
-        h('div', { class: 'icon-group', role: 'group', 'aria-label': t('folding') }, foldButtonIcon('fold-all', 'foldAll', 'all'), foldButtonIcon('expand-all', 'expandAll', 'none'), foldButtonIcon('fold-done', 'foldDone', 'done')),
-        h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: backToList }, `☰ ${t('listView')}`),
-      ),
+      h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: backToList }, `☰ ${t('listView')}`)),
     ),
     h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: 'tree-group' }, t('hotfix'), h('ol', { class: 'children' }, hotfixes)))),
   );
@@ -879,7 +891,16 @@ function locateInDocument() {
   body.querySelectorAll('.is-target').forEach((node) => node.classList.remove('is-target'));
   if (!target) return;
   target.classList.add('is-target');
-  const place = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - documentHeadHeight() - 16;
+  // A document opened at its first line is shown from the top of the page.
+  if (doc.line <= 1) {
+    scrollProgrammatically(() => main.scrollTo({ top: 0, behavior: 'auto' }));
+    return;
+  }
+  // A target that can be seen below the head of the document already is left where it is.
+  const stand = target.getBoundingClientRect().top - main.getBoundingClientRect().top;
+  const seen = stand >= documentHeadHeight() + barHeight(main.scrollTop) + 8 && stand + target.offsetHeight <= main.clientHeight - 8;
+  if (seen) return;
+  const place = stand + main.scrollTop - documentHeadHeight() - 16;
   const top = place - barHeight(place);
   scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
 }
