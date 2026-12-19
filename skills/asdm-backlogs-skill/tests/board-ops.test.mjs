@@ -275,8 +275,8 @@ test('读取：the settings — with the workspace — and the plans are read wi
   const settings = await api('/api/settings');
   // The workspace is shown with the name of the directory of the workspace, as no other name is saved, and with that directory.
   assert.deepEqual(settings.json, { lang: 'zh-CN', mode: 'personal', workspace: { name: basename(root), description: '', root: root }, version: skillVersion() });
-  // The version is the one SKILL.md states, for the foot of the page.
-  assert.match(settings.json.version, /^\d+\.\d+\.\d+$/);
+  // The version is the one SKILL.md states, for the foot of the page: a placeholder before the first release, then the major and minor parts, the date and a sequence number.
+  assert.match(settings.json.version, /^\d+\.\d+\.(?:\d{8}-\d+|\d+)$/);
   const backlogs = await api('/api/backlogs');
   assert.deepEqual(backlogs.json, { backlogs: [] });
   await api('/api/backlogs', { name: '迭代 2' });

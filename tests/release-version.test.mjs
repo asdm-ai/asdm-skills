@@ -2,7 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -130,15 +130,40 @@ test('the write is refused when the changelog has no Unreleased heading, and not
   }
 });
 
-test('every file of this repository carries the version of the package', () => {
+/** The version a skill states in its `SKILL.md`. */
+function statedVersion(skill) {
+  const meta = readFileSync(join(repositoryRoot, 'skills', skill, 'SKILL.md'), 'utf8');
+  const match = /^  version: "([^"]+)"$/m.exec(meta);
+  assert.ok(match, `skills/${skill}/SKILL.md states no version`);
+  return match[1];
+}
+
+/** Where a version stands among the releases: by its date, then by its sequence number; a version that was never released stands before every release. */
+const releaseOrder = (version) => {
+  const match = /^\d+\.\d+\.(\d{8})-(\d+)$/.exec(version);
+  return match ? `${match[1]}-${match[2].padStart(6, '0')}` : '';
+};
+
+test('every file of this repository carries the newest version a skill states', () => {
   const { version } = JSON.parse(readFileSync(join(repositoryRoot, 'package.json'), 'utf8'));
-  const skillMeta = readFileSync(join(repositoryRoot, 'skills', SKILL, 'SKILL.md'), 'utf8');
-  assert.match(skillMeta, new RegExp(`^  version: "${version.replace(/\./g, '\\.')}"$`, 'm'));
-  for (const file of versionedPaths(SKILL).slice(2)) {
+  const skills = readdirSync(join(repositoryRoot, 'skills'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+  assert.ok(skills.length > 1, 'the repository holds more than one skill');
+  // The skills are versioned on their own: a skill states the version of its last release — the major and minor parts, the date and a sequence number — or a placeholder before its first one. The package states the newest of them.
+  const stated = skills.map((skill) => statedVersion(skill));
+  for (const [index, skill] of skills.entries()) assert.match(stated[index], /^\d+\.\d+\.(?:\d{8}-\d+|\d+)$/, `skills/${skill}/SKILL.md states ${stated[index]}`);
+  if (stated.every((value) => releaseOrder(value) === '')) {
+    assert.equal(version, '0.1.0-dev', 'no skill was released: the package states its own placeholder');
+    return;
+  }
+  const newest = [...stated].sort((left, right) => releaseOrder(right).localeCompare(releaseOrder(left)))[0];
+  assert.equal(version, newest, 'package.json does not state the newest version a skill states');
+  for (const file of versionedPaths(skills[0]).slice(2)) {
     const text = readFileSync(join(repositoryRoot, file), 'utf8');
     const holder = JSON.parse(text);
-    const stated = Array.isArray(holder.plugins) ? holder.plugins.find((plugin) => plugin.source === './') : holder;
-    assert.equal(stated.version, version, file);
+    const statedVersionOfRepository = Array.isArray(holder.plugins) ? holder.plugins.find((plugin) => plugin.source === './') : holder;
+    assert.equal(statedVersionOfRepository.version, version, file);
     assert.equal(`${JSON.stringify(holder, null, 2)}\n`, text, `${file}: not in the two-space JSON layout the release script writes`);
   }
 });
