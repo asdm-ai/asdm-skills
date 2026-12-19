@@ -15,9 +15,6 @@ const CONFIG = {
   ...window.ASDM_BOARD_CONFIG,
 };
 
-// What a click on the status of a feature or of a task does: it goes from not started to in progress to done and back to not started; a blocked or a cancelled entry starts over.
-const CYCLE = { todo: 'doing', doing: 'done', done: 'todo', blocked: 'todo', cancelled: 'todo' };
-
 // The texts of the page in the working languages of a workspace.
 const TEXT = {
   'zh-CN': {
@@ -106,7 +103,6 @@ const TEXT = {
     noEntry: (code, requirement) => `${requirement} 里没有条目 ${code}，显示的是它的列表页。`,
     loadFailed: (message) => `看板读取失败：${message}`,
     failed: (message) => `没有完成：${message}`,
-    statusChanged: (code, word) => `${code} 改为${word}`,
     moved: (code, name) => `${code} 已移到「${name}」`,
     leftPlan: (code) => `${code} 已移出计划`,
     planCreated: (name) => `已新建计划「${name}」`,
@@ -212,7 +208,6 @@ const TEXT = {
     noEntry: (code, requirement) => `${requirement} holds no entry ${code}; its list page is shown instead.`,
     loadFailed: (message) => `The board could not be read: ${message}`,
     failed: (message) => `Not carried out: ${message}`,
-    statusChanged: (code, word) => `${code} is ${word}`,
     moved: (code, name) => `${code} was moved to "${name}"`,
     leftPlan: (code) => `${code} left its plan`,
     planCreated: (name) => `The plan "${name}" was created`,
@@ -409,12 +404,6 @@ const selected = () => state.tree?.requirements.find((requirement) => requiremen
 const moveTo = (code, id) =>
   perform(() => api('/assign', { method: 'POST', body: { req: code, backlog: id } }), () => (id === null ? t('leftPlan', code) : t('moved', code, planName(id))), { focus: `[data-move="${code}"]` });
 
-/** Changes the status of an entry of the requirement that is open; a Hotfix entry states the status with its own words. */
-const changeStatus = (code, status, kind = 'task') =>
-  perform(() => api('/status', { method: 'POST', body: { req: state.selected, code, status } }), () => t('statusChanged', code, (kind === 'hotfix' ? t('hotfixWords') : t('words'))[status]), {
-    focus: `[data-status-of="${code}"]`,
-  });
-
 /** The menu that moves a requirement to a plan, or out of every plan. */
 function moveMenu(requirement) {
   return h(
@@ -503,7 +492,7 @@ function requirementRow(requirement, index, list) {
       { class: 'row-main' },
       h('span', { class: 'order', 'data-testid': 'req-order' }, String(index + 1)),
       h('span', { class: 'with-icon grip', 'aria-hidden': 'true', title: t('dragHint') }, svgIcon(ICONS.grip)),
-      h('span', { class: `status status-${requirement.status} is-static`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word)),
+      h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word)),
       h('span', { class: 'code' }, requirement.code),
       h('span', { class: 'title' }, requirement.title ?? (requirement.reserved ? t('reserved', requirement.slug) : t('noTitle'))),
       h('span', { class: 'progress-text' }, `${t('tasks', progress.tasksDone, progress.tasks)} · ${t('steps', progress.stepsDone, progress.steps)}`),
@@ -635,6 +624,9 @@ const ICONS = {
   back: [{ d: 'M10 3L5 8l5 5' }],
   move: [{ d: 'M2.5 5h9.5M9.5 2.5L12 5 9.5 7.5' }, { d: 'M13.5 11H4M6.5 8.5L4 11l2.5 2.5' }],
   check: [{ d: 'M3 8.5l3 3 7-7.5' }],
+  // A box that is not ticked and one that is: the status of a step.
+  box: [{ d: 'M4.5 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' }],
+  boxChecked: [{ d: 'M4.5 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' }, { d: 'M5.2 8.2l2 2 3.6-4' }],
   tag: [{ d: 'M2 2h6l6.5 6.5L9 13.5 2 6.5z' }, { d: 'M5.5 5.5h.01' }],
   text: [{ d: 'M2.5 3.5h11M2.5 7h11M2.5 10.5h7' }],
   flag: [{ d: 'M3.5 14V2' }, { d: 'M3.5 3h9l-2 3 2 3h-9' }],
@@ -1048,27 +1040,25 @@ function planView() {
   return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), h('div', { class: 'split', 'data-testid': 'split' }, planPane(), requirementsPane(selectedPlan())));
 }
 
-/** The button that states the status of a feature or of a task; a click moves it on to the next status. */
-function statusButton(entry, kind = 'task') {
+/**
+ * The status of a feature, of a task or of a Hotfix entry, as a label with its
+ * picture: it states the status and does not change it. The board is for
+ * watching the entries change while work goes on — a status is changed in
+ * the document, not here.
+ */
+function statusLabel(entry) {
   return h(
-    'button',
-    { type: 'button', class: `status status-${entry.status}`, 'data-testid': 'status-button', 'data-status-of': entry.code, 'data-status': entry.status, title: `${entry.symbol} ${entry.word}`, onclick: () => changeStatus(entry.code, CYCLE[entry.status], kind) },
+    'span',
+    { class: `status status-${entry.status}`, 'data-testid': 'status-label', 'data-status-of': entry.code, 'data-status': entry.status, title: `${entry.symbol} ${entry.word}` },
     statusIcon(entry.status, `${entry.symbol} ${entry.word}`),
     entry.word,
   );
 }
 
-/** The checkbox of a step: ticked when the step is done. */
-function stepBox(step) {
-  return h('input', {
-    type: 'checkbox',
-    'data-testid': 'step-checkbox',
-    'data-status-of': step.code,
-    'data-status': step.status,
-    checked: step.status === 'done',
-    'aria-label': `${step.code} ${step.title ?? ''}`,
-    onchange: (event) => changeStatus(step.code, event.target.checked ? 'done' : 'todo'),
-  });
+/** The status of a step as a box that is ticked when the step is done; it states the status and is not a control. */
+function stepState(step) {
+  const done = step.status === 'done';
+  return h('span', { class: `step-state${done ? ' is-done' : ''}`, 'data-testid': 'step-state', 'data-status-of': step.code, 'data-status': step.status, role: 'img', 'aria-label': `${step.code} ${step.title ?? ''}：${t('words')[step.status]}` }, svgIcon(done ? ICONS.boxChecked : ICONS.box));
 }
 
 /** How many of the entries of a list are done. */
@@ -1168,7 +1158,7 @@ function row(entry, level, children = []) {
         if (entry.path && String(document.getSelection?.() ?? '') === '') showDocument(entry);
       },
     },
-    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepBox(entry) : statusButton(entry, level), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), progress, open),
+    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), progress, open),
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
 }
@@ -1795,7 +1785,7 @@ function draw() {
     state.scrollMode = 'auto';
     return;
   }
-  // The page moves to the next entry to work on when it may still do so — after the requirement was opened or a status changed — and stays where it is otherwise: the user folded a node, or had moved the page.
+  // The page moves to the next entry to work on when it may still do so — after the requirement was opened — and stays where it is otherwise: the user folded a node, or had moved the page.
   // The next entry to work on is always marked, so that the user sees where the page stands.
   if (state.autoScroll && state.autoScrollArmed && state.scrollMode !== 'keep') {
     scrollToNext();

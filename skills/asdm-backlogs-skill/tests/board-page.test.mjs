@@ -69,6 +69,21 @@ test('页面：an icon is drawn from its shapes and from its name alike, in a br
   assert.equal(draw('home').children.length, icons.home.length);
 });
 
+test('页面：a status is stated and never changed — nothing on the page writes a status', () => {
+  // The board is for watching the entries change while work goes on: the status of an entry is a label, the status of a step is the picture of a box.
+  assert.doesNotMatch(source, /api\('\/status'/);
+  assert.doesNotMatch(source, /'data-testid': '(status-button|step-checkbox)'/);
+  assert.match(source, /'data-testid': 'status-label'/);
+  assert.match(source, /'data-testid': 'step-state'/);
+  // Every element that states a status is a span, whatever entry it states it for.
+  const labels = [...source.matchAll(/class: `status status-/g)];
+  assert.ok(labels.length >= 2, 'the page states the status of a requirement and of an entry');
+  for (const label of labels) {
+    const opening = source.lastIndexOf('h(', label.index);
+    assert.match(source.slice(opening, opening + 24), /^h\(\s*'span'/, 'a status is stated by a span');
+  }
+});
+
 test('页面：the words of the two languages name the same things', () => {
   const words = vm.runInNewContext(`(${stated('const TEXT = ', '};')})`, {});
   assert.deepEqual(Object.keys(words), ['zh-CN', 'en-US']);

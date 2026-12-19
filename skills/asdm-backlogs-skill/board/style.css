@@ -822,15 +822,6 @@ select {
   color: var(--text-2);
 }
 
-/* The status of a requirement in the list of a plan: it is stated, not changed here */
-.status.is-static {
-  cursor: default;
-}
-
-.status.is-static:hover {
-  border-color: var(--border);
-}
-
 .card-code {
   color: var(--text-2);
   font-size: 12px;
@@ -1637,20 +1628,16 @@ select {
   background: var(--accent-soft);
 }
 
-/* The statuses */
+/* The statuses: they are stated as the documents hold them — the board does not change them */
 .status {
   flex: none;
   min-width: 104px;
   padding: 3px 10px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  cursor: pointer;
+  cursor: default;
   font-size: 13px;
   white-space: nowrap;
-}
-
-.status:hover {
-  border-color: currentColor;
 }
 
 .status-todo {
@@ -1679,11 +1666,22 @@ select {
   text-decoration: line-through;
 }
 
-.step-checkbox,
 input[type='checkbox'] {
   width: 16px;
   height: 16px;
   accent-color: var(--done);
+}
+
+/* The status of a step: a box that is ticked when the step is done — a picture, not a control */
+.step-state {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--todo);
+}
+
+.step-state.is-done {
+  color: var(--done);
 }
 
 @media (prefers-reduced-motion: reduce) {
