@@ -403,6 +403,24 @@ select {
   font-size: 13px;
 }
 
+/* The Hotfix entries follow the features of a requirement under a heading of their own */
+.group {
+  margin-top: 20px;
+}
+
+.group-title {
+  margin: 0 0 8px 4px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.level-hotfix > .row-main {
+  background: var(--surface-2);
+}
+
 /* The view of a requirement */
 .detail {
   display: flex;

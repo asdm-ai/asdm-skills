@@ -152,6 +152,7 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     slug: null,
     backlog: null,
     progress: { tasks: 2, tasksDone: 0, steps: 3, stepsDone: 0 },
+    hotfixes: [],
   });
   assert.equal(features.length, 1);
   assert.match(features[0].id, /^[0-9a-f-]{36}$/);

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkboxOf, decideSync, formatStatusLine, parseStatusLine, replaceLine, statusFromSymbol, symbolOf, writeStatus } from '../scripts/lib/status.mjs';
+import { checkboxOf, decideSync, formatStatusLine, parseStatusLine, replaceLine, statusFromSymbol, symbolOf, wordsOf, writeStatus } from '../scripts/lib/status.mjs';
 
 const DOC = `# REQ001 特性 1：第一特性
 
@@ -159,4 +159,71 @@ test('replaceLine keeps the line endings of a document with CRLF byte for byte',
   assert.equal(replaceLine('a\nb\nc', 2, () => 'B'), 'a\nB\nc');
   assert.equal(replaceLine('a\r\nb\r\n', 1, () => 'A'), 'A\r\nb\r\n');
   assert.throws(() => replaceLine('a\nb', 9, () => ''), /no line 9/);
+});
+
+const HOTFIX = `# REQ001 Hotfix 记录
+
+> 本需求套件里的特性合入之后发现的缺陷与调整。
+
+## 条目模板
+
+\`\`\`markdown
+## HOTFIX<n>：<标题>（YYYY-MM-DD 立档 · <状态>）
+
+**日期**：YYYY-MM-DD　**发现环节**：<发现它的地方>　**状态**：待排查
+
+### 问题
+\`\`\`
+
+## 当前条目
+
+## HOTFIX1：看板的列太窄（2026-12-19 立档 · 修复中）
+
+**日期**：2026-12-19　**发现环节**：看板的计划视图　**状态**：🔶 修复中
+
+### 问题
+
+列太窄。
+
+### 验证
+
+- [ ] **HOTFIX1.1**（界面·计划视图）：打开看板 → 每一列不窄于 260 像素。
+- [x] **HOTFIX1.2**（静态·样式）：样式文件里有列宽。
+
+## HOTFIX2：列表命令不显示计划（2026-12-19 立档 · 待排查）
+
+**日期**：2026-12-19　**发现环节**：list 命令　**状态**：待排查
+
+### 问题
+
+### 根因
+
+### 修复
+
+### 影响范围
+
+### 验证
+
+- [ ] **HOTFIX2.1**（静态·检查）：检查。
+
+### 与特性的关系
+
+与特性 3 的 \`list\` 有关。
+`;
+
+test('Hotfix：the status of an entry is written at the end of its line of dates and the checkbox of a verification step is ticked; every other byte stays', () => {
+  assert.equal(writeStatus(HOTFIX, 'HOTFIX1', 'done', { lang: 'zh-CN' }), HOTFIX.replace('**状态**：🔶 修复中', '**状态**：✅ 已落位'));
+  assert.equal(writeStatus(HOTFIX, 'HOTFIX1.1', 'done'), HOTFIX.replace('- [ ] **HOTFIX1.1**', '- [x] **HOTFIX1.1**'));
+  // An entry or a step that has the status already is left as it is.
+  assert.equal(writeStatus(HOTFIX, 'HOTFIX1.2', 'done'), HOTFIX);
+  assert.equal(writeStatus(HOTFIX, 'HOTFIX2', 'todo'), HOTFIX);
+  assert.throws(() => writeStatus(HOTFIX, 'HOTFIX1.1', 'doing'), /a step is either todo or done/);
+  assert.throws(() => writeStatus(HOTFIX, 'HOTFIX9', 'done'), /HOTFIX9 is not in the Hotfix record/);
+  assert.throws(() => writeStatus(HOTFIX, 'HOTFIX1', 'later'), /unknown status/);
+  assert.throws(() => writeStatus('## HOTFIX1：甲\n\n### 问题\n', 'HOTFIX1', 'done'), /has no line in the Hotfix record that states its status/);
+  // A Hotfix entry states the status with its own words.
+  assert.equal(wordsOf('done', 'en-US', { kind: 'hotfix' }), 'Landed');
+  assert.equal(wordsOf('doing', 'zh-CN', { kind: 'hotfix' }), '修复中');
+  assert.equal(wordsOf('done', 'en-US'), 'Done');
+  assert.equal(symbolOf('todo'), '⬜');
 });

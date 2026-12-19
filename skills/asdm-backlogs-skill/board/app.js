@@ -36,6 +36,8 @@ const TEXT = {
     tasks: (done, total) => `任务 ${done}/${total}`,
     steps: (done, total) => `步骤 ${done}/${total}`,
     words: { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' },
+    hotfixWords: { todo: '待排查', doing: '修复中', done: '已落位' },
+    hotfix: 'Hotfix',
     reserved: (slug) => `预留给 ${slug}`,
     noTitle: '（无标题）',
     loading: '正在读取…',
@@ -81,6 +83,8 @@ const TEXT = {
     tasks: (done, total) => `${done}/${total} tasks`,
     steps: (done, total) => `${done}/${total} steps`,
     words: { todo: 'not started', doing: 'in progress', done: 'done', blocked: 'blocked', cancelled: 'cancelled' },
+    hotfixWords: { todo: 'to triage', doing: 'being fixed', done: 'landed' },
+    hotfix: 'Hotfix',
     reserved: (slug) => `Reserved for ${slug}`,
     noTitle: '(no title)',
     loading: 'Loading…',
@@ -208,9 +212,9 @@ const selected = () => state.tree?.requirements.find((requirement) => requiremen
 const moveTo = (code, id) =>
   perform(() => api('/assign', { method: 'POST', body: { req: code, backlog: id } }), () => (id === null ? t('leftPlan', code) : t('moved', code, planName(id))), { focus: `[data-move="${code}"]` });
 
-/** Changes the status of an entry of the requirement that is open. */
-const changeStatus = (code, status) =>
-  perform(() => api('/status', { method: 'POST', body: { req: state.selected, code, status } }), () => t('statusChanged', code, t('words')[status]), {
+/** Changes the status of an entry of the requirement that is open; a Hotfix entry states the status with its own words. */
+const changeStatus = (code, status, kind = 'task') =>
+  perform(() => api('/status', { method: 'POST', body: { req: state.selected, code, status } }), () => t('statusChanged', code, (kind === 'hotfix' ? t('hotfixWords') : t('words'))[status]), {
     focus: `[data-status-of="${code}"]`,
   });
 
@@ -374,10 +378,10 @@ function planView() {
 }
 
 /** The button that states the status of a feature or of a task; a click moves it on to the next status. */
-function statusButton(entry) {
+function statusButton(entry, kind = 'task') {
   return h(
     'button',
-    { type: 'button', class: `status status-${entry.status}`, 'data-testid': 'status-button', 'data-status-of': entry.code, 'data-status': entry.status, onclick: () => changeStatus(entry.code, CYCLE[entry.status]) },
+    { type: 'button', class: `status status-${entry.status}`, 'data-testid': 'status-button', 'data-status-of': entry.code, 'data-status': entry.status, onclick: () => changeStatus(entry.code, CYCLE[entry.status], kind) },
     `${entry.symbol} ${entry.word}`,
   );
 }
@@ -401,7 +405,7 @@ function row(entry, level, children = []) {
   return h(
     'li',
     { class: `item-row level-${level}`, 'data-testid': 'item-row', 'data-code': entry.code, 'data-level': level },
-    h('div', { class: 'row-main' }, level === 'step' ? stepBox(entry) : statusButton(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), tools),
+    h('div', { class: 'row-main' }, level === 'step' ? stepBox(entry) : statusButton(entry, level), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), tools),
     children.length === 0 ? null : h('ol', { class: 'children' }, children),
   );
 }
@@ -451,7 +455,16 @@ function detailView(requirement) {
         h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => copyPath(requirement.path) }, t('copyPath')),
       ),
     ),
-    h('div', { class: 'detail-body' }, rows.length === 0 ? h('p', { class: 'empty' }, t('emptyDetail')) : h('ol', { class: 'tree' }, rows)),
+    h(
+      'div',
+      { class: 'detail-body' },
+      rows.length === 0 && requirement.hotfixes.length === 0 ? h('p', { class: 'empty' }, t('emptyDetail')) : null,
+      rows.length === 0 ? null : h('ol', { class: 'tree' }, rows),
+      // The Hotfix entries of the requirement follow its features, each with the verification steps below it.
+      requirement.hotfixes.length === 0
+        ? null
+        : h('section', { class: 'group', 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, t('hotfix')), h('ol', { class: 'tree' }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
+    ),
   );
 }
 

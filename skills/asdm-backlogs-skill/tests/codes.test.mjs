@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { changeRow, transaction } from '../scripts/lib/schema.mjs';
-import { featureCode, formatCode, kindOfCode, mustParseCode, nextFtNo, nextReqNo, parentCode, parseCode } from '../scripts/lib/codes.mjs';
+import { compareCodes, featureCode, formatCode, kindOfCode, mustParseCode, nextFtNo, nextLetter, nextReqNo, parentCode, parseCode } from '../scripts/lib/codes.mjs';
 import { addItem, NEEDS_SQLITE, openStore } from './helpers.mjs';
 
 test('parsing and formatting are inverse operations', () => {
@@ -96,4 +96,50 @@ test('the feature and the parent of a code are named', () => {
   assert.equal(parentCode('TASK2.1'), 'FT02');
   assert.equal(parentCode('FT02'), null);
   assert.equal(parentCode('REQ001'), null);
+});
+
+test('插入：the code of an inserted feature carries a capital letter, and so do its tasks and steps', () => {
+  for (const [text, kind, numbers, letter] of [
+    ['FT04A', 'ft', [4], 'A'],
+    ['FT12B', 'ft', [12], 'B'],
+    ['TASK4A.1', 'task', [4, 1], 'A'],
+    ['STEP4A.1.1', 'step', [4, 1, 1], 'A'],
+  ]) {
+    const code = parseCode(text);
+    assert.equal(code.kind, kind);
+    assert.deepEqual(code.numbers, numbers);
+    assert.equal(code.letter, letter);
+    assert.equal(formatCode(kind, numbers, { letter }), text);
+  }
+  // A code without a letter has no letter at all.
+  assert.equal('letter' in parseCode('FT04'), false);
+  assert.equal(formatCode('ft', [4]), 'FT04');
+  assert.equal(formatCode('task', [4, 1]), 'TASK4.1');
+  for (const text of ['FT4A', 'FT04AA', 'FT04a', 'TASK4A', 'TASK4AA.1', 'TASK4A.A', 'STEP4A.1', 'FT04A1']) assert.equal(parseCode(text), null, text);
+  assert.throws(() => formatCode('ft', [4], { letter: 'AB' }), /one capital letter/);
+  assert.throws(() => formatCode('ft', [4], { letter: 'a' }), /one capital letter/);
+  assert.throws(() => formatCode('req', [1], { letter: 'A' }), /only a feature, a task or a step has one/);
+  // The feature and the parent of a code with a letter are named with the letter.
+  assert.equal(featureCode('TASK4A.1'), 'FT04A');
+  assert.equal(featureCode('STEP4A.1.1'), 'FT04A');
+  assert.equal(featureCode('FT04A'), 'FT04A');
+  assert.equal(parentCode('STEP4A.1.1'), 'TASK4A.1');
+  assert.equal(parentCode('TASK4A.1'), 'FT04A');
+  assert.equal(parentCode('FT04A'), null);
+});
+
+test('插入：an inserted feature sorts after the feature it follows and before the next one', () => {
+  assert.deepEqual(['FT05', 'FT04B', 'FT04', 'FT04A', 'FT03'].sort(compareCodes), ['FT03', 'FT04', 'FT04A', 'FT04B', 'FT05']);
+  assert.deepEqual(['STEP4A.1.2', 'TASK4.2', 'STEP4A.1.1', 'TASK4A.1', 'TASK4.1'].sort(compareCodes), ['TASK4.1', 'TASK4.2', 'TASK4A.1', 'STEP4A.1.1', 'STEP4A.1.2']);
+  assert.equal(compareCodes('FT04A', 'FT04A'), 0);
+  // Codes that are not well formed sort by their text.
+  assert.equal(compareCodes('no code', 'FT01') !== 0, true);
+});
+
+test('插入：the next letter is the one after the largest letter in use', () => {
+  assert.equal(nextLetter(new Set()), 'A');
+  assert.equal(nextLetter(new Set(['A'])), 'B');
+  assert.equal(nextLetter(new Set(['A', 'C'])), 'D');
+  const all = new Set(Array.from({ length: 26 }, (_, index) => String.fromCharCode(65 + index)));
+  assert.throws(() => nextLetter(all), /A to Z/);
 });

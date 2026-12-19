@@ -150,11 +150,11 @@ function send(res, status, data, headers) {
 const sendJson = (res, status, value) => send(res, status, JSON.stringify(value), { 'content-type': 'application/json; charset=utf-8' });
 
 /** The status of an entry as a line of a message states it: the symbol and the word in the working language. */
-function labelOf(status, lang) {
-  return `${symbolOf(status, { todoSymbol: '⬜' })} ${wordsOf(status, lang)}`;
+function labelOf(status, lang, kind = 'task') {
+  return `${symbolOf(status, { todoSymbol: '⬜' })} ${wordsOf(status, lang, { kind })}`;
 }
 
-/** `GET /api/tree`: the requirements with their features, tasks and steps, the plan each requirement is in and its progress, after the workspace was kept in step; the problems the run found go along. */
+/** `GET /api/tree`: the requirements with their features, tasks and steps, their Hotfix entries with the verification steps, the plan each requirement is in and its progress, after the workspace was kept in step; the problems the run found go along. */
 function tree(ctx) {
   const { db, root, paths, lang } = ctx.workspace;
   const report = syncWorkspace(ctx.workspace);
@@ -172,7 +172,8 @@ function tree(ctx) {
     code: item.code,
     status: item.status,
     symbol: symbolOf(item.status, { todoSymbol: item.kind === 'req' || item.kind === 'ft' ? TODO_SYMBOL : '⬜' }),
-    word: wordsOf(item.status, lang),
+    // A Hotfix entry states its status with its own words.
+    word: wordsOf(item.status, lang, { kind: item.kind }),
     title: titles.get(`${item.path}|${item.code}`) ?? null,
     path: item.path,
   });
@@ -200,6 +201,10 @@ function tree(ctx) {
         backlog: plan ? { id: plan.id, name: plan.name, kind: plan.kind } : null,
         progress: { tasks: tasks.length, tasksDone: count(tasks, 'done'), steps: steps.length, stepsDone: count(steps, 'done') },
         features,
+        // The Hotfix entries of the requirement with their verification steps.
+        hotfixes: kids(item.id)
+          .filter((child) => child.kind === 'hotfix')
+          .map((entry) => ({ ...view(entry), steps: kids(entry.id).filter((child) => child.kind === 'step').map(view) })),
       };
     });
   return { lang, mode: getMeta(db, 'mode') ?? 'personal', requirements, problems: problemLines(report, lang), inConflict: hasProblems(report) };
@@ -216,10 +221,11 @@ function requirementOf(ctx, req) {
 
 /**
  * `POST /api/status` `{ req, code, status }`: changes the status of a feature,
- * a task or a step. The store takes the status first; the run of `sync` that
- * follows writes it into the document through the write-back of the status
- * module — the status line or the checkbox — and exports the ledger. A status
- * the document and the store disagree on is a conflict and is left alone.
+ * a task, a step or a Hotfix entry. The store takes the status first; the run
+ * of `sync` that follows writes it into the document through the write-back
+ * of the status module — the status line, the line of dates of a Hotfix entry
+ * or the checkbox — and exports the ledger. A status the document and the
+ * store disagree on is a conflict and is left alone.
  */
 function setStatus(ctx, body) {
   const { db, root, lang } = ctx.workspace;
@@ -227,7 +233,7 @@ function setStatus(ctx, body) {
   const code = textOf(body, 'code');
   const status = textOf(body, 'status');
   const kind = kindOfCode(code);
-  if (!kind || kind === 'req') throw badRequest('code must be the code of a feature, a task or a step, for example TASK1.1');
+  if (!kind || kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
   const allowed = kind === 'step' ? STEP_STATUSES : ['todo', 'doing', 'done', 'blocked', 'cancelled'];
   if (!allowed.includes(status)) throw badRequest(kind === 'step' ? 'a step is either todo or done' : 'status is todo, doing, done, blocked or cancelled');
   const requirement = requirementOf(ctx, req);
@@ -239,7 +245,7 @@ function setStatus(ctx, body) {
   if (!entry) throw notFound(`the document of ${req} no longer holds ${code}`);
   if (kind !== 'step' && entry.statusLine === null) throw new HttpError(409, `${code} has no status line in its document; write one before its status is changed here`);
   if (decideSync(entry.status, item.doc_status, item.status) === 'conflict') {
-    throw new HttpError(409, `${code}: the document says ${labelOf(entry.status, lang)}, the store says ${labelOf(item.status, lang)}; neither side is changed until the user decides`);
+    throw new HttpError(409, `${code}: the document says ${labelOf(entry.status, lang, kind)}, the store says ${labelOf(item.status, lang, kind)}; neither side is changed until the user decides`);
   }
   transaction(db, () => changeRow(db, 'item', item.id, { status }));
   const report = syncWorkspace(ctx.workspace);

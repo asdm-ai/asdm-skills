@@ -20,6 +20,63 @@ const FEATURE = `# REQ001 特性 1：登录
 - [ ] **STEP1.1.1**（静态·准备）：准备。
 `;
 
+// A Hotfix record with two entries that state all six sections; the first is being fixed, the second is to triage.
+const HOTFIX = `# REQ001 Hotfix 记录
+
+> 特性合入之后发现的缺陷与调整。
+
+## 当前条目
+
+## HOTFIX1：看板的列太窄（2026-12-19 立档 · 修复中）
+
+**日期**：2026-12-19　**发现环节**：看板的计划视图　**状态**：🔶 修复中
+
+### 问题
+
+列太窄。
+
+### 根因
+
+样式里的列宽太小。
+
+### 修复
+
+把列宽调大。
+
+### 影响范围
+
+看板的计划视图。
+
+### 验证
+
+- [ ] **HOTFIX1.1**（界面·计划视图）：打开看板 → 每一列不窄于 260 像素。
+- [x] **HOTFIX1.2**（静态·样式）：样式文件里有列宽。
+
+### 与特性的关系
+
+特性 4 的看板。
+
+## HOTFIX2：列表命令不显示计划（2026-12-19 立档 · 待排查）
+
+**日期**：2026-12-19　**发现环节**：list 命令　**状态**：待排查
+
+### 问题
+
+### 根因
+
+### 修复
+
+### 影响范围
+
+### 验证
+
+- [ ] **HOTFIX2.1**（静态·检查）：检查。
+
+### 与特性的关系
+
+特性 3 的 list。
+`;
+
 /** A workspace with two requirements, the first with a hand-written feature document, after a run of sync. */
 async function setup(t) {
   const { root, remove } = makeWorkspace();
@@ -279,4 +336,58 @@ test('an English workspace reports in English', { skip: NEEDS_SQLITE }, async (t
   assert.match(check.stdout, /^No problems were found\.\nWaiting for a run of sync: 0 statuses, 0 progress summaries, 0 records of the ledger\n$/);
   const list = await call(root, ['list']);
   assert.equal(list.stdout, 'REQ001  A Demo  ⏳ Not started\n  FT01  The First  ⏳ Not started\n    TASK1.1  Build  ⬜ Not started\n3 entries: 1 requirements, 1 features, 1 tasks, 0 steps.\n');
+});
+
+test('列表 Hotfix：the Hotfix entries of a requirement and their verification steps are listed with their status', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  writeFileSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'), HOTFIX);
+  assert.equal((await call(workspace.root, ['sync'])).code, 0);
+  const one = await call(workspace.root, ['list', '--req', 'REQ001']);
+  assert.equal(one.code, 0, one.stderr);
+  assert.equal(
+    one.stdout,
+    [
+      'REQ001  演示  ⏳ 待开始',
+      '  FT01  登录  ⏳ 待开始',
+      '    TASK1.1  建页  ⬜ 待开始',
+      '      STEP1.1.1  准备  ⬜ 待开始',
+      '  HOTFIX1  看板的列太窄  🔶 修复中',
+      '    HOTFIX1.1  计划视图  ⬜ 待开始',
+      '    HOTFIX1.2  样式  ✅ 已完成',
+      '  HOTFIX2  列表命令不显示计划  ⬜ 待排查',
+      '    HOTFIX2.1  检查  ⬜ 待开始',
+      '共 9 个条目：需求 1、特性 1、任务 1、步骤 4、Hotfix 2。',
+      '',
+    ].join('\n'),
+  );
+  // The filter by status takes the words of a Hotfix entry as well.
+  const fixing = await call(workspace.root, ['list', '--status', '修复中']);
+  assert.equal(fixing.stdout, '  HOTFIX1  看板的列太窄  🔶 修复中\n共 1 个条目：需求 0、特性 0、任务 0、步骤 0、Hotfix 1。\n');
+  const all = await call(workspace.root, ['list']);
+  assert.match(all.stdout, /共 10 个条目：需求 2、特性 1、任务 1、步骤 4、Hotfix 2。\n$/);
+  // Without a Hotfix record the total reads as before.
+  rmSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'));
+  assert.equal((await call(workspace.root, ['sync'])).code, 1);
+});
+
+test('检查 Hotfix：the changes of a Hotfix entry that wait for sync are counted, and a clean record has no problem', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  writeFileSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'), HOTFIX);
+  assert.equal((await call(workspace.root, ['sync'])).code, 0);
+  const clean = await call(workspace.root, ['check']);
+  assert.equal(clean.code, 0, clean.stderr);
+  assert.match(clean.stdout, /没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、账本记录 0 条\n/);
+  workspace.storeStatus('HOTFIX1', 'done');
+  writeFileSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'), readFileSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'), 'utf8').replace('- [ ] **HOTFIX2.1**', '- [x] **HOTFIX2.1**'));
+  const pending = await call(workspace.root, ['check']);
+  assert.equal(pending.code, 0, pending.stderr);
+  assert.match(pending.stdout, /待同步（运行 sync 处理）：状态 2 处、进度概要 0 份、账本记录 0 条\n/);
+  // A record that lacks a section is a document issue, stated without changing anything.
+  const before = workspace.snapshot();
+  writeFileSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'), HOTFIX.replace('### 根因\n\n### 修复\n\n### 影响范围\n\n### 验证\n\n- [ ] **HOTFIX2.1**', '### 修复\n\n### 验证\n\n- [ ] **HOTFIX2.1**'));
+  const issue = await call(workspace.root, ['check']);
+  assert.equal(issue.code, 1);
+  assert.match(issue.stdout, /文档问题（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-Hotfix-demo\.md 第 [0-9]+ 行：HOTFIX2 缺少「根因、影响范围」这几节\n/);
+  writeFileSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'), HOTFIX);
+  assert.equal(workspace.snapshot()[workspace.store], before[workspace.store]);
 });
