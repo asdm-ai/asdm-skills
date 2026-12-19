@@ -17,8 +17,12 @@ const TEXT = {
     trail: '所在位置',
     planView: '计划',
     plans: '计划',
-    workspaceTools: '工作区的工具栏',
     editWorkspace: '编辑工作区',
+    editPlan: '编辑计划',
+    statPlans: '计划',
+    statRequirements: '需求',
+    statFeatures: '特性',
+    statTasks: '任务',
     workspaceName: '工作区名称',
     workspaceDescription: '工作区说明',
     workspaceDescriptionPlaceholder: '这个工作区是做什么的（可选）',
@@ -103,8 +107,12 @@ const TEXT = {
     trail: 'Where you are',
     planView: 'Plans',
     plans: 'Plans',
-    workspaceTools: 'Tools of the workspace',
     editWorkspace: 'Edit the workspace',
+    editPlan: 'Edit the plan',
+    statPlans: 'Plans',
+    statRequirements: 'Requirements',
+    statFeatures: 'Features',
+    statTasks: 'Tasks',
     workspaceName: 'Name of the workspace',
     workspaceDescription: 'Description of the workspace',
     workspaceDescriptionPlaceholder: 'What this workspace is for (optional)',
@@ -303,6 +311,15 @@ const shown = () => JSON.stringify([state.lang, state.workspace, state.tree, sta
 /** A message that shows for a moment; one about a failure stays longer. */
 let toastTimer;
 function toast(message, { failure = false } = {}) {
+  // A message about a form that is open in the modal window is stated there: the window covers the message of the page.
+  if (modal.open) {
+    const inModal = modal.querySelector('[data-testid=modal-message]');
+    if (inModal) {
+      inModal.textContent = message;
+      inModal.hidden = false;
+    }
+    return;
+  }
   const element = find('[data-testid=toast]');
   element.textContent = message;
   element.classList.toggle('is-failure', failure);
@@ -496,18 +513,117 @@ function dropTarget(attributes, id) {
   };
 }
 
-/** The form that creates a plan, or changes the plan `plan`: its name, its description, its period and its status. It stands in the list of plans, where the plan's card is. */
+// ---- Dialogs: the forms of the plan page open in a modal window
+
+// The shapes of the icons of the page, drawn with lines that follow the colour of the button.
+const ICONS = {
+  edit: [{ d: 'M11.3 1.9l2.3 2.3-8.2 8.2-3 .7.7-3z' }],
+  close: [{ d: 'M3.5 3.5l9 9' }, { d: 'M12.5 3.5l-9 9' }],
+};
+
+/** An icon as an inline picture of 16 pixels. */
+function svgIcon(shapes) {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  for (const [attribute, value] of Object.entries({ viewBox: '0 0 16 16', 'aria-hidden': 'true' })) svg.setAttribute(attribute, value);
+  for (const attributes of shapes) {
+    const shape = document.createElementNS(namespace, 'path');
+    for (const [attribute, value] of Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...attributes })) shape.setAttribute(attribute, String(value));
+    svg.append(shape);
+  }
+  return svg;
+}
+
+/** The modal window of the page: every form — a plan, the workspace, a new requirement — opens in it, over the page. */
+const modal = h('dialog', { class: 'modal', 'data-testid': 'modal' });
+document.body.append(modal);
+
+/** The form that is open, by a key that changes from one form to another; `null` when none is. */
+function openFormKey() {
+  if (state.planForm !== null) return `plan:${state.planForm.id ?? 'new'}`;
+  if (state.workspaceForm) return 'workspace';
+  if (state.form === 'req') return 'req';
+  return null;
+}
+
+/**
+ * Opens a form in the modal window by a move of the user on `opener`: `open` brings
+ * the page into the state of that form, and the focus goes back to the
+ * button that opened it when the window closes. The page is drawn again
+ * while the window is open, and the button is a new element by then: the way
+ * to it is kept, as a selector, not the element.
+ */
+function openFormFrom(opener, open) {
+  const way = opener.dataset.planEdit !== undefined ? `[data-plan-edit="${opener.dataset.planEdit}"]` : opener.dataset.testid ? `[data-testid="${opener.dataset.testid}"]` : null;
+  modal.opener = way;
+  open();
+  render();
+}
+
+/** Closes every form of the modal window. */
+function closeForms() {
+  state.planForm = null;
+  state.workspaceForm = false;
+  state.form = null;
+  render();
+}
+
+// The modal window is dismissed with the Escape key or a click on the backdrop: the form that was open closes with it.
+modal.addEventListener('close', () => {
+  modal.dataset.form = '';
+  if (openFormKey() !== null) closeForms();
+  // The button that opened the window gets the focus back.
+  (typeof modal.opener === 'string' ? document.querySelector(modal.opener) : modal.opener)?.focus?.({ preventScroll: true });
+  modal.opener = null;
+});
+modal.addEventListener('click', (event) => {
+  if (event.target === modal) modal.close();
+});
+
+/**
+ * Brings the modal window in step with the page: the form that is open is
+ * shown in it, and the window closes when no form is open. A form is built
+ * once, when it opens — not at every drawing of the page — so that what was
+ * typed into it stays.
+ */
+function syncModal() {
+  const key = openFormKey();
+  if (key === null) {
+    if (modal.open) modal.close();
+    return;
+  }
+  if (modal.dataset.form === key) return;
+  const plan = state.planForm === null || state.planForm.id === null ? null : (state.backlogs.find((candidate) => candidate.id === state.planForm.id) ?? null);
+  const form = state.planForm !== null ? planForm(plan) : state.workspaceForm ? workspaceForm() : requirementForm();
+  modal.replaceChildren(h('p', { class: 'modal-message', 'data-testid': 'modal-message', role: 'alert', hidden: true }), form);
+  modal.setAttribute('aria-label', form.dataset.title);
+  modal.dataset.form = key;
+  if (!modal.open) {
+    // A form that opens by the page itself, not by a button, gives the focus back to the element that had it.
+    modal.opener ??= document.activeElement;
+    modal.showModal();
+  }
+  form.querySelector('input, select, textarea')?.focus();
+}
+
+/** The actions at the bottom of a form in the modal window: the way to carry it out and the way to close it without carrying it out. */
+function formActions(submit) {
+  return h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, submit), h('button', { type: 'button', class: 'btn btn-ghost', onclick: closeForms }, t('cancel')));
+}
+
+/** The form that creates a plan, or changes the plan `plan`: its name, its description, its period and its status. */
 function planForm(plan) {
   const name = h('input', { id: 'plan-name', 'data-testid': 'plan-name', required: true, maxlength: '80', placeholder: t('planNamePlaceholder'), autocomplete: 'off', value: plan?.name ?? '' });
-  const description = h('textarea', { id: 'plan-description', 'data-testid': 'plan-description', rows: '2', maxlength: '2000', placeholder: t('planDescriptionPlaceholder') }, plan?.description ?? '');
+  const description = h('textarea', { id: 'plan-description', 'data-testid': 'plan-description', rows: '3', maxlength: '2000', placeholder: t('planDescriptionPlaceholder') }, plan?.description ?? '');
   const startsOn = h('input', { type: 'date', id: 'plan-start', 'data-testid': 'plan-start', value: plan?.startsOn ?? '' });
   const endsOn = h('input', { type: 'date', id: 'plan-end', 'data-testid': 'plan-end', value: plan?.endsOn ?? '' });
   const status = h('select', { id: 'plan-status', 'data-testid': 'plan-status' }, Object.entries(t('planStatuses')).map(([value, label]) => h('option', { value, selected: (plan?.status ?? 'planning') === value }, label)));
   return h(
     'form',
     {
-      class: 'panel plan-form',
+      class: 'panel',
       'data-testid': 'plan-form',
+      'data-title': plan ? t('editPlan') : t('newPlan'),
       onsubmit: (event) => {
         event.preventDefault();
         const body = { name: name.value, description: description.value, startsOn: startsOn.value || null, endsOn: endsOn.value || null, status: status.value };
@@ -526,10 +642,13 @@ function planForm(plan) {
     name,
     h('label', { for: 'plan-description' }, t('planDescription')),
     description,
-    h('div', { class: 'plan-form-period' }, h('label', { for: 'plan-start' }, t('planStart')), startsOn, h('label', { for: 'plan-end' }, t('planEnd')), endsOn),
+    h('label', { for: 'plan-start' }, t('planStart')),
+    startsOn,
+    h('label', { for: 'plan-end' }, t('planEnd')),
+    endsOn,
     h('label', { for: 'plan-status' }, t('planStatus')),
     status,
-    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, plan ? t('save') : t('create')), h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => { state.planForm = null; render(); } }, t('cancel'))),
+    formActions(plan ? t('save') : t('create')),
   );
 }
 
@@ -542,6 +661,7 @@ function workspaceForm() {
     {
       class: 'panel',
       'data-testid': 'workspace-form',
+      'data-title': t('editWorkspace'),
       onsubmit: (event) => {
         event.preventDefault();
         perform(() => api('/workspace', { method: 'POST', body: { name: name.value, description: description.value } }), () => t('workspaceSaved'), { focus: '[data-testid="edit-workspace"]', done: () => (state.workspaceForm = false) });
@@ -551,7 +671,7 @@ function workspaceForm() {
     name,
     h('label', { for: 'workspace-description' }, t('workspaceDescription')),
     description,
-    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, t('save')), h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => { state.workspaceForm = false; render(); } }, t('cancel'))),
+    formActions(t('save')),
   );
 }
 
@@ -564,23 +684,23 @@ function requirementForm() {
     {
       class: 'panel',
       'data-testid': 'req-form',
+      'data-title': t('newReq'),
       onsubmit: (event) => {
         event.preventDefault();
-        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid="new-req"]', closeForm: true });
+        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid="new-req"]', done: () => (state.form = null) });
       },
     },
     h('label', { for: 'req-slug' }, t('reqSlug')),
     slug,
     h('label', { for: 'req-title' }, t('reqTitle')),
     title,
-    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, t('create')), h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => showForm(null) }, t('cancel'))),
+    formActions(t('create')),
   );
 }
 
 /** A card in the list of the plans: a drop target for a requirement, and the way to the plan's page of requirements; a plan that is not the unscheduled one can be changed and removed here. */
-function planCard({ id = null, name, status, description, startsOn, endsOn, requirements }) {
+function planCard({ id = null, name, status, description, requirements }) {
   const plan = id === null ? null : state.backlogs.find((candidate) => candidate.id === id);
-  if (plan && state.planForm !== null && state.planForm.id === id) return planForm(plan);
   const current = (state.plan ?? null) === id;
   const removing = state.confirmRemove === id;
   const remove = () => {
@@ -628,7 +748,7 @@ function planCard({ id = null, name, status, description, startsOn, endsOn, requ
         ? h(
             'span',
             { class: 'plan-actions' },
-            h('button', { type: 'button', class: 'link', 'data-testid': 'edit-plan', 'data-plan-edit': id, onclick: () => { state.planForm = { id }; state.confirmRemove = null; render(); } }, t('edit')),
+            h('button', { type: 'button', class: 'link', 'data-testid': 'edit-plan', 'data-plan-edit': id, onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id }; state.confirmRemove = null; }) }, t('edit')),
             h('button', { type: 'button', class: `link${removing ? ' is-danger' : ''}`, 'data-testid': 'remove-plan', 'data-plan-remove': id, onclick: remove }, removing ? t('confirmRemove') : t('remove')),
           )
         : null,
@@ -671,7 +791,7 @@ function planGroup(group) {
       { class: 'plan-group-body', hidden: group !== 'unscheduled' && groupFolded(group) },
       group === 'unscheduled'
         ? planCard({ id: null, name: t('unscheduled'), requirements })
-        : plans.map((plan) => planCard({ id: plan.id, name: plan.name, status: plan.status, description: plan.description, startsOn: plan.startsOn, endsOn: plan.endsOn, requirements: inPlan(plan.id).length })),
+        : plans.map((plan) => planCard({ id: plan.id, name: plan.name, status: plan.status, description: plan.description, requirements: inPlan(plan.id).length })),
     ),
   );
 }
@@ -688,17 +808,12 @@ function planPane() {
   return h(
     'aside',
     { class: 'tree-pane', 'data-testid': 'plan-pane' },
-    h('header', { class: 'tree-pane-head' }, h('span', {}, t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'new-plan', onclick: () => { state.planForm = { id: null }; state.confirmRemove = null; render(); } }, `＋ ${t('newPlan')}`))),
-    h(
-      'nav',
-      { class: 'tree-view plan-list', 'aria-label': t('plans') },
-      state.planForm !== null && state.planForm.id === null ? planForm(null) : null,
-      PLAN_GROUPS.map(planGroup),
-    ),
+    h('header', { class: 'tree-pane-head' }, h('span', {}, t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'new-plan', onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id: null }; state.confirmRemove = null; }) }, `＋ ${t('newPlan')}`))),
+    h('nav', { class: 'tree-view plan-list', 'aria-label': t('plans') }, PLAN_GROUPS.map(planGroup)),
   );
 }
 
-/** The requirements of the plan that is selected at the right, as a list of rows like the list of a requirement: a row is dragged onto a plan at the left, moved with its menu, or opened. */
+/** The requirements of the plan that is selected at the right, as a list of rows like the list of a requirement: a row is dragged onto a plan at the left, moved with its menu, or opened. The head of the list states how many there are and holds the way to make a requirement. */
 function requirementsPane(plan) {
   const requirements = inPlan(state.plan ?? null);
   return h(
@@ -708,39 +823,47 @@ function requirementsPane(plan) {
       'header',
       { class: 'doc-head' },
       h('div', { class: 'doc-title' }, h('span', { class: 'code' }, plan?.name ?? t('unscheduled')), h('span', { class: 'visually-hidden' }, t('plans')), plan ? h('span', { class: `plan-status ${plan.status}` }, t('planStatuses')[plan.status]) : null, plan ? h('span', { class: 'plan-period' }, periodText(plan)) : null),
-      h('span', { class: 'count' }, t('columnCount', requirements.length)),
+      h('span', { class: 'doc-tools' }, h('span', { class: 'count' }, t('columnCount', requirements.length)), h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, `＋ ${t('newReq')}`)),
     ),
     h('div', { class: 'plan-requirements-body' }, requirements.length === 0 ? h('p', { class: 'empty' }, t('emptyPlan', plan?.name ?? t('unscheduled'))) : h('ol', { class: 'tree', 'data-testid': 'plan-req-list' }, requirements.map(requirementRow))),
   );
 }
 
+/** The statistics of the workspace for the head of the plan page: how many plans, requirements, features and tasks it holds; a number that is only reserved is not a requirement. */
+function workspaceStats() {
+  const requirements = state.tree.requirements.filter((requirement) => !requirement.reserved);
+  const features = requirements.reduce((sum, requirement) => sum + requirement.features.length, 0);
+  const tasks = requirements.reduce((sum, requirement) => sum + requirement.features.reduce((count, feature) => count + feature.tasks.length, 0), 0);
+  return [
+    [t('statPlans'), state.backlogs.length],
+    [t('statRequirements'), requirements.length],
+    [t('statFeatures'), features],
+    [t('statTasks'), tasks],
+  ];
+}
+
+/** The head of the plan page: the name of the workspace with the directory it lives in below it — stated in passing — and what it is for; at the right the statistics of the workspace and, at the far right, the way to change the workspace, as an icon. */
+function workspaceHead(workspace) {
+  return h(
+    'header',
+    { class: 'detail-head workspace-head' },
+    h('div', { class: 'detail-title' }, h('h1', {}, workspace.name), h('div', { class: 'workspace-path', title: workspace.root }, workspace.root), workspace.description ? h('p', { class: 'workspace-note' }, workspace.description) : null),
+    h('ul', { class: 'workspace-stats', 'data-testid': 'workspace-stats' }, workspaceStats().map(([label, value]) => h('li', { class: 'stat', 'data-testid': 'stat', 'data-stat': label }, h('span', { class: 'stat-value' }, String(value)), h('span', { class: 'stat-label' }, label)))),
+    h('button', { type: 'button', class: 'icon-button', 'data-testid': 'edit-workspace', title: t('editWorkspace'), 'aria-label': t('editWorkspace'), onclick: (event) => openFormFrom(event.currentTarget, () => { state.workspaceForm = true; state.form = null; state.planForm = null; }) }, svgIcon(ICONS.edit)),
+  );
+}
+
 /**
  * The plan page, drawn like the page of a requirement: the head names the
- * workspace and states what it is for; the toolbar holds the way to change
- * that; below it the plans stand at the left and the requirements of the plan
- * that is selected at the right.
+ * workspace with its statistics; below it the plans stand at the left and
+ * the requirements of the plan that is selected at the right. The forms —
+ * a plan, the workspace, a new requirement — open in the modal window.
  */
 function planView() {
   const workspace = state.workspace;
   // A plan that is gone — removed while it was selected — is replaced by the requirements that are not scheduled.
   if (state.plan !== null && !state.backlogs.some((plan) => plan.id === state.plan)) state.plan = null;
-  return h(
-    'section',
-    { class: 'detail plan', 'data-testid': 'board' },
-    h(
-      'header',
-      { class: 'detail-head' },
-      h('div', { class: 'detail-title' }, h('div', { class: 'card-code' }, workspace.root), h('h1', {}, workspace.name), workspace.description ? h('p', { class: 'workspace-note' }, workspace.description) : null),
-    ),
-    h(
-      'div',
-      { class: 'req-toolbar plan-toolbar', role: 'toolbar', 'aria-label': t('workspaceTools') },
-      h('span', { class: 'spacer' }),
-      h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'edit-workspace', onclick: () => { state.workspaceForm = !state.workspaceForm; state.form = null; render(); } }, t('editWorkspace')),
-    ),
-    state.workspaceForm ? workspaceForm() : state.form === 'req' ? requirementForm() : null,
-    h('div', { class: 'split', 'data-testid': 'split' }, planPane(), requirementsPane(selectedPlan())),
-  );
+  return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), h('div', { class: 'split', 'data-testid': 'split' }, planPane(), requirementsPane(selectedPlan())));
 }
 
 /** The button that states the status of a feature or of a task; a click moves it on to the next status. */
@@ -924,9 +1047,9 @@ function barHeight(scrollTop) {
 
 /** Shows the bar of the requirement from the moment the toolbar sticks below it, and hides it again at the top of the page; what sticks in the page follows both. */
 function updateCompactHead() {
-  // The plan page has no bar of one line: its toolbar sticks at the top of the page, and what sticks in the page stays below the toolbar.
+  // The plan page has no bar of one line: what sticks in the page stays at the top of it.
   if (main.querySelector('[data-testid=compact-head]') === null) {
-    main.style.setProperty('--compact-top', main.querySelector('.plan-toolbar') ? 'var(--bar-height)' : '0px');
+    main.style.setProperty('--compact-top', '0px');
     return;
   }
   const height = barHeight(main.scrollTop);
@@ -1373,7 +1496,6 @@ function showNotice() {
 /** Draws the page from its state: the labels in the working language, the way to the page at the top, the notice and the view that is open. */
 function draw() {
   document.title = t('title');
-  find('[data-testid=new-req]').textContent = t('newReq');
   if (state.tree === null) return;
   const requirement = selected();
   // A requirement that is gone — removed or renumbered while it was open, which a live update can bring — closes the view of it, and the document with it.
@@ -1460,6 +1582,7 @@ function render({ route = 'replace' } = {}) {
   const codes = codesOfPage();
   document.title = codes.length > 0 ? `${codes.join(' ')} · ${t('title')}` : t('title');
   writeRoute(route);
+  syncModal();
 }
 
 // ---- The routes of the pages: the plan page, the list page of a requirement and the page of an entry
@@ -1657,12 +1780,11 @@ function showRoute(line = undefined) {
   if (route !== null) toast(t('noRequirement', route.code), { failure: true });
 }
 
-/** Opens one of the two forms — `plan`, `req` or none — and puts the focus on its first field. A change that waited while the form was open is drawn when the form closes. */
+/** Opens the form that makes a requirement, or closes it; a change that waited while it was open is drawn when it closes. */
 function showForm(form) {
   state.form = form;
   render();
-  if (form) main.querySelector('form input, form select')?.focus();
-  else applyPending();
+  if (!form) applyPending();
 }
 
 // ---- Live updates: the channel of the service and reading the workspace anew
@@ -1824,7 +1946,6 @@ function checkLive() {
 /** Starts the page: takes the token, reads the workspace and draws it; without a token, or when the service does not answer, the page says so. */
 async function start() {
   state.token = takeToken();
-  find('[data-testid=new-req]').addEventListener('click', () => showForm(state.form === 'req' ? null : 'req'));
   // The page stops moving by itself once the user moves it.
   main.addEventListener('scroll', () => {
     pageMovedByUser();
