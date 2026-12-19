@@ -428,10 +428,17 @@ function notify(ctx) {
   }
 }
 
-/** Whether a path is the route of the page of a requirement — `/requirements/REQnnn`, with or without a slash at the end — where the board serves its page, which opens that requirement. Only the code of a requirement makes such a route; other paths lead nowhere. */
-function requirementRoute(pathname) {
-  const match = /^\/requirements\/([^/]+)\/?$/.exec(pathname);
-  return match !== null && kindOfCode(match[1]) === 'req';
+/**
+ * Whether a path is a route of the pages of the board, where the board serves
+ * its page: the list page of a requirement — `/requirements/REQnnn`, with or
+ * without a slash at the end — or the page of an entry of a requirement — a
+ * feature, a task or a Hotfix entry, as `/requirements/REQnnn/TASKn.n`; a step
+ * has no page of its own. The page opens what the route names. Only codes of
+ * these kinds make such a route; other paths lead nowhere.
+ */
+function pageRoute(pathname) {
+  const match = /^\/requirements\/([^/]+)(?:\/([^/]+))?\/?$/.exec(pathname);
+  return match !== null && kindOfCode(match[1]) === 'req' && (match[2] === undefined || ['ft', 'task', 'hotfix'].includes(kindOfCode(match[2])));
 }
 
 /** Answers one request: the page without a token, the interface with the token of this start, and nothing to any other address than this machine. */
@@ -469,8 +476,8 @@ async function handle(ctx, req, res) {
       send(res, 204, '');
       return;
     }
-    // The page of a requirement is the page of the board itself, at the route of the requirement: the page opens that requirement there, so that a refresh stays on it.
-    const page = PAGES.get(url.pathname) ?? (requirementRoute(url.pathname) ? PAGES.get('/') : undefined);
+    // The page of a requirement, and the page of an entry of a requirement, is the page of the board itself, at the route of that page: the page opens what the route names there, so that a refresh stays on the page.
+    const page = PAGES.get(url.pathname) ?? (pageRoute(url.pathname) ? PAGES.get('/') : undefined);
     if (!page || req.method !== 'GET') throw notFound('there is nothing at this address');
     const file = new URL(page[0], PAGE_DIR);
     if (!existsSync(file)) throw notFound('the page of the board is not installed');

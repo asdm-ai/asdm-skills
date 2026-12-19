@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The plan page and the page of a requirement have routes of their own — `/` and `/requirements/<code>` — so that a refresh stays on the page. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are.
+// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The plan page, the list page of a requirement and the page of an entry of a requirement have routes of their own — `/`, `/requirements/<code>` and `/requirements/<code>/<entry>` — so that a refresh stays on the page. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are.
 
 import { renderMarkdown } from './markdown.js';
 
@@ -14,9 +14,8 @@ const CYCLE = { todo: 'doing', doing: 'done', done: 'todo', blocked: 'todo', can
 const TEXT = {
   'zh-CN': {
     title: 'ASDM backlogs 看板',
-    views: '视图',
+    trail: '所在位置',
     planView: '计划',
-    detailView: '需求详情',
     unscheduled: '未排期',
     newPlan: '新建计划',
     newReq: '新建需求',
@@ -62,6 +61,7 @@ const TEXT = {
     loading: '正在读取…',
     noToken: '缺少访问令牌：请用 asdm-backlogs board 打印的地址打开看板。',
     noRequirement: (code) => `没有打开 ${code} 的需求详情页：这个编号不存在，或者只是预留的编号。`,
+    noEntry: (code, requirement) => `${requirement} 里没有条目 ${code}，显示的是它的列表页。`,
     loadFailed: (message) => `看板读取失败：${message}`,
     failed: (message) => `没有完成：${message}`,
     statusChanged: (code, word) => `${code} 改为${word}`,
@@ -79,9 +79,8 @@ const TEXT = {
   },
   'en-US': {
     title: 'ASDM backlogs board',
-    views: 'Views',
+    trail: 'Where you are',
     planView: 'Plans',
-    detailView: 'Requirement',
     unscheduled: 'Not scheduled',
     newPlan: 'New plan',
     newReq: 'New requirement',
@@ -127,6 +126,7 @@ const TEXT = {
     loading: 'Loading…',
     noToken: 'The access token is missing: open the board at the address that asdm-backlogs board prints.',
     noRequirement: (code) => `The page of ${code} was not opened: there is no such requirement, or its number is only reserved.`,
+    noEntry: (code, requirement) => `${requirement} holds no entry ${code}; its list page is shown instead.`,
     loadFailed: (message) => `The board could not be read: ${message}`,
     failed: (message) => `Not carried out: ${message}`,
     statusChanged: (code, word) => `${code} is ${word}`,
@@ -164,6 +164,8 @@ const state = {
   foldMode: 'done',
   // The document shown at the right of the tree of the entries: its path, the entry it was opened for, the line to show first, and its text once it was read.
   doc: null,
+  // The entry whose page is open — a feature, a task or a Hotfix entry — by its code; `null` on the list page of a requirement and on the plan page.
+  page: null,
   objectUrls: [],
   // How far the tree of the entries was scrolled when the page was drawn last.
   treeScroll: 0,
@@ -866,17 +868,40 @@ function documentPane() {
 
 /**
  * Shows the document of an entry beside the tree of the entries, at the
- * entry's place. A document that is shown already is only moved to the
+ * entry's place. A feature, a task or a Hotfix entry has a page of its own at
+ * a route of its own: that page is opened there, so that the address of the
+ * browser leads back to it. A step has no page of its own — when it is
+ * reached from the list of the requirement, the page of the entry it stands
+ * under is opened at the step; while a page is open, the document is only
+ * moved to the step. A document that is shown already is only moved to the
  * entry; another one is read from the service first.
  */
 function showDocument(entry) {
   if (!entry?.path) return;
-  const known = state.doc?.path === entry.path && state.doc.text !== undefined;
-  if (!known) revokeImages();
-  state.doc = { path: entry.path, line: entry.line ?? 1, code: entry.code, locate: true, ...(known ? { text: state.doc.text } : {}) };
+  const requirement = selected();
+  const page = findEntry(requirement, entry.code);
+  if (page && page.path === entry.path) {
+    navigate(routeOfEntry(requirement.code, page.code));
+    return;
+  }
+  const above = state.doc === null ? parentOf(requirement, entry) : null;
+  // Only a step stands under an entry that holds it in its own document.
+  if (above && above.path === entry.path) {
+    navigate(routeOfEntry(requirement.code, above.code), entry.line);
+    return;
+  }
+  const known = putDocument(entry);
   state.scrollMode = 'keep';
   render();
   if (!known) loadDocument(state.doc);
+}
+
+/** Puts the document of an entry in the reading view, at the entry's place, without drawing the page; returns whether its text has to be read first. */
+function putDocument(entry) {
+  const known = state.doc?.path === entry.path && state.doc.text !== undefined;
+  if (!known) revokeImages();
+  state.doc = { path: entry.path, line: entry.line ?? 1, code: entry.code, locate: true, ...(known ? { text: state.doc.text } : {}) };
+  return known;
 }
 
 /** Reads the text of a document for the reading view; the view states it when the document cannot be read. */
@@ -893,8 +918,14 @@ async function loadDocument(doc) {
   render();
 }
 
-/** Leaves the reading view: the entries are the list again, and the page may move to the next entry to work on. */
+/** Leaves the reading view for the list of the requirement — its page, at a route of its own; when the address already leads there, the document is simply closed. */
 function backToList() {
+  const requirement = selected();
+  const route = requirement ? routeOf(requirement.code) : PLAN_ROUTE;
+  if (route !== window.location.pathname) {
+    navigate(route);
+    return;
+  }
   revokeImages();
   state.doc = null;
   state.autoScrollArmed = true;
@@ -1048,14 +1079,11 @@ function showNotice() {
   element.replaceChildren(...(lines.length === 0 ? [] : [h('strong', {}, t('problems', lines.length)), h('ul', {}, lines.map((line) => h('li', {}, line)))]));
 }
 
-/** Draws the page from its state: the labels in the working language, the tabs, the notice and the view that is open. */
+/** Draws the page from its state: the labels in the working language, the way to the page at the top, the notice and the view that is open. */
 function draw() {
   document.title = t('title');
-  find('[data-testid=view-plan]').textContent = t('planView');
-  find('[data-testid=view-detail]').textContent = t('detailView');
   find('[data-testid=new-plan]').textContent = t('newPlan');
   find('[data-testid=new-req]').textContent = t('newReq');
-  find('[data-testid=views]').setAttribute('aria-label', t('views'));
   if (state.tree === null) return;
   const requirement = selected();
   // A requirement that is gone — removed or renumbered while it was open, which a live update can bring — closes the view of it, and the document with it.
@@ -1066,10 +1094,7 @@ function draw() {
       state.doc = null;
     }
   }
-  find('[data-testid=view-plan]').classList.toggle('is-active', state.view === 'plan');
-  const detailTab = find('[data-testid=view-detail]');
-  detailTab.hidden = state.view !== 'detail';
-  detailTab.classList.toggle('is-active', state.view === 'detail');
+  drawTrail();
   // The switch for scrolling by itself belongs to the view of a requirement.
   const autoScrollSwitch = find('[data-testid=auto-scroll-switch]');
   // In the reading view the page stands on the document, so the switch for scrolling by itself is not shown.
@@ -1140,37 +1165,132 @@ function render({ route = 'replace' } = {}) {
   draw();
   state.drawn = shown();
   if (state.tree === null) return;
-  const requirement = selected();
-  document.title = state.view === 'detail' && requirement ? `${requirement.code} · ${t('title')}` : t('title');
+  const codes = codesOfPage();
+  document.title = codes.length > 0 ? `${codes.join(' ')} · ${t('title')}` : t('title');
   writeRoute(route);
 }
 
-// ---- The routes of the pages: the plan page and the page of a requirement
+// ---- The routes of the pages: the plan page, the list page of a requirement and the page of an entry
 
 /** The route of the plan page: the root of the board. */
 const PLAN_ROUTE = '/';
 
-/** The route of the page of a requirement. */
+/** The route of the list page of a requirement. */
 const routeOf = (code) => `/requirements/${encodeURIComponent(code)}`;
 
-/** The code of the requirement a route names, or `null` when the route is not the route of a requirement. */
-function codeOfRoute(pathname) {
-  const match = /^\/requirements\/(REQ[0-9]{3,})\/?$/.exec(pathname);
-  return match ? match[1] : null;
+/** The route of the page of an entry of a requirement — a feature, a task or a Hotfix entry, by its code; a step has no page of its own. */
+const routeOfEntry = (requirement, code) => `${routeOf(requirement)}/${encodeURIComponent(code)}`;
+
+/**
+ * What a route names, or `null` when it is not a route of the pages: the code
+ * of the requirement, and the code of the entry when the route is the page
+ * of an entry.
+ */
+function readRoute(pathname) {
+  const match = /^\/requirements\/(REQ[0-9]{3,})(?:\/([^/]+))?\/?$/.exec(pathname);
+  return match ? { code: match[1], entry: match[2] ?? null } : null;
+}
+
+/** The feature, the task or the Hotfix entry of a requirement that a code names, or `null` when there is none; a step is not looked for, as it has no page of its own. */
+function findEntry(requirement, code) {
+  if (!requirement || code === undefined || code === null) return null;
+  return (
+    requirement.features.find((feature) => feature.code === code) ??
+    requirement.features.flatMap((feature) => feature.tasks).find((task) => task.code === code) ??
+    requirement.hotfixes.find((entry) => entry.code === code) ??
+    null
+  );
+}
+
+/** The entry above an entry — the feature of a task, the task or the Hotfix entry of a step — or `null` when there is none. */
+function parentOf(requirement, entry) {
+  if (!requirement || !entry) return null;
+  for (const feature of requirement.features) {
+    if (feature.tasks.some((task) => task.code === entry.code)) return feature;
+    const task = feature.tasks.find((item) => item.steps.some((step) => step.code === entry.code));
+    if (task) return task;
+  }
+  return requirement.hotfixes.find((hotfix) => hotfix.steps.some((step) => step.code === entry.code)) ?? null;
+}
+
+/** The entry whose page is open, or `null` when the page is not the page of an entry — the list of a requirement or the plan page. A document reached by a link, or the Plan of the requirement, is shown on the page it was reached from. */
+function pageEntry() {
+  const requirement = state.view === 'detail' ? selected() : null;
+  const entry = requirement ? findEntry(requirement, state.page) : null;
+  // An entry that is gone — removed or renumbered while its page was open — closes its page.
+  if (!entry) state.page = null;
+  return entry;
+}
+
+/** The codes of the pages above the page that is open, from the requirement to the entry whose page it is, for the bar at the top and the title of the tab. */
+function codesOfPage() {
+  const requirement = state.view === 'detail' ? selected() : null;
+  if (!requirement) return [];
+  const entry = pageEntry();
+  const above = [];
+  for (let parent = entry ? parentOf(requirement, entry) : null; parent; parent = parentOf(requirement, parent)) above.unshift(parent.code);
+  return [requirement.code, ...above, ...(entry ? [entry.code] : [])];
+}
+
+/**
+ * Draws the way to the page that is open in the bar at the top of the page:
+ * the plan page, the requirement and each entry above the page of an entry,
+ * by their codes — the titles stay out of the bar. Each of them but the page
+ * itself leads to its page; the page that is open is marked as the current
+ * one. It stands for the tabs of the views that were there before: the codes
+ * name the pages a move of the user can go to.
+ */
+function drawTrail() {
+  const nav = find('[data-testid=views]');
+  nav.setAttribute('aria-label', t('trail'));
+  const requirement = state.view === 'detail' ? selected() : null;
+  const crumbs = [{ label: t('planView'), route: PLAN_ROUTE }];
+  if (requirement) {
+    const entry = pageEntry();
+    crumbs.push({ label: requirement.code, route: routeOf(requirement.code) });
+    for (let parent = entry ? parentOf(requirement, entry) : null; parent; parent = parentOf(requirement, parent)) crumbs.push({ label: parent.code, route: routeOfEntry(requirement.code, parent.code) });
+    if (entry) crumbs.push({ label: entry.code, route: null });
+  }
+  const last = crumbs.length - 1;
+  nav.replaceChildren(
+    ...crumbs.flatMap((crumb, index) => {
+      const label = { 'data-testid': 'crumb', 'data-code': index === 0 ? '' : crumb.label };
+      return [
+        ...(index === 0 ? [] : [h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '›')]),
+        index === last
+          ? h('span', { ...label, class: 'tab is-active', 'aria-current': 'page' }, crumb.label)
+          : h('button', { ...label, type: 'button', class: 'tab', onclick: () => navigate(crumb.route) }, crumb.label),
+      ];
+    }),
+  );
+}
+
+/**
+ * Goes to the page a route names by a move of the user: the route is added to
+ * the history of the browser and the page is shown. `line` places the
+ * document of the page's entry at a line other than the entry's own — at a
+ * step, which has no page of its own.
+ */
+function navigate(route, line = undefined) {
+  if (route === window.location.pathname) return;
+  window.history.pushState(null, '', route);
+  showRoute(line);
 }
 
 /**
  * Puts the address of the browser in step with the page that is open, when
- * the two differ: the plan page is at the root of the board and the page of
- * a requirement at `/requirements/<code>`, so that a refresh stays on the
- * page, and the history of the browser holds an entry of its own for each of
- * them. A move of the user adds an entry to the history; anything else
- * replaces the address — a route that differs by a slash only, or a page
- * whose requirement is gone.
+ * the two differ: the plan page is at the root of the board, the list page of
+ * a requirement at `/requirements/<code>` and the page of an entry at
+ * `/requirements/<code>/<entry>`, so that a refresh stays on the page, and the
+ * history of the browser holds an entry of its own for each of them. A move
+ * of the user adds an entry to the history; anything else replaces the
+ * address — a route that differs by a slash only, or a page whose
+ * requirement or entry is gone.
  */
 function writeRoute(mode) {
-  const requirement = selected();
-  const route = state.view === 'detail' && requirement ? routeOf(requirement.code) : PLAN_ROUTE;
+  const requirement = state.view === 'detail' ? selected() : null;
+  const entry = pageEntry();
+  const route = !requirement ? PLAN_ROUTE : entry ? routeOfEntry(requirement.code, entry.code) : routeOf(requirement.code);
   if (route === window.location.pathname) return;
   if (mode === 'push') window.history.pushState(null, '', route);
   else window.history.replaceState(null, '', route);
@@ -1180,10 +1300,13 @@ function writeRoute(mode) {
 function showView(view, { route = 'push' } = {}) {
   state.view = view;
   state.form = null;
-  // The requirement opens on its list; a document that was read is closed with the view.
-  if (view !== 'detail' && state.doc !== null) {
-    revokeImages();
-    state.doc = null;
+  // The requirement opens on its list; a document that was read is closed with the view, and so is the page of an entry.
+  if (view !== 'detail') {
+    state.page = null;
+    if (state.doc !== null) {
+      revokeImages();
+      state.doc = null;
+    }
   }
   // Opening a requirement lets the page move to the next entry to work on again.
   if (view === 'detail') {
@@ -1194,16 +1317,19 @@ function showView(view, { route = 'push' } = {}) {
 }
 
 /**
- * Shows the page a route names, as the browser goes back and forward and
- * when the page is opened: the plan page, or the page of the requirement the
- * route names. The address is not written into the history — only replaced
- * when it does not lead to the page it names: a requirement the workspace
- * does not hold, or a number that is only reserved, shows the plan page
- * instead, and that is said.
+ * Shows the page a route names, as the browser goes back and forward, when
+ * the page is opened and when the user moves to a page: the plan page, the
+ * list page of a requirement, or the page of an entry — its document beside
+ * the tree, at the entry's place or at the line `line` names. The address is
+ * not written into the history — only replaced when it does not lead to the
+ * page it names: a requirement the workspace does not hold, or a number that
+ * is only reserved, shows the plan page instead; an entry the requirement
+ * does not hold shows the list page of the requirement instead; and that is
+ * said.
  */
-function showRoute() {
-  const code = codeOfRoute(window.location.pathname);
-  const requirement = code === null ? null : (state.tree?.requirements.find((candidate) => candidate.code === code) ?? null);
+function showRoute(line = undefined) {
+  const route = readRoute(window.location.pathname);
+  const requirement = route === null ? null : (state.tree?.requirements.find((candidate) => candidate.code === route.code) ?? null);
   const page = requirement && !requirement.reserved ? requirement : null;
   if (page) {
     // A document that was read belongs to the requirement it was read in.
@@ -1212,11 +1338,28 @@ function showRoute() {
       state.doc = null;
     }
     state.selected = page.code;
+    const entry = route.entry === null ? null : findEntry(page, route.entry);
+    if (entry) {
+      state.page = entry.code;
+      const known = putDocument(entry);
+      if (line !== undefined) state.doc.line = line;
+      showView('detail', { route: 'replace' });
+      if (!known) loadDocument(state.doc);
+      return;
+    }
+    // The list page of the requirement, with the whole width of the page.
+    state.page = null;
+    if (state.doc !== null) {
+      revokeImages();
+      state.doc = null;
+    }
     showView('detail', { route: 'replace' });
+    if (route.entry !== null) toast(t('noEntry', route.entry, page.code), { failure: true });
     return;
   }
+  state.page = null;
   showView('plan', { route: 'replace' });
-  if (code !== null) toast(t('noRequirement', code), { failure: true });
+  if (route !== null) toast(t('noRequirement', route.code), { failure: true });
 }
 
 /** Opens one of the two forms — `plan`, `req` or none — and puts the focus on its first field. A change that waited while the form was open is drawn when the form closes. */
@@ -1388,8 +1531,6 @@ async function start() {
   state.token = takeToken();
   find('[data-testid=new-plan]').addEventListener('click', () => showForm(state.form === 'plan' ? null : 'plan'));
   find('[data-testid=new-req]').addEventListener('click', () => showForm(state.form === 'req' ? null : 'req'));
-  find('[data-testid=view-plan]').addEventListener('click', () => showView('plan'));
-  find('[data-testid=view-detail]').addEventListener('click', () => showView('detail'));
   // The page stops moving by itself once the user moves it.
   main.addEventListener('scroll', () => {
     pageMovedByUser();
@@ -1436,7 +1577,7 @@ async function start() {
   document.addEventListener('visibilitychange', checkLive);
   setInterval(checkLive, 10000);
   // Going back and forward in the browser shows the page its address names.
-  window.addEventListener('popstate', showRoute);
+  window.addEventListener('popstate', () => showRoute());
   // The channel opens before the workspace is read, so that a change that comes in between is told as well.
   connectEvents();
   try {

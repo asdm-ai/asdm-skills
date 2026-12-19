@@ -132,9 +132,11 @@ select {
   height: 24px;
 }
 
+/* The way to the page that is open at the top of the page: the plan page and each page above the one that is open, by their codes, separated by a chevron; the page that is open is marked and is not a button */
 .views {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 0;
   padding: 3px;
   background: var(--surface-2);
   border-radius: 999px;
@@ -153,6 +155,16 @@ select {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow);
+}
+
+.tab[aria-current='page'] {
+  cursor: default;
+}
+
+.crumb-sep {
+  padding: 0 4px;
+  color: var(--text-2);
+  font-size: 13px;
 }
 
 .tools {
