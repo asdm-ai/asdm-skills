@@ -699,31 +699,28 @@ select {
   height: 18px;
 }
 
-.dot {
+/* The icon of the status of an entry in the tree: the shape tells the status, the colour repeats it */
+.status-icon {
   flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  color: var(--todo);
 }
 
-.dot.status-todo {
-  background: var(--todo);
+.status-icon.status-doing {
+  color: var(--doing);
 }
 
-.dot.status-doing {
-  background: var(--doing);
+.status-icon.status-done {
+  color: var(--done);
 }
 
-.dot.status-done {
-  background: var(--done);
+.status-icon.status-blocked {
+  color: var(--blocked);
 }
 
-.dot.status-blocked {
-  background: var(--blocked);
-}
-
-.dot.status-cancelled {
-  background: var(--cancelled);
+.status-icon.status-cancelled {
+  color: var(--cancelled);
 }
 
 .tree-node .code {

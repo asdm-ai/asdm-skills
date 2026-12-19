@@ -682,7 +682,37 @@ function treePane(requirement) {
   );
 }
 
-/** One node of the tree: a fold button for a node with children, a dot in the colour of its status, its code and its title. */
+// The icon of every status, as the shapes it is drawn from: a shape of its own and a colour of its own, so that the status can be told apart without relying on the colour. `SURFACE` names the colour of the page, for the bar across the ring of a blocked entry.
+const RING = ['circle', { cx: 8, cy: 8, r: 6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6 }];
+const STATUS_ICONS = {
+  todo: [RING],
+  doing: [RING, ['path', { d: 'M8 2a6 6 0 0 1 0 12z', fill: 'currentColor' }]],
+  done: [RING, ['path', { d: 'M5 8.2l2 2 4-4.4', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }]],
+  blocked: [
+    ['circle', { cx: 8, cy: 8, r: 6.5, fill: 'currentColor' }],
+    ['path', { d: 'M4.6 8h6.8', stroke: 'SURFACE', 'stroke-width': 1.8, 'stroke-linecap': 'round' }],
+  ],
+  cancelled: [RING, ['path', { d: 'M3.9 12.1l8.2-8.2', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round' }]],
+};
+
+/** The icon of a status as an inline picture: an empty ring for not started, a half-filled ring for in progress, a ring with a check for done, a filled ring with a bar for blocked, a ring with a slash for cancelled. */
+function statusIcon(status, word) {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  for (const [name, value] of Object.entries({ class: `status-icon status-${status}`, viewBox: '0 0 16 16', 'aria-hidden': 'true', title: word })) svg.setAttribute(name, value);
+  for (const [tag, attributes] of STATUS_ICONS[status] ?? STATUS_ICONS.todo) {
+    const shape = document.createElementNS(namespace, tag);
+    for (const [name, value] of Object.entries(attributes)) {
+      // A colour named in words is set as a style, so that it follows the page; everything else is an attribute of the shape.
+      if (value === 'SURFACE') shape.style.stroke = 'var(--surface)';
+      else shape.setAttribute(name, String(value));
+    }
+    svg.append(shape);
+  }
+  return svg;
+}
+
+/** One node of the tree: a fold button for a node with children, the icon of its status, its code and its title. */
 function treeNode(entry, level, children = []) {
   const foldable = children.length > 0;
   const folded = foldable && isFolded(entry);
@@ -707,7 +737,7 @@ function treeNode(entry, level, children = []) {
         },
       },
       foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }),
-      h('span', { class: `dot status-${entry.status}`, 'aria-hidden': 'true' }),
+      statusIcon(entry.status, `${entry.symbol} ${entry.word}`),
       h('span', { class: 'code' }, entry.code),
       h('span', { class: 'node-title' }, entry.title ?? t('noTitle')),
       h('span', { class: 'visually-hidden' }, `${entry.symbol} ${entry.word}`),

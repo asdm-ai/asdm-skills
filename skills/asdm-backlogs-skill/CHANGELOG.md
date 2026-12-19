@@ -54,3 +54,5 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   HOTFIX3——需求详情视图的各个区域之间不再有空白：需求标题栏、条目列表，以及阅读视图里的条目树和文档彼此相接，用线条分隔。需求标题栏滚出页面之后，由一个单行的栏代替，只保留返回按钮、需求的编号、标题与状态，不再重复标题栏里的工具（移到计划、打开文档、复制路径）。条目树与文档的标题栏停在单行栏的下方，页面滚动到的位置同样在它下方。
   The bar of the requirement, the head of the tree and the head of the document share one height, so that their lines lie at the same height.
   单行栏、条目树的标题栏与文档的标题栏共用同一个高度，它们的横线位于同一高度。
+- HOTFIX4 — every entry of the tree in the reading view shows the icon of its status instead of a dot of a colour: an empty ring for not started, a half-filled ring for in progress, a ring with a check for done, a filled ring with a bar for blocked, a ring with a slash for cancelled. The shapes differ as well as the colours, so that the status can be told apart without relying on the colour; the words of the status are the tool tip of the icon.
+  HOTFIX4——阅读视图的条目树里，每个条目的状态用一个图标显示，不再是只有颜色区别的小圆点：待开始是空心圆环，进行中是半填充的圆环，已完成是带对勾的圆环，阻塞是带横条的实心圆，已取消是带斜线的圆环。五种状态的形状和颜色都不同，不依赖颜色也能分辨；鼠标悬停在图标上显示状态的文字。
