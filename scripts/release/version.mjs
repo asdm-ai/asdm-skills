@@ -4,9 +4,10 @@
 //
 //   node scripts/release/version.mjs --skill <name> --base <major.minor> [--write] [--dry-run]
 //
-// A version is <major.minor>.<yyyymmdd>-<n>. The date is the UTC date of the run; n is the number of tags
-// the skill already has for that date and base, plus one. Without --write nothing is modified and the
-// version is printed. With --write it is written to the files below and printed:
+// A version is <major.minor>.<yyyymmdd>-<n>. The date is the day of the run in the release time zone
+// (RELEASE_TIME_ZONE below); n is the number of tags the skill already has for that date and base, plus
+// one. Without --write nothing is modified and the version is printed. With --write it is written to the
+// files below and printed:
 //
 //   skills/<name>/SKILL.md                  metadata.version
 //   skills/<name>/CHANGELOG.md              the "Unreleased" heading becomes the version and its date
@@ -42,9 +43,25 @@ const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---/;
 const META_VERSION = /^([ \t]+version:[ \t]*)(?:"[^"\s]+"|[^\s"\r\n]+)(?=\r?$)/m;
 const UNRELEASED = /^## \[Unreleased\b[^\]]*\]([^\r\n]*)/m;
 
-/** The UTC date of `now` as yyyymmdd. */
-export function utcDate(now = new Date()) {
-  return now.toISOString().slice(0, 10).replace(/-/g, '');
+/**
+ * The time zone the date of a version is counted in: the local time zone of the maintainers. The
+ * release workflow runs on a machine whose clock is set to UTC; without this, a release made in the
+ * evening — or any time before eight in the morning in Shanghai — would carry the date of the day
+ * before. With the time zone stated here, a run on the maintainers' machine and a run of the workflow
+ * number a release with the same day.
+ */
+export const RELEASE_TIME_ZONE = 'Asia/Shanghai';
+
+/** The date of `now` in `timeZone` as yyyymmdd, whatever the clock of the machine is set to. */
+export function releaseDate(now = new Date(), timeZone = RELEASE_TIME_ZONE) {
+  let parts;
+  try {
+    parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
+  } catch {
+    throw new Error(`unknown time zone: ${timeZone}`);
+  }
+  const part = (type) => parts.find((piece) => piece.type === type)?.value;
+  return `${part('year')}${part('month')}${part('day')}`;
 }
 
 /** `yyyymmdd` as the ISO date the changelog headings use. */
@@ -186,7 +203,7 @@ function main(argv) {
 
   let version;
   try {
-    const date = utcDate();
+    const date = releaseDate();
     version = nextVersion({ skill, base, date, tags: listTags() });
     if (write) applyVersion({ root: repositoryRoot, skill, version, date });
   } catch (error) {

@@ -347,7 +347,7 @@ Every message and what to do about it: [troubleshooting](../../skills/azure-devo
 
 ## 9. Versions, updates, help and contributing
 
-A version has the form `<major>.<minor>.<yyyymmdd>-<n>`, for example `0.1.20261216-1`: the date is the UTC day of the release, and `n` counts the releases of that skill on that day. Each skill has its own version and its own tags, `azure-devops-skill/v<version>`; the npm package carries the version of the skill released with it.
+A version has the form `<major>.<minor>.<yyyymmdd>-<n>`, for example `0.1.20261216-1`: the date is the day of the release in the release time zone (`Asia/Shanghai`), and `n` counts the releases of that skill on that day. Each skill has its own version and its own tags, `azure-devops-skill/v<version>`; the npm package carries the version of the skill released with it.
 
 To stay on one version, install by tag or by an exact npm version (section 2); `skills-lock.json` records the commit of what was installed. To move on:
 

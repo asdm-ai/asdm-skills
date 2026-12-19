@@ -7,13 +7,19 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { applyVersion, isoDate, nextVersion, releaseTags, repositoryRoot, utcDate, versionedPaths } from '../scripts/release/version.mjs';
+import { applyVersion, isoDate, listTags, nextVersion, releaseDate, releaseTags, RELEASE_TIME_ZONE, repositoryRoot, versionedPaths } from '../scripts/release/version.mjs';
 
 const SKILL = 'azure-devops-skill';
 const script = join(repositoryRoot, 'scripts', 'release', 'version.mjs');
 
 function run(...args) {
   const result = spawnSync(process.execPath, [script, ...args], { cwd: repositoryRoot, encoding: 'utf8' });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** Runs the script on a machine whose clock seems to be set to `clock`: the workflow runs on one set to UTC. */
+function runOn(clock, ...args) {
+  const result = spawnSync(process.execPath, [script, ...args], { cwd: repositoryRoot, encoding: 'utf8', env: { ...process.env, TZ: clock } });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -64,10 +70,30 @@ test('only the tags of the stated skill, base and date are counted', () => {
   assert.equal(nextVersion({ skill: 'demo-skill', base: '0.1', date: '20261216', tags }), '0.1.20261216-1');
 });
 
-test('the date is taken in UTC and printed as the changelog prints it', () => {
-  assert.equal(utcDate(new Date('2026-12-16T23:30:00Z')), '20261216');
-  assert.equal(isoDate('20261216'), '2026-12-16');
-  assert.throws(() => isoDate('2026-12-16'), /not a date/);
+test('the date is the day of the run in the release time zone, and is printed as the changelog prints it', () => {
+  assert.equal(RELEASE_TIME_ZONE, 'Asia/Shanghai');
+  // Half past eleven in the evening of December 19 in UTC is the morning of December 20 in Shanghai: the release made then is a release of December 20.
+  assert.equal(releaseDate(new Date('2026-12-19T23:21:00Z')), '20261220');
+  // The day changes at midnight of the release time zone, not at midnight of UTC.
+  assert.equal(releaseDate(new Date('2026-12-20T15:59:59Z')), '20261220');
+  assert.equal(releaseDate(new Date('2026-12-20T16:00:00Z')), '20261221');
+  assert.equal(isoDate('20261220'), '2026-12-20');
+  assert.throws(() => isoDate('2026-12-20'), /not a date/);
+});
+
+test('the date is the same on a machine set to another clock', () => {
+  assert.equal(releaseDate(new Date('2026-12-19T23:21:00Z'), 'UTC'), '20261219');
+  assert.equal(releaseDate(new Date('2026-12-19T23:21:00Z'), 'America/Los_Angeles'), '20261219');
+  assert.throws(() => releaseDate(new Date(), 'Mars/Olympus_Mons'), /unknown time zone/);
+});
+
+test('a run on the workflow, whose clock is UTC, numbers a release with the day of the release time zone', () => {
+  const expected = nextVersion({ skill: SKILL, base: '0.1', date: releaseDate(), tags: listTags() });
+  for (const clock of ['UTC', 'America/Los_Angeles', 'Asia/Shanghai']) {
+    const result = runOn(clock, '--skill', SKILL, '--base', '0.1', '--dry-run');
+    assert.equal(result.status, 0, `${clock}: ${result.stderr}`);
+    assert.equal(result.stdout, `${expected}\n`, clock);
+  }
 });
 
 test('without --write nothing is modified', () => {

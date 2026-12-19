@@ -347,7 +347,7 @@ asdm-ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
 
 ## 9. 版本、更新、获取帮助与参与贡献
 
-版本号的形式是 `<major>.<minor>.<yyyymmdd>-<n>`，例如 `0.1.20261216-1`：日期是发布当天的 UTC 日期，`n` 是该 skill 当天发布的次数。每个 skill 有自己的版本和自己的标签 `azure-devops-skill/v<版本号>`；npm 包带的是随它一起发布的那个 skill 的版本。
+版本号的形式是 `<major>.<minor>.<yyyymmdd>-<n>`，例如 `0.1.20261216-1`：日期是发布当天在发布时区（`Asia/Shanghai`）里的日期，`n` 是该 skill 当天发布的次数。每个 skill 有自己的版本和自己的标签 `azure-devops-skill/v<版本号>`；npm 包带的是随它一起发布的那个 skill 的版本。
 
 要固定在一个版本上，请按标签安装或按 npm 的精确版本安装（第 2 节）；`skills-lock.json` 记下所装内容的提交。要向前走：
 
