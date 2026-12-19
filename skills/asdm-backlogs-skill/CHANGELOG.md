@@ -56,3 +56,5 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   单行栏、条目树的标题栏与文档的标题栏共用同一个高度，它们的横线位于同一高度。
 - HOTFIX4 — every entry of the tree in the reading view shows the icon of its status instead of a dot of a colour: an empty ring for not started, a half-filled ring for in progress, a ring with a check for done, a filled ring with a bar for blocked, a ring with a slash for cancelled. The shapes differ as well as the colours, so that the status can be told apart without relying on the colour; the words of the status are the tool tip of the icon.
   HOTFIX4——阅读视图的条目树里，每个条目的状态用一个图标显示，不再是只有颜色区别的小圆点：待开始是空心圆环，进行中是半填充的圆环，已完成是带对勾的圆环，阻塞是带横条的实心圆，已取消是带斜线的圆环。五种状态的形状和颜色都不同，不依赖颜色也能分辨；鼠标悬停在图标上显示状态的文字。
+- HOTFIX5 — the head of the tree in the reading view has three buttons with icons: fold every node, show every node, and fold the nodes that are done — the way the page starts. A node the user folded or opened by hand keeps its way until one of the three is used; the button of the way in force is marked.
+  HOTFIX5——阅读视图里条目树的标题栏有三个带图标的按钮：全部折叠、全部展开、折叠已完成（页面打开时的默认方式）。用户手工折叠或点开的节点保持自己的方式，直到使用这三个按钮之一；当前生效的方式所在的按钮带有标记。

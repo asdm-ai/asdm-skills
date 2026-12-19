@@ -52,6 +52,10 @@ const TEXT = {
     loadingDoc: '正在读取文档…',
     openWithSystem: '用系统应用打开',
     closeDoc: '关闭文档',
+    foldAll: '全部折叠',
+    expandAll: '全部展开',
+    foldDone: '折叠已完成',
+    folding: '折叠方式',
     reserved: (slug) => `预留给 ${slug}`,
     noTitle: '（无标题）',
     loading: '正在读取…',
@@ -111,6 +115,10 @@ const TEXT = {
     loadingDoc: 'Loading the document…',
     openWithSystem: 'Open with the system application',
     closeDoc: 'Close the document',
+    foldAll: 'Fold all',
+    expandAll: 'Expand all',
+    foldDone: 'Fold completed',
+    folding: 'Folding',
     reserved: (slug) => `Reserved for ${slug}`,
     noTitle: '(no title)',
     loading: 'Loading…',
@@ -146,8 +154,10 @@ const state = {
   scrollMode: 'auto',
   programmaticScroll: 0,
   programmaticTimer: undefined,
-  // What the user chose for a feature or a task that can be folded: `true` to show its children, `false` to fold them away. Without a choice, a node that is done is folded.
+  // What the user chose for a node that can be folded: `true` to show its children, `false` to fold them away.
   overrides: new Map(),
+  // How nodes without a choice are folded: `done` folds the nodes that are done and shows the others — the way the page starts —, `all` folds every node, `none` shows every node.
+  foldMode: 'done',
   // The document shown at the right of the tree of the entries: its path, the entry it was opened for, the line to show first, and its text once it was read.
   doc: null,
   objectUrls: [],
@@ -446,9 +456,46 @@ function stepBox(step) {
 /** How many of the entries of a list are done. */
 const doneOf = (entries) => entries.filter((entry) => entry.status === 'done').length;
 
-/** Whether a node with children is folded: as the user chose for it, or — by default — when it is done. */
+/** Whether a node with children is folded: as the user chose for it, or — without a choice — the way the three buttons of the tree ask for; by default a node that is done is folded. */
 function isFolded(entry) {
-  return state.overrides.has(entry.code) ? !state.overrides.get(entry.code) : entry.status === 'done';
+  if (state.overrides.has(entry.code)) return !state.overrides.get(entry.code);
+  if (state.foldMode === 'all') return true;
+  if (state.foldMode === 'none') return false;
+  return entry.status === 'done';
+}
+
+/** Folds or shows the nodes the way one of the three buttons asks for; what the user chose for single nodes no longer counts. */
+function setFoldMode(mode) {
+  state.foldMode = mode;
+  state.overrides.clear();
+  state.scrollMode = 'keep';
+  render();
+}
+
+// The shapes of the three buttons of the tree, drawn with lines that follow the colour of the button.
+const BUTTON_ICONS = {
+  'fold-all': [
+    ['path', { d: 'M8.5 4l4 4-4 4' }],
+    ['path', { d: 'M3.5 4l4 4-4 4' }],
+  ],
+  'expand-all': [
+    ['path', { d: 'M4 6.5l4 4 4-4' }],
+    ['path', { d: 'M4 2.5l4 4 4-4' }],
+  ],
+  'fold-done': [['path', { d: 'M3 4l4 4-4 4' }], ['path', { d: 'M8.5 8.6l2 2 3.5-4' }]],
+};
+
+/** One of the icon buttons at the head of the tree: a picture of 16 pixels, the words of its doing as its tool tip, and the state of the way of folding it stands for. */
+function foldButtonIcon(name, label, mode) {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  for (const [attribute, value] of Object.entries({ viewBox: '0 0 16 16', 'aria-hidden': 'true' })) svg.setAttribute(attribute, value);
+  for (const [tag, attributes] of BUTTON_ICONS[name]) {
+    const shape = document.createElementNS(namespace, tag);
+    for (const [attribute, value] of Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...attributes })) shape.setAttribute(attribute, String(value));
+    svg.append(shape);
+  }
+  return h('button', { type: 'button', class: 'icon-button', 'data-testid': name, title: t(label), 'aria-label': t(label), 'aria-pressed': String(state.foldMode === mode), onclick: () => setFoldMode(mode) }, svg);
 }
 
 /** The button that folds the children of a feature, a task or a Hotfix entry away and shows them again. */
@@ -677,7 +724,17 @@ function treePane(requirement) {
   return h(
     'aside',
     { class: 'tree-pane', 'data-testid': 'tree-pane' },
-    h('header', { class: 'tree-pane-head' }, h('span', {}, t('entries')), h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: backToList }, `☰ ${t('listView')}`)),
+    h(
+      'header',
+      { class: 'tree-pane-head' },
+      h('span', {}, t('entries')),
+      h(
+        'div',
+        { class: 'tree-pane-tools' },
+        h('div', { class: 'icon-group', role: 'group', 'aria-label': t('folding') }, foldButtonIcon('fold-all', 'foldAll', 'all'), foldButtonIcon('expand-all', 'expandAll', 'none'), foldButtonIcon('fold-done', 'foldDone', 'done')),
+        h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: backToList }, `☰ ${t('listView')}`),
+      ),
+    ),
     h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: 'tree-group' }, t('hotfix'), h('ol', { class: 'children' }, hotfixes)))),
   );
 }
