@@ -6,22 +6,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ASDM backlogs</title>
+  <link rel="icon" type="image/svg+xml" href="/asdm-logo.svg">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true"></span>
+      <img class="brand-logo" src="/asdm-logo.svg" alt="" width="24" height="24">
       <span class="brand-name">ASDM backlogs</span>
     </div>
-    <nav class="views" aria-label="视图" data-testid="views">
-      <button type="button" class="tab is-active" data-view="plan" data-testid="view-plan">计划</button>
-      <button type="button" class="tab" data-view="detail" data-testid="view-detail" hidden>需求详情</button>
+    <nav class="views" aria-label="所在位置" data-testid="views">
+      <span class="tab is-active" data-testid="crumb" data-code="" aria-current="page">计划</span>
     </nav>
-    <div class="tools">
-      <button type="button" class="btn" data-action="toggle-plan-form" data-testid="new-plan">新建计划</button>
-      <button type="button" class="btn" data-action="toggle-req-form" data-testid="new-req">新建需求</button>
-    </div>
+    <nav class="topbar-links" aria-label="相关链接" data-testid="topbar-links">
+      <a class="topbar-link" href="https://asdm.ai" target="_blank" rel="noopener noreferrer" data-testid="link-site">asdm.ai</a>
+      <a class="topbar-link" href="https://github.com/asdm-ai" target="_blank" rel="noopener noreferrer" data-testid="link-github">GitHub</a>
+      <a class="topbar-link" href="https://github.com/asdm-ai/asdm-skills/issues/new/choose" target="_blank" rel="noopener noreferrer" data-testid="link-feedback">提交反馈</a>
+    </nav>
   </header>
 
   <div class="notice" data-testid="notice" role="alert" hidden></div>
@@ -29,6 +30,11 @@
   <main class="content" id="main" data-testid="main">
     <p class="loading" data-testid="loading">正在读取…</p>
   </main>
+
+  <footer class="footer" data-testid="footer">
+    <span data-testid="footer-version">版本 —</span>
+    <span data-testid="footer-copyright">© 2026 asdm.ai</span>
+  </footer>
 
   <div class="toast" data-testid="toast" role="status" aria-live="polite" hidden></div>
 

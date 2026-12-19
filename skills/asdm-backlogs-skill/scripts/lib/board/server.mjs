@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill and serves the page of the board. It listens on this machine only, and every call of its interface carries the access token of this start.
+// The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill, serves the page of the board and tells it when the files of the workspace changed. It listens on this machine only, and every call of its interface carries the access token of this start.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join, sep } from 'node:path';
-import { assignBacklog, backlogOf, checkedKind, checkedName, createBacklog, listBacklogs } from '../backlogs.mjs';
+import { extname, isAbsolute, join, sep } from 'node:path';
+import { assignBacklog, backlogOf, checkedName, createBacklog, listBacklogs, orderRequirements, removeBacklog, updateBacklog } from '../backlogs.mjs';
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
-import { titlesOf } from '../cli-inspect.mjs';
+import { suitesOf, titlesOf } from '../cli-inspect.mjs';
 import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
 import { kindOfCode } from '../codes.mjs';
 import { findSuiteEntry, scanSuite } from '../docs.mjs';
 import { ensureDataIgnored } from '../manifest.mjs';
 import { CommandError, parseOptions } from '../options.mjs';
 import { storePath } from '../paths.mjs';
-import { changeRow, getMeta, listRows, transaction } from '../schema.mjs';
+import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
 import { decideSync, STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
-import { openWorkspace } from '../workspace.mjs';
+import { openWorkspace, updateWorkspace, workspaceOf } from '../workspace.mjs';
+import { watchWorkspace } from './watch.mjs';
 
 /** The port of the board; it is fixed, as the conventions of a workspace name it. */
 export const BOARD_PORT = 5279;
@@ -37,15 +38,24 @@ const PAGES = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/markdown.js', ['markdown.js', 'text/javascript; charset=utf-8']],
+  ['/asdm-logo.svg', ['asdm-logo.svg', 'image/svg+xml']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
 
 const MAX_BODY = 64 * 1024;
+
+// How often a word is written to every open channel of the page, so that a connection that died is noticed by both sides.
+const HEARTBEAT_MS = 25_000;
+
+// The kinds of images a document may hold, by the end of their file names.
+const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 const SECURITY_HEADERS = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
-  'content-security-policy': "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  // The images of a document are shown from addresses the page makes itself.
+  'content-security-policy': "default-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
 // The texts of the command in the working languages.
@@ -78,6 +88,15 @@ class HttpError extends Error {
 
 const badRequest = (message) => new HttpError(400, message);
 const notFound = (message) => new HttpError(404, message);
+
+/** The version of the skill as SKILL.md states it, for the foot of the page; `null` when it cannot be read. */
+export function skillVersion() {
+  try {
+    return /^\s*version:\s*"([^"]+)"/m.exec(readFileSync(new URL('../../../SKILL.md', import.meta.url), 'utf8'))?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /** A new access token: 32 bytes as 64 hexadecimal characters, different at every start. */
 export function newToken() {
@@ -159,6 +178,21 @@ function tree(ctx) {
   const { db, root, paths, lang } = ctx.workspace;
   const report = syncWorkspace(ctx.workspace);
   const titles = titlesOf(paths, root);
+  // Where every entry stands in its document — the line of its heading or of its checkbox, the first line for a feature document or a Plan — and the Plan of every requirement, so that the page can open a document at an entry.
+  const lines = new Map();
+  const plans = new Map();
+  const place = (entry, line) => lines.set(`${storePath(root, entry.path)}|${entry.code}`, line);
+  const visit = (entry, line) => {
+    place(entry, line);
+    for (const task of entry.tasks ?? []) visit(task, task.line);
+    // The verification steps of a Hotfix entry belong to it directly.
+    for (const step of entry.steps ?? []) place(step, step.line);
+  };
+  for (const suite of suitesOf(paths, root, [])) {
+    if (suite.files.plan !== null) plans.set(suite.code, storePath(root, join(suite.path, suite.files.plan)));
+    for (const feature of suite.features) visit(feature, 1);
+    for (const entry of suite.hotfix?.entries ?? []) visit(entry, entry.line);
+  }
   const children = new Map();
   for (const item of listRows(db, 'item')) {
     if (item.deleted_at !== null) continue;
@@ -176,6 +210,8 @@ function tree(ctx) {
     word: wordsOf(item.status, lang, { kind: item.kind }),
     title: titles.get(`${item.path}|${item.code}`) ?? null,
     path: item.path,
+    // The line of the document the entry stands at, for opening the document there.
+    line: lines.get(`${item.path}|${item.code}`) ?? 1,
   });
   const count = (entries, status) => entries.filter((entry) => entry.status === status).length;
   const requirements = kids(null)
@@ -198,8 +234,10 @@ function tree(ctx) {
         title: reserved ? null : view(item).title,
         reserved,
         slug: reserved ? slugOfReservation(item) : null,
-        backlog: plan ? { id: plan.id, name: plan.name, kind: plan.kind } : null,
+        backlog: plan ? { id: plan.id, name: plan.name, status: plan.status } : null,
         progress: { tasks: tasks.length, tasksDone: count(tasks, 'done'), steps: steps.length, stepsDone: count(steps, 'done') },
+        // The Plan of the requirement, which states its status; `null` when there is none.
+        plan: plans.get(item.code) ?? null,
         features,
         // The Hotfix entries of the requirement with their verification steps.
         hotfixes: kids(item.id)
@@ -259,14 +297,60 @@ function setStatus(ctx, body) {
   return { code, status, changed: true, path: item.path, problems: problemLines(report, lang) };
 }
 
-/** `POST /api/backlogs` `{ name, kind }`: creates a plan and exports the ledger. */
+// The plan as the interface states it.
+const planOf = (plan) => ({ id: plan.id, name: plan.name, description: plan.description, startsOn: plan.starts_on, endsOn: plan.ends_on, status: plan.status });
+
+/** The changes to a plan that the body of a call names: a field the call does not name stays as it is; a field it names is checked. */
+function planChanges(body, plan) {
+  const changes = {};
+  if (body.name !== undefined) changes.name = checkedName(textOf(body, 'name'));
+  if (body.description !== undefined) changes.description = textOf(body, 'description', { required: false }) ?? '';
+  if (body.startsOn !== undefined || body.endsOn !== undefined) {
+    changes.startsOn = body.startsOn === undefined ? plan.starts_on : body.startsOn ?? null;
+    changes.endsOn = body.endsOn === undefined ? plan.ends_on : body.endsOn ?? null;
+  }
+  if (body.status !== undefined) changes.status = textOf(body, 'status');
+  return changes;
+}
+
+/** `POST /api/backlogs` `{ name, description?, startsOn?, endsOn?, status? }`: creates a plan and exports the ledger. */
 function createPlan(ctx, body) {
   const { db, lang } = ctx.workspace;
   const name = checkedName(textOf(body, 'name'));
-  const kind = checkedKind(textOf(body, 'kind', { required: false }));
-  const backlog = createBacklog(db, { name, kind });
+  const description = textOf(body, 'description', { required: false }) ?? '';
+  const startsOn = textOf(body, 'startsOn', { required: false }) ?? null;
+  const endsOn = textOf(body, 'endsOn', { required: false }) ?? null;
+  const status = textOf(body, 'status', { required: false }) ?? 'planning';
+  const backlog = createBacklog(db, { name, description, startsOn, endsOn, status });
   const report = syncWorkspace(ctx.workspace);
-  return { backlog: { id: backlog.id, name: backlog.name, kind: backlog.kind, status: backlog.status }, problems: problemLines(report, lang) };
+  return { backlog: planOf(backlog), problems: problemLines(report, lang) };
+}
+
+/** `POST /api/backlog` `{ id, name?, description?, startsOn?, endsOn?, status? }`: changes a plan — its name, its description, its period or its status — and exports the ledger. */
+function changePlan(ctx, body) {
+  const { db, lang } = ctx.workspace;
+  const id = textOf(body, 'id');
+  const plan = getRow(db, 'backlog', id);
+  if (plan === undefined || plan.deleted_at !== null) throw notFound(`there is no plan with the identifier ${id}`);
+  const backlog = updateBacklog(db, id, planChanges(body, plan));
+  const report = syncWorkspace(ctx.workspace);
+  return { backlog: planOf(backlog), problems: problemLines(report, lang) };
+}
+
+/** `POST /api/backlog/delete` `{ id }`: removes a plan; the requirements it held are not scheduled from then on. The ledger is exported. */
+function deletePlan(ctx, body) {
+  const { db, lang } = ctx.workspace;
+  const id = textOf(body, 'id');
+  const plan = getRow(db, 'backlog', id);
+  if (plan === undefined || plan.deleted_at !== null) throw notFound(`there is no plan with the identifier ${id}`);
+  const requirements = removeBacklog(db, id);
+  const report = syncWorkspace(ctx.workspace);
+  return { removed: { id: plan.id, name: plan.name }, requirements, problems: problemLines(report, lang) };
+}
+
+/** `POST /api/workspace` `{ name, description }`: changes the name and the description of the workspace in its settings. */
+function changeWorkspace(ctx, body) {
+  return { workspace: updateWorkspace(ctx.workspace, { name: textOf(body, 'name'), description: textOf(body, 'description', { required: false }) ?? '' }) };
 }
 
 /** `POST /api/assign` `{ req, backlog }`: puts a requirement into the plan `backlog` names by its identifier, or — with `null` — takes it out of the plan it is in; the ledger is exported. */
@@ -279,6 +363,17 @@ function assign(ctx, body) {
   const plan = assignBacklog(db, { itemId: requirement.id, backlogId });
   const report = syncWorkspace(ctx.workspace);
   return { req, backlog: plan ? { id: plan.id, name: plan.name } : null, problems: problemLines(report, lang) };
+}
+
+/** `POST /api/order` `{ reqs }`: sets the order of the requirements — the priority of the moment — to the order the codes name, in the tracking store; the ledger is exported. */
+function order(ctx, body) {
+  const { db, lang } = ctx.workspace;
+  const reqs = body.reqs;
+  if (!Array.isArray(reqs) || !reqs.every((code) => typeof code === 'string')) throw badRequest('reqs must be the codes of the requirements, in their order');
+  syncWorkspace(ctx.workspace);
+  const result = orderRequirements(db, reqs);
+  const report = syncWorkspace(ctx.workspace);
+  return { order: result, problems: problemLines(report, lang) };
 }
 
 /** `POST /api/requirements` `{ slug, title }`: creates a requirement with its documents as `req create` does; the ledger is exported. */
@@ -316,21 +411,105 @@ async function openDocument(ctx, body) {
   return { path: relative, opened: await ctx.openDocument(file) };
 }
 
+/**
+ * A file of the requirement suites that `path` names relative to the root of
+ * the workspace: its absolute path and its path as the store writes it. Only
+ * a file inside `backlogs/` is served — a path that climbs out, a file of
+ * another kind of place or a file that is not there is refused.
+ */
+function documentFile(ctx, url) {
+  const { root, paths } = ctx.workspace;
+  const relative = url.searchParams.get('path');
+  if (typeof relative !== 'string' || relative === '' || relative.includes('..') || isAbsolute(relative)) throw badRequest('path must name a file of the requirement suites');
+  const file = join(root, relative);
+  if (!file.startsWith(`${paths.backlogs}${sep}`)) throw badRequest('path must name a file of the requirement suites');
+  if (!existsSync(file) || !statSync(file).isFile()) throw notFound(`there is no file at ${relative}`);
+  return { file, relative: storePath(root, file) };
+}
+
+/** `GET /api/doc?path=<path>`: the text of a Markdown document of the requirement suites, for the board to show it. */
+function documentOf(ctx, url) {
+  const { file, relative } = documentFile(ctx, url);
+  if (!/\.md$/i.test(relative)) throw badRequest('the board shows Markdown documents only');
+  return { path: relative, text: readFileSync(file, 'utf8') };
+}
+
+/** `GET /api/doc-image?path=<path>`: an image a document refers to, with its type; the page fetches it with the token and shows it from a local address. */
+function sendImage(ctx, res, url) {
+  const { file, relative } = documentFile(ctx, url);
+  const type = IMAGE_TYPES[extname(relative).toLowerCase()];
+  if (!type) throw notFound(`the file at ${relative} is not an image`);
+  send(res, 200, readFileSync(file), { 'content-type': type });
+}
+
 /** Answers a call of the interface: the reads, then the writes with the body of the request. */
 async function route(ctx, req, url) {
   const key = `${req.method} ${url.pathname}`;
   if (key === 'GET /api/tree') return tree(ctx);
-  if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db) };
-  if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal' };
+  // The plans as the interface states them everywhere, each with the codes of the requirements it holds.
+  if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db).map((plan) => ({ ...planOf(plan), items: plan.items })) };
+  if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal', workspace: workspaceOf(ctx.workspace), version: skillVersion() };
+  if (key === 'GET /api/doc') return documentOf(ctx, url);
   const writes = {
     'POST /api/status': setStatus,
     'POST /api/backlogs': createPlan,
+    'POST /api/backlog': changePlan,
+    'POST /api/backlog/delete': deletePlan,
+    'POST /api/workspace': changeWorkspace,
     'POST /api/assign': assign,
+    'POST /api/order': order,
     'POST /api/requirements': createReq,
     'POST /api/open': openDocument,
   };
   if (!(key in writes)) throw notFound('there is no such call of the interface');
   return writes[key](ctx, parseJson(await readBody(req)));
+}
+
+// ---- The channel that tells the page of a change of the workspace
+
+/** One message of the channel, in the form of server-sent events; `false` when the connection is gone. */
+function writeEvent(res, name, data) {
+  if (res.writableEnded || res.destroyed) return false;
+  return res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+/**
+ * `GET /api/events`: the channel through which the service tells the page
+ * that the files of the workspace changed. It is a connection that stays
+ * open and carries messages one way — from the service to the page — in the
+ * form of server-sent events; the access token is checked with it as with
+ * every call, in the header `X-Board-Token`. The page reads it with `fetch`
+ * rather than an `EventSource`, which cannot carry a header: the token never
+ * stands in an address. The first message says that the channel is open; a
+ * comment follows now and then, so that a connection that died is noticed.
+ */
+function openEvents(ctx, res) {
+  const stream = { res };
+  ctx.streams.add(stream);
+  res.on('close', () => ctx.streams.delete(stream));
+  res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': 'text/event-stream; charset=utf-8', 'x-accel-buffering': 'no' });
+  writeEvent(res, 'ready', { changes: ctx.changes });
+}
+
+/** Tells every open channel that the files of the workspace changed; a channel that cannot be written to any more is dropped. */
+function notify(ctx) {
+  ctx.changes += 1;
+  for (const stream of ctx.streams) {
+    if (!writeEvent(stream.res, 'change', { changes: ctx.changes })) ctx.streams.delete(stream);
+  }
+}
+
+/**
+ * Whether a path is a route of the pages of the board, where the board serves
+ * its page: the list page of a requirement — `/requirements/REQnnn`, with or
+ * without a slash at the end — or the page of an entry of a requirement — a
+ * feature, a task or a Hotfix entry, as `/requirements/REQnnn/TASKn.n`; a step
+ * has no page of its own. The page opens what the route names. Only codes of
+ * these kinds make such a route; other paths lead nowhere.
+ */
+function pageRoute(pathname) {
+  const match = /^\/requirements\/([^/]+)(?:\/([^/]+))?\/?$/.exec(pathname);
+  return match !== null && kindOfCode(match[1]) === 'req' && (match[2] === undefined || ['ft', 'task', 'hotfix'].includes(kindOfCode(match[2])));
 }
 
 /** Answers one request: the page without a token, the interface with the token of this start, and nothing to any other address than this machine. */
@@ -352,15 +531,24 @@ async function handle(ctx, req, res) {
         const origin = req.headers.origin;
         if (origin !== undefined && !ctx.origins.has(origin)) throw new HttpError(403, 'the call does not come from the board');
       }
-      sendJson(res, 200, await route(ctx, req, url));
+    if (req.method === 'GET' && url.pathname === '/api/events') {
+      openEvents(ctx, res);
       return;
     }
+    if (url.pathname === '/api/doc-image') {
+      sendImage(ctx, res, url);
+      return;
+    }
+    sendJson(res, 200, await route(ctx, req, url));
+    return;
+  }
     // The board has no icon; an empty answer keeps the browser from reporting a missing file.
     if (url.pathname === '/favicon.ico') {
       send(res, 204, '');
       return;
     }
-    const page = PAGES.get(url.pathname);
+    // The page of a requirement, and the page of an entry of a requirement, is the page of the board itself, at the route of that page: the page opens what the route names there, so that a refresh stays on the page.
+    const page = PAGES.get(url.pathname) ?? (pageRoute(url.pathname) ? PAGES.get('/') : undefined);
     if (!page || req.method !== 'GET') throw notFound('there is nothing at this address');
     const file = new URL(page[0], PAGE_DIR);
     if (!existsSync(file)) throw notFound('the page of the board is not installed');
@@ -396,9 +584,9 @@ function openWithSystem(file) {
   });
 }
 
-/** The service around an open workspace: the addresses it answers at are set once it listens. */
+/** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. */
 function createBoard(workspace, { token, openDocument }) {
-  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set() };
+  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0 };
   return {
     /** The host headers and the origins the service answers to: this machine under its three names, at the port it listens on. */
     setPort(port) {
@@ -406,15 +594,32 @@ function createBoard(workspace, { token, openDocument }) {
       ctx.origins = new Set(['localhost', '127.0.0.1', '[::1]'].map((name) => `http://${name}:${port}`));
     },
     handle: (req, res) => handle(ctx, req, res),
+    /** Tells the pages that are open of a change of the files of the workspace. */
+    notify: () => notify(ctx),
+    /** How many channels of the page are open. */
+    connections: () => ctx.streams.size,
+    /** Ends every open channel of the page. */
+    endChannels: () => {
+      for (const stream of ctx.streams) stream.res.end();
+    },
+    /** Writes a word to every open channel of the page; one that cannot be written to any more is dropped. */
+    ping: () => {
+      for (const stream of ctx.streams) {
+        if (!writeEvent(stream.res, ': ping\n\n')) ctx.streams.delete(stream);
+      }
+    },
   };
 }
 
 /**
  * Starts the board of an open workspace and returns when it listens: its
- * address with the access token, the token, the port and a function that
- * stops it. The token is written to `tokenFile` — readable by its owner
- * only — while the board runs and removed when it stops. `port` 0 takes a
- * free port; `openDocument` opens a document for `POST /api/open`.
+ * address with the access token, the token, the port, how many channels of
+ * the page are open and a function that stops it. The token is written to
+ * `tokenFile` — readable by its owner only — while the board runs and
+ * removed when it stops. `port` 0 takes a free port; `openDocument` opens a
+ * document for `POST /api/open`. While the board runs, the files of the
+ * workspace are watched and a change is told to the pages that are open
+ * (`GET /api/events`); stopping the board ends those channels.
  */
 export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, token = newToken(), tokenFile = null, openDocument = openWithSystem } = {}) {
   const board = createBoard(workspace, { token, openDocument });
@@ -441,6 +646,10 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
     writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
     chmodSync(tokenFile, 0o600);
   }
+  // The files of the workspace are watched once the board listens, so that a board that could not start watches nothing.
+  const stopWatching = watchWorkspace({ backlogs: workspace.paths.backlogs, data: workspace.paths.data }, board.notify);
+  // A word now and then on every open channel, so that one that died is noticed and dropped.
+  const heartbeat = setInterval(board.ping, HEARTBEAT_MS);
   let closing;
   return {
     url: `http://localhost:${address.port}/?token=${token}`,
@@ -448,8 +657,12 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
     token,
     port: address.port,
     host: address.address,
+    connections: board.connections,
     close() {
       closing ??= (async () => {
+        clearInterval(heartbeat);
+        stopWatching();
+        board.endChannels();
         await new Promise((resolve) => {
           server.close(() => resolve());
           server.closeAllConnections();

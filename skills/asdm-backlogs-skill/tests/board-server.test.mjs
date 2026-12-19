@@ -131,6 +131,11 @@ test('看板：the board listens on this machine only, on the port it was given'
   assert.equal(style.status, 200);
   assert.match(style.headers['content-type'], /^text\/css/);
   assert.match(style.headers['content-security-policy'], /default-src 'self'/);
+  // The official mark of asdm.ai is served for the top left of the page and as the icon of the tab.
+  const logo = await callApi(board, '/asdm-logo.svg', { token: null });
+  assert.equal(logo.status, 200);
+  assert.match(logo.headers['content-type'], /^image\/svg\+xml/);
+  assert.match(logo.text, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]*viewBox="0 0 128 128"/);
 });
 
 test('读取：GET /api/tree returns the requirements with their features, tasks and steps', { skip: NEEDS_SQLITE }, async (t) => {
@@ -153,11 +158,13 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     backlog: null,
     progress: { tasks: 2, tasksDone: 0, steps: 3, stepsDone: 0 },
     hotfixes: [],
+    plan: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md',
+    line: 1,
   });
   assert.equal(features.length, 1);
   assert.match(features[0].id, /^[0-9a-f-]{36}$/);
   const { id: featureId, tasks, ...featureHead } = features[0];
-  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⏳', word: '待开始', title: '登录', path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md' });
+  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⏳', word: '待开始', title: '登录', path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', line: 1 });
   assert.deepEqual(tasks.map((task) => [task.code, task.title, task.status, task.word]), [
     ['TASK1.1', '建页', 'todo', '待开始'],
     ['TASK1.2', '联调', 'todo', '待开始'],
@@ -166,6 +173,19 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     ['STEP1.1.1', '准备', 'todo'],
     ['STEP1.1.2', '检查', 'todo'],
   ]);
+  // Every entry states the line of its document it stands at, for opening the document there.
+  const lineOf = (prefix) => FEATURE.split('\n').findIndex((line) => line.startsWith(prefix)) + 1;
+  assert.deepEqual(
+    [result.json.requirements[0].features[0], ...tasks, ...tasks.flatMap((task) => task.steps)].map((entry) => [entry.code, entry.line]),
+    [
+      ['FT01', 1],
+      ['TASK1.1', lineOf('### TASK1.1')],
+      ['TASK1.2', lineOf('### TASK1.2')],
+      ['STEP1.1.1', lineOf('- [ ] **STEP1.1.1**')],
+      ['STEP1.1.2', lineOf('- [ ] **STEP1.1.2**')],
+      ['STEP1.2.1', lineOf('- [ ] **STEP1.2.1**')],
+    ],
+  );
   assert.equal(result.json.lang, 'zh-CN');
   assert.equal(result.json.mode, 'personal');
   assert.deepEqual(result.json.problems, []);
@@ -296,4 +316,157 @@ test('端口：a port that is taken is an error, and nothing is written for it',
   const tokenFile = join(data, 'board-token');
   await assert.rejects(startBoard(workspace, { port: board.port, tokenFile }), { code: 'EADDRINUSE' });
   assert.equal(existsSync(tokenFile), false);
+});
+
+test('文档：the text of a Markdown document of the requirement suites is read, and nothing outside them is served', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature, suite } = await setup(t);
+  const read = (path) => callApi(board, `/api/doc?path=${encodeURIComponent(path)}`);
+  const document = await read('.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md');
+  assert.equal(document.status, 200);
+  assert.deepEqual(document.json, { path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', text: FEATURE });
+  assert.equal((await read('.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md')).status, 200);
+  assert.equal((await read('.asdm/workspace/backlogs/REQ001/REQ001-Plan-nothing.md')).status, 404);
+  assert.equal((await read('.asdm/workspace/.data/backlogs.db')).status, 400);
+  assert.equal((await read('.asdm/config.json')).status, 400);
+  assert.equal((await read('../../etc/hosts')).status, 400);
+  assert.equal((await read('/etc/hosts')).status, 400);
+  assert.equal((await callApi(board, '/api/doc')).status, 400);
+  // An image next to the document is served with its type; other files are not.
+  writeFileSync(join(suite, 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const image = await callApi(board, '/api/doc-image?path=.asdm/workspace/backlogs/REQ001/shot.png');
+  assert.equal(image.status, 200);
+  assert.ok(image.text.includes('PNG'));
+  assert.equal(image.headers['content-type'], 'image/png');
+  assert.equal((await callApi(board, '/api/doc-image?path=.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md')).status, 404);
+  assert.equal(feature.endsWith('login.md'), true);
+});
+
+/**
+ * Opens the channel of the board — `GET /api/events` — and collects the
+ * names of the events it tells; `token` `null` leaves the token out. The
+ * answer of the service is `response`; `ended` tells whether the channel was
+ * closed, by the page (`close()`) or by the service.
+ */
+function openEvents(board, { token = TOKEN } = {}) {
+  let text = '';
+  const channel = { events: [], ended: false, response: null };
+  const req = request({ host: '127.0.0.1', port: board.port, path: '/api/events', method: 'GET', headers: token === null ? {} : { [TOKEN_HEADER]: token } }, (res) => {
+    channel.response = { status: res.statusCode, headers: res.headers };
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => {
+      text += chunk;
+      let end;
+      while ((end = text.indexOf('\n\n')) !== -1) {
+        const frame = text.slice(0, end);
+        text = text.slice(end + 2);
+        const event = /^event: (\S+)$/m.exec(frame);
+        if (event) channel.events.push(event[1]);
+      }
+    });
+    res.on('end', () => (channel.ended = true));
+    res.on('close', () => (channel.ended = true));
+  });
+  req.end();
+  channel.close = () => req.destroy();
+  return channel;
+}
+
+/** Waits until the channel told `count` changes, for as long as `limit`. */
+async function changesTold(channel, count, limit = 3000) {
+  const end = Date.now() + limit;
+  while (channel.events.filter((event) => event === 'change').length < count) {
+    if (Date.now() > end) return false;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return true;
+}
+
+const changesOn = (channel) => channel.events.filter((event) => event === 'change').length;
+
+/**
+ * Waits until a change of `file` is told on the channel, and returns how
+ * many changes were told. The change is made again and again until it was
+ * told: the watching needs a moment before it reports changes to a
+ * watching that just began — longer on a busy machine — and what a change
+ * in that moment brought is left to arrive in full before the count begins.
+ */
+async function armed(channel, file) {
+  const end = Date.now() + 15000;
+  while (changesOn(channel) === 0) {
+    writeFileSync(file, `${Date.now()}\n`);
+    await changesTold(channel, 1, 1000);
+    assert.ok(changesOn(channel) >= 1 || Date.now() < end, 'the channel tells of a change');
+  }
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  return changesOn(channel);
+}
+
+test('通道：the channel tells the page of a change of the workspace, once the access token was checked', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature, read, data, suite } = await setup(t);
+  // The token travels in the header of the channel as in every call; a channel without it, or with a wrong one, is refused.
+  assert.equal((await callApi(board, '/api/events', { token: null })).status, 403);
+  assert.equal((await callApi(board, '/api/events', { token: 'another-token' })).status, 403);
+  const channel = openEvents(board);
+  t.after(channel.close);
+  // The service states what it sends and that a proxy does not buffer it; the first message says that the channel is open.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(channel.response.status, 200);
+  assert.match(channel.response.headers['content-type'], /^text\/event-stream/);
+  assert.equal(channel.response.headers['x-accel-buffering'], 'no');
+  assert.equal(channel.response.headers['cache-control'], 'no-store');
+  assert.equal(channel.events[0], 'ready');
+  assert.equal(board.connections(), 1);
+  await armed(channel, join(suite, 'REQ001-Solution-demo.md'));
+  // A change made outside the board — a status line written by hand — is told within two seconds.
+  const start = Date.now();
+  writeFileSync(feature, FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：✅ 已完成**'));
+  assert.equal(await changesTold(channel, changesOn(channel) + 1), true, 'the change is told');
+  assert.ok(Date.now() - start < 2000);
+  // The page reads the tree after the change was told, and the service keeps the workspace in step before it answers: the store took the status of the document and the ledger states it.
+  assert.equal((await callApi(board, '/api/tree')).json.requirements[0].features[0].tasks[0].status, 'done');
+  assert.match(read(join(data, 'backlogs.jsonl')), /"code":"TASK1.1"[^\n]*"status":"done"/);
+  // A change made on the board is told as well.
+  assert.equal((await setStatus(board, 'TASK1.2', 'doing')).status, 200);
+  assert.equal(await changesTold(channel, changesOn(channel) + 1), true, 'the change made on the board is told');
+  // The page closing its channel takes it off the service: nothing stays open.
+  channel.close();
+  const end = Date.now() + 3000;
+  while (board.connections() > 0 && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(board.connections(), 0);
+  assert.equal(read(feature), FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：✅ 已完成**').replace('### TASK1.2: 联调\n\n**状态：⬜ 待开始**', '### TASK1.2: 联调\n\n**状态：🔶 进行中**'));
+});
+
+test('通道：stopping the board closes the channels of the pages', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature } = await setup(t);
+  const channel = openEvents(board);
+  t.after(channel.close);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(board.connections(), 1);
+  const told = await armed(channel, feature);
+  await board.close();
+  assert.equal(board.connections(), 0);
+  // The service ends the channel, and the page is told of it.
+  const end = Date.now() + 3000;
+  while (!channel.ended && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(channel.ended, true);
+  // A change after the board stopped is not told: the watching ended with the board.
+  writeFileSync(feature, `${FEATURE}\n`);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(changesOn(channel), told);
+});
+
+test('路由：the page is served at the routes of the pages of the board, so that a refresh stays on the page', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  const page = (await callApi(board, '/', { token: null })).text;
+  // The list page of a requirement — `/requirements/REQnnn`, with or without a slash at the end — and the page of an entry of a requirement — a feature, a task or a Hotfix entry — are the page of the board itself, which opens what the route names there; the page is served without a token, as at its root.
+  for (const path of ['/requirements/REQ001', '/requirements/REQ001/', '/requirements/REQ001/FT01', '/requirements/REQ001/TASK1.1', '/requirements/REQ001/FT01/', '/requirements/REQ001/HOTFIX1']) {
+    const result = await callApi(board, path, { token: null });
+    assert.equal(result.status, 200, path);
+    assert.match(result.headers['content-type'], /^text\/html/);
+    assert.equal(result.text, page);
+  }
+  // Only a requirement and an entry of it — not a step, which has no page, and not a path deeper than that — make such a route; anything else under `/requirements` leads nowhere, as before.
+  for (const path of ['/requirements', '/requirements/', '/requirements/XT001', '/requirements/REQ1', '/requirements/REQ001/XT01', '/requirements/REQ001/STEP1.1.1', '/requirements/REQ001/HOTFIX1.1', '/requirements/REQ001/REQ001', '/requirements/REQ001/FT01/TASK1.1']) {
+    assert.equal((await callApi(board, path, { token: null })).status, 404, path);
+  }
 });

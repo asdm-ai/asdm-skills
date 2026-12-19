@@ -9,7 +9,7 @@ import { CommandError, parseOptions, usage } from './options.mjs';
 import { MEMORY_FILES, storePath, workspacePaths } from './paths.mjs';
 import { getMeta, newGuid, openDatabase, setMeta } from './schema.mjs';
 import { importLedger } from './ledger.mjs';
-import { isLang, LANGS, readSettings, requireWorkspaceRoot, writeSettings } from './workspace.mjs';
+import { defaultWorkspaceName, isLang, LANGS, readSettings, requireWorkspaceRoot, writeSettings } from './workspace.mjs';
 
 // The question for the working language is bilingual: the language is not known yet.
 const PROMPT = '工作语言 / Working language（zh-CN 或 en-US）：';
@@ -181,7 +181,10 @@ export async function init({ args = [], cwd = process.cwd(), stdin = process.std
     setMeta(db, 'lang', lang);
     setMeta(db, 'mode', 'personal');
     if (getMeta(db, 'backlogs_id') === undefined) setMeta(db, 'backlogs_id', newGuid());
-    writeSettings(paths.settings, { ...readSettings(paths.settings), lang });
+    // The directory the skill is initialized in is the base of its work; it is the user's own and stays in the local store.
+    setMeta(db, 'workspace_root', root);
+    const settings = readSettings(paths.settings);
+    writeSettings(paths.settings, { ...settings, lang, workspace: { name: settings.workspace?.name ?? defaultWorkspaceName(root), description: settings.workspace?.description ?? '' } });
     if (existsSync(paths.ledger)) imported = importLedger(db, readFileSync(paths.ledger, 'utf8'));
     else writeFileSync(paths.ledger, '');
   } finally {

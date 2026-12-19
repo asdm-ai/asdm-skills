@@ -228,7 +228,7 @@ test('列表：a requirement in a plan is listed with the name of the plan, one 
   const db = openDatabase(workspace.store);
   let plan;
   try {
-    plan = createBacklog(db, { name: '迭代 1', kind: 'iteration' });
+    plan = createBacklog(db, { name: '迭代 1' });
     assignBacklog(db, { itemId: db.prepare("SELECT id FROM item WHERE kind = 'req' AND code = 'REQ001'").get().id, backlogId: plan.id });
   } finally {
     db.close();

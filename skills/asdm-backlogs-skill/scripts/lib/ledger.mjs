@@ -117,8 +117,23 @@ function constraintConflict(error) {
   return undefined;
 }
 
+/**
+ * The data of a record as the store can take it: a plan of a ledger written
+ * before the table structure reached version 3 states a kind, which the store
+ * no longer holds, and states no description, which every plan has now — it
+ * starts without one, as a plan that was there before has none.
+ */
+function asStored(table, data) {
+  if (table !== 'backlog' || (!('kind' in data) && data.description !== undefined)) return data;
+  const rest = { ...data };
+  delete rest.kind;
+  if (rest.description === undefined) rest.description = '';
+  return rest;
+}
+
 function applyRecord(db, record, result) {
-  const { table, rev, data } = record;
+  const { table, rev } = record;
+  const data = asStored(table, record.data);
   const described = { table, id: data.id, code: data.code ?? null };
   if (table === 'item') {
     const holder = codeHolder(db, data);

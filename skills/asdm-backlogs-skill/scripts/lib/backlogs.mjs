@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The plans of a workspace — a sprint, an iteration or a version — on the tracking store: creating one, putting a requirement into one and taking it out again.
+// The plans of a workspace on the tracking store: creating one, changing it, removing it, putting a requirement into one and taking it out again, and the order of the requirements. What a plan is for is stated in its name and its description; a plan has no kind.
 import { CommandError } from './options.mjs';
-import { BACKLOG_KINDS, changeRow, getRow, insertRow, newGuid, nowIso, transaction } from './schema.mjs';
+import { BACKLOG_STATUSES, changeRow, getRow, insertRow, listRows, newGuid, nowIso, transaction } from './schema.mjs';
+
+/** How long the description of a plan or of the workspace may be. */
+export const MAX_DESCRIPTION = 2000;
 
 /** The name of a plan as every caller accepts it — one line of 1 to 80 characters without leading or trailing blanks — or a usage error. */
 export function checkedName(name) {
@@ -11,22 +14,98 @@ export function checkedName(name) {
   return value;
 }
 
-/** The kind of a plan — one of the three the store holds, `sprint` when none is given — or a usage error. */
-export function checkedKind(kind) {
-  const value = kind === undefined || kind === null || kind === '' ? 'sprint' : String(kind);
-  if (!BACKLOG_KINDS.includes(value)) throw new CommandError(`the kind of a plan is one of ${BACKLOG_KINDS.join(', ')}: ${value}`, 2);
-  return value;
+/** The description of a plan or of the workspace: any text of at most `MAX_DESCRIPTION` characters, `''` when none is given; longer text is a usage error. */
+export function checkedDescription(text, what = 'the description of a plan') {
+  const value = text === undefined || text === null ? '' : String(text);
+  if (value.length > MAX_DESCRIPTION) throw new CommandError(`${what} is at most ${MAX_DESCRIPTION} characters`, 2);
+  return value.trim();
+}
+
+/** One day of a period as the store holds it — `YYYY-MM-DD`, or `null` when none is given — or a usage error. */
+function checkedDay(value, what) {
+  if (value === undefined || value === null || value === '') return null;
+  const text = String(value).trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const date = match ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))) : null;
+  if (date === null || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== text) throw new CommandError(`${what} is a day, written as YYYY-MM-DD`, 2);
+  return text;
 }
 
 /**
- * Creates a plan with its name and its kind, in the status `planning`, and
- * returns its record. A plan of that name exists already: an error, as the
- * name tells the plans apart.
+ * The period of a plan — the days it starts and ends on, `null` when a side
+ * is not set — or a usage error when a day is not a day or when the period
+ * ends before it begins.
  */
-export function createBacklog(db, { name, kind = 'sprint' }) {
+export function checkedPeriod(startsOn, endsOn) {
+  const starts_on = checkedDay(startsOn, 'the start of the period of a plan');
+  const ends_on = checkedDay(endsOn, 'the end of the period of a plan');
+  if (starts_on !== null && ends_on !== null && ends_on < starts_on) throw new CommandError('the period of a plan cannot end before it begins', 2);
+  return { starts_on, ends_on };
+}
+
+/** The status of a plan — planning, in progress or completed — or a usage error. */
+export function checkedStatus(status) {
+  const value = String(status ?? '');
+  if (!BACKLOG_STATUSES.includes(value)) throw new CommandError(`the status of a plan is one of ${BACKLOG_STATUSES.join(', ')}: ${value}`, 2);
+  return value;
+}
+
+/** Throws when a plan of that name exists already, as the name tells the plans apart; `except` names a plan that is left out of the search. */
+function assertNameIsFree(db, name, except = null) {
+  const row = db.prepare('SELECT id FROM backlog WHERE name = ?').get(name);
+  if (row !== undefined && row.id !== except) throw new CommandError(`a plan named "${name}" exists already`);
+}
+
+/**
+ * Creates a plan with its name, its description, its period and its status —
+ * `planning` when none is given — and returns its record.
+ */
+export function createBacklog(db, { name, description = '', startsOn = undefined, endsOn = undefined, status = 'planning' }) {
   return transaction(db, () => {
-    if (db.prepare('SELECT id FROM backlog WHERE name = ?').get(name)) throw new CommandError(`a plan named "${name}" exists already`);
-    return insertRow(db, 'backlog', { id: newGuid(), name, kind, status: 'planning' });
+    assertNameIsFree(db, name);
+    return insertRow(db, 'backlog', { id: newGuid(), name, description: checkedDescription(description), ...checkedPeriod(startsOn, endsOn), status: checkedStatus(status) });
+  });
+}
+
+/** The plan `id` names, when it is not deleted; an error when there is no such plan. */
+function liveBacklog(db, id) {
+  const plan = getRow(db, 'backlog', id);
+  if (plan === undefined || plan.deleted_at !== null) throw new CommandError(`there is no plan with the identifier ${id}`);
+  return plan;
+}
+
+/**
+ * Changes a plan: the name, the description, the period and the status that
+ * `changes` names — a field that is not named stays as it is — and returns its
+ * record. The plan keeps its revision history: the revision number goes up.
+ */
+export function updateBacklog(db, id, changes = {}) {
+  return transaction(db, () => {
+    const plan = liveBacklog(db, id);
+    const data = {};
+    if (changes.name !== undefined) data.name = checkedName(changes.name);
+    if (changes.description !== undefined) data.description = checkedDescription(changes.description);
+    // A side of the period that is not named stays as it is; one that is named as null is cleared.
+    if (changes.startsOn !== undefined || changes.endsOn !== undefined) Object.assign(data, checkedPeriod(changes.startsOn === undefined ? plan.starts_on : changes.startsOn, changes.endsOn === undefined ? plan.ends_on : changes.endsOn));
+    if (changes.status !== undefined) data.status = checkedStatus(changes.status);
+    if (data.name !== undefined) assertNameIsFree(db, data.name, id);
+    return Object.keys(data).length === 0 ? plan : changeRow(db, 'backlog', id, data);
+  });
+}
+
+/**
+ * Removes a plan. The requirements it holds are not scheduled from then on:
+ * the record of each membership gets its time of removal, so the history
+ * stays. Returns the number of requirements that were in the plan.
+ */
+export function removeBacklog(db, id) {
+  return transaction(db, () => {
+    liveBacklog(db, id);
+    const open = db.prepare('SELECT id FROM backlog_item WHERE backlog_id = ? AND removed_at IS NULL').all(id);
+    const now = nowIso();
+    for (const record of open) changeRow(db, 'backlog_item', record.id, { removed_at: now });
+    changeRow(db, 'backlog', id, { deleted_at: now });
+    return open.length;
   });
 }
 
@@ -55,6 +134,40 @@ export function assignBacklog(db, { itemId, backlogId = null }) {
     if (backlogId === null) return null;
     insertRow(db, 'backlog_item', { id: newGuid(), backlog_id: backlogId, item_id: itemId, added_at: now });
     return plan;
+  });
+}
+
+/**
+ * Changes the order of the requirements of the workspace — their priority of
+ * the moment. The requirements `codes` names take, in the order they are
+ * named, the place of the group they form in the order of the workspace; the
+ * requirements that are not named keep their places around it. The order is
+ * kept in the tracking store alone, in the sequence number of each
+ * requirement: `sync` sets it once, when it registers a requirement, and
+ * does not touch it afterwards. Every requirement is numbered afresh from 1;
+ * one whose number did not change is not written. A code that is not
+ * registered, or that is named twice, is a usage error. Returns the codes of
+ * the requirements of the workspace in their order from then on.
+ */
+export function orderRequirements(db, codes) {
+  if (new Set(codes).size !== codes.length) throw new CommandError('a requirement is named twice in the order', 2);
+  return transaction(db, () => {
+    const items = listRows(db, 'item')
+      .filter((item) => item.kind === 'req' && item.deleted_at === null)
+      .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.code.localeCompare(b.code));
+    const placeOf = new Map(items.map((item, index) => [item.code, index]));
+    for (const code of codes) {
+      if (!placeOf.has(code)) throw new CommandError(`${code} is not registered in the tracking store`);
+    }
+    if (codes.length === 0) return items.map((item) => item.code);
+    // The group stands where its first member stood; the rest close ranks around it.
+    const at = Math.min(...codes.map((code) => placeOf.get(code)));
+    const rest = items.filter((item) => !codes.includes(item.code));
+    const order = [...rest.slice(0, at), ...codes.map((code) => items[placeOf.get(code)]), ...rest.slice(at)];
+    order.forEach((item, index) => {
+      if (item.seq !== index + 1) changeRow(db, 'item', item.id, { seq: index + 1 });
+    });
+    return order.map((item) => item.code);
   });
 }
 

@@ -55,8 +55,9 @@ The personal mode stores its data in SQLite through the shared data model of ASD
 | `scripts/lib/status.mjs` | The status values, their symbols and lines, and the three-way comparison that keeps documents and the store in step. |
 | `scripts/lib/ledger.mjs` | Exporting the store to JSON Lines and importing it back under the revision rules. |
 | `scripts/lib/progress.mjs` | The status line and the progress summary of a Plan. |
-| `scripts/lib/backlogs.mjs` | The plans: creating one, putting a requirement into one and taking it out again. |
+| `scripts/lib/backlogs.mjs` | The plans — a name, a description, a period and a status — and the name and the description of the workspace: creating a plan, changing it, removing it, putting a requirement into one and taking it out again. |
 | `scripts/lib/board/server.mjs` | The local service of the board and the `board` command; the page of the board is in `board/` and needs no build. |
+| `scripts/lib/board/watch.mjs` | The watching of the files of the workspace for the board — the documents of the requirement suites and the ledger — which tells the service of a change once the files have stayed quiet. |
 | `scripts/lib/cli-*.mjs` | The commands, one module per group of commands. |
 
 ## Development

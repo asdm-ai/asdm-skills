@@ -1,27 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. Nothing here is built: the service hands out the three files of this directory as they are.
+// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The plan page, the list page of a requirement and the page of an entry of a requirement have routes of their own — `/`, `/requirements/<code>` and `/requirements/<code>/<entry>` — so that a refresh stays on the page. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are.
+
+import { renderMarkdown } from './markdown.js';
 
 // How the page reaches its interface; a service that serves the page under other values states them in `window.ASDM_BOARD_CONFIG` before this script loads.
-const CONFIG = { api: '/api', tokenHeader: 'X-Board-Token', tokenKey: 'asdm-backlogs.board.token', ...window.ASDM_BOARD_CONFIG };
-
-// What a click on the status of a feature or of a task does: it goes from not started to in progress to done and back to not started; a blocked or a cancelled entry starts over.
-const CYCLE = { todo: 'doing', doing: 'done', done: 'todo', blocked: 'todo', cancelled: 'todo' };
+const CONFIG = {
+  api: '/api',
+  tokenHeader: 'X-Board-Token',
+  tokenKey: 'asdm-backlogs.board.token',
+  autoScrollKey: 'asdm-backlogs.board.autoScroll',
+  // Where the links at the top right of the page lead: the site of asdm.ai, the organization on GitHub, and the way to report back.
+  links: { site: 'https://asdm.ai', github: 'https://github.com/asdm-ai', feedback: 'https://github.com/asdm-ai/asdm-skills/issues/new/choose' },
+  ...window.ASDM_BOARD_CONFIG,
+};
 
 // The texts of the page in the working languages of a workspace.
 const TEXT = {
   'zh-CN': {
     title: 'ASDM backlogs 看板',
-    views: '视图',
+    trail: '所在位置',
     planView: '计划',
-    detailView: '需求详情',
+    links: '相关链接',
+    github: 'GitHub',
+    feedback: '提交反馈',
+    version: (value) => `版本 ${value}`,
+    copyright: (year) => `© ${year} asdm.ai`,
+    plans: '计划',
+    editWorkspace: '编辑工作区',
+    editPlan: '编辑计划',
+    statPlans: '计划',
+    statRequirements: '需求',
+    statFeatures: '特性',
+    statTasks: '任务',
+    statSteps: '步骤',
+    close: '关闭',
+    dragHint: '拖到左侧的计划上，即可放进那个计划；拖到另一行的上方或下方，即可调整顺序',
+    workspaceName: '工作区名称',
+    workspaceDescription: '工作区说明',
+    workspaceDescriptionPlaceholder: '这个工作区是做什么的（可选）',
+    workspaceSaved: '工作区已保存',
     unscheduled: '未排期',
     newPlan: '新建计划',
     newReq: '新建需求',
     planName: '计划名称',
     planNamePlaceholder: '例如：迭代 1',
-    planKind: '类型',
-    kinds: { sprint: '冲刺', iteration: '迭代', version: '版本' },
+    planDescription: '说明',
+    planDescriptionPlaceholder: '这个计划是做什么的（可选）',
+    planStart: '开始时间',
+    planEnd: '结束时间',
+    planStatus: '状态',
+    planStatuses: { planning: '规划中', active: '进行中', closed: '已完成' },
+    noPeriod: '未设置时间',
+    periodFrom: (day) => `${day} 起`,
+    periodUntil: (day) => `截至 ${day}`,
+    groupStats: (plans, requirements) => `${plans} 个计划 · ${requirements} 个需求`,
+    planUpdated: (name) => `已保存计划「${name}」`,
+    planRemoved: (name) => `已删除计划「${name}」，其中的需求变为未排期`,
+    edit: '编辑',
+    remove: '删除',
+    confirmRemove: '确认删除',
+    save: '保存',
+    emptyPlan: (name) => `「${name}」里还没有需求。从别的计划里把需求那一行拖到左侧的这个计划上，或用列表里的菜单移动。`,
     reqSlug: '简短标识',
     reqSlugPlaceholder: '小写字母、数字与连字符，例如 login',
     reqTitle: '标题',
@@ -38,13 +78,31 @@ const TEXT = {
     words: { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' },
     hotfixWords: { todo: '待排查', doing: '修复中', done: '已落位' },
     hotfix: 'Hotfix',
+    autoScroll: '自动滚动',
+    autoScrollTitle: '打开需求详情时，页面滚动到下一个待处理的条目；手动滚动页面后不再自动滚动',
+    expand: '展开',
+    collapse: '折叠',
+    nextEntry: '下一个待处理的条目',
+    entries: '条目',
+    listView: '列表显示',
+    backToList: '返回列表显示',
+    document: '文档',
+    loadingDoc: '正在读取文档…',
+    openWithSystem: '用系统应用打开',
+    closeDoc: '关闭文档',
+    foldAll: '全部折叠',
+    expandAll: '全部展开',
+    foldDone: '折叠已完成',
+    folding: '折叠方式',
+    toolbar: '需求的工具栏',
     reserved: (slug) => `预留给 ${slug}`,
     noTitle: '（无标题）',
     loading: '正在读取…',
     noToken: '缺少访问令牌：请用 asdm-backlogs board 打印的地址打开看板。',
+    noRequirement: (code) => `没有打开 ${code} 的需求详情页：这个编号不存在，或者只是预留的编号。`,
+    noEntry: (code, requirement) => `${requirement} 里没有条目 ${code}，显示的是它的列表页。`,
     loadFailed: (message) => `看板读取失败：${message}`,
     failed: (message) => `没有完成：${message}`,
-    statusChanged: (code, word) => `${code} 改为${word}`,
     moved: (code, name) => `${code} 已移到「${name}」`,
     leftPlan: (code) => `${code} 已移出计划`,
     planCreated: (name) => `已新建计划「${name}」`,
@@ -53,22 +111,62 @@ const TEXT = {
     notOpened: (path) => `系统没有打开文档，路径是 ${path}`,
     copied: (path) => `已复制路径：${path}`,
     problems: (count) => `同步发现 ${count} 个问题，运行 asdm-backlogs check 查看`,
-    emptyColumn: '把需求卡片拖到这里，或用卡片上的菜单移动',
     emptyDetail: '这个需求还没有特性文档',
     columnCount: (count) => `${count} 个需求`,
+    columnOrder: '顺序',
+    columnStatus: '状态',
+    columnCode: '编号',
+    columnRequirement: '需求',
+    columnProgress: '进度',
+    columnActions: '操作',
+    priorityHint: '此编号仅代表当前优先级',
+    reordered: '已更新需求的顺序',
   },
   'en-US': {
     title: 'ASDM backlogs board',
-    views: 'Views',
+    trail: 'Where you are',
     planView: 'Plans',
-    detailView: 'Requirement',
+    links: 'Related links',
+    github: 'GitHub',
+    feedback: 'Report an issue',
+    version: (value) => `Version ${value}`,
+    copyright: (year) => `© ${year} asdm.ai`,
+    plans: 'Plans',
+    editWorkspace: 'Edit the workspace',
+    editPlan: 'Edit the plan',
+    statPlans: 'Plans',
+    statRequirements: 'Requirements',
+    statFeatures: 'Features',
+    statTasks: 'Tasks',
+    statSteps: 'Steps',
+    close: 'Close',
+    dragHint: 'Drag onto a plan at the left to put it into that plan; drop on another row, above or below it, to change the order',
+    workspaceName: 'Name of the workspace',
+    workspaceDescription: 'Description of the workspace',
+    workspaceDescriptionPlaceholder: 'What this workspace is for (optional)',
+    workspaceSaved: 'The workspace is saved',
     unscheduled: 'Not scheduled',
     newPlan: 'New plan',
     newReq: 'New requirement',
     planName: 'Name of the plan',
     planNamePlaceholder: 'For example: Iteration 1',
-    planKind: 'Kind',
-    kinds: { sprint: 'Sprint', iteration: 'Iteration', version: 'Version' },
+    planDescription: 'Description',
+    planDescriptionPlaceholder: 'What the plan is for (optional)',
+    planStart: 'Starts on',
+    planEnd: 'Ends on',
+    planStatus: 'Status',
+    planStatuses: { planning: 'Planning', active: 'In progress', closed: 'Completed' },
+    noPeriod: 'No period set',
+    periodFrom: (day) => `From ${day}`,
+    periodUntil: (day) => `Until ${day}`,
+    groupStats: (plans, requirements) => `${plans} plan(s) · ${requirements} requirement(s)`,
+    planUpdated: (name) => `The plan "${name}" is saved`,
+    planRemoved: (name) => `The plan "${name}" was removed; its requirements are not scheduled any more`,
+    edit: 'Edit',
+    remove: 'Remove',
+    confirmRemove: 'Confirm the removal',
+    save: 'Save',
+    emptyPlan: (name) => `"${name}" holds no requirement yet. Drag a requirement card from another plan onto this plan at the left, or move it with the menu on the card.`,
     reqSlug: 'Slug',
     reqSlugPlaceholder: 'Lower-case letters, digits and hyphens, for example login',
     reqTitle: 'Title',
@@ -85,13 +183,31 @@ const TEXT = {
     words: { todo: 'not started', doing: 'in progress', done: 'done', blocked: 'blocked', cancelled: 'cancelled' },
     hotfixWords: { todo: 'to triage', doing: 'being fixed', done: 'landed' },
     hotfix: 'Hotfix',
+    autoScroll: 'Auto-scroll',
+    autoScrollTitle: 'When a requirement opens, the page scrolls to the next entry to work on; once you scroll yourself it stops',
+    expand: 'Expand',
+    collapse: 'Fold',
+    nextEntry: 'Next entry to work on',
+    entries: 'Entries',
+    listView: 'List view',
+    backToList: 'Back to the list view',
+    document: 'Document',
+    loadingDoc: 'Loading the document…',
+    openWithSystem: 'Open with the system application',
+    closeDoc: 'Close the document',
+    foldAll: 'Fold all',
+    expandAll: 'Expand all',
+    foldDone: 'Fold completed',
+    folding: 'Folding',
+    toolbar: 'Tools of the requirement',
     reserved: (slug) => `Reserved for ${slug}`,
     noTitle: '(no title)',
     loading: 'Loading…',
     noToken: 'The access token is missing: open the board at the address that asdm-backlogs board prints.',
+    noRequirement: (code) => `The page of ${code} was not opened: there is no such requirement, or its number is only reserved.`,
+    noEntry: (code, requirement) => `${requirement} holds no entry ${code}; its list page is shown instead.`,
     loadFailed: (message) => `The board could not be read: ${message}`,
     failed: (message) => `Not carried out: ${message}`,
-    statusChanged: (code, word) => `${code} is ${word}`,
     moved: (code, name) => `${code} was moved to "${name}"`,
     leftPlan: (code) => `${code} left its plan`,
     planCreated: (name) => `The plan "${name}" was created`,
@@ -100,13 +216,68 @@ const TEXT = {
     notOpened: (path) => `The system did not open the document; its path is ${path}`,
     copied: (path) => `Path copied: ${path}`,
     problems: (count) => `The last run of sync found ${count} problem(s); run asdm-backlogs check to see them`,
-    emptyColumn: 'Drop a requirement card here, or use the menu on the card',
     emptyDetail: 'This requirement has no feature document yet',
     columnCount: (count) => `${count} requirement(s)`,
+    columnOrder: 'Order',
+    columnStatus: 'Status',
+    columnCode: 'Code',
+    columnRequirement: 'Requirement',
+    columnProgress: 'Progress',
+    columnActions: 'Actions',
+    priorityHint: 'This number states the current priority only',
+    reordered: 'The order of the requirements is updated',
   },
 };
 
-const state = { token: null, lang: 'zh-CN', tree: null, backlogs: [], view: 'plan', selected: null, form: null };
+const state = {
+  token: null,
+  lang: 'zh-CN',
+  tree: null,
+  backlogs: [],
+  // The workspace as a whole: its name, its description and the directory the skill was initialized in.
+  workspace: null,
+  // The version of the skill the service runs, for the foot of the page.
+  version: null,
+  // The plan selected in the list of the plans, by its identifier; `null` for the requirements that are not scheduled, which is the plan the page opens with.
+  plan: null,
+  // The form of a plan that is open in the list of the plans: `null` when none is; otherwise the plan it changes, or `null` in `id` for a plan that is made.
+  planForm: null,
+  // The plan whose removal waits for a second look.
+  confirmRemove: null,
+  // The groups of the list of plans that are folded; the completed plans are folded when the page opens.
+  planFold: new Set(['closed']),
+  // Whether the form that changes the workspace is open.
+  workspaceForm: false,
+  view: 'plan',
+  selected: null,
+  form: null,
+  // Whether the page scrolls to the next entry to work on by itself, and whether it may still do so: the user scrolling the page stops it until the requirement is opened again or the switch is turned on.
+  autoScroll: readAutoScroll(),
+  autoScrollArmed: true,
+  scrollMode: 'auto',
+  programmaticScroll: 0,
+  programmaticTimer: undefined,
+  // What the user chose for a node that can be folded: `true` to show its children, `false` to fold them away.
+  overrides: new Map(),
+  // How nodes without a choice are folded: `done` folds the nodes that are done and shows the others — the way the page starts —, `all` folds every node, `none` shows every node.
+  foldMode: 'done',
+  // The document shown at the right of the tree of the entries: its path, the entry it was opened for, the line to show first, and its text once it was read.
+  doc: null,
+  // The entry whose page is open — a feature, a task or a Hotfix entry — by its code; `null` on the list page of a requirement and on the plan page.
+  page: null,
+  objectUrls: [],
+  // How far the tree of the entries was scrolled when the page was drawn last.
+  treeScroll: 0,
+  // The channel through which the service tells of a change of the workspace: `off` before it opens, `connecting`, `on`, `lost` while it is opened again, or `refused` when the service did not take the token.
+  live: { status: 'off', controller: null, delay: 0, timer: undefined, seen: 0 },
+  // A change that was told while the page could not be drawn again — the user works in a form or drags a card — and waits; `refreshing` while the workspace is being read anew.
+  stale: false,
+  refreshing: false,
+  // How many writes of the page are under way; the page is not drawn again for a change while one is.
+  writing: 0,
+  // What the page showed when it was drawn last, as against what the workspace holds now.
+  drawn: null,
+};
 
 const main = document.getElementById('main');
 const find = (selector) => document.querySelector(selector);
@@ -161,20 +332,34 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-/** Reads the settings, the tree of the entries and the plans anew. */
+/** Reads the settings — with the workspace —, the tree of the entries and the plans anew. */
 async function load() {
   const [settings, tree, backlogs] = await Promise.all([api('/settings'), api('/tree'), api('/backlogs')]);
   state.lang = settings.lang ?? 'zh-CN';
   document.documentElement.lang = state.lang;
+  state.workspace = settings.workspace;
+  state.version = settings.version ?? null;
   state.tree = tree;
   state.backlogs = backlogs.backlogs;
 }
 
+/** What the page shows of the workspace at this moment, as one text: it is compared with what was drawn, and only a difference is drawn. */
+const shown = () => JSON.stringify([state.lang, state.workspace, state.tree, state.backlogs, state.doc?.path ?? null, state.doc?.text ?? null]);
+
 /** A message that shows for a moment; one about a failure stays longer. */
 let toastTimer;
 function toast(message, { failure = false } = {}) {
+  // A message about a form that is open in the modal window is stated there: the window covers the message of the page.
+  if (modal.open) {
+    const inModal = modal.querySelector('[data-testid=modal-message]');
+    if (inModal) {
+      inModal.replaceChildren(svgIcon(ICONS.warning), message);
+      inModal.hidden = false;
+    }
+    return;
+  }
   const element = find('[data-testid=toast]');
-  element.textContent = message;
+  element.replaceChildren(svgIcon(failure ? ICONS.warning : ICONS.check), message);
   element.classList.toggle('is-failure', failure);
   element.hidden = false;
   clearTimeout(toastTimer);
@@ -186,22 +371,29 @@ function toast(message, { failure = false } = {}) {
 /**
  * Carries out a write, reads everything anew and draws the page again. The
  * message comes from the answer of the write; `focus` names the element
- * that gets the focus afterwards and `closeForm` closes the form that is
- * open. A write that fails is stated and changes nothing.
+ * that gets the focus afterwards, `closeForm` closes the form that is
+ * open and `done` is called with the answer once the write was carried
+ * out, before the page is drawn again. A write that fails is stated and
+ * changes nothing — a form that was open stays open with what was typed.
  */
-async function perform(write, message, { focus, closeForm = false } = {}) {
+async function perform(write, message, { focus, closeForm = false, done } = {}) {
   let result;
+  state.writing += 1;
   try {
     result = await write();
     await load();
   } catch (error) {
     toast(t('failed', error.message), { failure: true });
     return undefined;
+  } finally {
+    state.writing -= 1;
   }
   if (closeForm) state.form = null;
+  done?.(result);
   render();
   toast(message(result));
-  if (focus) main.querySelector(focus)?.focus();
+  if (focus) main.querySelector(focus)?.focus({ preventScroll: true });
+  applyPending();
   return result;
 }
 
@@ -211,12 +403,6 @@ const selected = () => state.tree?.requirements.find((requirement) => requiremen
 /** Moves a requirement into the plan `id`, or out of every plan with `null`. */
 const moveTo = (code, id) =>
   perform(() => api('/assign', { method: 'POST', body: { req: code, backlog: id } }), () => (id === null ? t('leftPlan', code) : t('moved', code, planName(id))), { focus: `[data-move="${code}"]` });
-
-/** Changes the status of an entry of the requirement that is open; a Hotfix entry states the status with its own words. */
-const changeStatus = (code, status, kind = 'task') =>
-  perform(() => api('/status', { method: 'POST', body: { req: state.selected, code, status } }), () => t('statusChanged', code, (kind === 'hotfix' ? t('hotfixWords') : t('words'))[status]), {
-    focus: `[data-status-of="${code}"]`,
-  });
 
 /** The menu that moves a requirement to a plan, or out of every plan. */
 function moveMenu(requirement) {
@@ -232,115 +418,410 @@ function moveMenu(requirement) {
   );
 }
 
-/** A card of a requirement in a column of the plan view: it is dragged into another column, or moved with its menu, and it is opened with a click. */
-function card(requirement) {
+/**
+ * A requirement of the plan that is selected, as one row of a list — the rows
+ * of the page of a plan: its place in the list, which only states the
+ * priority of the moment; its status, which is not changed here; its code;
+ * its title; its progress and the menu that moves it to another plan. The row
+ * is dragged onto a plan at the left, or onto another row of the list — above
+ * or below it — to change the order; it is opened with a click: the page of
+ * the requirement.
+ */
+function requirementRow(requirement, index, list) {
   const { progress } = requirement;
-  const total = progress.tasks + progress.steps;
-  const done = progress.tasksDone + progress.stepsDone;
   const open = () => {
     if (requirement.reserved) return;
-    state.view = 'detail';
-    state.selected = requirement.code;
-    render();
+    navigate(routeOf(requirement.code));
   };
-  const element = h(
-    'article',
+  return h(
+    'li',
     {
-      class: `card${requirement.reserved ? ' is-reserved' : ''}`,
-      'data-testid': 'req-card',
+      class: `item-row level-req${requirement.reserved ? ' is-reserved' : ''}`,
+      'data-testid': 'req-row',
       'data-req': requirement.code,
+      'data-status': requirement.status,
       tabindex: '0',
       'aria-label': `${requirement.code} ${requirement.title ?? t('reserved', requirement.slug)}`,
-      // A card is dragged from anywhere but its menu; the menu is used with the mouse itself.
+      // A row is dragged from anywhere but its menu; the menu is used with the mouse itself.
       onmousedown: (event) => {
-        element.draggable = !event.target.closest('select');
+        event.currentTarget.draggable = !event.target.closest('select');
       },
       ondragstart: (event) => {
         event.dataTransfer.setData('text/plain', requirement.code);
         event.dataTransfer.effectAllowed = 'move';
-        element.classList.add('is-dragging');
+        event.currentTarget.classList.add('is-dragging');
       },
-      ondragend: () => {
-        element.classList.remove('is-dragging');
-        element.draggable = false;
+      ondragend: (event) => {
+        event.currentTarget.classList.remove('is-dragging');
+        event.currentTarget.draggable = false;
+        // A change that was told while the row was dragged waits for the drag to be over.
+        applyPending();
+      },
+      // A requirement dragged over the row shows where it would land: above or below the row, by the place of the pointer.
+      ondragover: (event) => {
+        if (!event.dataTransfer.types.includes('text/plain')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        const { top, bottom } = event.currentTarget.getBoundingClientRect();
+        const side = event.clientY < (top + bottom) / 2 ? 'is-drop-before' : 'is-drop-after';
+        if (event.currentTarget.classList.contains(side)) return;
+        event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+        event.currentTarget.classList.add(side);
+      },
+      ondragleave: (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+      },
+      ondrop: (event) => {
+        event.preventDefault();
+        const above = event.currentTarget.classList.contains('is-drop-before');
+        event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+        reorder(draggedRequirement(event), requirement, above, list);
       },
       onclick: (event) => {
         if (!event.target.closest('select')) open();
       },
       onkeydown: (event) => {
-        if (event.target === element && (event.key === 'Enter' || event.key === ' ')) {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault();
           open();
         }
       },
     },
-    h('div', { class: 'card-code' }, requirement.code),
-    h('h3', { class: 'card-title' }, requirement.title ?? (requirement.reserved ? t('reserved', requirement.slug) : t('noTitle'))),
     h(
       'div',
-      { class: 'progress' },
-      h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': total === 0 ? 0 : Math.round((done / total) * 100) }, h('span')),
+      { class: 'row-main' },
+      h('span', { class: 'order', 'data-testid': 'req-order' }, String(index + 1)),
+      h('span', { class: 'with-icon grip', 'aria-hidden': 'true', title: t('dragHint') }, svgIcon(ICONS.grip)),
+      h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word)),
+      h('span', { class: 'code' }, requirement.code),
+      h('span', { class: 'title' }, requirement.title ?? (requirement.reserved ? t('reserved', requirement.slug) : t('noTitle'))),
       h('span', { class: 'progress-text' }, `${t('tasks', progress.tasksDone, progress.tasks)} · ${t('steps', progress.stepsDone, progress.steps)}`),
+      h('label', { class: 'move' }, h('span', { class: 'visually-hidden' }, t('moveTo')), svgIcon(ICONS.move), moveMenu(requirement)),
     ),
-    h('label', { class: 'move' }, h('span', { class: 'visually-hidden' }, t('moveTo')), moveMenu(requirement)),
   );
-  element.querySelector('.bar span').style.width = total === 0 ? '0%' : `${(done / total) * 100}%`;
-  return element;
 }
 
-/** A column of the plan view: the requirements that are not scheduled, or the ones of one plan. A card dropped on it moves its requirement. */
-function column(id, name, requirements, { unscheduled = false } = {}) {
-  const element = h(
-    'section',
-    {
-      class: 'column',
-      'data-testid': 'column',
-      'data-backlog': id,
-      'aria-label': name,
-      ondragover: (event) => {
-        if (!event.dataTransfer.types.includes('text/plain')) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'move';
-        element.classList.add('is-over');
-      },
-      ondragleave: (event) => {
-        if (!element.contains(event.relatedTarget)) element.classList.remove('is-over');
-      },
-      ondrop: (event) => {
-        event.preventDefault();
-        element.classList.remove('is-over');
-        const code = event.dataTransfer.getData('text/plain');
-        const requirement = state.tree.requirements.find((candidate) => candidate.code === code);
-        if (!requirement) return;
-        const target = unscheduled ? null : id;
-        if ((requirement.backlog?.id ?? null) !== target) moveTo(code, target);
-      },
+/**
+ * Puts the requirement `dragged` above — or, with `above` false, below — the
+ * requirement `target` in the list `list`, and sends the order of the whole
+ * list to the service. A drag that carries no requirement, a requirement
+ * dropped on itself, or a drop that leaves the list as it is changes nothing.
+ */
+function reorder(dragged, target, above, list) {
+  if (!dragged || dragged.code === target.code) return;
+  const others = list.filter((requirement) => requirement.code !== dragged.code);
+  const at = others.findIndex((requirement) => requirement.code === target.code) + (above ? 0 : 1);
+  const order = [...others.slice(0, at), dragged, ...others.slice(at)];
+  if (order.every((requirement, position) => requirement.code === list[position].code)) return;
+  perform(() => api('/order', { method: 'POST', body: { reqs: order.map((requirement) => requirement.code) } }), () => t('reordered'));
+}
+
+/** The head of the list of the requirements of a plan: the name of every column, over the place the column takes in a row. The number of the first column only states the priority of the moment, which a drag of a row changes. */
+function requirementsHead() {
+  return h(
+    'div',
+    { class: 'list-head', 'data-testid': 'plan-req-head' },
+    h('span', { class: 'order', title: t('priorityHint') }, t('columnOrder')),
+    h('span', { class: 'grip-space', 'aria-hidden': 'true' }),
+    h('span', { class: 'cell-status' }, t('columnStatus')),
+    h('span', { class: 'cell-code' }, t('columnCode')),
+    h('span', { class: 'cell-title' }, t('columnRequirement')),
+    h('span', { class: 'cell-progress' }, t('columnProgress')),
+    h('span', { class: 'cell-actions' }, t('columnActions')),
+  );
+}
+
+// ---- The plan page: the workspace, the plans at the left and the requirements of the selected plan at the right
+
+/** The requirements that are in the plan `id` now, or — with `null` — the ones that are not scheduled. */
+const inPlan = (id) => state.tree.requirements.filter((requirement) => (requirement.backlog?.id ?? null) === id);
+
+/** The plan selected at the left, whose requirements stand at the right; `null` for the requirements that are not scheduled, which is selected when the page opens. */
+const selectedPlan = () => state.backlogs.find((plan) => plan.id === state.plan) ?? null;
+
+/** The groups of the list of plans from the top down: the requirements that are not scheduled, the plans in progress, the plans in planning, the completed plans. The last is folded when the page opens. */
+const PLAN_GROUPS = ['unscheduled', 'active', 'planning', 'closed'];
+
+/** Whether a group of plans is folded, as the user left it; the completed plans are folded until the user opens them. */
+function groupFolded(group) {
+  return state.planFold.has(group);
+}
+
+/** Opens a plan at the left: its requirements stand at the right. */
+function selectPlan(id) {
+  state.plan = id;
+  state.planForm = null;
+  state.confirmRemove = null;
+  state.autoScrollArmed = true;
+  state.scrollMode = 'auto';
+  render();
+}
+
+/** How the period of a plan is stated: both days, the one that is set, or that no period is set. */
+function periodText(plan) {
+  if (plan.startsOn && plan.endsOn) return `${plan.startsOn} – ${plan.endsOn}`;
+  if (plan.startsOn) return t('periodFrom', plan.startsOn);
+  if (plan.endsOn) return t('periodUntil', plan.endsOn);
+  return t('noPeriod');
+}
+
+/** The statistics of a group of plans: how many plans it holds and how many requirements are in them. */
+function groupStats(group) {
+  const plans = group === 'unscheduled' ? [] : state.backlogs.filter((plan) => plan.status === group);
+  const requirements = plans.reduce((sum, plan) => sum + inPlan(plan.id).length, group === 'unscheduled' ? inPlan(null).length : 0);
+  return { plans: plans.length, requirements };
+}
+
+/** The requirement a drag carries, or `null` when the drag carries none. */
+function draggedRequirement(event) {
+  return state.tree.requirements.find((candidate) => candidate.code === event.dataTransfer.getData('text/plain')) ?? null;
+}
+
+/** What every card that takes a requirement does while a requirement is dragged over it: it says so, and takes the drop. */
+function dropTarget(attributes, id) {
+  return {
+    ...attributes,
+    ondragover: (event) => {
+      if (!event.dataTransfer.types.includes('text/plain')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      event.currentTarget.classList.add('is-over');
     },
-    h('header', { class: 'column-head' }, h('h2', {}, name), h('span', { class: 'count' }, t('columnCount', requirements.length))),
-    h('div', { class: 'column-body' }, requirements.length === 0 ? h('p', { class: 'empty' }, t('emptyColumn')) : requirements.map(card)),
-  );
-  return element;
+    ondragleave: (event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.classList.remove('is-over');
+    },
+    ondrop: (event) => {
+      event.preventDefault();
+      event.currentTarget.classList.remove('is-over');
+      const requirement = draggedRequirement(event);
+      if (requirement && (requirement.backlog?.id ?? null) !== id) moveTo(requirement.code, id);
+    },
+  };
 }
 
-/** The form that creates a plan. */
-function planForm() {
-  const name = h('input', { id: 'plan-name', 'data-testid': 'plan-name', required: true, maxlength: '80', placeholder: t('planNamePlaceholder'), autocomplete: 'off' });
-  const kind = h('select', { id: 'plan-kind', 'data-testid': 'plan-kind' }, Object.entries(t('kinds')).map(([value, label]) => h('option', { value }, label)));
+// ---- Dialogs: the forms of the plan page open in a modal window
+
+// The shapes of the icons of the page, drawn with lines that follow the colour of the button.
+const ICONS = {
+  home: [{ d: 'M2.5 7.5L8 2.5l5.5 5' }, { d: 'M4 7v6.5h8V7' }],
+  req: [{ d: 'M8 2.5l6 3-6 3-6-3z' }, { d: 'M2 8.5l6 3 6-3' }, { d: 'M2 11.5l6 3 6-3' }],
+  ft: [{ d: 'M8 2l1.9 4.1L14 8l-4.1 1.9L8 14l-1.9-4.1L2 8l4.1-1.9z' }],
+  task: [{ d: 'M3 2.5h10v11H3z' }, { d: 'M5.5 8.2l1.8 1.8 3.4-3.8' }],
+  hotfix: [{ d: 'M8.5 1.5l-5 7.5h4l-.5 5.5L12 7H8z' }],
+  plan: [{ d: 'M2.5 3.5h11v10h-11z' }, { d: 'M2.5 6.5h11' }, { d: 'M5.5 1.5v3M10.5 1.5v3' }],
+  plus: [{ d: 'M8 3v10' }, { d: 'M3 8h10' }],
+  edit: [{ d: 'M11.3 1.9l2.3 2.3-8.2 8.2-3 .7.7-3z' }],
+  trash: [{ d: 'M2.5 4.5h11' }, { d: 'M6 4.5V3h4v1.5' }, { d: 'M4 4.5l.6 9h6.8l.6-9' }, { d: 'M6.8 7v4M9.2 7v4' }],
+  folder: [{ d: 'M1.5 4a1 1 0 0 1 1-1h3.8l1.4 1.5H13.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z' }],
+  globe: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M2 8h12' }, { d: 'M8 2c2.4 2 2.4 10 0 12-2.4-2-2.4-10 0-12z' }],
+  code: [{ d: 'M5.5 4.5L2 8l3.5 3.5' }, { d: 'M10.5 4.5L14 8l-3.5 3.5' }],
+  message: [{ d: 'M2.5 3h11v8H7l-3 2.5V11h-1.5z' }],
+  file: [{ d: 'M3.5 1.5h5.5l3.5 3.5v9.5h-9z' }, { d: 'M9 1.5V5h3.5' }],
+  external: [{ d: 'M9 2.5h4.5V7' }, { d: 'M13.5 2.5l-6 6' }, { d: 'M11.5 13.5h-9v-9' }],
+  copy: [{ d: 'M5.5 5.5h8v8h-8z' }, { d: 'M2.5 10.5v-8h8' }],
+  close: [{ d: 'M3.5 3.5l9 9' }, { d: 'M12.5 3.5l-9 9' }],
+  list: [{ d: 'M5.5 4h8M5.5 8h8M5.5 12h8' }, { d: 'M2.5 4h.01M2.5 8h.01M2.5 12h.01' }],
+  back: [{ d: 'M10 3L5 8l5 5' }],
+  move: [{ d: 'M2.5 5h9.5M9.5 2.5L12 5 9.5 7.5' }, { d: 'M13.5 11H4M6.5 8.5L4 11l2.5 2.5' }],
+  check: [{ d: 'M3 8.5l3 3 7-7.5' }],
+  // A box that is not ticked and one that is: the status of a step.
+  box: [{ d: 'M4.5 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' }],
+  boxChecked: [{ d: 'M4.5 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' }, { d: 'M5.2 8.2l2 2 3.6-4' }],
+  tag: [{ d: 'M2 2h6l6.5 6.5L9 13.5 2 6.5z' }, { d: 'M5.5 5.5h.01' }],
+  text: [{ d: 'M2.5 3.5h11M2.5 7h11M2.5 10.5h7' }],
+  flag: [{ d: 'M3.5 14V2' }, { d: 'M3.5 3h9l-2 3 2 3h-9' }],
+  warning: [{ d: 'M8 2l6.5 11h-13z' }, { d: 'M8 6.5v3.5' }, { d: 'M8 12.5h.01' }],
+  grip: [{ d: 'M5.5 4.5h.01M10.5 4.5h.01M5.5 8h.01M10.5 8h.01M5.5 11.5h.01M10.5 11.5h.01' }],
+  clock: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M8 4.5V8l2.5 1.5' }],
+  workspace: [{ d: 'M2 2.5h12v11H2z' }, { d: 'M2 6.5h12' }, { d: 'M6.5 6.5v7' }],
+  inbox: [{ d: 'M2 9.5l2-7h8l2 7v4H2z' }, { d: 'M2 9.5h4l1 2h2l1-2h4' }],
+};
+
+/** The picture of a level, by the code of an entry: a plan, a requirement, a feature, a task or a Hotfix entry. */
+function levelIcon(code) {
+  if (/^HOTFIX/.test(code)) return 'hotfix';
+  if (/^TASK/.test(code)) return 'task';
+  if (/^FT/.test(code)) return 'ft';
+  if (/^REQ/.test(code)) return 'req';
+  return 'home';
+}
+
+/**
+ * An icon as an inline picture of 16 pixels, drawn from the shapes of its
+ * paths. A name of `ICONS` is taken as well: shapes that are a string are
+ * not paths — a string that reaches this function is a name, and drawing
+ * nothing of it would break the page in a browser that refuses an attribute
+ * named `0`.
+ */
+function svgIcon(shapes) {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  for (const [attribute, value] of Object.entries({ viewBox: '0 0 16 16', class: 'icon', 'aria-hidden': 'true' })) svg.setAttribute(attribute, value);
+  for (const attributes of typeof shapes === 'string' ? ICONS[shapes] ?? [] : shapes) {
+    const shape = document.createElementNS(namespace, 'path');
+    for (const [attribute, value] of Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...attributes })) shape.setAttribute(attribute, String(value));
+    svg.append(shape);
+  }
+  return svg;
+}
+
+/** A label or an action shown as a picture and its words, side by side: the picture tells what it is before the words are read. */
+function withIcon(name, ...children) {
+  return h('span', { class: 'with-icon' }, svgIcon(ICONS[name]), ...children);
+}
+
+/** The name of a field in a form, with the picture of what the field asks. */
+function fieldLabel(forId, name, label) {
+  return h('label', { for: forId }, svgIcon(ICONS[name]), label);
+}
+
+/** A place that holds nothing yet: it says what it waits for, under a picture of it. */
+function emptyNote(...children) {
+  return h('p', { class: 'empty' }, svgIcon(ICONS.inbox), ...children);
+}
+
+/** The modal window of the page: every form — a plan, the workspace, a new requirement — opens in it, over the page. */
+const modal = h('dialog', { class: 'modal', 'data-testid': 'modal' });
+document.body.append(modal);
+
+/** The form that is open, by a key that changes from one form to another; `null` when none is. */
+function openFormKey() {
+  if (state.planForm !== null) return `plan:${state.planForm.id ?? 'new'}`;
+  if (state.workspaceForm) return 'workspace';
+  if (state.form === 'req') return 'req';
+  return null;
+}
+
+/**
+ * Opens a form in the modal window by a move of the user on `opener`: `open` brings
+ * the page into the state of that form, and the focus goes back to the
+ * button that opened it when the window closes. The page is drawn again
+ * while the window is open, and the button is a new element by then: the way
+ * to it is kept, as a selector, not the element.
+ */
+function openFormFrom(opener, open) {
+  const way = opener.dataset.planEdit !== undefined ? `[data-plan-edit="${opener.dataset.planEdit}"]` : opener.dataset.testid ? `[data-testid="${opener.dataset.testid}"]` : null;
+  modal.opener = way;
+  open();
+  render();
+}
+
+/** Closes every form of the modal window. */
+function closeForms() {
+  state.planForm = null;
+  state.workspaceForm = false;
+  state.form = null;
+  render();
+}
+
+// The modal window is dismissed with the Escape key or a click on the backdrop: the form that was open closes with it.
+modal.addEventListener('close', () => {
+  modal.dataset.form = '';
+  if (openFormKey() !== null) closeForms();
+  // The button that opened the window gets the focus back.
+  (typeof modal.opener === 'string' ? document.querySelector(modal.opener) : modal.opener)?.focus?.({ preventScroll: true });
+  modal.opener = null;
+});
+modal.addEventListener('click', (event) => {
+  if (event.target === modal) modal.close();
+});
+
+/**
+ * Brings the modal window in step with the page: the form that is open is
+ * shown in it, and the window closes when no form is open. A form is built
+ * once, when it opens — not at every drawing of the page — so that what was
+ * typed into it stays.
+ */
+function syncModal() {
+  const key = openFormKey();
+  if (key === null) {
+    if (modal.open) modal.close();
+    return;
+  }
+  if (modal.dataset.form === key) return;
+  const plan = state.planForm === null || state.planForm.id === null ? null : (state.backlogs.find((candidate) => candidate.id === state.planForm.id) ?? null);
+  const form = state.planForm !== null ? planForm(plan) : state.workspaceForm ? workspaceForm() : requirementForm();
+  modal.replaceChildren(
+    h('p', { class: 'modal-message', 'data-testid': 'modal-message', role: 'alert', hidden: true }),
+    h('div', { class: 'modal-head' }, withIcon(state.planForm !== null ? (plan ? 'edit' : 'plus') : state.workspaceForm ? 'workspace' : 'plus', form.dataset.title), h('button', { type: 'button', class: 'icon-button', 'data-testid': 'modal-close', title: t('close'), 'aria-label': t('close'), onclick: closeForms }, svgIcon(ICONS.close))),
+    form,
+  );
+  modal.setAttribute('aria-label', form.dataset.title);
+  modal.dataset.form = key;
+  if (!modal.open) {
+    // A form that opens by the page itself, not by a button, gives the focus back to the element that had it.
+    modal.opener ??= document.activeElement;
+    modal.showModal();
+  }
+  form.querySelector('input, select, textarea')?.focus();
+}
+
+/** The actions at the bottom of a form in the modal window: the way to carry it out and the way to close it without carrying it out. */
+function formActions(submit, icon = 'check') {
+  return h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, svgIcon(ICONS[icon]), submit), h('button', { type: 'button', class: 'btn btn-ghost', onclick: closeForms }, svgIcon(ICONS.close), t('cancel')));
+}
+
+/** The form that creates a plan, or changes the plan `plan`: its name, its description, its period and its status. */
+function planForm(plan) {
+  const name = h('input', { id: 'plan-name', 'data-testid': 'plan-name', required: true, maxlength: '80', placeholder: t('planNamePlaceholder'), autocomplete: 'off', value: plan?.name ?? '' });
+  const description = h('textarea', { id: 'plan-description', 'data-testid': 'plan-description', rows: '3', maxlength: '2000', placeholder: t('planDescriptionPlaceholder') }, plan?.description ?? '');
+  const startsOn = h('input', { type: 'date', id: 'plan-start', 'data-testid': 'plan-start', value: plan?.startsOn ?? '' });
+  const endsOn = h('input', { type: 'date', id: 'plan-end', 'data-testid': 'plan-end', value: plan?.endsOn ?? '' });
+  const status = h('select', { id: 'plan-status', 'data-testid': 'plan-status' }, Object.entries(t('planStatuses')).map(([value, label]) => h('option', { value, selected: (plan?.status ?? 'planning') === value }, label)));
   return h(
     'form',
     {
       class: 'panel',
       'data-testid': 'plan-form',
+      'data-title': plan ? t('editPlan') : t('newPlan'),
       onsubmit: (event) => {
         event.preventDefault();
-        perform(() => api('/backlogs', { method: 'POST', body: { name: name.value, kind: kind.value } }), (result) => t('planCreated', result.backlog.name), { focus: '[data-testid=new-plan]', closeForm: true });
+        const body = { name: name.value, description: description.value, startsOn: startsOn.value || null, endsOn: endsOn.value || null, status: status.value };
+        perform(() => api(plan ? '/backlog' : '/backlogs', { method: 'POST', body: plan ? { id: plan.id, ...body } : body }), (result) => (plan ? t('planUpdated', result.backlog.name) : t('planCreated', result.backlog.name)), {
+          focus: plan ? `[data-plan="${plan.id}"]` : '[data-testid="new-plan"]',
+          // The form closes when the change was carried out; a plan that was made is selected at once, and the group of the plan is opened, so that it can be seen where it went.
+          done: (result) => {
+            state.planForm = null;
+            if (!plan) state.plan = result.backlog.id;
+            state.planFold.delete(result.backlog.status);
+          },
+        });
       },
     },
-    h('label', { for: 'plan-name' }, t('planName')),
+    fieldLabel('plan-name', 'tag', t('planName')),
     name,
-    h('label', { for: 'plan-kind' }, t('planKind')),
-    kind,
-    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, t('create')), h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => showForm(null) }, t('cancel'))),
+    fieldLabel('plan-description', 'text', t('planDescription')),
+    description,
+    fieldLabel('plan-start', 'plan', t('planStart')),
+    startsOn,
+    fieldLabel('plan-end', 'plan', t('planEnd')),
+    endsOn,
+    fieldLabel('plan-status', 'flag', t('planStatus')),
+    status,
+    formActions(plan ? t('save') : t('create'), plan ? 'check' : 'plus'),
+  );
+}
+
+/** The form that changes the workspace: its name and its description. */
+function workspaceForm() {
+  const name = h('input', { id: 'workspace-name', 'data-testid': 'workspace-name', required: true, maxlength: '80', autocomplete: 'off', value: state.workspace.name });
+  const description = h('textarea', { id: 'workspace-description', 'data-testid': 'workspace-description', rows: '3', maxlength: '2000', placeholder: t('workspaceDescriptionPlaceholder') }, state.workspace.description);
+  return h(
+    'form',
+    {
+      class: 'panel',
+      'data-testid': 'workspace-form',
+      'data-title': t('editWorkspace'),
+      onsubmit: (event) => {
+        event.preventDefault();
+        perform(() => api('/workspace', { method: 'POST', body: { name: name.value, description: description.value } }), () => t('workspaceSaved'), { focus: '[data-testid="edit-workspace"]', done: () => (state.workspaceForm = false) });
+      },
+    },
+    fieldLabel('workspace-name', 'tag', t('workspaceName')),
+    name,
+    fieldLabel('workspace-description', 'text', t('workspaceDescription')),
+    description,
+    formActions(t('save')),
   );
 }
 
@@ -353,64 +834,452 @@ function requirementForm() {
     {
       class: 'panel',
       'data-testid': 'req-form',
+      'data-title': t('newReq'),
       onsubmit: (event) => {
         event.preventDefault();
-        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid=new-req]', closeForm: true });
+        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid="new-req"]', done: () => (state.form = null) });
       },
     },
-    h('label', { for: 'req-slug' }, t('reqSlug')),
+    fieldLabel('req-slug', 'tag', t('reqSlug')),
     slug,
-    h('label', { for: 'req-title' }, t('reqTitle')),
+    fieldLabel('req-title', 'text', t('reqTitle')),
     title,
-    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, t('create')), h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => showForm(null) }, t('cancel'))),
+    formActions(t('create'), 'plus'),
   );
 }
 
-/** The plan view: a column for the requirements that are not scheduled and one for every plan, with the form that is open above them. */
-function planView() {
-  const inPlan = (id) => state.tree.requirements.filter((requirement) => (requirement.backlog?.id ?? null) === id);
+/** A card in the list of the plans: a drop target for a requirement, and the way to the plan's page of requirements; a plan that is not the unscheduled one can be changed and removed here. */
+function planCard({ id = null, name, status, description, requirements }) {
+  const plan = id === null ? null : state.backlogs.find((candidate) => candidate.id === id);
+  const current = (state.plan ?? null) === id;
+  const removing = state.confirmRemove === id;
+  const remove = () => {
+    // Removing a plan asks for a second look: the requirements it holds are not scheduled from then on.
+    if (!removing) {
+      state.confirmRemove = id;
+      render();
+      return;
+    }
+    perform(() => api('/backlog/delete', { method: 'POST', body: { id } }), () => t('planRemoved', name), { done: () => {
+      state.confirmRemove = null;
+      if (state.plan === id) state.plan = null;
+    } });
+  };
+  return h(
+    'article',
+    dropTarget(
+      {
+        class: `plan-card${current ? ' is-current' : ''}`,
+        'data-testid': 'plan-card',
+        'data-plan': id ?? '',
+        tabindex: '0',
+        'aria-label': name,
+        'aria-current': current ? 'true' : undefined,
+        onclick: (event) => {
+          if (event.target.closest('button')) return;
+          selectPlan(id);
+        },
+        onkeydown: (event) => {
+          if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault();
+          selectPlan(id);
+        },
+      },
+      id,
+    ),
+    h(
+      'div',
+      { class: 'plan-card-head' },
+      h('span', { class: 'plan-name' }, plan ? null : svgIcon(ICONS.inbox), name),
+      status ? h('span', { class: `plan-status ${status}` }, statusIcon({ planning: 'todo', active: 'doing', closed: 'done' }[status], t('planStatuses')[status]), t('planStatuses')[status]) : null,
+    ),
+    description ? h('p', { class: 'plan-note', title: description }, description) : null,
+    plan ? h('div', { class: 'plan-period' }, svgIcon(ICONS.plan), periodText(plan)) : null,
+    h(
+      'div',
+      { class: 'plan-foot' },
+      h('span', { class: 'plan-count' }, svgIcon(ICONS.req), t('columnCount', requirements)),
+      plan
+        ? h(
+            'span',
+            { class: 'plan-actions' },
+            h('button', { type: 'button', class: 'link', 'data-testid': 'edit-plan', 'data-plan-edit': id, onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id }; state.confirmRemove = null; }) }, svgIcon(ICONS.edit), t('edit')),
+            h('button', { type: 'button', class: `link${removing ? ' is-danger' : ''}`, 'data-testid': 'remove-plan', 'data-plan-remove': id, onclick: remove }, svgIcon(ICONS.trash), removing ? t('confirmRemove') : t('remove')),
+          )
+        : null,
+    ),
+  );
+}
+
+/** A group of the list of plans: the requirements that are not scheduled — one card at the top, which states its count —, or the plans of one status under a head with the statistics of the group. A group of plans is folded by a click on its head. */
+function planGroup(group) {
+  const plans = group === 'unscheduled' ? [] : state.backlogs.filter((plan) => plan.status === group);
+  const { requirements } = groupStats(group);
+  const label = t('planStatuses')[group];
+  const stats = t('groupStats', plans.length, requirements);
+  const head = { class: 'plan-group-head', 'data-testid': 'plan-group-head' };
   return h(
     'section',
-    { class: 'board-wrap', 'data-testid': 'board' },
-    state.form === 'plan' ? planForm() : state.form === 'req' ? requirementForm() : null,
-    h('div', { class: 'board' }, column('', t('unscheduled'), inPlan(null), { unscheduled: true }), state.backlogs.map((plan) => column(plan.id, plan.name, inPlan(plan.id)))),
+    { class: 'plan-group', 'data-testid': 'plan-group', 'data-group': group },
+    // The requirements that are not scheduled are one card at the top; a group of plans has a head above its cards.
+    group === 'unscheduled'
+      ? null
+      : h(
+          'header',
+          {
+            ...head,
+            role: 'button',
+            tabindex: '0',
+            'aria-expanded': String(!groupFolded(group)),
+            onclick: () => toggleGroup(group),
+            onkeydown: (event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              event.preventDefault();
+              toggleGroup(group);
+            },
+          },
+          h('span', { class: 'fold', 'aria-hidden': 'true' }, groupFolded(group) ? '▸' : '▾'),
+          h('span', { class: 'plan-group-title' }, label),
+          h('span', { class: 'plan-group-count' }, stats),
+        ),
+    h(
+      'div',
+      { class: 'plan-group-body', hidden: group !== 'unscheduled' && groupFolded(group) },
+      group === 'unscheduled'
+        ? planCard({ id: null, name: t('unscheduled'), requirements })
+        : plans.map((plan) => planCard({ id: plan.id, name: plan.name, status: plan.status, description: plan.description, requirements: inPlan(plan.id).length })),
+    ),
   );
 }
 
-/** The button that states the status of a feature or of a task; a click moves it on to the next status. */
-function statusButton(entry, kind = 'task') {
+/** Folds a group of plans or opens it again. */
+function toggleGroup(group) {
+  if (state.planFold.has(group)) state.planFold.delete(group);
+  else state.planFold.add(group);
+  render();
+}
+
+/** The list of the plans at the left: a toolbar to add a plan, then the groups of plans from the top down; every card takes a requirement that is dropped on it. It stays in the page while the requirements at the right scroll. */
+function planPane() {
   return h(
-    'button',
-    { type: 'button', class: `status status-${entry.status}`, 'data-testid': 'status-button', 'data-status-of': entry.code, 'data-status': entry.status, onclick: () => changeStatus(entry.code, CYCLE[entry.status], kind) },
-    `${entry.symbol} ${entry.word}`,
+    'aside',
+    { class: 'tree-pane plan-pane', 'data-testid': 'plan-pane' },
+    h('header', { class: 'tree-pane-head' }, withIcon('plan', t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-plan', onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id: null }; state.confirmRemove = null; }) }, svgIcon(ICONS.plus), t('newPlan')))),
+    h('nav', { class: 'tree-view plan-list', 'aria-label': t('plans') }, PLAN_GROUPS.map(planGroup)),
   );
 }
 
-/** The checkbox of a step: ticked when the step is done. */
-function stepBox(step) {
-  return h('input', {
-    type: 'checkbox',
-    'data-testid': 'step-checkbox',
-    'data-status-of': step.code,
-    'data-status': step.status,
-    checked: step.status === 'done',
-    'aria-label': `${step.code} ${step.title ?? ''}`,
-    onchange: (event) => changeStatus(step.code, event.target.checked ? 'done' : 'todo'),
+/** The requirements of the plan that is selected at the right, as a list of rows like the list of a requirement: a row is dragged onto a plan at the left, onto another row of the list to change the order, moved with its menu, or opened; the head of the list names the columns. The head of the pane states how many there are and holds the way to make a requirement. */
+function requirementsPane(plan) {
+  const requirements = inPlan(state.plan ?? null);
+  return h(
+    'section',
+    { class: 'doc-pane plan-requirements', 'data-testid': 'plan-requirements' },
+    h(
+      'header',
+      { class: 'doc-head' },
+      h(
+        'div',
+        { class: 'doc-title' },
+        h('span', { class: 'code' }, svgIcon(plan ? ICONS.plan : ICONS.inbox), plan?.name ?? t('unscheduled')),
+        h('span', { class: 'visually-hidden' }, t('plans')),
+        plan ? h('span', { class: `plan-status ${plan.status}` }, statusIcon({ planning: 'todo', active: 'doing', closed: 'done' }[plan.status], t('planStatuses')[plan.status]), t('planStatuses')[plan.status]) : null,
+        plan ? h('span', { class: 'plan-period' }, svgIcon(ICONS.plan), periodText(plan)) : null,
+      ),
+      h('span', { class: 'doc-tools' }, h('span', { class: 'count head-count', 'data-testid': 'req-count' }, svgIcon(ICONS.req), t('columnCount', requirements.length)), h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, svgIcon(ICONS.plus), t('newReq'))),
+    ),
+    h(
+      'div',
+      { class: 'plan-requirements-body' },
+      requirements.length === 0
+        ? emptyNote(t('emptyPlan', plan?.name ?? t('unscheduled')))
+        : h('div', { class: 'tree' }, requirementsHead(), h('ol', { class: 'list-rows', 'data-testid': 'plan-req-list' }, requirements.map(requirementRow))),
+    ),
+  );
+}
+
+/** One number of the statistics, over its name with the picture of what is counted. */
+function stat(icon, label, value) {
+  return h('li', { class: 'stat', 'data-testid': 'stat', 'data-stat': label }, h('span', { class: 'stat-value' }, String(value)), h('span', { class: 'stat-label' }, svgIcon(ICONS[icon]), label));
+}
+
+/** The statistics of the workspace for the head of the plan page: how many plans, requirements, features and tasks it holds; a number that is only reserved is not a requirement. */
+function workspaceStats() {
+  const requirements = state.tree.requirements.filter((requirement) => !requirement.reserved);
+  const features = requirements.reduce((sum, requirement) => sum + requirement.features.length, 0);
+  const tasks = requirements.reduce((sum, requirement) => sum + requirement.features.reduce((count, feature) => count + feature.tasks.length, 0), 0);
+  return [
+    ['plan', t('statPlans'), state.backlogs.length],
+    ['req', t('statRequirements'), requirements.length],
+    ['ft', t('statFeatures'), features],
+    ['task', t('statTasks'), tasks],
+  ];
+}
+
+/** The head of the plan page: the name of the workspace with the directory it lives in below it — stated in passing — and what it is for; at the right the statistics of the workspace and, at the far right, the way to change the workspace, as an icon. */
+function workspaceHead(workspace) {
+  return h(
+    'header',
+    { class: 'detail-head workspace-head' },
+    h('div', { class: 'detail-title' }, h('h1', {}, withIcon('workspace', workspace.name)), h('div', { class: 'workspace-path', title: workspace.root }, svgIcon(ICONS.folder), workspace.root), workspace.description ? h('p', { class: 'workspace-note' }, workspace.description) : null),
+    h('ul', { class: 'workspace-stats', 'data-testid': 'workspace-stats' }, workspaceStats().map(([icon, label, value]) => stat(icon, label, value))),
+    h('button', { type: 'button', class: 'icon-button', 'data-testid': 'edit-workspace', title: t('editWorkspace'), 'aria-label': t('editWorkspace'), onclick: (event) => openFormFrom(event.currentTarget, () => { state.workspaceForm = true; state.form = null; state.planForm = null; }) }, svgIcon(ICONS.edit)),
+  );
+}
+
+/**
+ * The plan page, drawn like the page of a requirement: the head names the
+ * workspace with its statistics; below it the plans stand at the left and
+ * the requirements of the plan that is selected at the right. The forms —
+ * a plan, the workspace, a new requirement — open in the modal window.
+ */
+function planView() {
+  const workspace = state.workspace;
+  // A plan that is gone — removed while it was selected — is replaced by the requirements that are not scheduled.
+  if (state.plan !== null && !state.backlogs.some((plan) => plan.id === state.plan)) state.plan = null;
+  return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), h('div', { class: 'split', 'data-testid': 'split' }, planPane(), requirementsPane(selectedPlan())));
+}
+
+/**
+ * The status of a feature, of a task or of a Hotfix entry, as a label with its
+ * picture: it states the status and does not change it. The board is for
+ * watching the entries change while work goes on — a status is changed in
+ * the document, not here.
+ */
+function statusLabel(entry) {
+  return h(
+    'span',
+    { class: `status status-${entry.status}`, 'data-testid': 'status-label', 'data-status-of': entry.code, 'data-status': entry.status, title: `${entry.symbol} ${entry.word}` },
+    statusIcon(entry.status, `${entry.symbol} ${entry.word}`),
+    entry.word,
+  );
+}
+
+/** The status of a step as a box that is ticked when the step is done; it states the status and is not a control. */
+function stepState(step) {
+  const done = step.status === 'done';
+  return h('span', { class: `step-state${done ? ' is-done' : ''}`, 'data-testid': 'step-state', 'data-status-of': step.code, 'data-status': step.status, role: 'img', 'aria-label': `${step.code} ${step.title ?? ''}：${t('words')[step.status]}` }, svgIcon(done ? ICONS.boxChecked : ICONS.box));
+}
+
+/** How many of the entries of a list are done. */
+const doneOf = (entries) => entries.filter((entry) => entry.status === 'done').length;
+
+/** Whether a node with children is folded: as the user chose for it, or — without a choice — the way the three buttons of the tree ask for; by default a node that is done is folded. */
+function isFolded(entry) {
+  if (state.overrides.has(entry.code)) return !state.overrides.get(entry.code);
+  if (state.foldMode === 'all') return true;
+  if (state.foldMode === 'none') return false;
+  return entry.status === 'done';
+}
+
+/** Folds or shows the nodes the way one of the three buttons asks for; what the user chose for single nodes no longer counts. */
+function setFoldMode(mode) {
+  state.foldMode = mode;
+  state.overrides.clear();
+  state.scrollMode = 'keep';
+  render();
+}
+
+// The shapes of the three buttons of the tree, drawn with lines that follow the colour of the button.
+const BUTTON_ICONS = {
+  'fold-all': [
+    ['path', { d: 'M8 4L4 8l4 4' }],
+    ['path', { d: 'M12.5 4L8.5 8l4 4' }],
+  ],
+  'expand-all': [
+    ['path', { d: 'M3.5 4l4 4-4 4' }],
+    ['path', { d: 'M8 4l4 4-4 4' }],
+  ],
+  'fold-done': [
+    ['path', { d: 'M3 3.5h10v9H3z' }],
+    ['path', { d: 'M5.5 8.2l1.8 1.8 3.4-3.8' }],
+  ],
+};
+
+/** One of the icon buttons at the head of the tree: a picture of 16 pixels, the words of its doing as its tool tip, and the state of the way of folding it stands for. */
+function foldButtonIcon(name, label, mode) {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  for (const [attribute, value] of Object.entries({ viewBox: '0 0 16 16', 'aria-hidden': 'true' })) svg.setAttribute(attribute, value);
+  for (const [tag, attributes] of BUTTON_ICONS[name]) {
+    const shape = document.createElementNS(namespace, tag);
+    for (const [attribute, value] of Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...attributes })) shape.setAttribute(attribute, String(value));
+    svg.append(shape);
+  }
+  return h('button', { type: 'button', class: 'icon-button', 'data-testid': name, title: t(label), 'aria-label': t(label), 'aria-pressed': String(state.foldMode === mode), onclick: () => setFoldMode(mode) }, svg);
+}
+
+/** The button that folds the children of a feature, a task or a Hotfix entry away and shows them again. */
+function foldButton(entry, folded) {
+  return h('button', {
+    type: 'button',
+    class: 'fold',
+    'data-testid': 'fold',
+    'data-fold': entry.code,
+    'aria-expanded': String(!folded),
+    'aria-label': `${folded ? t('expand') : t('collapse')} ${entry.code}`,
+    onclick: (event) => {
+      event.stopPropagation();
+      state.overrides.set(entry.code, folded);
+      state.scrollMode = 'keep';
+      render();
+    },
   });
 }
 
-/** One line of the view of a requirement: a feature, a task or a step with its status, and below a feature its tasks with their steps. */
+/**
+ * One line of the view of a requirement: a feature, a task, a Hotfix entry or
+ * a step with its status and — for a node that has children — a button that
+ * folds them away, with how many of them are done. Below a node that is not
+ * folded, its children. A click on the line of an entry opens its document
+ * in the reading view; the button that does the same is for the keyboard and
+ * takes no place until it has the focus.
+ */
 function row(entry, level, children = []) {
-  const tools = level === 'ft' ? h('span', { class: 'tools' }, h('button', { type: 'button', class: 'link', onclick: () => openDocument(entry.code) }, t('openDoc'))) : null;
+  const foldable = children.length > 0;
+  const folded = foldable && isFolded(entry);
+  const tasks = level === 'ft' ? entry.tasks : children;
+  const steps = level === 'ft' ? tasks.flatMap((task) => task.steps) : [];
+  const progress = level === 'step' ? null : h('span', { class: 'progress-text' }, level === 'ft' ? [withIcon('task', t('tasks', doneOf(tasks), tasks.length)), h('span', { 'aria-hidden': 'true' }, '·'), withIcon('list', t('steps', doneOf(steps), steps.length))] : [withIcon('list', t('steps', doneOf(children), children.length))]);
+  const open = entry.path ? h('button', { type: 'button', class: 'link row-open', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc')) : null;
   return h(
     'li',
-    { class: `item-row level-${level}`, 'data-testid': 'item-row', 'data-code': entry.code, 'data-level': level },
-    h('div', { class: 'row-main' }, level === 'step' ? stepBox(entry) : statusButton(entry, level), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), tools),
-    children.length === 0 ? null : h('ol', { class: 'children' }, children),
+    {
+      class: `item-row level-${level}${folded ? ' is-folded' : ''}`,
+      'data-testid': 'item-row',
+      'data-code': entry.code,
+      'data-level': level,
+      'data-status': entry.status,
+      // Only a click on the line of the entry itself opens its document: not a click on one of its controls, nor one on an entry below it.
+      onclick: (event) => {
+        const line = event.currentTarget.querySelector(':scope > .row-main');
+        if (!line?.contains(event.target) || event.target.closest('button, input, select, textarea, a, label')) return;
+        // A click that ends a selection of text is not meant to open the document.
+        if (entry.path && String(document.getSelection?.() ?? '') === '') showDocument(entry);
+      },
+    },
+    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), progress, open),
+    foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
 }
 
-/** Opens the document of a requirement — its Plan — or of one of its entries with the application the system opens documents with; the path is stated either way. */
+// ---- Scrolling of the view of a requirement
+
+/** Whether the page scrolls to the next entry to work on by itself; the switch keeps its state in this browser. */
+function readAutoScroll() {
+  try {
+    return localStorage.getItem(CONFIG.autoScrollKey) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function storeAutoScroll(on) {
+  try {
+    localStorage.setItem(CONFIG.autoScrollKey, on ? 'on' : 'off');
+  } catch {
+    // A browser that keeps nothing for the page still works until it is reloaded.
+  }
+}
+
+/** Scrolls the page without taking it for a move of the user: the scroll events this causes are expected. */
+function scrollProgrammatically(change) {
+  state.programmaticScroll += 1;
+  change();
+  clearTimeout(state.programmaticTimer);
+  state.programmaticTimer = setTimeout(() => {
+    state.programmaticScroll = 0;
+  }, 250);
+}
+
+/** The first row of the view of a requirement that is not folded away and still waits for work: not done and not cancelled. */
+function nextRow() {
+  for (const row of main.querySelectorAll('[data-testid=item-row]')) {
+    if (row.closest('[hidden]')) continue;
+    if (row.dataset.status !== 'done' && row.dataset.status !== 'cancelled') return row;
+  }
+  return null;
+}
+
+/** Marks the first row that waits for work, so that the user sees where the page stands; the row, or `null` when every entry is done. */
+function markNext() {
+  main.querySelectorAll('.is-next').forEach((marked) => marked.classList.remove('is-next'));
+  const row = nextRow();
+  row?.classList.add('is-next');
+  return row ?? null;
+}
+
+/** Scrolls the view so that the first row that waits for work stands at the top of the page; whether there was one. */
+function scrollToNext() {
+  const row = markNext();
+  if (!row) return false;
+  const place = row.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 12;
+  const top = place - barHeight(place);
+  scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
+  return true;
+}
+
+/**
+ * How much of the top of the page is covered when the page stands at
+ * `scrollTop`: the bar of one line that takes the place of the head of the
+ * requirement, and below it the toolbar — which sticks below that bar and
+ * stays in the page however far it scrolls. The bar takes the place of the
+ * head from the moment the toolbar sticks, once what is left of the head is
+ * as high as the bar, so that the two change places without a gap. What the
+ * page scrolls to has to stay below both.
+ */
+function barHeight(scrollTop) {
+  const head = main.querySelector('.detail-head');
+  const bar = main.querySelector('[data-testid=compact-head]');
+  const toolbar = main.querySelector('.req-toolbar');
+  return head && bar && toolbar && scrollTop >= head.offsetHeight - bar.offsetHeight - 1 ? bar.offsetHeight + toolbar.offsetHeight : 0;
+}
+
+/** Shows the bar of the requirement from the moment the toolbar sticks below it, and hides it again at the top of the page; what sticks in the page follows both. */
+function updateCompactHead() {
+  // The plan page has no bar of one line: what sticks in the page stays at the top of it.
+  if (main.querySelector('[data-testid=compact-head]') === null) {
+    main.style.setProperty('--compact-top', '0px');
+    return;
+  }
+  const height = barHeight(main.scrollTop);
+  main.querySelector('[data-testid=compact-head]')?.classList.toggle('is-shown', height > 0);
+  main.style.setProperty('--compact-top', `${height}px`);
+}
+
+/** Where the page stands before it is drawn again: the row the user works on, or else the first row in view, with its distance from the top of the page. */
+function captureAnchor() {
+  const top = main.getBoundingClientRect().top;
+  const rows = [...main.querySelectorAll('[data-testid=item-row]')].filter((row) => !row.closest('[hidden]'));
+  const active = document.activeElement?.closest?.('[data-testid=item-row]');
+  const row = rows.includes(active) ? active : rows.find((candidate) => candidate.getBoundingClientRect().bottom > top);
+  return { code: row?.dataset.code ?? null, offset: row ? row.getBoundingClientRect().top - top : 0, scrollTop: main.scrollTop };
+}
+
+/** Puts the page back where it stood before it was drawn again, with the anchored row at the same distance from the top. */
+function restoreAnchor(anchor) {
+  const row = anchor.code === null ? null : [...main.querySelectorAll(`[data-testid=item-row][data-code="${anchor.code}"]`)].find((candidate) => !candidate.closest('[hidden]'));
+  if (!row) {
+    scrollProgrammatically(() => {
+      main.scrollTop = anchor.scrollTop;
+    });
+    return;
+  }
+  const top = row.getBoundingClientRect().top - main.getBoundingClientRect().top;
+  scrollProgrammatically(() => {
+    main.scrollTop += top - anchor.offset;
+  });
+}
+
+/** The user moved the page: it stops moving by itself until the requirement is opened again or the switch is turned on. */
+function pageMovedByUser() {
+  if (state.programmaticScroll > 0) return;
+  state.autoScrollArmed = false;
+}
+
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+
+/** Opens the document of a requirement — its Plan — or of one of its entries with the application the system opens documents with; the path is stated either way. The page itself shows a document beside the tree of the entries (`showDocument`). */
 async function openDocument(code) {
   try {
     const result = await api('/open', { method: 'POST', body: { req: state.selected, ...(code === undefined ? {} : { code }) } });
@@ -436,36 +1305,411 @@ function detailView(requirement) {
   return h(
     'section',
     { class: 'detail', 'data-testid': 'detail', 'data-req': requirement.code },
+    // Once the head has scrolled away, a bar of one line takes its place. It stands first, so that it is at the top of the page whenever it is shown.
+    h(
+      'div',
+      { class: 'compact-head', 'data-testid': 'compact-head' },
+      h('button', { type: 'button', class: 'btn btn-ghost', 'aria-label': t('back'), title: t('back'), onclick: () => showView('plan') }, svgIcon(ICONS.back)),
+      h('span', { class: 'head-code' }, requirement.code),
+      h('h2', {}, requirement.title ?? t('noTitle')),
+      h('span', { class: `req-status status-${requirement.status}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
+    ),
     h(
       'header',
-      { class: 'detail-head' },
-      h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => showView('plan') }, `← ${t('back')}`),
+      // The head of the requirement is drawn like the head of the plan page: the code and the plan it is in, the title, the status, and at the right the statistics of the requirement.
+    { class: 'detail-head workspace-head' },
+      h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back', onclick: () => showView('plan') }, svgIcon(ICONS.back), t('back')),
       h(
         'div',
         { class: 'detail-title' },
-        h('div', { class: 'card-code' }, `${requirement.code} · ${t('inPlan')} ${requirement.backlog?.name ?? t('unscheduled')}`),
+        h('div', { class: 'card-code' }, withIcon('req', requirement.code), h('span', { class: 'visually-hidden' }, '·'), withIcon('plan', `${t('inPlan')} ${requirement.backlog?.name ?? t('unscheduled')}`)),
         h('h1', {}, requirement.title ?? t('noTitle')),
-        h('div', { class: `req-status status-${requirement.status}` }, `${requirement.symbol} ${requirement.word}`),
+        h('div', { class: `req-status status-${requirement.status}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
       ),
-      h(
-        'div',
-        { class: 'detail-tools' },
-        h('label', { class: 'move' }, t('moveTo'), moveMenu(requirement)),
-        h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => openDocument(undefined) }, t('openDoc')),
-        h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => copyPath(requirement.path) }, t('copyPath')),
-      ),
+      h('ul', { class: 'workspace-stats', 'data-testid': 'requirement-stats' }, stat('task', t('statTasks'), `${requirement.progress.tasksDone}/${requirement.progress.tasks}`), stat('list', t('statSteps'), `${requirement.progress.stepsDone}/${requirement.progress.steps}`)),
     ),
+    // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
+    requirementToolbar(requirement),
+    // By default the entries are the list; once a document was opened, they shrink into a tree at the left and the document stands at the right.
+    state.doc === null
+      ? h(
+          'div',
+          { class: 'detail-body' },
+          rows.length === 0 && requirement.hotfixes.length === 0 ? emptyNote( t('emptyDetail')) : null,
+          rows.length === 0 ? null : h('ol', { class: 'tree' }, rows),
+          // The Hotfix entries of the requirement follow its features, each with the verification steps below it.
+          requirement.hotfixes.length === 0
+            ? null
+            : h('section', { class: 'group', 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, svgIcon(ICONS.hotfix), t('hotfix')), h('ol', { class: 'tree' }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
+        )
+      : h('div', { class: 'split', 'data-testid': 'split' }, treePane(requirement), documentPane()),
+  );
+}
+
+// ---- The toolbar of the requirement and the reading view
+
+/**
+ * The toolbar below the head of the requirement, in the list and in the
+ * reading view alike: the three ways of folding the nodes at the left, and
+ * the tools of the requirement at the right — the plan it is in, its
+ * document and the way to copy the path of that document.
+ */
+function requirementToolbar(requirement) {
+  return h(
+    'div',
+    { class: 'req-toolbar', 'data-testid': 'req-toolbar', role: 'toolbar', 'aria-label': t('toolbar') },
+    h('div', { class: 'icon-group', role: 'group', 'aria-label': t('folding') }, foldButtonIcon('fold-all', 'foldAll', 'all'), foldButtonIcon('expand-all', 'expandAll', 'none'), foldButtonIcon('fold-done', 'foldDone', 'done')),
+    // In the reading view the page stands on the document, so the switch for scrolling by itself is not shown.
+    state.doc === null ? autoScrollSwitch() : null,
+    h('span', { class: 'spacer' }),
+    h('label', { class: 'move' }, withIcon('move', t('moveTo')), moveMenu(requirement)),
+    h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, svgIcon(ICONS.file), t('openDoc')),
+    h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'copy-plan-path', onclick: () => copyPath(requirement.path) }, svgIcon(ICONS.copy), t('copyPath')),
+  );
+}
+
+/** The switch that lets the page scroll to the next entry to work on by itself: its name first, then the switch; the state is kept in the browser. */
+function autoScrollSwitch() {
+  const input = h('input', {
+    type: 'checkbox',
+    'data-testid': 'auto-scroll',
+    checked: state.autoScroll,
+    onchange: () => {
+      state.autoScroll = input.checked;
+      storeAutoScroll(state.autoScroll);
+      if (state.autoScroll && state.view === 'detail') {
+        state.autoScrollArmed = true;
+        scrollToNext();
+      }
+    },
+  });
+  return h('label', { class: 'switch', 'data-testid': 'auto-scroll-switch', title: t('autoScrollTitle') }, h('span', { class: 'switch-label', 'data-testid': 'auto-scroll-label' }, svgIcon(ICONS.clock), t('autoScroll')), input, h('span', { class: 'switch-track', 'aria-hidden': 'true' }));
+}
+
+// ---- The reading view: the tree of the entries and the document
+
+/** The compact tree at the left of the reading view: every entry of the requirement on one line, which opens its document at the entry's place when it is clicked. */
+function treePane(requirement) {
+  const nodes = requirement.features.map((feature) => treeNode(feature, 'ft', feature.tasks.map((task) => treeNode(task, 'task', task.steps.map((step) => treeNode(step, 'step'))))));
+  const hotfixes = requirement.hotfixes.map((entry) => treeNode(entry, 'hotfix', entry.steps.map((step) => treeNode(step, 'step'))));
+  return h(
+    'aside',
+    { class: 'tree-pane', 'data-testid': 'tree-pane' },
+    h(
+      'header',
+      { class: 'tree-pane-head' },
+      withIcon('list', t('entries')),
+      h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: (event) => (isEcho(event) ? undefined : backToList()) }, svgIcon(ICONS.list), t('listView'))),
+    ),
+    h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: 'tree-group' }, t('hotfix'), h('ol', { class: 'children' }, hotfixes)))),
+  );
+}
+
+// The icon of every status, as the shapes it is drawn from: a shape of its own and a colour of its own, so that the status can be told apart without relying on the colour. `SURFACE` names the colour of the page, for the bar across the ring of a blocked entry.
+const RING = ['circle', { cx: 8, cy: 8, r: 6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6 }];
+const STATUS_ICONS = {
+  todo: [RING],
+  doing: [RING, ['path', { d: 'M8 2a6 6 0 0 1 0 12z', fill: 'currentColor' }]],
+  done: [RING, ['path', { d: 'M5 8.2l2 2 4-4.4', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }]],
+  blocked: [
+    ['circle', { cx: 8, cy: 8, r: 6.5, fill: 'currentColor' }],
+    ['path', { d: 'M4.6 8h6.8', stroke: 'SURFACE', 'stroke-width': 1.8, 'stroke-linecap': 'round' }],
+  ],
+  cancelled: [RING, ['path', { d: 'M3.9 12.1l8.2-8.2', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round' }]],
+};
+
+/** The icon of a status as an inline picture: an empty ring for not started, a half-filled ring for in progress, a ring with a check for done, a filled ring with a bar for blocked, a ring with a slash for cancelled. */
+function statusIcon(status, word) {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  for (const [name, value] of Object.entries({ class: `status-icon status-${status}`, viewBox: '0 0 16 16', 'aria-hidden': 'true', title: word })) svg.setAttribute(name, value);
+  for (const [tag, attributes] of STATUS_ICONS[status] ?? STATUS_ICONS.todo) {
+    const shape = document.createElementNS(namespace, tag);
+    for (const [name, value] of Object.entries(attributes)) {
+      // A colour named in words is set as a style, so that it follows the page; everything else is an attribute of the shape.
+      if (value === 'SURFACE') shape.style.stroke = 'var(--surface)';
+      else shape.setAttribute(name, String(value));
+    }
+    svg.append(shape);
+  }
+  return svg;
+}
+
+/** One node of the tree: a fold button for a node with children, the icon of its status, its code and its title. */
+function treeNode(entry, level, children = []) {
+  const foldable = children.length > 0;
+  const folded = foldable && isFolded(entry);
+  const open = () => showDocument(entry);
+  return h(
+    'li',
+    { class: `tree-node level-${level}${folded ? ' is-folded' : ''}${state.doc?.code === entry.code ? ' is-current' : ''}`, 'data-testid': 'tree-node', 'data-code': entry.code },
     h(
       'div',
-      { class: 'detail-body' },
-      rows.length === 0 && requirement.hotfixes.length === 0 ? h('p', { class: 'empty' }, t('emptyDetail')) : null,
-      rows.length === 0 ? null : h('ol', { class: 'tree' }, rows),
-      // The Hotfix entries of the requirement follow its features, each with the verification steps below it.
-      requirement.hotfixes.length === 0
-        ? null
-        : h('section', { class: 'group', 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, t('hotfix')), h('ol', { class: 'tree' }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
+      {
+        class: 'node-main',
+        role: 'button',
+        tabindex: '0',
+        'aria-label': `${entry.code} ${entry.title ?? ''}`,
+        onclick: (event) => {
+          if (!event.target.closest('[data-fold]')) open();
+        },
+        onkeydown: (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          open();
+        },
+      },
+      foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }),
+      statusIcon(entry.status, `${entry.symbol} ${entry.word}`),
+      h('span', { class: 'code' }, entry.code),
+      h('span', { class: 'node-title' }, entry.title ?? t('noTitle')),
+      h('span', { class: 'visually-hidden' }, `${entry.symbol} ${entry.word}`),
     ),
+    foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
+}
+
+/** The document at the right of the tree: the name of the file, the ways to open it elsewhere or to copy its path, the way back to the list, and the document itself. */
+function documentPane() {
+  const doc = state.doc;
+  const body = doc.text === undefined ? emptyNote( t('loadingDoc')) : doc.text === null ? emptyNote( t('failed', doc.error ?? '')) : renderMarkdown(doc.text);
+  // The picture of the entry whose document is shown — a feature, a task, a Hotfix entry; a document that is not the page of an entry has the picture of a file.
+  const kind = levelIcon(doc.code);
+  return h(
+    'section',
+    { class: 'doc-pane', 'data-testid': 'doc-pane', 'data-path': doc.path },
+    h(
+      'header',
+      { class: 'doc-head' },
+      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, svgIcon(ICONS[kind === 'home' ? 'file' : kind]), doc.code), h('span', { class: 'doc-name' }, svgIcon(ICONS.file), doc.path.split('/').pop()), h('span', { class: 'visually-hidden' }, t('document'))),
+      h(
+        'div',
+        { class: 'doc-tools' },
+        h('button', { type: 'button', class: 'link', onclick: () => openDocument(doc.code === selected().code ? undefined : doc.code) }, svgIcon(ICONS.external), t('openWithSystem')),
+        h('button', { type: 'button', class: 'link', onclick: () => copyPath(doc.path) }, svgIcon(ICONS.copy), t('copyPath')),
+        h('button', { type: 'button', class: 'link', 'data-testid': 'close-doc', onclick: (event) => (isEcho(event) ? undefined : backToList()) }, svgIcon(ICONS.close), t('closeDoc')),
+      ),
+    ),
+    h('article', { class: 'doc-body', 'data-testid': 'doc-body' }, body),
+  );
+}
+
+/**
+ * Shows the document of an entry beside the tree of the entries, at the
+ * entry's place. A feature, a task or a Hotfix entry has a page of its own at
+ * a route of its own: that page is opened there, so that the address of the
+ * browser leads back to it. A step has no page of its own — when it is
+ * reached from the list of the requirement, the page of the entry it stands
+ * under is opened at the step; while a page is open, the document is only
+ * moved to the step. A document that is shown already is only moved to the
+ * entry; another one is read from the service first.
+ */
+function showDocument(entry) {
+  if (!entry?.path) return;
+  const requirement = selected();
+  const page = findEntry(requirement, entry.code);
+  if (page && page.path === entry.path) {
+    navigate(routeOfEntry(requirement.code, page.code));
+    return;
+  }
+  const above = state.doc === null ? parentOf(requirement, entry) : null;
+  // Only a step stands under an entry that holds it in its own document.
+  if (above && above.path === entry.path) {
+    navigate(routeOfEntry(requirement.code, above.code), entry.line);
+    return;
+  }
+  const known = putDocument(entry);
+  state.scrollMode = 'keep';
+  render();
+  if (!known) loadDocument(state.doc);
+}
+
+/**
+ * Whether a click on a control of the reading view is an echo of the click
+ * that opened the document: the second click of a double click, or a click
+ * within a moment after the document was opened. "Open document" in a list
+ * and "Close document" in the reading view lie at the same place, so such
+ * a click would close the document as soon as it opened.
+ */
+function isEcho(event) {
+  return event.detail > 1 || Date.now() - (state.openedAt ?? 0) < 400;
+}
+
+/** Puts the document of an entry in the reading view, at the entry's place, without drawing the page; returns whether its text has to be read first. */
+function putDocument(entry) {
+  // When the document was opened: a click that closes it right away is an echo of the click that opened it.
+  state.openedAt = Date.now();
+  const known = state.doc?.path === entry.path && state.doc.text !== undefined;
+  if (!known) revokeImages();
+  state.doc = { path: entry.path, line: entry.line ?? 1, code: entry.code, locate: true, ...(known ? { text: state.doc.text } : {}) };
+  return known;
+}
+
+/** Reads the text of a document for the reading view; the view states it when the document cannot be read. */
+async function loadDocument(doc) {
+  try {
+    const result = await api(`/doc?path=${encodeURIComponent(doc.path)}`);
+    if (state.doc !== doc) return;
+    Object.assign(doc, { text: result.text, path: result.path });
+  } catch (error) {
+    if (state.doc !== doc) return;
+    doc.text = null;
+    doc.error = error.message;
+  }
+  render();
+}
+
+/** Leaves the reading view for the list of the requirement — its page, at a route of its own; when the address already leads there, the document is simply closed. */
+function backToList() {
+  const requirement = selected();
+  const route = requirement ? routeOf(requirement.code) : PLAN_ROUTE;
+  if (route !== window.location.pathname) {
+    navigate(route);
+    return;
+  }
+  revokeImages();
+  state.doc = null;
+  state.autoScrollArmed = true;
+  state.scrollMode = 'auto';
+  render();
+}
+
+/** Scrolls the page so that the block of the document that holds the entry the document was opened for stands below the head of the document, and marks it. */
+function locateInDocument() {
+  const doc = state.doc;
+  doc.locate = false;
+  const body = main.querySelector('[data-testid=doc-body]');
+  if (!body) return;
+  const blocks = [...body.querySelectorAll('[data-line]')].map((node) => ({ node, line: Number(node.dataset.line) })).sort((left, right) => left.line - right.line);
+  let target = blocks[0]?.node ?? null;
+  for (const block of blocks) {
+    if (block.line > doc.line) break;
+    target = block.node;
+  }
+  if (!target) {
+    markTarget(null);
+    return;
+  }
+  markTarget(target);
+  // A document opened at its first line is shown from the top of the page.
+  if (doc.line <= 1) {
+    scrollProgrammatically(() => main.scrollTo({ top: 0, behavior: 'auto' }));
+    return;
+  }
+  // A target that can be seen below the head of the document already is left where it is.
+  const stand = target.getBoundingClientRect().top - main.getBoundingClientRect().top;
+  const seen = stand >= documentHeadHeight() + barHeight(main.scrollTop) + 8 && stand + target.offsetHeight <= main.clientHeight - 8;
+  if (seen) return;
+  const place = stand + main.scrollTop - documentHeadHeight() - 16;
+  const top = place - barHeight(place);
+  scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
+}
+
+/** The height of the head of the document — the line with its name and its links — which stays above the document while the page scrolls. */
+function documentHeadHeight() {
+  return main.querySelector('.doc-head')?.offsetHeight ?? 0;
+}
+
+/** Where a document is in the workspace: the directory of the requirement suites. */
+function suitesDirectory() {
+  const path = selected()?.path ?? '';
+  return path.slice(0, path.lastIndexOf('/'));
+}
+
+/** The path of a file a document refers to, relative to the root of the workspace — or `null` when it lies outside the requirement suites. */
+function resolveDocumentPath(href) {
+  const parts = (href.startsWith('/') ? [] : state.doc.path.split('/').slice(0, -1));
+  for (const part of href.split(/[?#]/)[0].split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') parts.pop();
+    else parts.push(part);
+  }
+  const path = parts.join('/');
+  return path.startsWith(`${suitesDirectory()}/`) ? path : null;
+}
+
+/** Fetches the images of the document with the token and shows them from addresses of the page itself; the addresses are released when the document is drawn again. */
+async function loadImages() {
+  for (const image of main.querySelectorAll('img[data-source]')) {
+    const path = resolveDocumentPath(image.dataset.source);
+    if (!path) continue;
+    try {
+      const response = await fetch(`${CONFIG.api}/doc-image?path=${encodeURIComponent(path)}`, { headers: { [CONFIG.tokenHeader]: state.token } });
+      if (!response.ok) continue;
+      const address = URL.createObjectURL(await response.blob());
+      state.objectUrls.push(address);
+      image.src = address;
+    } catch {
+      // An image that cannot be read shows its alternative text.
+    }
+  }
+}
+
+function revokeImages() {
+  state.objectUrls.forEach((address) => URL.revokeObjectURL(address));
+  state.objectUrls = [];
+}
+
+/** A link inside a document: one to a document of the requirement suites opens in the reading view, one to a place in the document scrolls there, and one to another site opens in a new tab. */
+function followDocumentLink(link) {
+  const href = link.getAttribute('href') ?? '';
+  const body = main.querySelector('[data-testid=doc-body]');
+  if (href.startsWith('#') && body) {
+    const target = body.querySelector(`#${CSS.escape(decodeURIComponent(href.slice(1)))}`);
+    if (!target) return;
+    markTarget(target);
+    const place = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - documentHeadHeight() - 16;
+    const top = place - barHeight(place);
+    scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
+    return;
+  }
+  const path = resolveDocumentPath(href);
+  if (path && /\.md$/i.test(path)) showDocument({ path, line: 1, code: path.split('/').pop() });
+  else window.open(href, '_blank', 'noopener,noreferrer');
+}
+
+/** Marks the block of the document that an entry was opened at — or that a link inside the document goes to — and keeps what identifies the block, so that the mark is put back when the document is drawn again. */
+function markTarget(block) {
+  main.querySelector('[data-testid=doc-body]')?.querySelectorAll('.is-target').forEach((node) => node.classList.remove('is-target'));
+  if (state.doc === null) return;
+  block?.classList.add('is-target');
+  state.doc.target = block ? blockAnchor(block) : null;
+}
+
+/** What identifies a block of the document: the line it starts at and the beginning of its text, so that the block is found again after the document changed — by its text when lines were added above it, by its line when its own text changed. */
+function blockAnchor(block) {
+  return { line: Number(block.dataset.line), text: block.textContent.slice(0, 120) };
+}
+
+/** The block of the document that an anchor names, or `null` when the document no longer holds it. */
+function findBlock(anchor) {
+  const blocks = [...(main.querySelector('[data-testid=doc-body]')?.querySelectorAll('[data-line]') ?? [])];
+  return blocks.find((block) => Number(block.dataset.line) === anchor.line && blockAnchor(block).text === anchor.text) ?? blocks.find((block) => blockAnchor(block).text === anchor.text) ?? blocks.find((block) => Number(block.dataset.line) === anchor.line) ?? null;
+}
+
+/** Where the document stands before it is drawn again: the first block that shows in the page and its distance from the top of the page, so that the same block shows at the same place afterwards. */
+function captureDocAnchor() {
+  const limit = main.getBoundingClientRect().top + documentHeadHeight() + barHeight(main.scrollTop) + 1;
+  for (const block of main.querySelector('[data-testid=doc-body]')?.querySelectorAll('[data-line]') ?? []) {
+    if (block.getBoundingClientRect().bottom > limit) return { ...blockAnchor(block), offset: block.getBoundingClientRect().top - main.getBoundingClientRect().top };
+  }
+  return null;
+}
+
+/** After the view was drawn: a document that was opened for an entry is placed at the entry, and its images are read. */
+function placeDocument() {
+  if (state.doc?.text === undefined) return;
+  if (state.doc.locate) locateInDocument();
+  else {
+    // The document keeps its place: the block that was being read shows at the same place, even when lines were added above it.
+    const anchor = state.doc.anchor;
+    const block = anchor ? findBlock(anchor) : null;
+    scrollProgrammatically(() => {
+      main.scrollTop = block ? main.scrollTop + block.getBoundingClientRect().top - main.getBoundingClientRect().top - anchor.offset : (state.doc.scrollTop ?? main.scrollTop);
+    });
+    markTarget(state.doc.target ? findBlock(state.doc.target) : null);
+  }
+  loadImages();
 }
 
 /** Shows or hides the notice about the problems the last run of sync found. */
@@ -473,60 +1717,517 @@ function showNotice() {
   const element = find('[data-testid=notice]');
   const lines = state.tree?.problems ?? [];
   element.hidden = lines.length === 0;
-  element.replaceChildren(...(lines.length === 0 ? [] : [h('strong', {}, t('problems', lines.length)), h('ul', {}, lines.map((line) => h('li', {}, line)))]));
+  element.replaceChildren(...(lines.length === 0 ? [] : [withIcon('warning', h('strong', {}, t('problems', lines.length))), h('ul', {}, lines.map((line) => h('li', {}, line)))]));
 }
 
-/** Draws the page from its state: the labels in the working language, the tabs, the notice and the view that is open. */
-function render() {
+/** Draws what stands around the pages — the links at the top right and the foot of the page — in the working language; the foot names the version of the skill. */
+function drawFrame() {
+  const links = find('[data-testid=topbar-links]');
+  links.setAttribute('aria-label', t('links'));
+  for (const [testid, key, icon, words] of [['link-site', 'site', 'globe', 'asdm.ai'], ['link-github', 'github', 'code', t('github')], ['link-feedback', 'feedback', 'message', t('feedback')]]) {
+    const link = links.querySelector(`[data-testid=${testid}]`);
+    link.href = CONFIG.links[key];
+    link.replaceChildren(svgIcon(ICONS[icon]), words);
+  }
+  find('[data-testid=footer-version]').replaceChildren(...(state.version === null ? [] : [svgIcon(ICONS.tag), t('version', state.version)]));
+  find('[data-testid=footer-copyright]').textContent = t('copyright', new Date().getFullYear());
+}
+
+/** Draws the page from its state: the labels in the working language, the way to the page at the top, the notice and the view that is open. */
+function draw() {
   document.title = t('title');
-  find('[data-testid=view-plan]').textContent = t('planView');
-  find('[data-testid=view-detail]').textContent = t('detailView');
-  find('[data-testid=new-plan]').textContent = t('newPlan');
-  find('[data-testid=new-req]').textContent = t('newReq');
-  find('[data-testid=views]').setAttribute('aria-label', t('views'));
+  drawFrame();
   if (state.tree === null) return;
   const requirement = selected();
-  if (state.view === 'detail' && !requirement) state.view = 'plan';
-  find('[data-testid=view-plan]').classList.toggle('is-active', state.view === 'plan');
-  const detailTab = find('[data-testid=view-detail]');
-  detailTab.hidden = state.view !== 'detail';
-  detailTab.classList.toggle('is-active', state.view === 'detail');
+  // A requirement that is gone — removed or renumbered while it was open, which a live update can bring — closes the view of it, and the document with it.
+  if (state.view === 'detail' && !requirement) {
+    state.view = 'plan';
+    if (state.doc !== null) {
+      revokeImages();
+      state.doc = null;
+    }
+  }
+  drawTrail();
+  // In the reading view the page stands on the document.
+  const reading = state.view === 'detail' && state.doc !== null;
+  // Before the view is drawn again, where the page stands is kept, so that it can be put back when the page does not move by itself.
+  const drawn = state.view === 'detail' && main.querySelector('[data-testid=detail]') !== null;
+  const anchor = drawn ? captureAnchor() : null;
+  const planDrawn = state.view === 'plan' && main.querySelector('[data-testid=board]') !== null;
+  const planScroll = main.scrollTop;
+  // The tree of the entries keeps how far it was scrolled. The document keeps its place when the view is drawn again in the reading view: the block that is being read shows at the same place afterwards.
+  state.treeScroll = (state.view === 'detail' ? main.querySelector('.tree-view')?.scrollTop : undefined) ?? state.treeScroll;
+  if (reading) {
+    state.doc.scrollTop = main.scrollTop;
+    if (state.doc.text !== undefined && main.querySelector('[data-testid=doc-pane]')) state.doc.anchor = captureDocAnchor();
+  }
+  // The addresses of the images of a document belong to the view that shows them.
+  if (main.querySelector('[data-testid=doc-pane]')) revokeImages();
+  // The pages of the board have no blank space around them: their regions touch each other.
+  main.classList.add('is-detail');
   main.replaceChildren(state.view === 'detail' ? detailView(requirement) : planView());
   showNotice();
+  if (state.view !== 'detail') {
+    // The plan view stays where the user left it when a change draws it again.
+    if (planDrawn) {
+      scrollProgrammatically(() => {
+        main.scrollTop = planScroll;
+      });
+    }
+    updateCompactHead();
+    return;
+  }
+  if (main.querySelector('.tree-view')) main.querySelector('.tree-view').scrollTop = state.treeScroll;
+  updateCompactHead();
+  if (reading) {
+    placeDocument();
+    updateCompactHead();
+    state.scrollMode = 'auto';
+    return;
+  }
+  // The page moves to the next entry to work on when it may still do so — after the requirement was opened — and stays where it is otherwise: the user folded a node, or had moved the page.
+  // The next entry to work on is always marked, so that the user sees where the page stands.
+  if (state.autoScroll && state.autoScrollArmed && state.scrollMode !== 'keep') {
+    scrollToNext();
+  } else {
+    if (anchor) restoreAnchor(anchor);
+    else {
+      scrollProgrammatically(() => {
+        main.scrollTop = 0;
+      });
+    }
+    markNext();
+  }
+  updateCompactHead();
+  state.scrollMode = 'auto';
 }
 
-/** Opens one view; a requirement that is open stays selected for the way back. */
-function showView(view) {
+/**
+ * Draws the page and keeps what was drawn: a change of the workspace is drawn
+ * only when it differs from that. The address of the browser follows the page
+ * that is open — see `writeRoute`; `route` tells how it follows when the
+ * address of the page changed by a move of the user (`push`), and otherwise
+ * (`replace`).
+ */
+function render({ route = 'replace' } = {}) {
+  draw();
+  state.drawn = shown();
+  if (state.tree === null) return;
+  const codes = codesOfPage();
+  document.title = codes.length > 0 ? `${codes.join(' ')} · ${t('title')}` : t('title');
+  writeRoute(route);
+  syncModal();
+}
+
+// ---- The routes of the pages: the plan page, the list page of a requirement and the page of an entry
+
+/** The route of the plan page: the root of the board. */
+const PLAN_ROUTE = '/';
+
+/** The route of the list page of a requirement. */
+const routeOf = (code) => `/requirements/${encodeURIComponent(code)}`;
+
+/** The route of the page of an entry of a requirement — a feature, a task or a Hotfix entry, by its code; a step has no page of its own. */
+const routeOfEntry = (requirement, code) => `${routeOf(requirement)}/${encodeURIComponent(code)}`;
+
+/**
+ * What a route names, or `null` when it is not a route of the pages: the code
+ * of the requirement, and the code of the entry when the route is the page
+ * of an entry.
+ */
+function readRoute(pathname) {
+  const match = /^\/requirements\/(REQ[0-9]{3,})(?:\/([^/]+))?\/?$/.exec(pathname);
+  return match ? { code: match[1], entry: match[2] ?? null } : null;
+}
+
+/** The feature, the task or the Hotfix entry of a requirement that a code names, or `null` when there is none; a step is not looked for, as it has no page of its own. */
+function findEntry(requirement, code) {
+  if (!requirement || code === undefined || code === null) return null;
+  return (
+    requirement.features.find((feature) => feature.code === code) ??
+    requirement.features.flatMap((feature) => feature.tasks).find((task) => task.code === code) ??
+    requirement.hotfixes.find((entry) => entry.code === code) ??
+    null
+  );
+}
+
+/** The entry above an entry — the feature of a task, the task or the Hotfix entry of a step — or `null` when there is none. */
+function parentOf(requirement, entry) {
+  if (!requirement || !entry) return null;
+  for (const feature of requirement.features) {
+    if (feature.tasks.some((task) => task.code === entry.code)) return feature;
+    const task = feature.tasks.find((item) => item.steps.some((step) => step.code === entry.code));
+    if (task) return task;
+  }
+  return requirement.hotfixes.find((hotfix) => hotfix.steps.some((step) => step.code === entry.code)) ?? null;
+}
+
+/** The entry whose page is open, or `null` when the page is not the page of an entry — the list of a requirement or the plan page. A document reached by a link, or the Plan of the requirement, is shown on the page it was reached from. */
+function pageEntry() {
+  const requirement = state.view === 'detail' ? selected() : null;
+  const entry = requirement ? findEntry(requirement, state.page) : null;
+  // An entry that is gone — removed or renumbered while its page was open — closes its page.
+  if (!entry) state.page = null;
+  return entry;
+}
+
+/** The codes of the pages above the page that is open, from the requirement to the entry whose page it is, for the bar at the top and the title of the tab. */
+function codesOfPage() {
+  const requirement = state.view === 'detail' ? selected() : null;
+  if (!requirement) return [];
+  const entry = pageEntry();
+  const above = [];
+  for (let parent = entry ? parentOf(requirement, entry) : null; parent; parent = parentOf(requirement, parent)) above.unshift(parent.code);
+  return [requirement.code, ...above, ...(entry ? [entry.code] : [])];
+}
+
+/**
+ * Draws the way to the page that is open in the bar at the top of the page:
+ * the plan page, the requirement and each entry above the page of an entry,
+ * by their codes — the titles stay out of the bar. Each of them but the page
+ * itself leads to its page; the page that is open is marked as the current
+ * one. It stands for the tabs of the views that were there before: the codes
+ * name the pages a move of the user can go to.
+ */
+function drawTrail() {
+  const nav = find('[data-testid=views]');
+  nav.setAttribute('aria-label', t('trail'));
+  const requirement = state.view === 'detail' ? selected() : null;
+  const crumbs = [{ label: t('planView'), route: PLAN_ROUTE, icon: 'home' }];
+  if (requirement) {
+    const entry = pageEntry();
+    crumbs.push({ label: requirement.code, route: routeOf(requirement.code), icon: 'req' });
+    for (let parent = entry ? parentOf(requirement, entry) : null; parent; parent = parentOf(requirement, parent)) crumbs.push({ label: parent.code, route: routeOfEntry(requirement.code, parent.code), icon: levelIcon(parent.code) });
+    if (entry) crumbs.push({ label: entry.code, route: null, icon: levelIcon(entry.code) });
+  }
+  const last = crumbs.length - 1;
+  nav.replaceChildren(
+    ...crumbs.flatMap((crumb, index) => {
+      const label = { 'data-testid': 'crumb', 'data-code': index === 0 ? '' : crumb.label };
+      return [
+        ...(index === 0 ? [] : [h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '›')]),
+        index === last
+          ? h('span', { ...label, class: 'tab is-active', 'aria-current': 'page' }, svgIcon(ICONS[crumb.icon]), crumb.label)
+          : h('button', { ...label, type: 'button', class: 'tab', onclick: () => navigate(crumb.route) }, svgIcon(ICONS[crumb.icon]), crumb.label),
+      ];
+    }),
+  );
+}
+
+/**
+ * Goes to the page a route names by a move of the user: the route is added to
+ * the history of the browser and the page is shown. `line` places the
+ * document of the page's entry at a line other than the entry's own — at a
+ * step, which has no page of its own.
+ */
+function navigate(route, line = undefined) {
+  if (route === window.location.pathname) return;
+  window.history.pushState(null, '', route);
+  showRoute(line);
+}
+
+/**
+ * Puts the address of the browser in step with the page that is open, when
+ * the two differ: the plan page is at the root of the board, the list page of
+ * a requirement at `/requirements/<code>` and the page of an entry at
+ * `/requirements/<code>/<entry>`, so that a refresh stays on the page, and the
+ * history of the browser holds an entry of its own for each of them. A move
+ * of the user adds an entry to the history; anything else replaces the
+ * address — a route that differs by a slash only, or a page whose
+ * requirement or entry is gone.
+ */
+function writeRoute(mode) {
+  const requirement = state.view === 'detail' ? selected() : null;
+  const entry = pageEntry();
+  const route = !requirement ? PLAN_ROUTE : entry ? routeOfEntry(requirement.code, entry.code) : routeOf(requirement.code);
+  if (route === window.location.pathname) return;
+  if (mode === 'push') window.history.pushState(null, '', route);
+  else window.history.replaceState(null, '', route);
+}
+
+/** Opens one view; a requirement that is open stays selected for the way back. A move between the pages adds an entry to the history of the browser. */
+function showView(view, { route = 'push' } = {}) {
   state.view = view;
   state.form = null;
-  render();
+  state.planForm = null;
+  state.workspaceForm = false;
+  state.confirmRemove = null;
+  // The requirement opens on its list; a document that was read is closed with the view, and so is the page of an entry.
+  if (view !== 'detail') {
+    state.page = null;
+    if (state.doc !== null) {
+      revokeImages();
+      state.doc = null;
+    }
+  }
+  // Opening a requirement lets the page move to the next entry to work on again.
+  if (view === 'detail') {
+    state.autoScrollArmed = true;
+    state.scrollMode = 'auto';
+  }
+  render({ route });
 }
 
-/** Opens one of the two forms — `plan`, `req` or none — and puts the focus on its first field. */
+/**
+ * Shows the page a route names, as the browser goes back and forward, when
+ * the page is opened and when the user moves to a page: the plan page, the
+ * list page of a requirement, or the page of an entry — its document beside
+ * the tree, at the entry's place or at the line `line` names. The address is
+ * not written into the history — only replaced when it does not lead to the
+ * page it names: a requirement the workspace does not hold, or a number that
+ * is only reserved, shows the plan page instead; an entry the requirement
+ * does not hold shows the list page of the requirement instead; and that is
+ * said.
+ */
+function showRoute(line = undefined) {
+  const route = readRoute(window.location.pathname);
+  const requirement = route === null ? null : (state.tree?.requirements.find((candidate) => candidate.code === route.code) ?? null);
+  const page = requirement && !requirement.reserved ? requirement : null;
+  if (page) {
+    // A document that was read belongs to the requirement it was read in.
+    if (state.selected !== page.code && state.doc !== null) {
+      revokeImages();
+      state.doc = null;
+    }
+    state.selected = page.code;
+    const entry = route.entry === null ? null : findEntry(page, route.entry);
+    if (entry) {
+      state.page = entry.code;
+      const known = putDocument(entry);
+      if (line !== undefined) state.doc.line = line;
+      showView('detail', { route: 'replace' });
+      if (!known) loadDocument(state.doc);
+      return;
+    }
+    // The list page of the requirement, with the whole width of the page.
+    state.page = null;
+    if (state.doc !== null) {
+      revokeImages();
+      state.doc = null;
+    }
+    showView('detail', { route: 'replace' });
+    if (route.entry !== null) toast(t('noEntry', route.entry, page.code), { failure: true });
+    return;
+  }
+  state.page = null;
+  showView('plan', { route: 'replace' });
+  if (route !== null) toast(t('noRequirement', route.code), { failure: true });
+}
+
+/** Opens the form that makes a requirement, or closes it; a change that waited while it was open is drawn when it closes. */
 function showForm(form) {
   state.form = form;
   render();
-  if (form) main.querySelector('form input, form select')?.focus();
+  if (!form) applyPending();
+}
+
+// ---- Live updates: the channel of the service and reading the workspace anew
+
+// The controls of the page in which the user types or chooses; a page that is drawn again would lose what was typed and close what was chosen.
+const EDITABLE = 'input:not([type=checkbox]), textarea, select';
+
+// How soon the page opens the channel again after it was lost, at first and at most; and after how long a silence of the channel it is opened again.
+const RETRY_MIN_MS = 1000;
+const RETRY_MAX_MS = 10000;
+const SILENT_MS = 60000;
+
+/** Whether the user is working in a form of the page — typing, choosing in a menu, or dragging a card. */
+function busy() {
+  const active = document.activeElement;
+  return state.form !== null || state.planForm !== null || state.workspaceForm || state.writing > 0 || main.querySelector('.is-dragging') !== null || (active !== null && main.contains(active) && active.matches(EDITABLE));
+}
+
+/** Draws in a change that waited while the user was working in a form, now that they are done. */
+function applyPending() {
+  if (!state.stale || busy()) return;
+  state.stale = false;
+  refresh();
+}
+
+/** What has the focus inside the page, as a selector that finds the element again after the page was drawn; nothing for a control of a form, which is never replaced while it has the focus. */
+function captureFocus() {
+  const active = document.activeElement;
+  if (active === null || !main.contains(active)) return null;
+  const marked = active.closest('[data-status-of], [data-move], [data-fold], [data-doc-of], [data-code], [data-testid]');
+  if (!marked) return null;
+  for (const name of ['status-of', 'move', 'fold', 'doc-of', 'code', 'testid']) {
+    const value = marked.getAttribute(`data-${name}`);
+    if (value !== null) return `[data-${name}="${CSS.escape(value)}"]`;
+  }
+  return null;
+}
+
+/**
+ * Reads the workspace anew — the service keeps it in step before it answers
+ * — and draws the page again when something changed: the settings, the tree
+ * of the entries, the plans, or the text of the document that is shown. What
+ * the user did stays as it was: the place of the page, the way the nodes are
+ * folded, the requirement and the document that are open, the block of the
+ * document that is being read and the element that has the focus. Nothing is
+ * drawn while the user works in a form or drags a card: the change waits
+ * until they are done.
+ */
+async function refresh() {
+  // A change that comes while the workspace is being read anew, or before the page drew it the first time, is read afterwards.
+  if (state.refreshing || state.tree === null) {
+    state.stale = true;
+    return;
+  }
+  state.stale = false;
+  state.refreshing = true;
+  try {
+    await load();
+    // A document that is shown is read anew; one that cannot be read any more stays as it was.
+    if (state.doc !== null && state.doc.text !== undefined) {
+      const result = await api(`/doc?path=${encodeURIComponent(state.doc.path)}`).catch(() => null);
+      if (result !== null) state.doc.text = result.text;
+    }
+  } catch {
+    // The service does not answer: the channel is opened again and the next change reads the workspace anew.
+  } finally {
+    state.refreshing = false;
+  }
+  // Nothing is drawn while the user works in a form or drags a card: the change waits until they are done.
+  if (busy()) {
+    state.stale = true;
+    return;
+  }
+  // Only a difference from what was drawn is drawn — a change the board made itself, or one that was read already, leaves the page as it is.
+  if (shown() !== state.drawn) {
+    const focus = captureFocus();
+    state.scrollMode = 'keep';
+    render();
+    if (focus) main.querySelector(focus)?.focus({ preventScroll: true });
+  }
+  applyPending();
+}
+
+/** The name of the event a message of the channel carries, in the form of server-sent events; a comment carries none. */
+function eventOf(message) {
+  for (const line of message.split('\n')) {
+    if (line.startsWith('event:')) return line.slice(6).trim();
+  }
+  return null;
+}
+
+function setLive(status) {
+  state.live.status = status;
+  // Stated on the page as well, so that a test of the page can tell how the channel stands.
+  document.body.dataset.live = status;
+}
+
+/**
+ * Reads the channel through which the service tells of a change of the
+ * workspace, and reads the workspace anew at every message. The channel is
+ * read with `fetch`, because an `EventSource` cannot carry the access token
+ * in a header; its body is read in the form of server-sent events. A channel
+ * that is lost — the service stopped, or the machine slept — is opened
+ * again, each time after a longer wait. A service that refuses the token is
+ * not tried again: the board was started anew and this page belongs to the
+ * earlier start.
+ */
+async function connectEvents() {
+  if (!state.token || state.live.status === 'refused') return;
+  clearTimeout(state.live.timer);
+  const controller = new AbortController();
+  // A channel that was open before is left to the newer try, whichever way it ends.
+  state.live.controller?.abort();
+  state.live.controller = controller;
+  setLive('connecting');
+  try {
+    const response = await fetch(`${CONFIG.api}/events`, { headers: { [CONFIG.tokenHeader]: state.token }, signal: controller.signal });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw Object.assign(new Error(data.error ?? `HTTP ${response.status}`), { refused: response.status === 403 });
+    }
+    state.live.delay = 0;
+    setLive('on');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      state.live.seen = Date.now();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let end;
+      while ((end = buffer.indexOf('\n\n')) !== -1) {
+        const message = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (eventOf(message) === 'change') refresh();
+      }
+    }
+    throw new Error('the channel was closed');
+  } catch (error) {
+    if (state.live.controller !== controller) return;
+    state.live.controller = null;
+    if (error.refused) {
+      setLive('refused');
+      toast(t('loadFailed', error.message), { failure: true });
+      return;
+    }
+    setLive('lost');
+    state.live.delay = Math.min(state.live.delay === 0 ? RETRY_MIN_MS : state.live.delay * 2, RETRY_MAX_MS);
+    state.live.timer = setTimeout(connectEvents, state.live.delay);
+  }
+}
+
+/** Opens the channel anew when it has been silent for longer than the service lets it be: the machine slept, or the connection died without the page being told. */
+function checkLive() {
+  if (state.live.status === 'on' && Date.now() - state.live.seen > SILENT_MS) connectEvents();
 }
 
 /** Starts the page: takes the token, reads the workspace and draws it; without a token, or when the service does not answer, the page says so. */
 async function start() {
   state.token = takeToken();
-  find('[data-testid=new-plan]').addEventListener('click', () => showForm(state.form === 'plan' ? null : 'plan'));
-  find('[data-testid=new-req]').addEventListener('click', () => showForm(state.form === 'req' ? null : 'req'));
-  find('[data-testid=view-plan]').addEventListener('click', () => showView('plan'));
-  find('[data-testid=view-detail]').addEventListener('click', () => showView('detail'));
+  // The page stops moving by itself once the user moves it.
+  main.addEventListener('scroll', () => {
+    pageMovedByUser();
+    updateCompactHead();
+  });
+  main.addEventListener('click', (event) => {
+    const link = event.target.closest?.('a[data-document]');
+    if (!link) return;
+    event.preventDefault();
+    followDocumentLink(link);
+  });
+  main.addEventListener('wheel', pageMovedByUser, { passive: true });
+  main.addEventListener('touchmove', pageMovedByUser, { passive: true });
+  main.addEventListener('keydown', (event) => {
+    if (SCROLL_KEYS.has(event.key)) pageMovedByUser();
+  });
   if (!state.token) {
-    main.replaceChildren(h('p', { class: 'empty' }, t('noToken')));
+    main.replaceChildren(emptyNote( t('noToken')));
     return;
   }
+  // A change that was told while a control of a form had the focus is drawn once the focus leaves it.
+  main.addEventListener('focusout', () => setTimeout(applyPending, 0));
+  // The channel ends with the page, and is opened again when the page comes back or the network does.
+  window.addEventListener('pagehide', () => {
+    clearTimeout(state.live.timer);
+    state.live.controller?.abort();
+    state.live.controller = null;
+    setLive('off');
+  });
+  window.addEventListener('pageshow', () => {
+    if (state.live.controller === null) connectEvents();
+  });
+  window.addEventListener('online', connectEvents);
+  document.addEventListener('visibilitychange', checkLive);
+  setInterval(checkLive, 10000);
+  // Going back and forward in the browser shows the page its address names.
+  window.addEventListener('popstate', () => showRoute());
+  // The channel opens before the workspace is read, so that a change that comes in between is told as well.
+  connectEvents();
   try {
     await load();
   } catch (error) {
-    main.replaceChildren(h('p', { class: 'empty' }, t('loadFailed', error.message)));
+    main.replaceChildren(emptyNote( t('loadFailed', error.message)));
     return;
   }
-  render();
+  // The page opens where its address stands: the plan page, or the page of a requirement.
+  showRoute();
+  applyPending();
 }
 
 start();
