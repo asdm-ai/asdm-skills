@@ -4,27 +4,33 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #f4f5f7;
+  /* The palette follows the main site (asdm-ai-2026, src/index.css): a neutral base — a near-black primary colour, white surfaces, light grey borders — and one warm colour, the amber "signal", for what is to be seen; the statuses take their colours from the chart palette of the site. */
+  --bg: #f7f7f7;
   --surface: #ffffff;
-  --surface-2: #f0f1f4;
-  --border: #dcdfe4;
-  --text: #1f2328;
-  --text-2: #59636e;
-  --accent: #2f6fed;
-  --accent-soft: #e7effd;
-  --todo: #6b7280;
-  --todo-soft: #eef0f3;
-  --doing: #b7791f;
-  --doing-soft: #fdf3e1;
-  --done: #1f7a45;
-  --done-soft: #e6f4ec;
-  --blocked: #b42318;
-  --blocked-soft: #fdecea;
-  --cancelled: #6b7280;
-  --cancelled-soft: #f1f2f4;
-  --failure: #b42318;
-  --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 10%);
-  --radius: 10px;
+  --surface-2: #f5f5f5;
+  --border: #e5e5e5;
+  --text: #14161b;
+  --text-2: #626366;
+  --primary: #171717;
+  --primary-foreground: #fafafa;
+  /* What the user can act on is stated in the primary colour; what is to be seen carries the signal. */
+  --accent: #171717;
+  --accent-soft: #fdf3d6;
+  --signal: #f0bb3b;
+  --signal-soft: #fdf3d6;
+  --todo: #626366;
+  --todo-soft: #f0f0f0;
+  --doing: #946200;
+  --doing-soft: #fdf1d3;
+  --done: #00796d;
+  --done-soft: #dcf3ef;
+  --blocked: #d4380d;
+  --blocked-soft: #fdeae2;
+  --cancelled: #626366;
+  --cancelled-soft: #f1f1f1;
+  --failure: #e7000b;
+  --shadow: 0 1px 2px rgb(16 24 40 / 5%), 0 1px 3px rgb(16 24 40 / 8%);
+  --radius: 6px;
   /* The height of the bars that stand above the content: the bar of the requirement, the head of the tree and the head of the document share it, so that their lines lie at the same height */
   --bar-height: 44px;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans', Helvetica, Arial, sans-serif;
@@ -34,25 +40,29 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #15171b;
-    --surface: #1e2126;
-    --surface-2: #262a31;
-    --border: #353a43;
-    --text: #e6e8eb;
-    --text-2: #a2aab5;
-    --accent: #7aa7ff;
-    --accent-soft: #1d2b47;
-    --todo: #a2aab5;
-    --todo-soft: #2a2f37;
-    --doing: #f0b554;
-    --doing-soft: #3a2d14;
-    --done: #6fd394;
-    --done-soft: #163324;
+    --bg: #0f1012;
+    --surface: #141517;
+    --surface-2: #1f2023;
+    --border: #2b2c30;
+    --text: #f5f5f5;
+    --text-2: #a1a1a1;
+    --primary: #e5e5e5;
+    --primary-foreground: #141414;
+    --accent: #e5e5e5;
+    --accent-soft: #2f2610;
+    --signal: #f0bb3b;
+    --signal-soft: #2f2610;
+    --todo: #a1a1a1;
+    --todo-soft: #26272b;
+    --doing: #f2c14e;
+    --doing-soft: #3a2e12;
+    --done: #4fc9b8;
+    --done-soft: #10302c;
     --blocked: #ff8a80;
     --blocked-soft: #3d1a16;
-    --cancelled: #a2aab5;
-    --cancelled-soft: #262a31;
-    --failure: #ff8a80;
+    --cancelled: #a1a1a1;
+    --cancelled-soft: #26272b;
+    --failure: #ff6b6b;
     --shadow: 0 1px 2px rgb(0 0 0 / 40%);
   }
 
@@ -113,7 +123,7 @@ select {
   align-items: center;
   gap: 16px;
   padding: 10px 20px;
-  background: linear-gradient(90deg, var(--surface) 0%, var(--surface) 35%, var(--accent-soft) 100%);
+  background: linear-gradient(90deg, var(--surface) 0%, var(--surface) 35%, var(--signal-soft) 100%);
   border-bottom: 1px solid var(--border);
 }
 
@@ -225,13 +235,13 @@ select {
 }
 
 .btn-primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .btn-primary:hover {
-  color: #fff;
+  color: var(--primary-foreground);
   filter: brightness(1.08);
 }
 
@@ -571,7 +581,7 @@ select {
 
 .plan-card.is-current,
 .plan-card.is-over {
-  background: var(--accent-soft);
+  background: var(--signal-soft);
 }
 
 .plan-card-head {
@@ -639,7 +649,7 @@ select {
 
 /* The head of the list of the selected plan takes the tint of the selected plan's card, so that the two are seen to belong together */
 .plan-requirements .doc-head {
-  background: var(--accent-soft);
+  background: var(--signal-soft);
 }
 
 /* The requirements of the plan that is selected, at the right: a list of rows, drawn like the list of the page of a requirement */
@@ -831,7 +841,7 @@ select {
 
 /* The row the page was scrolled to: the first entry that waits for work */
 .item-row.is-next > .row-main {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--signal);
 }
 
 /* The view of a requirement takes the whole width of the page; its regions are separated by lines, not by blank space */
@@ -852,7 +862,7 @@ select {
   min-height: var(--bar-height);
   padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--surface-2);
 }
 
 .req-toolbar .spacer {
@@ -936,7 +946,8 @@ select {
   border: 0;
   border-right: 1px solid var(--border);
   border-radius: 0;
-  background: var(--surface);
+  /* On the ground of the page, so that what stands in it is told from the page */
+  background: var(--bg);
   box-shadow: none;
   overflow: hidden;
 }
@@ -1103,8 +1114,8 @@ select {
 }
 
 .tree-node.is-current > .node-main {
-  background: var(--accent-soft);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--signal-soft);
+  box-shadow: inset 3px 0 0 var(--signal);
   color: var(--text);
 }
 
@@ -1133,7 +1144,8 @@ select {
   padding: 0 16px;
   border-bottom: 1px solid var(--border);
   border-radius: 0;
-  background: var(--surface);
+  /* The head of the document takes the tint of the signal: it names what the page is open at */
+  background: var(--signal-soft);
 }
 
 .doc-title {
@@ -1174,8 +1186,12 @@ select {
 }
 
 .btn-add:hover {
-  background: var(--accent-soft);
+  background: var(--signal-soft);
   border-color: transparent;
+}
+
+.btn-add svg {
+  color: var(--signal);
 }
 
 .doc-body {
@@ -1316,8 +1332,8 @@ select {
 /* The block of the document that the entry opened it for */
 .doc-body [data-line].is-target {
   border-radius: 0 6px 6px 0;
-  background: var(--accent-soft);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--signal-soft);
+  box-shadow: inset 3px 0 0 var(--signal);
   transition: background 0.6s ease;
 }
 
@@ -1501,4 +1517,188 @@ input[type='checkbox'] {
   * {
     transition: none !important;
   }
+}
+
+/* ---- Icons: every label and every action shows a picture that tells what it is, before its words */
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* A row of requirements is dragged from its grip, which is stated in passing until the row is hovered */
+.with-icon.grip {
+  color: var(--border);
+}
+
+.req-row:hover .with-icon.grip,
+.item-row.level-req:hover .with-icon.grip {
+  color: var(--text-2);
+}
+
+/* The path of the workspace and the line of the code: the picture leads, the words follow */
+.workspace-path,
+.card-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workspace-head h1 .with-icon > svg {
+  color: var(--signal);
+}
+
+.plan-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plan-name > svg {
+  width: 15px;
+  height: 15px;
+  color: var(--text-2);
+}
+.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+}
+
+.with-icon > svg,
+.btn > svg,
+.link > svg,
+.tab > svg,
+.status > svg,
+.plan-status > svg,
+.req-status > svg,
+.topbar-link > svg,
+.stat-label > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.btn,
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.link {
+  text-decoration: none;
+}
+
+.link:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.doc-body a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* The chips of a status: the picture of the status and its word */
+.status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.plan-status,
+.req-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.plan-period,
+.plan-count,
+.head-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.plan-period svg,
+.plan-count svg,
+.head-count svg,
+.card-code svg,
+.workspace-path svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+/* The statistics in the head of the plan page and of a requirement: the number over its name, with the picture of what is counted */
+.stat-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* An empty place shows what it waits for */
+.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.empty > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--signal);
+}
+
+/* The message that shows for a moment states with a picture whether it is about a failure */
+.toast > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* The title of the modal window: the name of the form and, at the right, the way to close it */
+.modal::before {
+  display: none;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.modal-head > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-head > span > svg {
+  color: var(--signal);
+}
+
+/* The names of the fields in a form carry the picture of what they ask */
+.panel label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.panel label > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--text-2);
 }

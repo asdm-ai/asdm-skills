@@ -36,6 +36,9 @@ const TEXT = {
     statRequirements: '需求',
     statFeatures: '特性',
     statTasks: '任务',
+    statSteps: '步骤',
+    close: '关闭',
+    dragHint: '拖到左侧的计划上，即可放进那个计划',
     workspaceName: '工作区名称',
     workspaceDescription: '工作区说明',
     workspaceDescriptionPlaceholder: '这个工作区是做什么的（可选）',
@@ -131,6 +134,9 @@ const TEXT = {
     statRequirements: 'Requirements',
     statFeatures: 'Features',
     statTasks: 'Tasks',
+    statSteps: 'Steps',
+    close: 'Close',
+    dragHint: 'Drag onto a plan at the left to put it into that plan',
     workspaceName: 'Name of the workspace',
     workspaceDescription: 'Description of the workspace',
     workspaceDescriptionPlaceholder: 'What this workspace is for (optional)',
@@ -336,13 +342,13 @@ function toast(message, { failure = false } = {}) {
   if (modal.open) {
     const inModal = modal.querySelector('[data-testid=modal-message]');
     if (inModal) {
-      inModal.textContent = message;
+      inModal.replaceChildren(svgIcon(ICONS.warning), message);
       inModal.hidden = false;
     }
     return;
   }
   const element = find('[data-testid=toast]');
-  element.textContent = message;
+  element.replaceChildren(svgIcon(failure ? ICONS.warning : ICONS.check), message);
   element.classList.toggle('is-failure', failure);
   element.hidden = false;
   clearTimeout(toastTimer);
@@ -457,11 +463,12 @@ function requirementRow(requirement) {
     h(
       'div',
       { class: 'row-main' },
-      h('span', { class: `status status-${requirement.status} is-static`, 'data-testid': 'req-status' }, `${requirement.symbol} ${requirement.word}`),
+      h('span', { class: 'with-icon grip', 'aria-hidden': 'true', title: t('dragHint') }, svgIcon(ICONS.grip)),
+      h('span', { class: `status status-${requirement.status} is-static`, 'data-testid': 'req-status' }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
       h('span', { class: 'code' }, requirement.code),
       h('span', { class: 'title' }, requirement.title ?? (requirement.reserved ? t('reserved', requirement.slug) : t('noTitle'))),
       h('span', { class: 'progress-text' }, `${t('tasks', progress.tasksDone, progress.tasks)} · ${t('steps', progress.stepsDone, progress.steps)}`),
-      h('label', { class: 'move' }, h('span', { class: 'visually-hidden' }, t('moveTo')), moveMenu(requirement)),
+      h('label', { class: 'move' }, h('span', { class: 'visually-hidden' }, t('moveTo')), svgIcon(ICONS.move), moveMenu(requirement)),
     ),
   );
 }
@@ -538,21 +545,72 @@ function dropTarget(attributes, id) {
 
 // The shapes of the icons of the page, drawn with lines that follow the colour of the button.
 const ICONS = {
+  home: [{ d: 'M2.5 7.5L8 2.5l5.5 5' }, { d: 'M4 7v6.5h8V7' }],
+  req: [{ d: 'M8 2.5l6 3-6 3-6-3z' }, { d: 'M2 8.5l6 3 6-3' }, { d: 'M2 11.5l6 3 6-3' }],
+  ft: [{ d: 'M8 2l1.9 4.1L14 8l-4.1 1.9L8 14l-1.9-4.1L2 8l4.1-1.9z' }],
+  task: [{ d: 'M3 2.5h10v11H3z' }, { d: 'M5.5 8.2l1.8 1.8 3.4-3.8' }],
+  hotfix: [{ d: 'M8.5 1.5l-5 7.5h4l-.5 5.5L12 7H8z' }],
+  plan: [{ d: 'M2.5 3.5h11v10h-11z' }, { d: 'M2.5 6.5h11' }, { d: 'M5.5 1.5v3M10.5 1.5v3' }],
+  plus: [{ d: 'M8 3v10' }, { d: 'M3 8h10' }],
   edit: [{ d: 'M11.3 1.9l2.3 2.3-8.2 8.2-3 .7.7-3z' }],
+  trash: [{ d: 'M2.5 4.5h11' }, { d: 'M6 4.5V3h4v1.5' }, { d: 'M4 4.5l.6 9h6.8l.6-9' }, { d: 'M6.8 7v4M9.2 7v4' }],
+  folder: [{ d: 'M1.5 4a1 1 0 0 1 1-1h3.8l1.4 1.5H13.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z' }],
+  globe: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M2 8h12' }, { d: 'M8 2c2.4 2 2.4 10 0 12-2.4-2-2.4-10 0-12z' }],
+  code: [{ d: 'M5.5 4.5L2 8l3.5 3.5' }, { d: 'M10.5 4.5L14 8l-3.5 3.5' }],
+  message: [{ d: 'M2.5 3h11v8H7l-3 2.5V11h-1.5z' }],
+  file: [{ d: 'M3.5 1.5h5.5l3.5 3.5v9.5h-9z' }, { d: 'M9 1.5V5h3.5' }],
+  external: [{ d: 'M9 2.5h4.5V7' }, { d: 'M13.5 2.5l-6 6' }, { d: 'M11.5 13.5h-9v-9' }],
+  copy: [{ d: 'M5.5 5.5h8v8h-8z' }, { d: 'M2.5 10.5v-8h8' }],
   close: [{ d: 'M3.5 3.5l9 9' }, { d: 'M12.5 3.5l-9 9' }],
+  list: [{ d: 'M5.5 4h8M5.5 8h8M5.5 12h8' }, { d: 'M2.5 4h.01M2.5 8h.01M2.5 12h.01' }],
+  back: [{ d: 'M10 3L5 8l5 5' }],
+  move: [{ d: 'M2.5 5h9.5M9.5 2.5L12 5 9.5 7.5' }, { d: 'M13.5 11H4M6.5 8.5L4 11l2.5 2.5' }],
+  check: [{ d: 'M3 8.5l3 3 7-7.5' }],
+  tag: [{ d: 'M2 2h6l6.5 6.5L9 13.5 2 6.5z' }, { d: 'M5.5 5.5h.01' }],
+  text: [{ d: 'M2.5 3.5h11M2.5 7h11M2.5 10.5h7' }],
+  flag: [{ d: 'M3.5 14V2' }, { d: 'M3.5 3h9l-2 3 2 3h-9' }],
+  warning: [{ d: 'M8 2l6.5 11h-13z' }, { d: 'M8 6.5v3.5' }, { d: 'M8 12.5h.01' }],
+  grip: [{ d: 'M5.5 4.5h.01M10.5 4.5h.01M5.5 8h.01M10.5 8h.01M5.5 11.5h.01M10.5 11.5h.01' }],
+  clock: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M8 4.5V8l2.5 1.5' }],
+  workspace: [{ d: 'M2 2.5h12v11H2z' }, { d: 'M2 6.5h12' }, { d: 'M6.5 6.5v7' }],
+  inbox: [{ d: 'M2 9.5l2-7h8l2 7v4H2z' }, { d: 'M2 9.5h4l1 2h2l1-2h4' }],
 };
+
+/** The picture of a level, by the code of an entry: a plan, a requirement, a feature, a task or a Hotfix entry. */
+function levelIcon(code) {
+  if (/^HOTFIX/.test(code)) return 'hotfix';
+  if (/^TASK/.test(code)) return 'task';
+  if (/^FT/.test(code)) return 'ft';
+  if (/^REQ/.test(code)) return 'req';
+  return 'home';
+}
 
 /** An icon as an inline picture of 16 pixels. */
 function svgIcon(shapes) {
   const namespace = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(namespace, 'svg');
-  for (const [attribute, value] of Object.entries({ viewBox: '0 0 16 16', 'aria-hidden': 'true' })) svg.setAttribute(attribute, value);
+  for (const [attribute, value] of Object.entries({ viewBox: '0 0 16 16', class: 'icon', 'aria-hidden': 'true' })) svg.setAttribute(attribute, value);
   for (const attributes of shapes) {
     const shape = document.createElementNS(namespace, 'path');
     for (const [attribute, value] of Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...attributes })) shape.setAttribute(attribute, String(value));
     svg.append(shape);
   }
   return svg;
+}
+
+/** A label or an action shown as a picture and its words, side by side: the picture tells what it is before the words are read. */
+function withIcon(name, ...children) {
+  return h('span', { class: 'with-icon' }, svgIcon(ICONS[name]), ...children);
+}
+
+/** The name of a field in a form, with the picture of what the field asks. */
+function fieldLabel(forId, name, label) {
+  return h('label', { for: forId }, svgIcon(ICONS[name]), label);
+}
+
+/** A place that holds nothing yet: it says what it waits for, under a picture of it. */
+function emptyNote(...children) {
+  return h('p', { class: 'empty' }, svgIcon(ICONS.inbox), ...children);
 }
 
 /** The modal window of the page: every form — a plan, the workspace, a new requirement — opens in it, over the page. */
@@ -616,7 +674,11 @@ function syncModal() {
   if (modal.dataset.form === key) return;
   const plan = state.planForm === null || state.planForm.id === null ? null : (state.backlogs.find((candidate) => candidate.id === state.planForm.id) ?? null);
   const form = state.planForm !== null ? planForm(plan) : state.workspaceForm ? workspaceForm() : requirementForm();
-  modal.replaceChildren(h('p', { class: 'modal-message', 'data-testid': 'modal-message', role: 'alert', hidden: true }), form);
+  modal.replaceChildren(
+    h('p', { class: 'modal-message', 'data-testid': 'modal-message', role: 'alert', hidden: true }),
+    h('div', { class: 'modal-head' }, withIcon(state.planForm !== null ? (plan ? 'edit' : 'plus') : state.workspaceForm ? 'workspace' : 'plus', form.dataset.title), h('button', { type: 'button', class: 'icon-button', 'data-testid': 'modal-close', title: t('close'), 'aria-label': t('close'), onclick: closeForms }, svgIcon(ICONS.close))),
+    form,
+  );
   modal.setAttribute('aria-label', form.dataset.title);
   modal.dataset.form = key;
   if (!modal.open) {
@@ -628,8 +690,8 @@ function syncModal() {
 }
 
 /** The actions at the bottom of a form in the modal window: the way to carry it out and the way to close it without carrying it out. */
-function formActions(submit) {
-  return h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, submit), h('button', { type: 'button', class: 'btn btn-ghost', onclick: closeForms }, t('cancel')));
+function formActions(submit, icon = 'check') {
+  return h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, svgIcon(ICONS[icon]), submit), h('button', { type: 'button', class: 'btn btn-ghost', onclick: closeForms }, svgIcon(ICONS.close), t('cancel')));
 }
 
 /** The form that creates a plan, or changes the plan `plan`: its name, its description, its period and its status. */
@@ -659,17 +721,17 @@ function planForm(plan) {
         });
       },
     },
-    h('label', { for: 'plan-name' }, t('planName')),
+    fieldLabel('plan-name', 'tag', t('planName')),
     name,
-    h('label', { for: 'plan-description' }, t('planDescription')),
+    fieldLabel('plan-description', 'text', t('planDescription')),
     description,
-    h('label', { for: 'plan-start' }, t('planStart')),
+    fieldLabel('plan-start', 'plan', t('planStart')),
     startsOn,
-    h('label', { for: 'plan-end' }, t('planEnd')),
+    fieldLabel('plan-end', 'plan', t('planEnd')),
     endsOn,
-    h('label', { for: 'plan-status' }, t('planStatus')),
+    fieldLabel('plan-status', 'flag', t('planStatus')),
     status,
-    formActions(plan ? t('save') : t('create')),
+    formActions(plan ? t('save') : t('create'), plan ? 'check' : 'plus'),
   );
 }
 
@@ -688,9 +750,9 @@ function workspaceForm() {
         perform(() => api('/workspace', { method: 'POST', body: { name: name.value, description: description.value } }), () => t('workspaceSaved'), { focus: '[data-testid="edit-workspace"]', done: () => (state.workspaceForm = false) });
       },
     },
-    h('label', { for: 'workspace-name' }, t('workspaceName')),
+    fieldLabel('workspace-name', 'tag', t('workspaceName')),
     name,
-    h('label', { for: 'workspace-description' }, t('workspaceDescription')),
+    fieldLabel('workspace-description', 'text', t('workspaceDescription')),
     description,
     formActions(t('save')),
   );
@@ -711,11 +773,11 @@ function requirementForm() {
         perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid="new-req"]', done: () => (state.form = null) });
       },
     },
-    h('label', { for: 'req-slug' }, t('reqSlug')),
+    fieldLabel('req-slug', 'tag', t('reqSlug')),
     slug,
-    h('label', { for: 'req-title' }, t('reqTitle')),
+    fieldLabel('req-title', 'text', t('reqTitle')),
     title,
-    formActions(t('create')),
+    formActions(t('create'), 'plus'),
   );
 }
 
@@ -758,19 +820,24 @@ function planCard({ id = null, name, status, description, requirements }) {
       },
       id,
     ),
-    h('div', { class: 'plan-card-head' }, h('span', { class: 'plan-name' }, name), status ? h('span', { class: `plan-status ${status}` }, t('planStatuses')[status]) : null),
+    h(
+      'div',
+      { class: 'plan-card-head' },
+      h('span', { class: 'plan-name' }, plan ? null : svgIcon(ICONS.inbox), name),
+      status ? h('span', { class: `plan-status ${status}` }, statusIcon({ planning: 'todo', active: 'doing', closed: 'done' }[status], t('planStatuses')[status]), t('planStatuses')[status]) : null,
+    ),
     description ? h('p', { class: 'plan-note', title: description }, description) : null,
-    plan ? h('div', { class: 'plan-period' }, periodText(plan)) : null,
+    plan ? h('div', { class: 'plan-period' }, svgIcon(ICONS.plan), periodText(plan)) : null,
     h(
       'div',
       { class: 'plan-foot' },
-      h('span', { class: 'plan-count' }, t('columnCount', requirements)),
+      h('span', { class: 'plan-count' }, svgIcon(ICONS.req), t('columnCount', requirements)),
       plan
         ? h(
             'span',
             { class: 'plan-actions' },
-            h('button', { type: 'button', class: 'link', 'data-testid': 'edit-plan', 'data-plan-edit': id, onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id }; state.confirmRemove = null; }) }, t('edit')),
-            h('button', { type: 'button', class: `link${removing ? ' is-danger' : ''}`, 'data-testid': 'remove-plan', 'data-plan-remove': id, onclick: remove }, removing ? t('confirmRemove') : t('remove')),
+            h('button', { type: 'button', class: 'link', 'data-testid': 'edit-plan', 'data-plan-edit': id, onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id }; state.confirmRemove = null; }) }, svgIcon(ICONS.edit), t('edit')),
+            h('button', { type: 'button', class: `link${removing ? ' is-danger' : ''}`, 'data-testid': 'remove-plan', 'data-plan-remove': id, onclick: remove }, svgIcon(ICONS.trash), removing ? t('confirmRemove') : t('remove')),
           )
         : null,
     ),
@@ -830,7 +897,7 @@ function planPane() {
   return h(
     'aside',
     { class: 'tree-pane plan-pane', 'data-testid': 'plan-pane' },
-    h('header', { class: 'tree-pane-head' }, h('span', {}, t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-plan', onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id: null }; state.confirmRemove = null; }) }, `＋ ${t('newPlan')}`))),
+    h('header', { class: 'tree-pane-head' }, withIcon('plan', t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-plan', onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id: null }; state.confirmRemove = null; }) }, svgIcon(ICONS.plus), t('newPlan')))),
     h('nav', { class: 'tree-view plan-list', 'aria-label': t('plans') }, PLAN_GROUPS.map(planGroup)),
   );
 }
@@ -844,11 +911,23 @@ function requirementsPane(plan) {
     h(
       'header',
       { class: 'doc-head' },
-      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, plan?.name ?? t('unscheduled')), h('span', { class: 'visually-hidden' }, t('plans')), plan ? h('span', { class: `plan-status ${plan.status}` }, t('planStatuses')[plan.status]) : null, plan ? h('span', { class: 'plan-period' }, periodText(plan)) : null),
-      h('span', { class: 'doc-tools' }, h('span', { class: 'count head-count', 'data-testid': 'req-count' }, t('columnCount', requirements.length)), h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, `＋ ${t('newReq')}`)),
+      h(
+        'div',
+        { class: 'doc-title' },
+        h('span', { class: 'code' }, svgIcon(plan ? ICONS.plan : ICONS.inbox), plan?.name ?? t('unscheduled')),
+        h('span', { class: 'visually-hidden' }, t('plans')),
+        plan ? h('span', { class: `plan-status ${plan.status}` }, statusIcon({ planning: 'todo', active: 'doing', closed: 'done' }[plan.status], t('planStatuses')[plan.status]), t('planStatuses')[plan.status]) : null,
+        plan ? h('span', { class: 'plan-period' }, svgIcon(ICONS.plan), periodText(plan)) : null,
+      ),
+      h('span', { class: 'doc-tools' }, h('span', { class: 'count head-count', 'data-testid': 'req-count' }, svgIcon(ICONS.req), t('columnCount', requirements.length)), h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, svgIcon(ICONS.plus), t('newReq'))),
     ),
-    h('div', { class: 'plan-requirements-body' }, requirements.length === 0 ? h('p', { class: 'empty' }, t('emptyPlan', plan?.name ?? t('unscheduled'))) : h('ol', { class: 'tree', 'data-testid': 'plan-req-list' }, requirements.map(requirementRow))),
+    h('div', { class: 'plan-requirements-body' }, requirements.length === 0 ? emptyNote(t('emptyPlan', plan?.name ?? t('unscheduled'))) : h('ol', { class: 'tree', 'data-testid': 'plan-req-list' }, requirements.map(requirementRow))),
   );
+}
+
+/** One number of the statistics, over its name with the picture of what is counted. */
+function stat(icon, label, value) {
+  return h('li', { class: 'stat', 'data-testid': 'stat', 'data-stat': label }, h('span', { class: 'stat-value' }, String(value)), h('span', { class: 'stat-label' }, svgIcon(ICONS[icon]), label));
 }
 
 /** The statistics of the workspace for the head of the plan page: how many plans, requirements, features and tasks it holds; a number that is only reserved is not a requirement. */
@@ -857,10 +936,10 @@ function workspaceStats() {
   const features = requirements.reduce((sum, requirement) => sum + requirement.features.length, 0);
   const tasks = requirements.reduce((sum, requirement) => sum + requirement.features.reduce((count, feature) => count + feature.tasks.length, 0), 0);
   return [
-    [t('statPlans'), state.backlogs.length],
-    [t('statRequirements'), requirements.length],
-    [t('statFeatures'), features],
-    [t('statTasks'), tasks],
+    ['plan', t('statPlans'), state.backlogs.length],
+    ['req', t('statRequirements'), requirements.length],
+    ['ft', t('statFeatures'), features],
+    ['task', t('statTasks'), tasks],
   ];
 }
 
@@ -869,8 +948,8 @@ function workspaceHead(workspace) {
   return h(
     'header',
     { class: 'detail-head workspace-head' },
-    h('div', { class: 'detail-title' }, h('h1', {}, workspace.name), h('div', { class: 'workspace-path', title: workspace.root }, workspace.root), workspace.description ? h('p', { class: 'workspace-note' }, workspace.description) : null),
-    h('ul', { class: 'workspace-stats', 'data-testid': 'workspace-stats' }, workspaceStats().map(([label, value]) => h('li', { class: 'stat', 'data-testid': 'stat', 'data-stat': label }, h('span', { class: 'stat-value' }, String(value)), h('span', { class: 'stat-label' }, label)))),
+    h('div', { class: 'detail-title' }, h('h1', {}, withIcon('workspace', workspace.name)), h('div', { class: 'workspace-path', title: workspace.root }, svgIcon(ICONS.folder), workspace.root), workspace.description ? h('p', { class: 'workspace-note' }, workspace.description) : null),
+    h('ul', { class: 'workspace-stats', 'data-testid': 'workspace-stats' }, workspaceStats().map(([icon, label, value]) => stat(icon, label, value))),
     h('button', { type: 'button', class: 'icon-button', 'data-testid': 'edit-workspace', title: t('editWorkspace'), 'aria-label': t('editWorkspace'), onclick: (event) => openFormFrom(event.currentTarget, () => { state.workspaceForm = true; state.form = null; state.planForm = null; }) }, svgIcon(ICONS.edit)),
   );
 }
@@ -892,8 +971,9 @@ function planView() {
 function statusButton(entry, kind = 'task') {
   return h(
     'button',
-    { type: 'button', class: `status status-${entry.status}`, 'data-testid': 'status-button', 'data-status-of': entry.code, 'data-status': entry.status, onclick: () => changeStatus(entry.code, CYCLE[entry.status], kind) },
-    `${entry.symbol} ${entry.word}`,
+    { type: 'button', class: `status status-${entry.status}`, 'data-testid': 'status-button', 'data-status-of': entry.code, 'data-status': entry.status, title: `${entry.symbol} ${entry.word}`, onclick: () => changeStatus(entry.code, CYCLE[entry.status], kind) },
+    statusIcon(entry.status, `${entry.symbol} ${entry.word}`),
+    entry.word,
   );
 }
 
@@ -984,9 +1064,9 @@ function row(entry, level, children = []) {
   const folded = foldable && isFolded(entry);
   const tasks = level === 'ft' ? entry.tasks : children;
   const steps = level === 'ft' ? tasks.flatMap((task) => task.steps) : [];
-  const progress = level === 'step' ? null : h('span', { class: 'progress-text' }, level === 'ft' ? `${t('tasks', doneOf(tasks), tasks.length)} · ${t('steps', doneOf(steps), steps.length)}` : t('steps', doneOf(children), children.length));
+  const progress = level === 'step' ? null : h('span', { class: 'progress-text' }, level === 'ft' ? [withIcon('task', t('tasks', doneOf(tasks), tasks.length)), h('span', { 'aria-hidden': 'true' }, '·'), withIcon('list', t('steps', doneOf(steps), steps.length))] : [withIcon('list', t('steps', doneOf(children), children.length))]);
   // Every entry has the way to its document: the page shows the document beside a tree of the entries, at the entry's place.
-  const tools = entry.path ? h('span', { class: 'tools' }, h('button', { type: 'button', class: 'link', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, t('openDoc'))) : null;
+  const tools = entry.path ? h('span', { class: 'tools' }, h('button', { type: 'button', class: 'link', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc'))) : null;
   return h(
     'li',
     { class: `item-row level-${level}${folded ? ' is-folded' : ''}`, 'data-testid': 'item-row', 'data-code': entry.code, 'data-level': level, 'data-status': entry.status },
@@ -1141,22 +1221,24 @@ function detailView(requirement) {
     h(
       'div',
       { class: 'compact-head', 'data-testid': 'compact-head' },
-      h('button', { type: 'button', class: 'btn btn-ghost', 'aria-label': t('back'), onclick: () => showView('plan') }, '←'),
+      h('button', { type: 'button', class: 'btn btn-ghost', 'aria-label': t('back'), title: t('back'), onclick: () => showView('plan') }, svgIcon(ICONS.back)),
       h('span', { class: 'head-code' }, requirement.code),
       h('h2', {}, requirement.title ?? t('noTitle')),
-      h('span', { class: `req-status status-${requirement.status}` }, `${requirement.symbol} ${requirement.word}`),
+      h('span', { class: `req-status status-${requirement.status}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
     ),
     h(
       'header',
-      { class: 'detail-head' },
-      h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => showView('plan') }, `← ${t('back')}`),
+      // The head of the requirement is drawn like the head of the plan page: the code and the plan it is in, the title, the status, and at the right the statistics of the requirement.
+    { class: 'detail-head workspace-head' },
+      h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back', onclick: () => showView('plan') }, svgIcon(ICONS.back), t('back')),
       h(
         'div',
         { class: 'detail-title' },
-        h('div', { class: 'card-code' }, `${requirement.code} · ${t('inPlan')} ${requirement.backlog?.name ?? t('unscheduled')}`),
+        h('div', { class: 'card-code' }, withIcon('req', requirement.code), h('span', { class: 'visually-hidden' }, '·'), withIcon('plan', `${t('inPlan')} ${requirement.backlog?.name ?? t('unscheduled')}`)),
         h('h1', {}, requirement.title ?? t('noTitle')),
-        h('div', { class: `req-status status-${requirement.status}` }, `${requirement.symbol} ${requirement.word}`),
+        h('div', { class: `req-status status-${requirement.status}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
       ),
+      h('ul', { class: 'workspace-stats', 'data-testid': 'requirement-stats' }, stat('task', t('statTasks'), `${requirement.progress.tasksDone}/${requirement.progress.tasks}`), stat('list', t('statSteps'), `${requirement.progress.stepsDone}/${requirement.progress.steps}`)),
     ),
     // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
     requirementToolbar(requirement),
@@ -1165,12 +1247,12 @@ function detailView(requirement) {
       ? h(
           'div',
           { class: 'detail-body' },
-          rows.length === 0 && requirement.hotfixes.length === 0 ? h('p', { class: 'empty' }, t('emptyDetail')) : null,
+          rows.length === 0 && requirement.hotfixes.length === 0 ? emptyNote( t('emptyDetail')) : null,
           rows.length === 0 ? null : h('ol', { class: 'tree' }, rows),
           // The Hotfix entries of the requirement follow its features, each with the verification steps below it.
           requirement.hotfixes.length === 0
             ? null
-            : h('section', { class: 'group', 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, t('hotfix')), h('ol', { class: 'tree' }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
+            : h('section', { class: 'group', 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, svgIcon(ICONS.hotfix), t('hotfix')), h('ol', { class: 'tree' }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
         )
       : h('div', { class: 'split', 'data-testid': 'split' }, treePane(requirement), documentPane()),
   );
@@ -1190,9 +1272,9 @@ function requirementToolbar(requirement) {
     { class: 'req-toolbar', 'data-testid': 'req-toolbar', role: 'toolbar', 'aria-label': t('toolbar') },
     h('div', { class: 'icon-group', role: 'group', 'aria-label': t('folding') }, foldButtonIcon('fold-all', 'foldAll', 'all'), foldButtonIcon('expand-all', 'expandAll', 'none'), foldButtonIcon('fold-done', 'foldDone', 'done')),
     h('span', { class: 'spacer' }),
-    h('label', { class: 'move' }, t('moveTo'), moveMenu(requirement)),
-    h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, t('openDoc')),
-    h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'copy-plan-path', onclick: () => copyPath(requirement.path) }, t('copyPath')),
+    h('label', { class: 'move' }, withIcon('move', t('moveTo')), moveMenu(requirement)),
+    h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, svgIcon(ICONS.file), t('openDoc')),
+    h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'copy-plan-path', onclick: () => copyPath(requirement.path) }, svgIcon(ICONS.copy), t('copyPath')),
   );
 }
 
@@ -1208,8 +1290,8 @@ function treePane(requirement) {
     h(
       'header',
       { class: 'tree-pane-head' },
-      h('span', {}, t('entries')),
-      h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: backToList }, `☰ ${t('listView')}`)),
+      withIcon('list', t('entries')),
+      h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: backToList }, svgIcon(ICONS.list), t('listView'))),
     ),
     h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: 'tree-group' }, t('hotfix'), h('ol', { class: 'children' }, hotfixes)))),
   );
@@ -1282,20 +1364,20 @@ function treeNode(entry, level, children = []) {
 /** The document at the right of the tree: the name of the file, the ways to open it elsewhere or to copy its path, the way back to the list, and the document itself. */
 function documentPane() {
   const doc = state.doc;
-  const body = doc.text === undefined ? h('p', { class: 'empty' }, t('loadingDoc')) : doc.text === null ? h('p', { class: 'empty' }, t('failed', doc.error ?? '')) : renderMarkdown(doc.text);
+  const body = doc.text === undefined ? emptyNote( t('loadingDoc')) : doc.text === null ? emptyNote( t('failed', doc.error ?? '')) : renderMarkdown(doc.text);
   return h(
     'section',
     { class: 'doc-pane', 'data-testid': 'doc-pane', 'data-path': doc.path },
     h(
       'header',
       { class: 'doc-head' },
-      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, doc.code), h('span', { class: 'doc-name' }, doc.path.split('/').pop()), h('span', { class: 'visually-hidden' }, t('document'))),
+      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, svgIcon(levelIcon(doc.code) === 'home' ? 'file' : levelIcon(doc.code)), doc.code), h('span', { class: 'doc-name' }, svgIcon(ICONS.file), doc.path.split('/').pop()), h('span', { class: 'visually-hidden' }, t('document'))),
       h(
         'div',
         { class: 'doc-tools' },
-        h('button', { type: 'button', class: 'link', onclick: () => openDocument(doc.code === selected().code ? undefined : doc.code) }, t('openWithSystem')),
-        h('button', { type: 'button', class: 'link', onclick: () => copyPath(doc.path) }, t('copyPath')),
-        h('button', { type: 'button', class: 'link', 'data-testid': 'close-doc', onclick: backToList }, `× ${t('closeDoc')}`),
+        h('button', { type: 'button', class: 'link', onclick: () => openDocument(doc.code === selected().code ? undefined : doc.code) }, svgIcon(ICONS.external), t('openWithSystem')),
+        h('button', { type: 'button', class: 'link', onclick: () => copyPath(doc.path) }, svgIcon(ICONS.copy), t('copyPath')),
+        h('button', { type: 'button', class: 'link', 'data-testid': 'close-doc', onclick: backToList }, svgIcon(ICONS.close), t('closeDoc')),
       ),
     ),
     h('article', { class: 'doc-body', 'data-testid': 'doc-body' }, body),
@@ -1512,19 +1594,19 @@ function showNotice() {
   const element = find('[data-testid=notice]');
   const lines = state.tree?.problems ?? [];
   element.hidden = lines.length === 0;
-  element.replaceChildren(...(lines.length === 0 ? [] : [h('strong', {}, t('problems', lines.length)), h('ul', {}, lines.map((line) => h('li', {}, line)))]));
+  element.replaceChildren(...(lines.length === 0 ? [] : [withIcon('warning', h('strong', {}, t('problems', lines.length))), h('ul', {}, lines.map((line) => h('li', {}, line)))]));
 }
 
 /** Draws what stands around the pages — the links at the top right and the foot of the page — in the working language; the foot names the version of the skill. */
 function drawFrame() {
   const links = find('[data-testid=topbar-links]');
   links.setAttribute('aria-label', t('links'));
-  for (const [testid, key, text] of [['link-site', 'site', 'asdm.ai'], ['link-github', 'github', t('github')], ['link-feedback', 'feedback', t('feedback')]]) {
+  for (const [testid, key, icon, words] of [['link-site', 'site', 'globe', 'asdm.ai'], ['link-github', 'github', 'code', t('github')], ['link-feedback', 'feedback', 'message', t('feedback')]]) {
     const link = links.querySelector(`[data-testid=${testid}]`);
     link.href = CONFIG.links[key];
-    link.textContent = text;
+    link.replaceChildren(svgIcon(ICONS[icon]), words);
   }
-  find('[data-testid=footer-version]').textContent = state.version === null ? '' : t('version', state.version);
+  find('[data-testid=footer-version]').replaceChildren(...(state.version === null ? [] : [svgIcon(ICONS.tag), t('version', state.version)]));
   find('[data-testid=footer-copyright]').textContent = t('copyright', new Date().getFullYear());
 }
 
@@ -1549,7 +1631,7 @@ function draw() {
   const reading = state.view === 'detail' && state.doc !== null;
   autoScrollSwitch.hidden = state.view !== 'detail' || reading;
   autoScrollSwitch.title = t('autoScrollTitle');
-  find('[data-testid=auto-scroll-label]').textContent = t('autoScroll');
+  find('[data-testid=auto-scroll-label]').replaceChildren(svgIcon(ICONS.clock), t('autoScroll'));
   const switchInput = find('[data-testid=auto-scroll]');
   switchInput.checked = state.autoScroll;
   // Before the view is drawn again, where the page stands is kept, so that it can be put back when the page does not move by itself.
@@ -1695,12 +1777,12 @@ function drawTrail() {
   const nav = find('[data-testid=views]');
   nav.setAttribute('aria-label', t('trail'));
   const requirement = state.view === 'detail' ? selected() : null;
-  const crumbs = [{ label: t('planView'), route: PLAN_ROUTE }];
+  const crumbs = [{ label: t('planView'), route: PLAN_ROUTE, icon: 'home' }];
   if (requirement) {
     const entry = pageEntry();
-    crumbs.push({ label: requirement.code, route: routeOf(requirement.code) });
-    for (let parent = entry ? parentOf(requirement, entry) : null; parent; parent = parentOf(requirement, parent)) crumbs.push({ label: parent.code, route: routeOfEntry(requirement.code, parent.code) });
-    if (entry) crumbs.push({ label: entry.code, route: null });
+    crumbs.push({ label: requirement.code, route: routeOf(requirement.code), icon: 'req' });
+    for (let parent = entry ? parentOf(requirement, entry) : null; parent; parent = parentOf(requirement, parent)) crumbs.push({ label: parent.code, route: routeOfEntry(requirement.code, parent.code), icon: levelIcon(parent.code) });
+    if (entry) crumbs.push({ label: entry.code, route: null, icon: levelIcon(entry.code) });
   }
   const last = crumbs.length - 1;
   nav.replaceChildren(
@@ -1709,8 +1791,8 @@ function drawTrail() {
       return [
         ...(index === 0 ? [] : [h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '›')]),
         index === last
-          ? h('span', { ...label, class: 'tab is-active', 'aria-current': 'page' }, crumb.label)
-          : h('button', { ...label, type: 'button', class: 'tab', onclick: () => navigate(crumb.route) }, crumb.label),
+          ? h('span', { ...label, class: 'tab is-active', 'aria-current': 'page' }, svgIcon(ICONS[crumb.icon]), crumb.label)
+          : h('button', { ...label, type: 'button', class: 'tab', onclick: () => navigate(crumb.route) }, svgIcon(ICONS[crumb.icon]), crumb.label),
       ];
     }),
   );
@@ -2009,7 +2091,7 @@ async function start() {
     }
   });
   if (!state.token) {
-    main.replaceChildren(h('p', { class: 'empty' }, t('noToken')));
+    main.replaceChildren(emptyNote( t('noToken')));
     return;
   }
   // A change that was told while a control of a form had the focus is drawn once the focus leaves it.
@@ -2034,7 +2116,7 @@ async function start() {
   try {
     await load();
   } catch (error) {
-    main.replaceChildren(h('p', { class: 'empty' }, t('loadFailed', error.message)));
+    main.replaceChildren(emptyNote( t('loadFailed', error.message)));
     return;
   }
   // The page opens where its address stands: the plan page, or the page of a requirement.
