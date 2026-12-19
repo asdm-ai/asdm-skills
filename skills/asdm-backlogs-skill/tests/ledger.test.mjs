@@ -92,7 +92,7 @@ test('a requirement code that is taken is a conflict, and the other records are 
   const taken = requirement('REQ001');
   const feature = { table: 'item', id: newGuid(), rev: 1, data: { id: null, kind: 'ft', parent_id: taken.id, root_id: taken.id, code: 'FT01', path: '.', seq: 1, status: 'todo', doc_status: null } };
   feature.data.id = feature.id;
-  const backlog = { table: 'backlog', id: newGuid(), rev: 1, data: { id: null, name: 'Sprint 2', kind: 'version', status: 'planning' } };
+  const backlog = { table: 'backlog', id: newGuid(), rev: 1, data: { id: null, name: 'Sprint 2', status: 'planning' } };
   backlog.data.id = backlog.id;
   const result = importLedger(db, [taken, feature, backlog].map((record) => JSON.stringify(record)).join('\n'));
   assert.equal(result.inserted, 1);
@@ -141,4 +141,20 @@ test('the lines of a ledger are read and blank lines are skipped', { skip: NEEDS
   const records = parseLedger(`${JSON.stringify(requirement('REQ003'))}\n\n  \n`);
   assert.deepEqual(records.map((record) => [record.table, record.rev, record.data.code]), [['item', 1, 'REQ003']]);
   assert.deepEqual(parseLedger(''), []);
+});
+
+test('账本：a plan of a ledger written before the store reached version 3 states a kind; it is imported without it', { skip: NEEDS_SQLITE }, () => {
+  const db = openStore();
+  const id = newGuid();
+  const data = { id, name: '迭代 1', kind: 'iteration', status: 'planning', rev: 1, created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', deleted_at: null };
+  const record = { table: 'backlog', id, rev: 1, data };
+  const result = importLedger(db, `${JSON.stringify(record)}\n`);
+  assert.equal(result.inserted, 1);
+  const plan = db.prepare('SELECT * FROM backlog WHERE id = ?').get(id);
+  // The plan is in the store with what it states, without its kind, and without a description and a period.
+  assert.deepEqual([plan.name, plan.status, plan.description, plan.starts_on, plan.ends_on], ['迭代 1', 'planning', '', null, null]);
+  // The same ledger again changes nothing: the kind the line states is not part of the comparison.
+  assert.deepEqual(importLedger(db, `${JSON.stringify(record)}\n`).unchanged, 1);
+  // A record of a table that still holds the column is refused when it names a column the table does not have.
+  assert.throws(() => importLedger(db, `${JSON.stringify({ table: 'backlog', id: newGuid(), rev: 1, data: { ...data, id: newGuid(), colour: 'red' } })}\n`), /backlog has no column colour/);
 });

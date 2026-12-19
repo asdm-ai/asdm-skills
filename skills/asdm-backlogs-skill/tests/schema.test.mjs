@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { changeRow, getMeta, listRows, newGuid, openDatabase, readMeta, setMeta, TABLES, transaction } from '../scripts/lib/schema.mjs';
+import { changeRow, getMeta, getRow, insertRow, listRows, newGuid, openDatabase, readMeta, setMeta, TABLES, transaction } from '../scripts/lib/schema.mjs';
 import { addBacklog, addItem, assign, link, NEEDS_SQLITE, openStore } from './helpers.mjs';
 
 test('the five tables and their indexes are created', { skip: NEEDS_SQLITE }, () => {
@@ -15,7 +15,7 @@ test('the five tables and their indexes are created', { skip: NEEDS_SQLITE }, ()
   assert.equal(TABLES.length, 5);
   const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name").all().map((row) => row.name);
   assert.deepEqual(indexes, ['backlog_item_item', 'backlog_item_open', 'item_child_code', 'item_parent', 'item_req_code', 'item_root', 'link_to']);
-  assert.equal(readMeta(db).schema_version, '2');
+  assert.equal(readMeta(db).schema_version, '3');
 });
 
 test('a duplicate requirement code is rejected', { skip: NEEDS_SQLITE }, () => {
@@ -72,7 +72,7 @@ test('meta values are written, replaced and read back', { skip: NEEDS_SQLITE }, 
   setMeta(db, 'lang', 'zh-CN');
   setMeta(db, 'mode', 'personal');
   setMeta(db, 'lang', 'en-US');
-  assert.deepEqual(readMeta(db), { lang: 'en-US', mode: 'personal', schema_version: '2' });
+  assert.deepEqual(readMeta(db), { lang: 'en-US', mode: 'personal', schema_version: '3' });
 });
 
 test('an unknown kind, status, type or link type is rejected', { skip: NEEDS_SQLITE }, () => {
@@ -81,7 +81,8 @@ test('an unknown kind, status, type or link type is rejected', { skip: NEEDS_SQL
   assert.throws(() => addItem(db, { kind: 'epic', code: 'EPIC1', rootId: req.id }), /CHECK constraint failed/);
   assert.throws(() => addItem(db, { code: 'REQ002', status: 'open' }), /CHECK constraint failed/);
   assert.throws(() => addItem(db, { code: 'REQ003', doc_status: 'open' }), /CHECK constraint failed/);
-  assert.throws(() => addBacklog(db, { name: 'Sprint 1', kind: 'milestone' }), /CHECK constraint failed/);
+  // A plan has no kind any more: naming one is refused as a column the table does not have.
+  assert.throws(() => addBacklog(db, { name: 'Sprint 1', kind: 'milestone' }), /backlog has no column kind/);
   assert.throws(() => addBacklog(db, { name: 'Sprint 2', status: 'open' }), /CHECK constraint failed/);
   assert.throws(() => link(db, req.id, req.id, { type: 'blocks' }), /CHECK constraint failed/);
   assert.throws(() => addItem(db, { code: 'REQ004', rev: 0 }), /CHECK constraint failed/);
@@ -122,7 +123,7 @@ test('a store in a file is created with its directory', { skip: NEEDS_SQLITE }, 
 
 test('版本 2：a new store is of version 2 and holds a Hotfix entry with its verification steps', { skip: NEEDS_SQLITE }, () => {
   const db = openStore();
-  assert.equal(getMeta(db, 'schema_version'), '2');
+  assert.equal(getMeta(db, 'schema_version'), '3');
   const requirement = addItem(db, { code: 'REQ001' });
   const entry = addItem(db, { kind: 'hotfix', code: 'HOTFIX1', rootId: requirement.id, parentId: requirement.id });
   assert.equal(entry.kind, 'hotfix');
@@ -166,7 +167,64 @@ function asVersion1(file) {
   }
 }
 
-test('迁移：a store of version 1 is brought to version 2 when it is opened for writing, and its records stay', { skip: NEEDS_SQLITE }, (t) => {
+/** Turns the store at `file` into one of version 2, as an earlier version of the skill left it: the plan table still has its column `kind`, and no description and no period. */
+function asVersion2(file) {
+  const db = openDatabase(file);
+  try {
+    db.exec('PRAGMA foreign_keys = OFF');
+    transaction(db, () => {
+      db.exec(`CREATE TABLE backlog_old (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,
+  kind       TEXT NOT NULL CHECK (kind IN ('sprint', 'iteration', 'version')),
+  status     TEXT NOT NULL CHECK (status IN ('planning', 'active', 'closed')),
+  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+)`);
+      db.exec("INSERT INTO backlog_old (id, name, kind, status, rev, created_at, updated_at, deleted_at) SELECT id, name, 'iteration', status, rev, created_at, updated_at, deleted_at FROM backlog");
+      db.exec('DROP TABLE backlog');
+      db.exec('ALTER TABLE backlog_old RENAME TO backlog');
+    });
+    setMeta(db, 'schema_version', '2');
+  } finally {
+    db.close();
+  }
+}
+
+test('迁移：a store of version 2 is brought to version 3 when it is opened for writing: the plans lose their kind and gain a description and a period', { skip: NEEDS_SQLITE }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'asdm-backlogs-schema-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'backlogs.db');
+  let db = openDatabase(file);
+  const requirement = addItem(db, { code: 'REQ001' });
+  const backlog = addBacklog(db, { name: '迭代 1', status: 'active' });
+  assign(db, backlog.id, requirement.id);
+  db.close();
+  asVersion2(file);
+  // Opened for reading only, the store of version 2 is refused with a hint.
+  assert.throws(() => openDatabase(file, { readOnly: true }), /schema version 2; this version of the skill reads version 3\. Run `asdm-backlogs sync` once/);
+  db = openDatabase(file);
+  try {
+    assert.equal(getMeta(db, 'schema_version'), '3');
+    const plan = getRow(db, 'backlog', backlog.id);
+    // The plan keeps what it held, starts without a description and without a period, and has no kind any more.
+    assert.deepEqual(Object.keys(plan), ['id', 'name', 'description', 'starts_on', 'ends_on', 'status', 'rev', 'created_at', 'updated_at', 'deleted_at']);
+    assert.deepEqual([plan.name, plan.description, plan.starts_on, plan.ends_on, plan.status, plan.rev], ['迭代 1', '', null, null, 'active', 1]);
+    assert.deepEqual(db.prepare('SELECT item_id, backlog_id, removed_at FROM backlog_item').all().map((row) => ({ ...row })), [{ item_id: requirement.id, backlog_id: backlog.id, removed_at: null }]);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+    // A kind is not a column of a plan any more.
+    assert.throws(() => insertRow(db, 'backlog', { id: newGuid(), name: 'x', kind: 'sprint' }), /backlog has no column kind/);
+    const made = insertRow(db, 'backlog', { id: newGuid(), name: '迭代 2', description: '说明', starts_on: '2026-01-01', ends_on: '2026-01-31', status: 'planning' });
+    assert.deepEqual([made.description, made.starts_on, made.ends_on], ['说明', '2026-01-01', '2026-01-31']);
+  } finally {
+    db.close();
+  }
+});
+
+test('迁移：a store of version 1 is brought to the version this skill reads when it is opened for writing, and its records stay', { skip: NEEDS_SQLITE }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'asdm-backlogs-schema-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'backlogs.db');
@@ -179,10 +237,10 @@ test('迁移：a store of version 1 is brought to version 2 when it is opened fo
   db.close();
   asVersion1(file);
   // Opened for reading only, the store of version 1 is refused with a hint.
-  assert.throws(() => openDatabase(file, { readOnly: true }), /schema version 1; this version of the skill reads version 2\. Run `asdm-backlogs sync` once/);
+  assert.throws(() => openDatabase(file, { readOnly: true }), /schema version 1; this version of the skill reads version 3\. Run `asdm-backlogs sync` once/);
   db = openDatabase(file);
   try {
-    assert.equal(getMeta(db, 'schema_version'), '2');
+    assert.equal(getMeta(db, 'schema_version'), '3');
     assert.deepEqual(listRows(db, 'item'), before);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
     assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
@@ -200,7 +258,7 @@ test('迁移：a store of version 1 is brought to version 2 when it is opened fo
   db = openDatabase(file);
   try {
     assert.equal(listRows(db, 'item').length, before.length + 1);
-    assert.equal(getMeta(db, 'schema_version'), '2');
+    assert.equal(getMeta(db, 'schema_version'), '3');
   } finally {
     db.close();
   }

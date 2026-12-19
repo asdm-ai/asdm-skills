@@ -16,13 +16,35 @@ const TEXT = {
     title: 'ASDM backlogs 看板',
     trail: '所在位置',
     planView: '计划',
+    plans: '计划',
+    workspaceTools: '工作区的工具栏',
+    editWorkspace: '编辑工作区',
+    workspaceName: '工作区名称',
+    workspaceDescription: '工作区说明',
+    workspaceDescriptionPlaceholder: '这个工作区是做什么的（可选）',
+    workspaceSaved: '工作区已保存',
     unscheduled: '未排期',
     newPlan: '新建计划',
     newReq: '新建需求',
     planName: '计划名称',
     planNamePlaceholder: '例如：迭代 1',
-    planKind: '类型',
-    kinds: { sprint: '冲刺', iteration: '迭代', version: '版本' },
+    planDescription: '说明',
+    planDescriptionPlaceholder: '这个计划是做什么的（可选）',
+    planStart: '开始时间',
+    planEnd: '结束时间',
+    planStatus: '状态',
+    planStatuses: { planning: '规划中', active: '进行中', closed: '已完成' },
+    noPeriod: '未设置时间',
+    periodFrom: (day) => `${day} 起`,
+    periodUntil: (day) => `截至 ${day}`,
+    groupStats: (plans, requirements) => `${plans} 个计划 · ${requirements} 个需求`,
+    planUpdated: (name) => `已保存计划「${name}」`,
+    planRemoved: (name) => `已删除计划「${name}」，其中的需求变为未排期`,
+    edit: '编辑',
+    remove: '删除',
+    confirmRemove: '确认删除',
+    save: '保存',
+    emptyPlan: (name) => `「${name}」里还没有需求。从别的计划里把需求卡片拖到左侧的这个计划上，或用卡片上的菜单移动。`,
     reqSlug: '简短标识',
     reqSlugPlaceholder: '小写字母、数字与连字符，例如 login',
     reqTitle: '标题',
@@ -73,7 +95,6 @@ const TEXT = {
     notOpened: (path) => `系统没有打开文档，路径是 ${path}`,
     copied: (path) => `已复制路径：${path}`,
     problems: (count) => `同步发现 ${count} 个问题，运行 asdm-backlogs check 查看`,
-    emptyColumn: '把需求卡片拖到这里，或用卡片上的菜单移动',
     emptyDetail: '这个需求还没有特性文档',
     columnCount: (count) => `${count} 个需求`,
   },
@@ -81,13 +102,35 @@ const TEXT = {
     title: 'ASDM backlogs board',
     trail: 'Where you are',
     planView: 'Plans',
+    plans: 'Plans',
+    workspaceTools: 'Tools of the workspace',
+    editWorkspace: 'Edit the workspace',
+    workspaceName: 'Name of the workspace',
+    workspaceDescription: 'Description of the workspace',
+    workspaceDescriptionPlaceholder: 'What this workspace is for (optional)',
+    workspaceSaved: 'The workspace is saved',
     unscheduled: 'Not scheduled',
     newPlan: 'New plan',
     newReq: 'New requirement',
     planName: 'Name of the plan',
     planNamePlaceholder: 'For example: Iteration 1',
-    planKind: 'Kind',
-    kinds: { sprint: 'Sprint', iteration: 'Iteration', version: 'Version' },
+    planDescription: 'Description',
+    planDescriptionPlaceholder: 'What the plan is for (optional)',
+    planStart: 'Starts on',
+    planEnd: 'Ends on',
+    planStatus: 'Status',
+    planStatuses: { planning: 'Planning', active: 'In progress', closed: 'Completed' },
+    noPeriod: 'No period set',
+    periodFrom: (day) => `From ${day}`,
+    periodUntil: (day) => `Until ${day}`,
+    groupStats: (plans, requirements) => `${plans} plan(s) · ${requirements} requirement(s)`,
+    planUpdated: (name) => `The plan "${name}" is saved`,
+    planRemoved: (name) => `The plan "${name}" was removed; its requirements are not scheduled any more`,
+    edit: 'Edit',
+    remove: 'Remove',
+    confirmRemove: 'Confirm the removal',
+    save: 'Save',
+    emptyPlan: (name) => `"${name}" holds no requirement yet. Drag a requirement card from another plan onto this plan at the left, or move it with the menu on the card.`,
     reqSlug: 'Slug',
     reqSlugPlaceholder: 'Lower-case letters, digits and hyphens, for example login',
     reqTitle: 'Title',
@@ -138,7 +181,6 @@ const TEXT = {
     notOpened: (path) => `The system did not open the document; its path is ${path}`,
     copied: (path) => `Path copied: ${path}`,
     problems: (count) => `The last run of sync found ${count} problem(s); run asdm-backlogs check to see them`,
-    emptyColumn: 'Drop a requirement card here, or use the menu on the card',
     emptyDetail: 'This requirement has no feature document yet',
     columnCount: (count) => `${count} requirement(s)`,
   },
@@ -149,6 +191,18 @@ const state = {
   lang: 'zh-CN',
   tree: null,
   backlogs: [],
+  // The workspace as a whole: its name, its description and the directory the skill was initialized in.
+  workspace: null,
+  // The plan selected in the list of the plans, by its identifier; `null` for the requirements that are not scheduled, which is the plan the page opens with.
+  plan: null,
+  // The form of a plan that is open in the list of the plans: `null` when none is; otherwise the plan it changes, or `null` in `id` for a plan that is made.
+  planForm: null,
+  // The plan whose removal waits for a second look.
+  confirmRemove: null,
+  // The groups of the list of plans that are folded; the completed plans are folded when the page opens.
+  planFold: new Set(['closed']),
+  // Whether the form that changes the workspace is open.
+  workspaceForm: false,
   view: 'plan',
   selected: null,
   form: null,
@@ -233,17 +287,18 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-/** Reads the settings, the tree of the entries and the plans anew. */
+/** Reads the settings — with the workspace —, the tree of the entries and the plans anew. */
 async function load() {
   const [settings, tree, backlogs] = await Promise.all([api('/settings'), api('/tree'), api('/backlogs')]);
   state.lang = settings.lang ?? 'zh-CN';
   document.documentElement.lang = state.lang;
+  state.workspace = settings.workspace;
   state.tree = tree;
   state.backlogs = backlogs.backlogs;
 }
 
 /** What the page shows of the workspace at this moment, as one text: it is compared with what was drawn, and only a difference is drawn. */
-const shown = () => JSON.stringify([state.lang, state.tree, state.backlogs, state.doc?.path ?? null, state.doc?.text ?? null]);
+const shown = () => JSON.stringify([state.lang, state.workspace, state.tree, state.backlogs, state.doc?.path ?? null, state.doc?.text ?? null]);
 
 /** A message that shows for a moment; one about a failure stays longer. */
 let toastTimer;
@@ -261,10 +316,12 @@ function toast(message, { failure = false } = {}) {
 /**
  * Carries out a write, reads everything anew and draws the page again. The
  * message comes from the answer of the write; `focus` names the element
- * that gets the focus afterwards and `closeForm` closes the form that is
- * open. A write that fails is stated and changes nothing.
+ * that gets the focus afterwards, `closeForm` closes the form that is
+ * open and `done` is called with the answer once the write was carried
+ * out, before the page is drawn again. A write that fails is stated and
+ * changes nothing — a form that was open stays open with what was typed.
  */
-async function perform(write, message, { focus, closeForm = false } = {}) {
+async function perform(write, message, { focus, closeForm = false, done } = {}) {
   let result;
   state.writing += 1;
   try {
@@ -277,6 +334,7 @@ async function perform(write, message, { focus, closeForm = false } = {}) {
     state.writing -= 1;
   }
   if (closeForm) state.form = null;
+  done?.(result);
   render();
   toast(message(result));
   if (focus) main.querySelector(focus)?.focus({ preventScroll: true });
@@ -368,59 +426,130 @@ function card(requirement) {
   return element;
 }
 
-/** A column of the plan view: the requirements that are not scheduled, or the ones of one plan. A card dropped on it moves its requirement. */
-function column(id, name, requirements, { unscheduled = false } = {}) {
-  const element = h(
-    'section',
-    {
-      class: 'column',
-      'data-testid': 'column',
-      'data-backlog': id,
-      'aria-label': name,
-      ondragover: (event) => {
-        if (!event.dataTransfer.types.includes('text/plain')) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'move';
-        element.classList.add('is-over');
-      },
-      ondragleave: (event) => {
-        if (!element.contains(event.relatedTarget)) element.classList.remove('is-over');
-      },
-      ondrop: (event) => {
-        event.preventDefault();
-        element.classList.remove('is-over');
-        const code = event.dataTransfer.getData('text/plain');
-        const requirement = state.tree.requirements.find((candidate) => candidate.code === code);
-        if (!requirement) return;
-        const target = unscheduled ? null : id;
-        if ((requirement.backlog?.id ?? null) !== target) moveTo(code, target);
-      },
-    },
-    h('header', { class: 'column-head' }, h('h2', {}, name), h('span', { class: 'count' }, t('columnCount', requirements.length))),
-    h('div', { class: 'column-body' }, requirements.length === 0 ? h('p', { class: 'empty' }, t('emptyColumn')) : requirements.map(card)),
-  );
-  return element;
+// ---- The plan page: the workspace, the plans at the left and the requirements of the selected plan at the right
+
+/** The requirements that are in the plan `id` now, or — with `null` — the ones that are not scheduled. */
+const inPlan = (id) => state.tree.requirements.filter((requirement) => (requirement.backlog?.id ?? null) === id);
+
+/** The plan selected at the left, whose requirements stand at the right; `null` for the requirements that are not scheduled, which is selected when the page opens. */
+const selectedPlan = () => state.backlogs.find((plan) => plan.id === state.plan) ?? null;
+
+/** The groups of the list of plans from the top down: the requirements that are not scheduled, the plans in progress, the plans in planning, the completed plans. The last is folded when the page opens. */
+const PLAN_GROUPS = ['unscheduled', 'active', 'planning', 'closed'];
+
+/** Whether a group of plans is folded, as the user left it; the completed plans are folded until the user opens them. */
+function groupFolded(group) {
+  return state.planFold.has(group);
 }
 
-/** The form that creates a plan. */
-function planForm() {
-  const name = h('input', { id: 'plan-name', 'data-testid': 'plan-name', required: true, maxlength: '80', placeholder: t('planNamePlaceholder'), autocomplete: 'off' });
-  const kind = h('select', { id: 'plan-kind', 'data-testid': 'plan-kind' }, Object.entries(t('kinds')).map(([value, label]) => h('option', { value }, label)));
+/** Opens a plan at the left: its requirements stand at the right. */
+function selectPlan(id) {
+  state.plan = id;
+  state.planForm = null;
+  state.confirmRemove = null;
+  state.autoScrollArmed = true;
+  state.scrollMode = 'auto';
+  render();
+}
+
+/** How the period of a plan is stated: both days, the one that is set, or that no period is set. */
+function periodText(plan) {
+  if (plan.startsOn && plan.endsOn) return `${plan.startsOn} – ${plan.endsOn}`;
+  if (plan.startsOn) return t('periodFrom', plan.startsOn);
+  if (plan.endsOn) return t('periodUntil', plan.endsOn);
+  return t('noPeriod');
+}
+
+/** The statistics of a group of plans: how many plans it holds and how many requirements are in them. */
+function groupStats(group) {
+  const plans = group === 'unscheduled' ? [] : state.backlogs.filter((plan) => plan.status === group);
+  const requirements = plans.reduce((sum, plan) => sum + inPlan(plan.id).length, group === 'unscheduled' ? inPlan(null).length : 0);
+  return { plans: plans.length, requirements };
+}
+
+/** The requirement a drag carries, or `null` when the drag carries none. */
+function draggedRequirement(event) {
+  return state.tree.requirements.find((candidate) => candidate.code === event.dataTransfer.getData('text/plain')) ?? null;
+}
+
+/** What every card that takes a requirement does while a requirement is dragged over it: it says so, and takes the drop. */
+function dropTarget(attributes, id) {
+  return {
+    ...attributes,
+    ondragover: (event) => {
+      if (!event.dataTransfer.types.includes('text/plain')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      event.currentTarget.classList.add('is-over');
+    },
+    ondragleave: (event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.classList.remove('is-over');
+    },
+    ondrop: (event) => {
+      event.preventDefault();
+      event.currentTarget.classList.remove('is-over');
+      const requirement = draggedRequirement(event);
+      if (requirement && (requirement.backlog?.id ?? null) !== id) moveTo(requirement.code, id);
+    },
+  };
+}
+
+/** The form that creates a plan, or changes the plan `plan`: its name, its description, its period and its status. It stands in the list of plans, where the plan's card is. */
+function planForm(plan) {
+  const name = h('input', { id: 'plan-name', 'data-testid': 'plan-name', required: true, maxlength: '80', placeholder: t('planNamePlaceholder'), autocomplete: 'off', value: plan?.name ?? '' });
+  const description = h('textarea', { id: 'plan-description', 'data-testid': 'plan-description', rows: '2', maxlength: '2000', placeholder: t('planDescriptionPlaceholder') }, plan?.description ?? '');
+  const startsOn = h('input', { type: 'date', id: 'plan-start', 'data-testid': 'plan-start', value: plan?.startsOn ?? '' });
+  const endsOn = h('input', { type: 'date', id: 'plan-end', 'data-testid': 'plan-end', value: plan?.endsOn ?? '' });
+  const status = h('select', { id: 'plan-status', 'data-testid': 'plan-status' }, Object.entries(t('planStatuses')).map(([value, label]) => h('option', { value, selected: (plan?.status ?? 'planning') === value }, label)));
   return h(
     'form',
     {
-      class: 'panel',
+      class: 'panel plan-form',
       'data-testid': 'plan-form',
       onsubmit: (event) => {
         event.preventDefault();
-        perform(() => api('/backlogs', { method: 'POST', body: { name: name.value, kind: kind.value } }), (result) => t('planCreated', result.backlog.name), { focus: '[data-testid=new-plan]', closeForm: true });
+        const body = { name: name.value, description: description.value, startsOn: startsOn.value || null, endsOn: endsOn.value || null, status: status.value };
+        perform(() => api(plan ? '/backlog' : '/backlogs', { method: 'POST', body: plan ? { id: plan.id, ...body } : body }), (result) => (plan ? t('planUpdated', result.backlog.name) : t('planCreated', result.backlog.name)), {
+          focus: plan ? `[data-plan="${plan.id}"]` : '[data-testid="new-plan"]',
+          // The form closes when the change was carried out; a plan that was made is selected at once, and the group of the plan is opened, so that it can be seen where it went.
+          done: (result) => {
+            state.planForm = null;
+            if (!plan) state.plan = result.backlog.id;
+            state.planFold.delete(result.backlog.status);
+          },
+        });
       },
     },
     h('label', { for: 'plan-name' }, t('planName')),
     name,
-    h('label', { for: 'plan-kind' }, t('planKind')),
-    kind,
-    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, t('create')), h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => showForm(null) }, t('cancel'))),
+    h('label', { for: 'plan-description' }, t('planDescription')),
+    description,
+    h('div', { class: 'plan-form-period' }, h('label', { for: 'plan-start' }, t('planStart')), startsOn, h('label', { for: 'plan-end' }, t('planEnd')), endsOn),
+    h('label', { for: 'plan-status' }, t('planStatus')),
+    status,
+    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, plan ? t('save') : t('create')), h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => { state.planForm = null; render(); } }, t('cancel'))),
+  );
+}
+
+/** The form that changes the workspace: its name and its description. */
+function workspaceForm() {
+  const name = h('input', { id: 'workspace-name', 'data-testid': 'workspace-name', required: true, maxlength: '80', autocomplete: 'off', value: state.workspace.name });
+  const description = h('textarea', { id: 'workspace-description', 'data-testid': 'workspace-description', rows: '3', maxlength: '2000', placeholder: t('workspaceDescriptionPlaceholder') }, state.workspace.description);
+  return h(
+    'form',
+    {
+      class: 'panel',
+      'data-testid': 'workspace-form',
+      onsubmit: (event) => {
+        event.preventDefault();
+        perform(() => api('/workspace', { method: 'POST', body: { name: name.value, description: description.value } }), () => t('workspaceSaved'), { focus: '[data-testid="edit-workspace"]', done: () => (state.workspaceForm = false) });
+      },
+    },
+    h('label', { for: 'workspace-name' }, t('workspaceName')),
+    name,
+    h('label', { for: 'workspace-description' }, t('workspaceDescription')),
+    description,
+    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, t('save')), h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => { state.workspaceForm = false; render(); } }, t('cancel'))),
   );
 }
 
@@ -435,7 +564,7 @@ function requirementForm() {
       'data-testid': 'req-form',
       onsubmit: (event) => {
         event.preventDefault();
-        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid=new-req]', closeForm: true });
+        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid="new-req"]', closeForm: true });
       },
     },
     h('label', { for: 'req-slug' }, t('reqSlug')),
@@ -446,14 +575,169 @@ function requirementForm() {
   );
 }
 
-/** The plan view: a column for the requirements that are not scheduled and one for every plan, with the form that is open above them. */
-function planView() {
-  const inPlan = (id) => state.tree.requirements.filter((requirement) => (requirement.backlog?.id ?? null) === id);
+/** A card in the list of the plans: a drop target for a requirement, and the way to the plan's page of requirements; a plan that is not the unscheduled one can be changed and removed here. */
+function planCard({ id = null, name, status, description, startsOn, endsOn, requirements }) {
+  const plan = id === null ? null : state.backlogs.find((candidate) => candidate.id === id);
+  if (plan && state.planForm !== null && state.planForm.id === id) return planForm(plan);
+  const current = (state.plan ?? null) === id;
+  const removing = state.confirmRemove === id;
+  const remove = () => {
+    // Removing a plan asks for a second look: the requirements it holds are not scheduled from then on.
+    if (!removing) {
+      state.confirmRemove = id;
+      render();
+      return;
+    }
+    perform(() => api('/backlog/delete', { method: 'POST', body: { id } }), () => t('planRemoved', name), { done: () => {
+      state.confirmRemove = null;
+      if (state.plan === id) state.plan = null;
+    } });
+  };
+  return h(
+    'article',
+    dropTarget(
+      {
+        class: `plan-card${current ? ' is-current' : ''}`,
+        'data-testid': 'plan-card',
+        'data-plan': id ?? '',
+        tabindex: '0',
+        'aria-label': name,
+        'aria-current': current ? 'true' : undefined,
+        onclick: (event) => {
+          if (event.target.closest('button')) return;
+          selectPlan(id);
+        },
+        onkeydown: (event) => {
+          if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault();
+          selectPlan(id);
+        },
+      },
+      id,
+    ),
+    h('div', { class: 'plan-card-head' }, h('span', { class: 'plan-name' }, name), status ? h('span', { class: `plan-status ${status}` }, t('planStatuses')[status]) : null),
+    description ? h('p', { class: 'plan-note', title: description }, description) : null,
+    plan ? h('div', { class: 'plan-period' }, periodText(plan)) : null,
+    h(
+      'div',
+      { class: 'plan-foot' },
+      h('span', { class: 'plan-count' }, t('columnCount', requirements)),
+      plan
+        ? h(
+            'span',
+            { class: 'plan-actions' },
+            h('button', { type: 'button', class: 'link', 'data-testid': 'edit-plan', 'data-plan-edit': id, onclick: () => { state.planForm = { id }; state.confirmRemove = null; render(); } }, t('edit')),
+            h('button', { type: 'button', class: `link${removing ? ' is-danger' : ''}`, 'data-testid': 'remove-plan', 'data-plan-remove': id, onclick: remove }, removing ? t('confirmRemove') : t('remove')),
+          )
+        : null,
+    ),
+  );
+}
+
+/** A group of the list of plans: the requirements that are not scheduled — one card at the top, which states its count —, or the plans of one status under a head with the statistics of the group. A group of plans is folded by a click on its head. */
+function planGroup(group) {
+  const plans = group === 'unscheduled' ? [] : state.backlogs.filter((plan) => plan.status === group);
+  const { requirements } = groupStats(group);
+  const label = t('planStatuses')[group];
+  const stats = t('groupStats', plans.length, requirements);
+  const head = { class: 'plan-group-head', 'data-testid': 'plan-group-head' };
   return h(
     'section',
-    { class: 'board-wrap', 'data-testid': 'board' },
-    state.form === 'plan' ? planForm() : state.form === 'req' ? requirementForm() : null,
-    h('div', { class: 'board' }, column('', t('unscheduled'), inPlan(null), { unscheduled: true }), state.backlogs.map((plan) => column(plan.id, plan.name, inPlan(plan.id)))),
+    { class: 'plan-group', 'data-testid': 'plan-group', 'data-group': group },
+    h(
+      'header',
+      group === 'unscheduled'
+        ? head
+        : {
+            ...head,
+            role: 'button',
+            tabindex: '0',
+            'aria-expanded': String(!groupFolded(group)),
+            onclick: () => toggleGroup(group),
+            onkeydown: (event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              event.preventDefault();
+              toggleGroup(group);
+            },
+          },
+      group === 'unscheduled' ? null : h('span', { class: 'fold', 'aria-hidden': 'true' }, groupFolded(group) ? '▸' : '▾'),
+      group === 'unscheduled' ? null : h('span', { class: 'plan-group-title' }, label),
+      group === 'unscheduled' ? null : h('span', { class: 'plan-group-count' }, stats),
+    ),
+    h(
+      'div',
+      { class: 'plan-group-body', hidden: group !== 'unscheduled' && groupFolded(group) },
+      group === 'unscheduled'
+        ? planCard({ id: null, name: t('unscheduled'), requirements })
+        : plans.map((plan) => planCard({ id: plan.id, name: plan.name, status: plan.status, description: plan.description, startsOn: plan.startsOn, endsOn: plan.endsOn, requirements: inPlan(plan.id).length })),
+    ),
+  );
+}
+
+/** Folds a group of plans or opens it again. */
+function toggleGroup(group) {
+  if (state.planFold.has(group)) state.planFold.delete(group);
+  else state.planFold.add(group);
+  render();
+}
+
+/** The list of the plans at the left: a toolbar to add a plan, then the groups of plans from the top down; every card takes a requirement that is dropped on it. It stays in the page while the requirements at the right scroll. */
+function planPane() {
+  return h(
+    'aside',
+    { class: 'tree-pane', 'data-testid': 'plan-pane' },
+    h('header', { class: 'tree-pane-head' }, h('span', {}, t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'new-plan', onclick: () => { state.planForm = { id: null }; state.confirmRemove = null; render(); } }, `＋ ${t('newPlan')}`))),
+    h(
+      'nav',
+      { class: 'tree-view plan-list', 'aria-label': t('plans') },
+      state.planForm !== null && state.planForm.id === null ? planForm(null) : null,
+      PLAN_GROUPS.map(planGroup),
+    ),
+  );
+}
+
+/** The requirements of the plan that is selected at the right: their cards are dragged onto a plan at the left, moved with their menu, or opened. */
+function requirementsPane(plan) {
+  const requirements = inPlan(state.plan ?? null);
+  return h(
+    'section',
+    { class: 'doc-pane', 'data-testid': 'plan-requirements' },
+    h(
+      'header',
+      { class: 'doc-head' },
+      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, plan?.name ?? t('unscheduled')), h('span', { class: 'visually-hidden' }, t('plans')), plan ? h('span', { class: `plan-status ${plan.status}` }, t('planStatuses')[plan.status]) : null, plan ? h('span', { class: 'plan-period' }, periodText(plan)) : null),
+      h('span', { class: 'count' }, t('columnCount', requirements.length)),
+    ),
+    h('div', { class: 'plan-requirements-body' }, requirements.length === 0 ? h('p', { class: 'empty' }, t('emptyPlan', plan?.name ?? t('unscheduled'))) : h('div', { class: 'req-list' }, requirements.map(card))),
+  );
+}
+
+/**
+ * The plan page, drawn like the page of a requirement: the head names the
+ * workspace and states what it is for; the toolbar holds the way to change
+ * that; below it the plans stand at the left and the requirements of the plan
+ * that is selected at the right.
+ */
+function planView() {
+  const workspace = state.workspace;
+  // A plan that is gone — removed while it was selected — is replaced by the requirements that are not scheduled.
+  if (state.plan !== null && !state.backlogs.some((plan) => plan.id === state.plan)) state.plan = null;
+  return h(
+    'section',
+    { class: 'detail plan', 'data-testid': 'board' },
+    h(
+      'header',
+      { class: 'detail-head' },
+      h('div', { class: 'detail-title' }, h('div', { class: 'card-code' }, workspace.root), h('h1', {}, workspace.name), workspace.description ? h('p', { class: 'workspace-note' }, workspace.description) : null),
+    ),
+    h(
+      'div',
+      { class: 'req-toolbar plan-toolbar', role: 'toolbar', 'aria-label': t('workspaceTools') },
+      h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'edit-workspace', onclick: () => { state.workspaceForm = !state.workspaceForm; state.form = null; render(); } }, t('editWorkspace')),
+    ),
+    state.workspaceForm ? workspaceForm() : state.form === 'req' ? requirementForm() : null,
+    h('div', { class: 'split', 'data-testid': 'split' }, planPane(), requirementsPane(selectedPlan())),
   );
 }
 
@@ -638,6 +922,11 @@ function barHeight(scrollTop) {
 
 /** Shows the bar of the requirement from the moment the toolbar sticks below it, and hides it again at the top of the page; what sticks in the page follows both. */
 function updateCompactHead() {
+  // The plan page has no bar of one line: its toolbar sticks at the top of the page, and what sticks in the page stays below the toolbar.
+  if (main.querySelector('[data-testid=compact-head]') === null) {
+    main.style.setProperty('--compact-top', main.querySelector('.plan-toolbar') ? 'var(--bar-height)' : '0px');
+    return;
+  }
   const height = barHeight(main.scrollTop);
   main.querySelector('[data-testid=compact-head]')?.classList.toggle('is-shown', height > 0);
   main.style.setProperty('--compact-top', `${height}px`);
@@ -1082,7 +1371,6 @@ function showNotice() {
 /** Draws the page from its state: the labels in the working language, the way to the page at the top, the notice and the view that is open. */
 function draw() {
   document.title = t('title');
-  find('[data-testid=new-plan]').textContent = t('newPlan');
   find('[data-testid=new-req]').textContent = t('newReq');
   if (state.tree === null) return;
   const requirement = selected();
@@ -1110,14 +1398,15 @@ function draw() {
   const planDrawn = state.view === 'plan' && main.querySelector('[data-testid=board]') !== null;
   const planScroll = main.scrollTop;
   // The tree of the entries keeps how far it was scrolled. The document keeps its place when the view is drawn again in the reading view: the block that is being read shows at the same place afterwards.
-  state.treeScroll = main.querySelector('.tree-view')?.scrollTop ?? state.treeScroll;
+  state.treeScroll = (state.view === 'detail' ? main.querySelector('.tree-view')?.scrollTop : undefined) ?? state.treeScroll;
   if (reading) {
     state.doc.scrollTop = main.scrollTop;
     if (state.doc.text !== undefined && main.querySelector('[data-testid=doc-pane]')) state.doc.anchor = captureDocAnchor();
   }
   // The addresses of the images of a document belong to the view that shows them.
   if (main.querySelector('[data-testid=doc-pane]')) revokeImages();
-  main.classList.toggle('is-detail', state.view === 'detail');
+  // The pages of the board have no blank space around them: their regions touch each other.
+  main.classList.add('is-detail');
   main.replaceChildren(state.view === 'detail' ? detailView(requirement) : planView());
   showNotice();
   if (state.view !== 'detail') {
@@ -1127,6 +1416,7 @@ function draw() {
         main.scrollTop = planScroll;
       });
     }
+    updateCompactHead();
     return;
   }
   if (main.querySelector('.tree-view')) main.querySelector('.tree-view').scrollTop = state.treeScroll;
@@ -1300,6 +1590,9 @@ function writeRoute(mode) {
 function showView(view, { route = 'push' } = {}) {
   state.view = view;
   state.form = null;
+  state.planForm = null;
+  state.workspaceForm = false;
+  state.confirmRemove = null;
   // The requirement opens on its list; a document that was read is closed with the view, and so is the page of an entry.
   if (view !== 'detail') {
     state.page = null;
@@ -1383,7 +1676,7 @@ const SILENT_MS = 60000;
 /** Whether the user is working in a form of the page — typing, choosing in a menu, or dragging a card. */
 function busy() {
   const active = document.activeElement;
-  return state.form !== null || state.writing > 0 || main.querySelector('.is-dragging') !== null || (active !== null && main.contains(active) && active.matches(EDITABLE));
+  return state.form !== null || state.planForm !== null || state.workspaceForm || state.writing > 0 || main.querySelector('.is-dragging') !== null || (active !== null && main.contains(active) && active.matches(EDITABLE));
 }
 
 /** Draws in a change that waited while the user was working in a form, now that they are done. */
@@ -1529,7 +1822,6 @@ function checkLive() {
 /** Starts the page: takes the token, reads the workspace and draws it; without a token, or when the service does not answer, the page says so. */
 async function start() {
   state.token = takeToken();
-  find('[data-testid=new-plan]').addEventListener('click', () => showForm(state.form === 'plan' ? null : 'plan'));
   find('[data-testid=new-req]').addEventListener('click', () => showForm(state.form === 'req' ? null : 'req'));
   // The page stops moving by itself once the user moves it.
   main.addEventListener('scroll', () => {

@@ -35,8 +35,8 @@ export function addItem(db, { kind = 'req', code, id = newGuid(), rootId = null,
 }
 
 /** Adds a backlog, which is one plan, and returns its row. */
-export function addBacklog(db, { id = newGuid(), name, kind = 'sprint', status = 'planning' } = {}) {
-  return insertRow(db, 'backlog', { id, name, kind, status });
+export function addBacklog(db, { id = newGuid(), name, status = 'planning', ...rest } = {}) {
+  return insertRow(db, 'backlog', { id, name, status, ...rest });
 }
 
 /** Puts a requirement into a backlog and returns the record of the relationship. */

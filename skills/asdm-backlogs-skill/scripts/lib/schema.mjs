@@ -14,8 +14,13 @@ try {
   DatabaseSync = undefined;
 }
 
-/** The version of the table structure in this module; `meta.schema_version` holds it. Version 2 lets an item be a Hotfix entry (`hotfix`). */
-export const SCHEMA_VERSION = 2;
+/**
+ * The version of the table structure in this module; `meta.schema_version`
+ * holds it. Version 2 lets an item be a Hotfix entry (`hotfix`). Version 3
+ * lets a plan hold a description and a period, and a plan no longer has a
+ * kind.
+ */
+export const SCHEMA_VERSION = 3;
 
 /** The kinds of the four levels of an item, and the Hotfix entry that belongs to a requirement like a feature does. */
 export const ITEM_KINDS = ['req', 'ft', 'task', 'step', 'hotfix'];
@@ -23,10 +28,7 @@ export const ITEM_KINDS = ['req', 'ft', 'task', 'step', 'hotfix'];
 /** The statuses an item can take; a step only takes `todo` and `done`. */
 export const ITEM_STATUSES = ['todo', 'doing', 'done', 'blocked', 'cancelled'];
 
-/** The kinds of a backlog, which is one plan. */
-export const BACKLOG_KINDS = ['sprint', 'iteration', 'version'];
-
-/** The statuses of a backlog. */
+/** The statuses of a plan — planning, in progress and completed. */
 export const BACKLOG_STATUSES = ['planning', 'active', 'closed'];
 
 /** The types of a link between two items. */
@@ -58,6 +60,21 @@ const ITEM_COLUMNS = `
   updated_at TEXT NOT NULL
 `;
 
+// The columns of the plan table: the table is created from them, and so is the table that replaces it in a migration.
+// A plan has a name and a description, a period of two days, a status and no kind — what a plan is for is stated in its name.
+const BACKLOG_COLUMNS = `
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  starts_on   TEXT,
+  ends_on     TEXT,
+  status      TEXT NOT NULL CHECK (status IN ('planning', 'active', 'closed')),
+  rev         INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  deleted_at  TEXT
+`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
@@ -73,16 +90,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS item_child_code
 CREATE INDEX IF NOT EXISTS item_parent ON item (parent_id);
 CREATE INDEX IF NOT EXISTS item_root ON item (root_id);
 
-CREATE TABLE IF NOT EXISTS backlog (
-  id         TEXT PRIMARY KEY,
-  name       TEXT NOT NULL UNIQUE,
-  kind       TEXT NOT NULL CHECK (kind IN ('sprint', 'iteration', 'version')),
-  status     TEXT NOT NULL CHECK (status IN ('planning', 'active', 'closed')),
-  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  deleted_at TEXT
-);
+CREATE TABLE IF NOT EXISTS backlog (${BACKLOG_COLUMNS});
 
 CREATE TABLE IF NOT EXISTS backlog_item (
   id         TEXT PRIMARY KEY,
@@ -200,7 +208,37 @@ function migrateToVersion2(db) {
   if (broken.length > 0) throw new Error(`the migration to schema version 2 left ${broken.length} broken reference(s)`);
 }
 
-/** Creates the tables and the indexes of the store and records the schema version; a store of an earlier version is migrated. */
+/**
+ * Brings a store of version 2 to version 3: the plan table loses its column
+ * `kind` and gains a description and a period. SQLite changes the columns of
+ * a table only by rebuilding it. The records are copied — a plan starts
+ * without a description and without a period; the indexes are created again;
+ * the foreign keys are checked afterwards.
+ */
+function migrateToVersion3(db) {
+  const foreignKeys = db.prepare('PRAGMA foreign_keys').get().foreign_keys;
+  // The switch is a no-op inside a transaction, so it comes first.
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    transaction(db, () => {
+      db.exec(`CREATE TABLE backlog_next (${BACKLOG_COLUMNS})`);
+      db.exec("INSERT INTO backlog_next (id, name, description, starts_on, ends_on, status, rev, created_at, updated_at, deleted_at) SELECT id, name, '', NULL, NULL, status, rev, created_at, updated_at, deleted_at FROM backlog");
+      db.exec('DROP TABLE backlog');
+      db.exec('ALTER TABLE backlog_next RENAME TO backlog');
+    });
+  } finally {
+    db.exec(`PRAGMA foreign_keys = ${foreignKeys === 0 ? 'OFF' : 'ON'}`);
+  }
+  db.exec(SCHEMA);
+  const broken = db.prepare('PRAGMA foreign_key_check').all();
+  if (broken.length > 0) throw new Error(`the migration to schema version 3 left ${broken.length} broken reference(s)`);
+}
+
+/**
+ * Creates the tables and the indexes of the store and records the schema
+ * version; a store of an earlier version is brought to this version step by
+ * step.
+ */
 export function applySchema(db) {
   db.exec(SCHEMA);
   const version = getMeta(db, 'schema_version');
@@ -209,12 +247,10 @@ export function applySchema(db) {
     return;
   }
   if (Number(version) === SCHEMA_VERSION) return;
-  if (Number(version) === 1) {
-    migrateToVersion2(db);
-    setMeta(db, 'schema_version', SCHEMA_VERSION);
-    return;
-  }
-  throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}`);
+  if (Number(version) >= SCHEMA_VERSION) throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}`);
+  if (Number(version) < 2) migrateToVersion2(db);
+  if (Number(version) < 3) migrateToVersion3(db);
+  setMeta(db, 'schema_version', SCHEMA_VERSION);
 }
 
 /** The tables of the store are checked, not applied: a file that is not a store of this module's version is an error. */
@@ -228,7 +264,7 @@ function assertStore(db, file) {
   }
   if (version === undefined) throw new Error(`the tracking store at ${file} has no table structure; run \`asdm-backlogs init\` on a workspace whose store can be written`);
   if (Number(version) !== SCHEMA_VERSION) {
-    throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}${Number(version) === 1 ? '. Run \`asdm-backlogs sync\` once: it brings the store to the version it reads' : ''}`);
+    throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}${Number(version) < SCHEMA_VERSION ? '. Run \`asdm-backlogs sync\` once: it brings the store to the version it reads' : ''}`);
   }
 }
 

@@ -15,7 +15,7 @@ allowed-tools: Bash(node:*), Bash(git:*), Read, Edit
 
 **English.** Use this skill to track the requirement suites of a workspace — the documents under `.asdm/workspace/backlogs/` — with the `asdm-backlogs` command line. It reads the hierarchy of requirements, features, tasks and steps (codes `REQ001`, `FT01`, `TASK1.1`, `STEP1.1.1`) out of the documents, keeps their status in step between the documents and a tracking store, manages plans (a sprint, an iteration or a version) and the ledger `backlogs.jsonl` that carries the tracking data through Git.
 
-**中文。** 用 `asdm-backlogs` 命令行跟踪工作区里的需求套件——`.asdm/workspace/backlogs/` 下的文档。它从文档里读出需求、特性、任务、步骤的层级（编号 `REQ001`、`FT01`、`TASK1.1`、`STEP1.1.1`），让文档与跟踪库里的状态保持一致，维护计划（sprint、迭代或版本），并靠账本 `backlogs.jsonl` 经 Git 同步跟踪数据。
+**中文。** 用 `asdm-backlogs` 命令行跟踪工作区里的需求套件——`.asdm/workspace/backlogs/` 下的文档。它从文档里读出需求、特性、任务、步骤的层级（编号 `REQ001`、`FT01`、`TASK1.1`、`STEP1.1.1`），让文档与跟踪库里的状态保持一致，维护计划（计划有名称、说明、时间周期和状态，不再区分类型），并靠账本 `backlogs.jsonl` 经 Git 同步跟踪数据。
 
 ## Before the first command / 第一条命令之前
 
@@ -56,7 +56,7 @@ asdm-backlogs --version
 | `scripts/lib/status.mjs` | The status values, their symbols and lines, and the three-way comparison that keeps documents and the store in step / 状态值、符号与状态行，以及保持文档与跟踪库一致的三方比较 |
 | `scripts/lib/ledger.mjs` | Exporting the store to JSON Lines and importing it back with the revision rules / 把跟踪库导出为 JSON Lines，并按修订号规则导入 |
 | `scripts/lib/progress.mjs` | The status line and the progress summary of a Plan / Plan 的状态行与进度概要 |
-| `scripts/lib/backlogs.mjs` | The plans: creating one, putting a requirement into one and taking it out again / 计划：新建、把需求放入计划与移出计划 |
+| `scripts/lib/backlogs.mjs` | The plans — a name, a description, a period and a status — and the name and the description of the workspace: creating a plan, changing it, removing it, putting a requirement into one and taking it out again / 计划（名称、说明、时间周期与状态）与工作区的名称和说明：新建、修改、删除计划，把需求放入计划与移出计划 |
 | `scripts/lib/board/server.mjs` | The local service of the board and the `board` command: the interface of the board on the library, the page, the access token and the channel `GET /api/events` that tells the page of a change of the workspace / 看板的本地服务与 `board` 命令：建在程序库之上的看板接口、页面、访问令牌，以及向页面报告工作区变化的通道 `GET /api/events` |
 | `scripts/lib/board/watch.mjs` | The watching of the files of the workspace for the board — the documents of the requirement suites and the ledger — which tells the service of a change once the files have stayed quiet / 看板对工作区文件（需求套件的文档与账本）的监听，文件安静下来后向服务报告一次变化 |
 | `board/` | The page of the board — `index.html`, `app.js`, `markdown.js`, `style.css` and the official mark of asdm.ai `asdm-logo.svg` — served as it is, without a build; the plan view with a column for the requirements that are not scheduled and one per plan, and the view of one requirement with its features, tasks and steps. The "open document" link of an entry shows the document beside a tree of the entries (`markdown.js` renders it), at the entry's place / 看板页面——`index.html`、`app.js`、`markdown.js` 与 `style.css`——不需要构建，由服务原样提供；计划视图有「未排期」一列和每个计划一列，需求详情视图列出需求下的特性、任务与步骤。条目上的「打开文档」在条目树的旁边显示文档（由 `markdown.js` 渲染），并定位到该条目 |

@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, join, sep } from 'node:path';
-import { assignBacklog, backlogOf, checkedKind, checkedName, createBacklog, listBacklogs } from '../backlogs.mjs';
+import { assignBacklog, backlogOf, checkedName, createBacklog, listBacklogs, removeBacklog, updateBacklog } from '../backlogs.mjs';
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
 import { suitesOf, titlesOf } from '../cli-inspect.mjs';
 import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
@@ -15,9 +15,9 @@ import { findSuiteEntry, scanSuite } from '../docs.mjs';
 import { ensureDataIgnored } from '../manifest.mjs';
 import { CommandError, parseOptions } from '../options.mjs';
 import { storePath } from '../paths.mjs';
-import { changeRow, getMeta, listRows, transaction } from '../schema.mjs';
+import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
 import { decideSync, STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
-import { openWorkspace } from '../workspace.mjs';
+import { openWorkspace, updateWorkspace, workspaceOf } from '../workspace.mjs';
 import { watchWorkspace } from './watch.mjs';
 
 /** The port of the board; it is fixed, as the conventions of a workspace name it. */
@@ -225,7 +225,7 @@ function tree(ctx) {
         title: reserved ? null : view(item).title,
         reserved,
         slug: reserved ? slugOfReservation(item) : null,
-        backlog: plan ? { id: plan.id, name: plan.name, kind: plan.kind } : null,
+        backlog: plan ? { id: plan.id, name: plan.name, status: plan.status } : null,
         progress: { tasks: tasks.length, tasksDone: count(tasks, 'done'), steps: steps.length, stepsDone: count(steps, 'done') },
         // The Plan of the requirement, which states its status; `null` when there is none.
         plan: plans.get(item.code) ?? null,
@@ -288,14 +288,60 @@ function setStatus(ctx, body) {
   return { code, status, changed: true, path: item.path, problems: problemLines(report, lang) };
 }
 
-/** `POST /api/backlogs` `{ name, kind }`: creates a plan and exports the ledger. */
+// The plan as the interface states it.
+const planOf = (plan) => ({ id: plan.id, name: plan.name, description: plan.description, startsOn: plan.starts_on, endsOn: plan.ends_on, status: plan.status });
+
+/** The changes to a plan that the body of a call names: a field the call does not name stays as it is; a field it names is checked. */
+function planChanges(body, plan) {
+  const changes = {};
+  if (body.name !== undefined) changes.name = checkedName(textOf(body, 'name'));
+  if (body.description !== undefined) changes.description = textOf(body, 'description', { required: false }) ?? '';
+  if (body.startsOn !== undefined || body.endsOn !== undefined) {
+    changes.startsOn = body.startsOn === undefined ? plan.starts_on : body.startsOn ?? null;
+    changes.endsOn = body.endsOn === undefined ? plan.ends_on : body.endsOn ?? null;
+  }
+  if (body.status !== undefined) changes.status = textOf(body, 'status');
+  return changes;
+}
+
+/** `POST /api/backlogs` `{ name, description?, startsOn?, endsOn?, status? }`: creates a plan and exports the ledger. */
 function createPlan(ctx, body) {
   const { db, lang } = ctx.workspace;
   const name = checkedName(textOf(body, 'name'));
-  const kind = checkedKind(textOf(body, 'kind', { required: false }));
-  const backlog = createBacklog(db, { name, kind });
+  const description = textOf(body, 'description', { required: false }) ?? '';
+  const startsOn = textOf(body, 'startsOn', { required: false }) ?? null;
+  const endsOn = textOf(body, 'endsOn', { required: false }) ?? null;
+  const status = textOf(body, 'status', { required: false }) ?? 'planning';
+  const backlog = createBacklog(db, { name, description, startsOn, endsOn, status });
   const report = syncWorkspace(ctx.workspace);
-  return { backlog: { id: backlog.id, name: backlog.name, kind: backlog.kind, status: backlog.status }, problems: problemLines(report, lang) };
+  return { backlog: planOf(backlog), problems: problemLines(report, lang) };
+}
+
+/** `POST /api/backlog` `{ id, name?, description?, startsOn?, endsOn?, status? }`: changes a plan — its name, its description, its period or its status — and exports the ledger. */
+function changePlan(ctx, body) {
+  const { db, lang } = ctx.workspace;
+  const id = textOf(body, 'id');
+  const plan = getRow(db, 'backlog', id);
+  if (plan === undefined || plan.deleted_at !== null) throw notFound(`there is no plan with the identifier ${id}`);
+  const backlog = updateBacklog(db, id, planChanges(body, plan));
+  const report = syncWorkspace(ctx.workspace);
+  return { backlog: planOf(backlog), problems: problemLines(report, lang) };
+}
+
+/** `POST /api/backlog/delete` `{ id }`: removes a plan; the requirements it held are not scheduled from then on. The ledger is exported. */
+function deletePlan(ctx, body) {
+  const { db, lang } = ctx.workspace;
+  const id = textOf(body, 'id');
+  const plan = getRow(db, 'backlog', id);
+  if (plan === undefined || plan.deleted_at !== null) throw notFound(`there is no plan with the identifier ${id}`);
+  const requirements = removeBacklog(db, id);
+  const report = syncWorkspace(ctx.workspace);
+  return { removed: { id: plan.id, name: plan.name }, requirements, problems: problemLines(report, lang) };
+}
+
+/** `POST /api/workspace` `{ name, description }`: changes the name and the description of the workspace in its settings. */
+function changeWorkspace(ctx, body) {
+  return { workspace: updateWorkspace(ctx.workspace, { name: textOf(body, 'name'), description: textOf(body, 'description', { required: false }) ?? '' }) };
 }
 
 /** `POST /api/assign` `{ req, backlog }`: puts a requirement into the plan `backlog` names by its identifier, or — with `null` — takes it out of the plan it is in; the ledger is exported. */
@@ -380,12 +426,16 @@ function sendImage(ctx, res, url) {
 async function route(ctx, req, url) {
   const key = `${req.method} ${url.pathname}`;
   if (key === 'GET /api/tree') return tree(ctx);
-  if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db) };
-  if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal' };
+  // The plans as the interface states them everywhere, each with the codes of the requirements it holds.
+  if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db).map((plan) => ({ ...planOf(plan), items: plan.items })) };
+  if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal', workspace: workspaceOf(ctx.workspace) };
   if (key === 'GET /api/doc') return documentOf(ctx, url);
   const writes = {
     'POST /api/status': setStatus,
     'POST /api/backlogs': createPlan,
+    'POST /api/backlog': changePlan,
+    'POST /api/backlog/delete': deletePlan,
+    'POST /api/workspace': changeWorkspace,
     'POST /api/assign': assign,
     'POST /api/requirements': createReq,
     'POST /api/open': openDocument,

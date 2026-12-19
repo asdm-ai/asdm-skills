@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import test from 'node:test';
 import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
 import { openDatabase } from '../scripts/lib/schema.mjs';
@@ -85,25 +85,26 @@ function callApi(board, path, body) {
   });
 }
 
-test('计划：a plan is created through the board, carried by the ledger, and a second one of the same name is refused', { skip: NEEDS_SQLITE }, async (t) => {
+test('计划：a plan is created through the board with its description, its period and its status, carried by the ledger, and a second one of the same name is refused', { skip: NEEDS_SQLITE }, async (t) => {
   const { api, ledger, plans } = await setup(t);
-  const created = await api('/api/backlogs', { name: ' 迭代 1 ', kind: 'iteration' });
+  const created = await api('/api/backlogs', { name: ' 迭代 1 ', description: '第一季', startsOn: '2026-01-01', endsOn: '2026-01-31', status: 'active' });
   assert.equal(created.status, 200, created.text);
-  assert.equal(created.json.backlog.name, '迭代 1');
-  assert.equal(created.json.backlog.kind, 'iteration');
-  assert.equal(created.json.backlog.status, 'planning');
+  assert.deepEqual(created.json.backlog, { id: created.json.backlog.id, name: '迭代 1', description: '第一季', startsOn: '2026-01-01', endsOn: '2026-01-31', status: 'active' });
   assert.match(created.json.backlog.id, /^[0-9a-f-]{36}$/);
   // The ledger is exported again after the write.
-  assert.match(ledger(), new RegExp(`"table":"backlog","id":"${created.json.backlog.id}","rev":1,"data":\\{[^\\n]*"name":"迭代 1"[^\\n]*"kind":"iteration"`));
+  // The record of the ledger states the plan as it is stored — without a kind, which a plan no longer has.
+  const record = JSON.parse(ledger().split('\n').find((line) => line.includes(created.json.backlog.id)));
+  assert.deepEqual(Object.keys(record.data), ['id', 'name', 'description', 'starts_on', 'ends_on', 'status', 'rev', 'created_at', 'updated_at', 'deleted_at']);
+  assert.equal(record.data.description, '第一季');
   // A plan of that name exists already: the write is refused and nothing is added.
   const again = await api('/api/backlogs', { name: '迭代 1' });
   assert.equal(again.status, 409);
   assert.match(again.json.error, /a plan named "迭代 1" exists already/);
   assert.equal(plans().backlogs.length, 1);
-  // The kind defaults to a sprint; a name or a kind that is not well formed is a request that is not well formed.
-  const sprint = await api('/api/backlogs', { name: '冲刺 1' });
-  assert.equal(sprint.json.backlog.kind, 'sprint');
-  for (const body of [{ name: '' }, { name: '   ' }, { name: '两\n行' }, { name: 'x'.repeat(81) }, { name: '计划 2', kind: 'release' }, { name: '计划 2', kind: 3 }]) {
+  // A plan starts in planning, without a description and without a period; a name, a period or a status that is not well formed is a request that is not well formed.
+  const plain = await api('/api/backlogs', { name: '冲刺 1' });
+  assert.deepEqual([plain.json.backlog.description, plain.json.backlog.startsOn, plain.json.backlog.endsOn, plain.json.backlog.status], ['', null, null, 'planning']);
+  for (const body of [{ name: '' }, { name: '   ' }, { name: '两\n行' }, { name: 'x'.repeat(81) }, { name: '计划 2', startsOn: '2026-01-01', endsOn: '2025-12-31' }, { name: '计划 2', startsOn: '01/01/2026' }, { name: '计划 2', startsOn: '2026-02-30' }, { name: '计划 2', status: 'finished' }, { name: '计划 2', description: 'x'.repeat(2001) }]) {
     assert.equal((await api('/api/backlogs', body)).status, 400, JSON.stringify(body));
   }
   assert.equal((await api('/api/backlogs', {})).status, 400);
@@ -130,7 +131,7 @@ test('排期：a requirement is put into a plan, moved to another and taken out;
   assert.equal(membership.removed_at, null);
   assert.match(ledger(), /"table":"backlog_item"/);
   // The tree and the list name the plan.
-  assert.deepEqual((await api('/api/tree')).json.requirements.find((requirement) => requirement.code === 'REQ001').backlog, { id: first.id, name: '迭代 1', kind: 'sprint' });
+  assert.deepEqual((await api('/api/tree')).json.requirements.find((requirement) => requirement.code === 'REQ001').backlog, { id: first.id, name: '迭代 1', status: 'planning' });
   assert.equal((await call(root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始  （迭代 1）');
   // Into the first plan again: nothing changes.
   assert.equal((await api('/api/assign', { req: 'REQ001', backlog: first.id })).status, 200);
@@ -211,10 +212,11 @@ test('打开文档：the document of a requirement, of a feature and of a step i
   assert.equal(opened.length, 3);
 });
 
-test('读取：the settings and the plans are read without a token in the address', { skip: NEEDS_SQLITE }, async (t) => {
-  const { api } = await setup(t);
+test('读取：the settings — with the workspace — and the plans are read without a token in the address', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, root } = await setup(t);
   const settings = await api('/api/settings');
-  assert.deepEqual(settings.json, { lang: 'zh-CN', mode: 'personal' });
+  // The workspace is shown with the name of the directory of the workspace, as no other name is saved, and with that directory.
+  assert.deepEqual(settings.json, { lang: 'zh-CN', mode: 'personal', workspace: { name: basename(root), description: '', root: root } });
   const backlogs = await api('/api/backlogs');
   assert.deepEqual(backlogs.json, { backlogs: [] });
   await api('/api/backlogs', { name: '迭代 2' });
@@ -247,4 +249,64 @@ test('一致：after the changes of the board the documents, the store and the l
   // The ledger holds a record per entry, plus the plan and its membership.
   const total = Number(/共 (\d+) 个条目/.exec((await call(root, ['list'])).stdout)[1]);
   assert.equal(ledger.trim().split('\n').length, total + 2);
+});
+
+test('计划：a plan is changed through the board — its name, its description, its period or its status — and a field the call does not name stays', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, ledger, plans } = await setup(t);
+  const plan = (await api('/api/backlogs', { name: '迭代 1', description: '第一季' })).json.backlog;
+  // Only the status is named: the rest stays as it is.
+  const status = await api('/api/backlog', { id: plan.id, status: 'active' });
+  assert.deepEqual(status.json, { backlog: { ...plan, status: 'active' }, problems: [] });
+  const changed = await api('/api/backlog', { id: plan.id, name: '迭代 1（修订）', description: '第一季，含登录改版', startsOn: '2026-01-05', endsOn: '2026-02-05' });
+  assert.deepEqual(changed.json.backlog, { id: plan.id, name: '迭代 1（修订）', description: '第一季，含登录改版', startsOn: '2026-01-05', endsOn: '2026-02-05', status: 'active' });
+  // The period is cleared by naming a side as null; the other side is cleared too when it is named.
+  assert.deepEqual((await api('/api/backlog', { id: plan.id, startsOn: null, endsOn: null })).json.backlog.startsOn, null);
+  // The revision number goes up with every change, and the ledger follows.
+  assert.equal(plans().backlogs[0].rev, 4);
+  assert.match(ledger(), /"table":"backlog","id":"[0-9a-f-]{36}","rev":4,"data":\{[^\n]*"name":"迭代 1（修订）"/);
+  // A name that is taken, a period that cannot be, a status that is not one or a plan that is not there: refused, and nothing changes.
+  const other = (await api('/api/backlogs', { name: '迭代 2' })).json.backlog;
+  assert.equal((await api('/api/backlog', { id: other.id, name: '迭代 1（修订）' })).status, 409);
+  for (const body of [{ startsOn: '2026-03-01', endsOn: '2026-02-01' }, { status: 'later' }, { name: '' }]) {
+    assert.equal((await api('/api/backlog', { id: other.id, ...body })).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await api('/api/backlog', { id: 'none', status: 'active' })).status, 404);
+  assert.equal((await api('/api/backlog', { status: 'active' })).status, 400);
+  assert.deepEqual(plans().backlogs.map((row) => [row.name, row.status]), [
+    ['迭代 1（修订）', 'active'],
+    ['迭代 2', 'planning'],
+  ]);
+});
+
+test('计划：a plan is removed through the board; the requirements it held are not scheduled from then on, and their history stays', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, ledger, plans } = await setup(t);
+  const plan = (await api('/api/backlogs', { name: '迭代 1' })).json.backlog;
+  await api('/api/assign', { req: 'REQ001', backlog: plan.id });
+  const removed = await api('/api/backlog/delete', { id: plan.id });
+  assert.deepEqual(removed.json, { removed: { id: plan.id, name: '迭代 1' }, requirements: 1, problems: [] });
+  // The plan is deleted, and the membership it held has its time of removal.
+  assert.equal(plans().backlogs[0].deleted_at !== null, true);
+  assert.equal(plans().memberships[0].removed_at !== null, true);
+  assert.deepEqual((await api('/api/backlogs')).json, { backlogs: [] });
+  assert.equal((await api('/api/tree')).json.requirements.find((requirement) => requirement.code === 'REQ001').backlog, null);
+  assert.match(ledger(), /"table":"backlog","id":"[0-9a-f-]{36}","rev":2,"data":\{[^\n]*"deleted_at":"20/);
+  // A plan that is not there cannot be removed again.
+  assert.equal((await api('/api/backlog/delete', { id: plan.id })).status, 404);
+  assert.equal((await api('/api/backlog/delete', {})).status, 400);
+});
+
+test('工作区：the name and the description of the workspace are changed through the board and saved in its settings', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, root } = await setup(t);
+  const settingsFile = join(root, '.asdm', 'workspace', '.data', 'settings.json');
+  const changed = await api('/api/workspace', { name: ' 登录改版 ', description: '这一轮改版的工作区' });
+  assert.deepEqual(changed.json, { workspace: { name: '登录改版', description: '这一轮改版的工作区', root: root } });
+  // The settings keep what they held, and hold the workspace now.
+  assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), { lang: 'zh-CN', workspace: { name: '登录改版', description: '这一轮改版的工作区' } });
+  assert.deepEqual((await api('/api/settings')).json.workspace.name, '登录改版');
+  // The description may be left out; a name that is not well formed is refused and changes nothing.
+  assert.equal((await api('/api/workspace', { name: '再看板', description: '' })).status, 200);
+  for (const body of [{ name: '' }, { name: 'x'.repeat(81) }, { description: '只有说明' }]) {
+    assert.equal((await api('/api/workspace', body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal(JSON.parse(readFileSync(settingsFile, 'utf8')).workspace.name, '再看板');
 });

@@ -247,7 +247,7 @@ select {
   overflow: auto;
 }
 
-/* The view of a requirement has no blank space around it: its regions touch each other and are told apart by lines */
+/* The pages of the board — the plan page and the pages of a requirement — have no blank space around them: their regions touch each other and are told apart by lines */
 .content.is-detail {
   padding: 0;
 }
@@ -262,7 +262,7 @@ select {
   text-align: center;
 }
 
-/* The forms above the plan view */
+/* The forms of the page: a new requirement, the workspace */
 .panel {
   display: grid;
   grid-template-columns: auto minmax(200px, 280px);
@@ -284,11 +284,21 @@ select {
 
 .panel input,
 .panel select,
+.panel textarea,
 .move select {
   padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+}
+
+.panel textarea {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font: inherit;
+  resize: vertical;
 }
 
 .panel .actions {
@@ -298,60 +308,218 @@ select {
   justify-content: flex-end;
 }
 
-/* The columns of the plan view */
-.board {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(260px, 300px);
-  gap: 16px;
-  align-items: start;
-  height: 100%;
-  overflow-x: auto;
-  padding-bottom: 8px;
+/* The plan page, drawn like the page of a requirement: the head names the workspace, and the toolbar sticks at the top of the page while what sticks below it stays under the toolbar */
+.plan-toolbar {
+  top: 0;
 }
 
-.column {
-  display: flex;
-  flex-direction: column;
-  min-height: 240px;
-  max-height: 100%;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-2);
+.workspace-note {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.column.is-over {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.column-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-}
-
-.column-head h2 {
+/* A form of the plan page lies between the toolbar and the two panes, flush with both */
+.plan > .panel {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
 }
 
-.count {
+/* The status of a plan: planning, in progress or completed */
+.plan-status {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.plan-status.planning {
+  background: var(--todo-soft);
+  color: var(--todo);
+}
+
+.plan-status.active {
+  background: var(--doing-soft);
+  color: var(--doing);
+}
+
+.plan-status.closed {
+  background: var(--done-soft);
+  color: var(--done);
+}
+
+/* The list of the plans at the left: groups with their statistics at the top, and cards that take a requirement dropped on them */
+.plan-list {
+  padding: 0 0 8px;
+}
+
+.plan-group + .plan-group {
+  border-top: 1px solid var(--border);
+}
+
+.plan-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--bar-height);
+  padding: 0 8px 0 10px;
   color: var(--text-2);
   font-size: 13px;
 }
 
-.column-body {
+.plan-group-head[role='button'] {
+  cursor: pointer;
+}
+
+.plan-group-head[role='button']:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.plan-group-head .fold {
+  width: 12px;
+  text-align: center;
+}
+
+.plan-group-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.plan-group-count {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.plan-group-body {
+  display: grid;
+  gap: 6px;
+  padding: 4px 8px 10px;
+}
+
+.plan-card {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.plan-card:hover,
+.plan-card.is-current {
+  border-color: var(--accent);
+  border-left-color: var(--accent);
+}
+
+.plan-card.is-current,
+.plan-card.is-over {
+  background: var(--accent-soft);
+}
+
+.plan-card-head {
   display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.plan-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.plan-note {
+  display: -webkit-box;
+  margin: 4px 0 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.plan-period {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.plan-count {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.plan-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.link.is-danger {
+  color: var(--failure);
+}
+
+/* The form of a plan stands where its card is, in the list of the plans: one column, as wide as the card */
+.plan-form {
+  grid-template-columns: none;
+  gap: 6px;
+  max-width: none;
+  margin: 0;
+  padding: 10px;
+  box-shadow: none;
+}
+
+.plan-form .actions {
+  justify-content: flex-start;
+}
+
+.plan-form-period {
+  display: grid;
+  gap: 2px;
+}
+
+.plan-form-period input {
+  margin-bottom: 4px;
+}
+
+/* The two panes fill the page under the toolbar, so that the right pane does not end with its cards */
+.plan {
+  min-height: 100%;
+}
+
+.plan > .split {
   flex: 1;
-  flex-direction: column;
+  align-items: stretch;
+}
+
+/* The requirements of the plan that is selected, at the right: cards in rows that fill the width */
+.plan-requirements-body {
+  display: block;
+  padding: 12px 16px 24px;
+}
+
+.req-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 10px;
-  padding: 12px;
-  overflow-y: auto;
+  align-items: start;
 }
 
 .card {

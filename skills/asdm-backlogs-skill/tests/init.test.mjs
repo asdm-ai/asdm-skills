@@ -2,12 +2,13 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { compileAgentsMd, DATA_IGNORE_RULES, ensureDataIgnored, MANIFEST_KIND, missingDataRules, readManifest } from '../scripts/lib/manifest.mjs';
 import { findWorkspaceRoot, storePath, workspacePaths } from '../scripts/lib/paths.mjs';
 import { listRows, openDatabase } from '../scripts/lib/schema.mjs';
+import { openWorkspace, workspaceOf } from '../scripts/lib/workspace.mjs';
 import { call, makeBareDirectory, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
 const DATA_FILES = ['backlogs.db', 'backlogs.jsonl', 'settings.json'];
@@ -79,8 +80,16 @@ test('语言：the language is written to the store and to the settings', { skip
   assert.equal(meta.lang, 'en-US');
   assert.equal(meta.mode, 'personal');
   assert.match(meta.backlogs_id, /^[0-9a-f-]{36}$/);
-  assert.equal(meta.schema_version, '2');
-  assert.deepEqual(JSON.parse(readFileSync(join(root, '.asdm', 'workspace', '.data', 'settings.json'), 'utf8')), { lang: 'en-US' });
+  assert.equal(meta.schema_version, '3');
+  assert.deepEqual(JSON.parse(readFileSync(join(root, '.asdm', 'workspace', '.data', 'settings.json'), 'utf8')), { lang: 'en-US', workspace: { name: basename(root), description: '' } });
+  // The directory the skill is initialized in is recorded in the local store, and the workspace is shown with the name saved for it and that directory.
+  assert.equal(meta.workspace_root, resolve(root));
+  const workspace = openWorkspace({ cwd: root });
+  try {
+    assert.deepEqual(workspaceOf(workspace), { name: basename(root), description: '', root: resolve(root) });
+  } finally {
+    workspace.close();
+  }
   // The language is changed when it is given again.
   const second = await call(root, ['init', '--lang', 'zh-CN']);
   assert.equal(second.code, 0, second.stderr);

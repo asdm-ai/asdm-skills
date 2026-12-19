@@ -55,7 +55,7 @@ npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 | `scripts/lib/status.mjs` | 状态值、符号与状态行，以及保持文档与跟踪库一致的三方比较。 |
 | `scripts/lib/ledger.mjs` | 把跟踪库导出为 JSON Lines，并按修订号规则导入。 |
 | `scripts/lib/progress.mjs` | Plan 的状态行与进度概要。 |
-| `scripts/lib/backlogs.mjs` | 计划：新建、把需求放入计划与移出计划。 |
+| `scripts/lib/backlogs.mjs` | 计划（名称、说明、时间周期与状态）与工作区的名称和说明：新建、修改、删除计划，把需求放入计划与移出计划。 |
 | `scripts/lib/board/server.mjs` | 看板的本地服务与 `board` 命令；看板页面在 `board/` 下，不需要构建。 |
 | `scripts/lib/board/watch.mjs` | 看板对工作区文件（需求套件的文档与账本）的监听，文件安静下来后向服务报告一次变化。 |
 | `scripts/lib/cli-*.mjs` | 各命令，每组命令一个模块。 |

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// Opening the workspace for a command: its root, the manifest, the tracking store and the working language.
+// Opening the workspace for a command: its root, the manifest, the tracking store, the working language and the workspace as a whole — its name and its description.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
+import { checkedDescription } from './backlogs.mjs';
 import { readManifest } from './manifest.mjs';
 import { CommandError } from './options.mjs';
 import { findWorkspaceRoot, MANAGER, workspacePaths } from './paths.mjs';
@@ -82,4 +83,40 @@ export function writeLedger(paths, db) {
   if (existsSync(paths.ledger) && readFileSync(paths.ledger, 'utf8') === text) return false;
   writeFileSync(paths.ledger, text);
   return true;
+}
+
+/** The name a workspace starts with: the name of the directory it lives in. */
+export const defaultWorkspaceName = (root) => basename(root);
+
+/** The name of the workspace as every caller accepts it — one line of 1 to 80 characters without leading or trailing blanks — or a usage error. */
+export function checkedWorkspaceName(name) {
+  const value = String(name ?? '').trim();
+  if (value === '' || value.length > 80 || /[\r\n]/.test(value)) throw new CommandError('the name of the workspace is one line of 1 to 80 characters', 2);
+  return value;
+}
+
+/**
+ * The workspace as a whole, as the board shows it: its name — the one saved in
+ * the settings, or else the name of the directory the workspace lives in —,
+ * its description, and the directory the skill was initialized in: the one
+ * `init` recorded in the store, or else the one the workspace is found in now.
+ * The name and the description are saved in the settings, which travel with
+ * the repository; the directory is the user's own and stays in the local store.
+ */
+export function workspaceOf(workspace) {
+  const saved = workspace.settings.workspace ?? {};
+  return {
+    name: typeof saved.name === 'string' && saved.name.trim() !== '' ? saved.name : defaultWorkspaceName(workspace.root),
+    description: typeof saved.description === 'string' ? saved.description : '',
+    root: getMeta(workspace.db, 'workspace_root') ?? workspace.root,
+  };
+}
+
+/** Changes the name and the description of the workspace in its settings and returns the workspace as it is shown afterwards. */
+export function updateWorkspace(workspace, { name, description }) {
+  const next = { name: checkedWorkspaceName(name), description: checkedDescription(description, 'the description of the workspace') };
+  const settings = { ...workspace.settings, workspace: next };
+  writeSettings(workspace.paths.settings, settings);
+  workspace.settings = settings;
+  return workspaceOf(workspace);
 }
