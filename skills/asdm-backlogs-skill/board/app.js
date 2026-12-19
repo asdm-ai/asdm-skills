@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are.
+// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The plan page and the page of a requirement have routes of their own — `/` and `/requirements/<code>` — so that a refresh stays on the page. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are.
 
 import { renderMarkdown } from './markdown.js';
 
@@ -61,6 +61,7 @@ const TEXT = {
     noTitle: '（无标题）',
     loading: '正在读取…',
     noToken: '缺少访问令牌：请用 asdm-backlogs board 打印的地址打开看板。',
+    noRequirement: (code) => `没有打开 ${code} 的需求详情页：这个编号不存在，或者只是预留的编号。`,
     loadFailed: (message) => `看板读取失败：${message}`,
     failed: (message) => `没有完成：${message}`,
     statusChanged: (code, word) => `${code} 改为${word}`,
@@ -125,6 +126,7 @@ const TEXT = {
     noTitle: '(no title)',
     loading: 'Loading…',
     noToken: 'The access token is missing: open the board at the address that asdm-backlogs board prints.',
+    noRequirement: (code) => `The page of ${code} was not opened: there is no such requirement, or its number is only reserved.`,
     loadFailed: (message) => `The board could not be read: ${message}`,
     failed: (message) => `Not carried out: ${message}`,
     statusChanged: (code, word) => `${code} is ${word}`,
@@ -1127,14 +1129,55 @@ function draw() {
   state.scrollMode = 'auto';
 }
 
-/** Draws the page and keeps what was drawn: a change of the workspace is drawn only when it differs from that. */
-function render() {
+/**
+ * Draws the page and keeps what was drawn: a change of the workspace is drawn
+ * only when it differs from that. The address of the browser follows the page
+ * that is open — see `writeRoute`; `route` tells how it follows when the
+ * address of the page changed by a move of the user (`push`), and otherwise
+ * (`replace`).
+ */
+function render({ route = 'replace' } = {}) {
   draw();
   state.drawn = shown();
+  if (state.tree === null) return;
+  const requirement = selected();
+  document.title = state.view === 'detail' && requirement ? `${requirement.code} · ${t('title')}` : t('title');
+  writeRoute(route);
 }
 
-/** Opens one view; a requirement that is open stays selected for the way back. */
-function showView(view) {
+// ---- The routes of the pages: the plan page and the page of a requirement
+
+/** The route of the plan page: the root of the board. */
+const PLAN_ROUTE = '/';
+
+/** The route of the page of a requirement. */
+const routeOf = (code) => `/requirements/${encodeURIComponent(code)}`;
+
+/** The code of the requirement a route names, or `null` when the route is not the route of a requirement. */
+function codeOfRoute(pathname) {
+  const match = /^\/requirements\/(REQ[0-9]{3,})\/?$/.exec(pathname);
+  return match ? match[1] : null;
+}
+
+/**
+ * Puts the address of the browser in step with the page that is open, when
+ * the two differ: the plan page is at the root of the board and the page of
+ * a requirement at `/requirements/<code>`, so that a refresh stays on the
+ * page, and the history of the browser holds an entry of its own for each of
+ * them. A move of the user adds an entry to the history; anything else
+ * replaces the address — a route that differs by a slash only, or a page
+ * whose requirement is gone.
+ */
+function writeRoute(mode) {
+  const requirement = selected();
+  const route = state.view === 'detail' && requirement ? routeOf(requirement.code) : PLAN_ROUTE;
+  if (route === window.location.pathname) return;
+  if (mode === 'push') window.history.pushState(null, '', route);
+  else window.history.replaceState(null, '', route);
+}
+
+/** Opens one view; a requirement that is open stays selected for the way back. A move between the pages adds an entry to the history of the browser. */
+function showView(view, { route = 'push' } = {}) {
   state.view = view;
   state.form = null;
   // The requirement opens on its list; a document that was read is closed with the view.
@@ -1147,7 +1190,33 @@ function showView(view) {
     state.autoScrollArmed = true;
     state.scrollMode = 'auto';
   }
-  render();
+  render({ route });
+}
+
+/**
+ * Shows the page a route names, as the browser goes back and forward and
+ * when the page is opened: the plan page, or the page of the requirement the
+ * route names. The address is not written into the history — only replaced
+ * when it does not lead to the page it names: a requirement the workspace
+ * does not hold, or a number that is only reserved, shows the plan page
+ * instead, and that is said.
+ */
+function showRoute() {
+  const code = codeOfRoute(window.location.pathname);
+  const requirement = code === null ? null : (state.tree?.requirements.find((candidate) => candidate.code === code) ?? null);
+  const page = requirement && !requirement.reserved ? requirement : null;
+  if (page) {
+    // A document that was read belongs to the requirement it was read in.
+    if (state.selected !== page.code && state.doc !== null) {
+      revokeImages();
+      state.doc = null;
+    }
+    state.selected = page.code;
+    showView('detail', { route: 'replace' });
+    return;
+  }
+  showView('plan', { route: 'replace' });
+  if (code !== null) toast(t('noRequirement', code), { failure: true });
 }
 
 /** Opens one of the two forms — `plan`, `req` or none — and puts the focus on its first field. A change that waited while the form was open is drawn when the form closes. */
@@ -1366,6 +1435,8 @@ async function start() {
   window.addEventListener('online', connectEvents);
   document.addEventListener('visibilitychange', checkLive);
   setInterval(checkLive, 10000);
+  // Going back and forward in the browser shows the page its address names.
+  window.addEventListener('popstate', showRoute);
   // The channel opens before the workspace is read, so that a change that comes in between is told as well.
   connectEvents();
   try {
@@ -1374,7 +1445,8 @@ async function start() {
     main.replaceChildren(h('p', { class: 'empty' }, t('loadFailed', error.message)));
     return;
   }
-  render();
+  // The page opens where its address stands: the plan page, or the page of a requirement.
+  showRoute();
   applyPending();
 }
 

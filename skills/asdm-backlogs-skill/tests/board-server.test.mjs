@@ -454,3 +454,19 @@ test('通道：stopping the board closes the channels of the pages', { skip: NEE
   await new Promise((resolve) => setTimeout(resolve, 400));
   assert.equal(changesOn(channel), told);
 });
+
+test('路由：the page is served at the route of a requirement as well, so that a refresh stays on its page', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  const page = (await callApi(board, '/', { token: null })).text;
+  // `/requirements/REQnnn` — with or without a slash at the end — is the page of the board, which opens that requirement there; the page is served without a token, as at its root.
+  for (const path of ['/requirements/REQ001', '/requirements/REQ001/']) {
+    const result = await callApi(board, path, { token: null });
+    assert.equal(result.status, 200, path);
+    assert.match(result.headers['content-type'], /^text\/html/);
+    assert.equal(result.text, page);
+  }
+  // Only the code of a requirement makes such a route; anything else under `/requirements` leads nowhere, as before.
+  for (const path of ['/requirements', '/requirements/', '/requirements/XT001', '/requirements/REQ1', '/requirements/REQ001/FT01']) {
+    assert.equal((await callApi(board, path, { token: null })).status, 404, path);
+  }
+});

@@ -428,6 +428,12 @@ function notify(ctx) {
   }
 }
 
+/** Whether a path is the route of the page of a requirement — `/requirements/REQnnn`, with or without a slash at the end — where the board serves its page, which opens that requirement. Only the code of a requirement makes such a route; other paths lead nowhere. */
+function requirementRoute(pathname) {
+  const match = /^\/requirements\/([^/]+)\/?$/.exec(pathname);
+  return match !== null && kindOfCode(match[1]) === 'req';
+}
+
 /** Answers one request: the page without a token, the interface with the token of this start, and nothing to any other address than this machine. */
 async function handle(ctx, req, res) {
   try {
@@ -463,7 +469,8 @@ async function handle(ctx, req, res) {
       send(res, 204, '');
       return;
     }
-    const page = PAGES.get(url.pathname);
+    // The page of a requirement is the page of the board itself, at the route of the requirement: the page opens that requirement there, so that a refresh stays on it.
+    const page = PAGES.get(url.pathname) ?? (requirementRoute(url.pathname) ? PAGES.get('/') : undefined);
     if (!page || req.method !== 'GET') throw notFound('there is nothing at this address');
     const file = new URL(page[0], PAGE_DIR);
     if (!existsSync(file)) throw notFound('the page of the board is not installed');
