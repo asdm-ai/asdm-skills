@@ -153,11 +153,13 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     backlog: null,
     progress: { tasks: 2, tasksDone: 0, steps: 3, stepsDone: 0 },
     hotfixes: [],
+    plan: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md',
+    line: 1,
   });
   assert.equal(features.length, 1);
   assert.match(features[0].id, /^[0-9a-f-]{36}$/);
   const { id: featureId, tasks, ...featureHead } = features[0];
-  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⏳', word: '待开始', title: '登录', path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md' });
+  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⏳', word: '待开始', title: '登录', path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', line: 1 });
   assert.deepEqual(tasks.map((task) => [task.code, task.title, task.status, task.word]), [
     ['TASK1.1', '建页', 'todo', '待开始'],
     ['TASK1.2', '联调', 'todo', '待开始'],
@@ -166,6 +168,19 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     ['STEP1.1.1', '准备', 'todo'],
     ['STEP1.1.2', '检查', 'todo'],
   ]);
+  // Every entry states the line of its document it stands at, for opening the document there.
+  const lineOf = (prefix) => FEATURE.split('\n').findIndex((line) => line.startsWith(prefix)) + 1;
+  assert.deepEqual(
+    [result.json.requirements[0].features[0], ...tasks, ...tasks.flatMap((task) => task.steps)].map((entry) => [entry.code, entry.line]),
+    [
+      ['FT01', 1],
+      ['TASK1.1', lineOf('### TASK1.1')],
+      ['TASK1.2', lineOf('### TASK1.2')],
+      ['STEP1.1.1', lineOf('- [ ] **STEP1.1.1**')],
+      ['STEP1.1.2', lineOf('- [ ] **STEP1.1.2**')],
+      ['STEP1.2.1', lineOf('- [ ] **STEP1.2.1**')],
+    ],
+  );
   assert.equal(result.json.lang, 'zh-CN');
   assert.equal(result.json.mode, 'personal');
   assert.deepEqual(result.json.problems, []);
@@ -296,4 +311,27 @@ test('端口：a port that is taken is an error, and nothing is written for it',
   const tokenFile = join(data, 'board-token');
   await assert.rejects(startBoard(workspace, { port: board.port, tokenFile }), { code: 'EADDRINUSE' });
   assert.equal(existsSync(tokenFile), false);
+});
+
+test('文档：the text of a Markdown document of the requirement suites is read, and nothing outside them is served', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature, suite } = await setup(t);
+  const read = (path) => callApi(board, `/api/doc?path=${encodeURIComponent(path)}`);
+  const document = await read('.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md');
+  assert.equal(document.status, 200);
+  assert.deepEqual(document.json, { path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', text: FEATURE });
+  assert.equal((await read('.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md')).status, 200);
+  assert.equal((await read('.asdm/workspace/backlogs/REQ001/REQ001-Plan-nothing.md')).status, 404);
+  assert.equal((await read('.asdm/workspace/.data/backlogs.db')).status, 400);
+  assert.equal((await read('.asdm/config.json')).status, 400);
+  assert.equal((await read('../../etc/hosts')).status, 400);
+  assert.equal((await read('/etc/hosts')).status, 400);
+  assert.equal((await callApi(board, '/api/doc')).status, 400);
+  // An image next to the document is served with its type; other files are not.
+  writeFileSync(join(suite, 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const image = await callApi(board, '/api/doc-image?path=.asdm/workspace/backlogs/REQ001/shot.png');
+  assert.equal(image.status, 200);
+  assert.ok(image.text.includes('PNG'));
+  assert.equal(image.headers['content-type'], 'image/png');
+  assert.equal((await callApi(board, '/api/doc-image?path=.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md')).status, 404);
+  assert.equal(feature.endsWith('login.md'), true);
 });

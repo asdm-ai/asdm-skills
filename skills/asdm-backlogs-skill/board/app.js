@@ -2,6 +2,8 @@
 // Copyright (c) 2026 asdm.ai
 // The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. Nothing here is built: the service hands out the three files of this directory as they are.
 
+import { renderMarkdown } from './markdown.js';
+
 // How the page reaches its interface; a service that serves the page under other values states them in `window.ASDM_BOARD_CONFIG` before this script loads.
 const CONFIG = { api: '/api', tokenHeader: 'X-Board-Token', tokenKey: 'asdm-backlogs.board.token', autoScrollKey: 'asdm-backlogs.board.autoScroll', ...window.ASDM_BOARD_CONFIG };
 
@@ -43,6 +45,13 @@ const TEXT = {
     expand: '展开',
     collapse: '折叠',
     nextEntry: '下一个待处理的条目',
+    entries: '条目',
+    listView: '列表显示',
+    backToList: '返回列表显示',
+    document: '文档',
+    loadingDoc: '正在读取文档…',
+    openWithSystem: '用系统应用打开',
+    closeDoc: '关闭文档',
     reserved: (slug) => `预留给 ${slug}`,
     noTitle: '（无标题）',
     loading: '正在读取…',
@@ -95,6 +104,13 @@ const TEXT = {
     expand: 'Expand',
     collapse: 'Fold',
     nextEntry: 'Next entry to work on',
+    entries: 'Entries',
+    listView: 'List view',
+    backToList: 'Back to the list view',
+    document: 'Document',
+    loadingDoc: 'Loading the document…',
+    openWithSystem: 'Open with the system application',
+    closeDoc: 'Close the document',
     reserved: (slug) => `Reserved for ${slug}`,
     noTitle: '(no title)',
     loading: 'Loading…',
@@ -132,6 +148,9 @@ const state = {
   programmaticTimer: undefined,
   // What the user chose for a feature or a task that can be folded: `true` to show its children, `false` to fold them away. Without a choice, a node that is done is folded.
   overrides: new Map(),
+  // The document shown at the right of the tree of the entries: its path, the entry it was opened for, the line to show first, and its text once it was read.
+  doc: null,
+  objectUrls: [],
 };
 
 const main = document.getElementById('main');
@@ -462,7 +481,8 @@ function row(entry, level, children = []) {
   const tasks = level === 'ft' ? entry.tasks : children;
   const steps = level === 'ft' ? tasks.flatMap((task) => task.steps) : [];
   const progress = level === 'step' ? null : h('span', { class: 'progress-text' }, level === 'ft' ? `${t('tasks', doneOf(tasks), tasks.length)} · ${t('steps', doneOf(steps), steps.length)}` : t('steps', doneOf(children), children.length));
-  const tools = level === 'ft' ? h('span', { class: 'tools' }, h('button', { type: 'button', class: 'link', onclick: () => openDocument(entry.code) }, t('openDoc'))) : null;
+  // Every entry has the way to its document: the page shows the document beside a tree of the entries, at the entry's place.
+  const tools = entry.path ? h('span', { class: 'tools' }, h('button', { type: 'button', class: 'link', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, t('openDoc'))) : null;
   return h(
     'li',
     { class: `item-row level-${level}${folded ? ' is-folded' : ''}`, 'data-testid': 'item-row', 'data-code': entry.code, 'data-level': level, 'data-status': entry.status },
@@ -558,7 +578,7 @@ function pageMovedByUser() {
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
-/** Opens the document of a requirement — its Plan — or of one of its entries with the application the system opens documents with; the path is stated either way. */
+/** Opens the document of a requirement — its Plan — or of one of its entries with the application the system opens documents with; the path is stated either way. The page itself shows a document beside the tree of the entries (`showDocument`). */
 async function openDocument(code) {
   try {
     const result = await api('/open', { method: 'POST', body: { req: state.selected, ...(code === undefined ? {} : { code }) } });
@@ -599,21 +619,222 @@ function detailView(requirement) {
         'div',
         { class: 'detail-tools' },
         h('label', { class: 'move' }, t('moveTo'), moveMenu(requirement)),
-        h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => openDocument(undefined) }, t('openDoc')),
+        h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, t('openDoc')),
         h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => copyPath(requirement.path) }, t('copyPath')),
       ),
     ),
+    // By default the entries are the list; once a document was opened, they shrink into a tree at the left and the document stands at the right.
+    state.doc === null
+      ? h(
+          'div',
+          { class: 'detail-body' },
+          rows.length === 0 && requirement.hotfixes.length === 0 ? h('p', { class: 'empty' }, t('emptyDetail')) : null,
+          rows.length === 0 ? null : h('ol', { class: 'tree' }, rows),
+          // The Hotfix entries of the requirement follow its features, each with the verification steps below it.
+          requirement.hotfixes.length === 0
+            ? null
+            : h('section', { class: 'group', 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, t('hotfix')), h('ol', { class: 'tree' }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
+        )
+      : h('div', { class: 'split', 'data-testid': 'split' }, treePane(requirement), documentPane()),
+  );
+}
+
+// ---- The reading view: the tree of the entries and the document
+
+/** The compact tree at the left of the reading view: every entry of the requirement on one line, which opens its document at the entry's place when it is clicked. */
+function treePane(requirement) {
+  const nodes = requirement.features.map((feature) => treeNode(feature, 'ft', feature.tasks.map((task) => treeNode(task, 'task', task.steps.map((step) => treeNode(step, 'step'))))));
+  const hotfixes = requirement.hotfixes.map((entry) => treeNode(entry, 'hotfix', entry.steps.map((step) => treeNode(step, 'step'))));
+  return h(
+    'aside',
+    { class: 'tree-pane', 'data-testid': 'tree-pane' },
+    h('header', { class: 'tree-pane-head' }, h('span', {}, t('entries')), h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: backToList }, `☰ ${t('listView')}`)),
+    h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: 'tree-group' }, t('hotfix'), h('ol', { class: 'children' }, hotfixes)))),
+  );
+}
+
+/** One node of the tree: a fold button for a node with children, a dot in the colour of its status, its code and its title. */
+function treeNode(entry, level, children = []) {
+  const foldable = children.length > 0;
+  const folded = foldable && isFolded(entry);
+  const open = () => showDocument(entry);
+  return h(
+    'li',
+    { class: `tree-node level-${level}${folded ? ' is-folded' : ''}${state.doc?.code === entry.code ? ' is-current' : ''}`, 'data-testid': 'tree-node', 'data-code': entry.code },
     h(
       'div',
-      { class: 'detail-body' },
-      rows.length === 0 && requirement.hotfixes.length === 0 ? h('p', { class: 'empty' }, t('emptyDetail')) : null,
-      rows.length === 0 ? null : h('ol', { class: 'tree' }, rows),
-      // The Hotfix entries of the requirement follow its features, each with the verification steps below it.
-      requirement.hotfixes.length === 0
-        ? null
-        : h('section', { class: 'group', 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, t('hotfix')), h('ol', { class: 'tree' }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
+      {
+        class: 'node-main',
+        role: 'button',
+        tabindex: '0',
+        'aria-label': `${entry.code} ${entry.title ?? ''}`,
+        onclick: (event) => {
+          if (!event.target.closest('[data-fold]')) open();
+        },
+        onkeydown: (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          open();
+        },
+      },
+      foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }),
+      h('span', { class: `dot status-${entry.status}`, 'aria-hidden': 'true' }),
+      h('span', { class: 'code' }, entry.code),
+      h('span', { class: 'node-title' }, entry.title ?? t('noTitle')),
+      h('span', { class: 'visually-hidden' }, `${entry.symbol} ${entry.word}`),
     ),
+    foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
+}
+
+/** The document at the right of the tree: the name of the file, the ways to open it elsewhere or to copy its path, the way back to the list, and the document itself. */
+function documentPane() {
+  const doc = state.doc;
+  const body = doc.text === undefined ? h('p', { class: 'empty' }, t('loadingDoc')) : doc.text === null ? h('p', { class: 'empty' }, t('failed', doc.error ?? '')) : renderMarkdown(doc.text);
+  return h(
+    'section',
+    { class: 'doc-pane', 'data-testid': 'doc-pane', 'data-path': doc.path },
+    h(
+      'header',
+      { class: 'doc-head' },
+      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, doc.code), h('span', { class: 'doc-name' }, doc.path.split('/').pop()), h('span', { class: 'visually-hidden' }, t('document'))),
+      h(
+        'div',
+        { class: 'doc-tools' },
+        h('button', { type: 'button', class: 'link', onclick: () => openDocument(doc.code === selected().code ? undefined : doc.code) }, t('openWithSystem')),
+        h('button', { type: 'button', class: 'link', onclick: () => copyPath(doc.path) }, t('copyPath')),
+        h('button', { type: 'button', class: 'link', 'data-testid': 'close-doc', onclick: backToList }, `× ${t('closeDoc')}`),
+      ),
+    ),
+    h('article', { class: 'doc-body', 'data-testid': 'doc-body' }, body),
+  );
+}
+
+/**
+ * Shows the document of an entry beside the tree of the entries, at the
+ * entry's place. A document that is shown already is only moved to the
+ * entry; another one is read from the service first.
+ */
+function showDocument(entry) {
+  if (!entry?.path) return;
+  const known = state.doc?.path === entry.path && state.doc.text !== undefined;
+  if (!known) revokeImages();
+  state.doc = { path: entry.path, line: entry.line ?? 1, code: entry.code, locate: true, ...(known ? { text: state.doc.text } : {}) };
+  state.scrollMode = 'keep';
+  render();
+  if (!known) loadDocument(state.doc);
+}
+
+/** Reads the text of a document for the reading view; the view states it when the document cannot be read. */
+async function loadDocument(doc) {
+  try {
+    const result = await api(`/doc?path=${encodeURIComponent(doc.path)}`);
+    if (state.doc !== doc) return;
+    Object.assign(doc, { text: result.text, path: result.path });
+  } catch (error) {
+    if (state.doc !== doc) return;
+    doc.text = null;
+    doc.error = error.message;
+  }
+  render();
+}
+
+/** Leaves the reading view: the entries are the list again, and the page may move to the next entry to work on. */
+function backToList() {
+  revokeImages();
+  state.doc = null;
+  state.autoScrollArmed = true;
+  state.scrollMode = 'auto';
+  render();
+}
+
+/** Scrolls the page so that the block of the document that holds the entry the document was opened for stands below the head of the document, and marks it. */
+function locateInDocument() {
+  const doc = state.doc;
+  doc.locate = false;
+  const body = main.querySelector('[data-testid=doc-body]');
+  if (!body) return;
+  const blocks = [...body.querySelectorAll('[data-line]')].map((node) => ({ node, line: Number(node.dataset.line) })).sort((left, right) => left.line - right.line);
+  let target = blocks[0]?.node ?? null;
+  for (const block of blocks) {
+    if (block.line > doc.line) break;
+    target = block.node;
+  }
+  body.querySelectorAll('.is-target').forEach((node) => node.classList.remove('is-target'));
+  if (!target) return;
+  target.classList.add('is-target');
+  const top = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 60;
+  scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
+}
+
+/** Where a document is in the workspace: the directory of the requirement suites. */
+function suitesDirectory() {
+  const path = selected()?.path ?? '';
+  return path.slice(0, path.lastIndexOf('/'));
+}
+
+/** The path of a file a document refers to, relative to the root of the workspace — or `null` when it lies outside the requirement suites. */
+function resolveDocumentPath(href) {
+  const parts = (href.startsWith('/') ? [] : state.doc.path.split('/').slice(0, -1));
+  for (const part of href.split(/[?#]/)[0].split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') parts.pop();
+    else parts.push(part);
+  }
+  const path = parts.join('/');
+  return path.startsWith(`${suitesDirectory()}/`) ? path : null;
+}
+
+/** Fetches the images of the document with the token and shows them from addresses of the page itself; the addresses are released when the document is drawn again. */
+async function loadImages() {
+  for (const image of main.querySelectorAll('img[data-source]')) {
+    const path = resolveDocumentPath(image.dataset.source);
+    if (!path) continue;
+    try {
+      const response = await fetch(`${CONFIG.api}/doc-image?path=${encodeURIComponent(path)}`, { headers: { [CONFIG.tokenHeader]: state.token } });
+      if (!response.ok) continue;
+      const address = URL.createObjectURL(await response.blob());
+      state.objectUrls.push(address);
+      image.src = address;
+    } catch {
+      // An image that cannot be read shows its alternative text.
+    }
+  }
+}
+
+function revokeImages() {
+  state.objectUrls.forEach((address) => URL.revokeObjectURL(address));
+  state.objectUrls = [];
+}
+
+/** A link inside a document: one to a document of the requirement suites opens in the reading view, one to a place in the document scrolls there, and one to another site opens in a new tab. */
+function followDocumentLink(link) {
+  const href = link.getAttribute('href') ?? '';
+  const body = main.querySelector('[data-testid=doc-body]');
+  if (href.startsWith('#') && body) {
+    const target = body.querySelector(`#${CSS.escape(decodeURIComponent(href.slice(1)))}`);
+    if (!target) return;
+    body.querySelectorAll('.is-target').forEach((node) => node.classList.remove('is-target'));
+    target.classList.add('is-target');
+    const top = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 60;
+    scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
+    return;
+  }
+  const path = resolveDocumentPath(href);
+  if (path && /\.md$/i.test(path)) showDocument({ path, line: 1, code: path.split('/').pop() });
+  else window.open(href, '_blank', 'noopener,noreferrer');
+}
+
+/** After the view was drawn: a document that was opened for an entry is placed at the entry, and its images are read. */
+function placeDocument() {
+  if (state.doc?.text === undefined) return;
+  if (state.doc.locate) locateInDocument();
+  else {
+    scrollProgrammatically(() => {
+      main.scrollTop = state.doc.scrollTop ?? main.scrollTop;
+    });
+  }
+  loadImages();
 }
 
 /** Shows or hides the notice about the problems the last run of sync found. */
@@ -641,7 +862,9 @@ function render() {
   detailTab.classList.toggle('is-active', state.view === 'detail');
   // The switch for scrolling by itself belongs to the view of a requirement.
   const autoScrollSwitch = find('[data-testid=auto-scroll-switch]');
-  autoScrollSwitch.hidden = state.view !== 'detail';
+  // In the reading view the page stands on the document, so the switch for scrolling by itself is not shown.
+  const reading = state.view === 'detail' && state.doc !== null;
+  autoScrollSwitch.hidden = state.view !== 'detail' || reading;
   autoScrollSwitch.title = t('autoScrollTitle');
   find('[data-testid=auto-scroll-label]').textContent = t('autoScroll');
   const switchInput = find('[data-testid=auto-scroll]');
@@ -649,9 +872,18 @@ function render() {
   // Before the view is drawn again, where the page stands is kept, so that it can be put back when the page does not move by itself.
   const drawn = state.view === 'detail' && main.querySelector('[data-testid=detail]') !== null;
   const anchor = drawn ? captureAnchor() : null;
+  // The document keeps its place when the view is drawn again in the reading view.
+  if (reading) state.doc.scrollTop = main.scrollTop;
+  // The addresses of the images of a document belong to the view that shows them.
+  if (main.querySelector('[data-testid=doc-pane]')) revokeImages();
   main.replaceChildren(state.view === 'detail' ? detailView(requirement) : planView());
   showNotice();
   if (state.view !== 'detail') return;
+  if (reading) {
+    placeDocument();
+    state.scrollMode = 'auto';
+    return;
+  }
   // The page moves to the next entry to work on when it may still do so — after the requirement was opened or a status changed — and stays where it is otherwise: the user folded a node, or had moved the page.
   // The next entry to work on is always marked, so that the user sees where the page stands.
   if (state.autoScroll && state.autoScrollArmed && state.scrollMode !== 'keep') {
@@ -672,6 +904,11 @@ function render() {
 function showView(view) {
   state.view = view;
   state.form = null;
+  // The requirement opens on its list; a document that was read is closed with the view.
+  if (view !== 'detail' && state.doc !== null) {
+    revokeImages();
+    state.doc = null;
+  }
   // Opening a requirement lets the page move to the next entry to work on again.
   if (view === 'detail') {
     state.autoScrollArmed = true;
@@ -696,6 +933,12 @@ async function start() {
   find('[data-testid=view-detail]').addEventListener('click', () => showView('detail'));
   // The page stops moving by itself once the user moves it.
   main.addEventListener('scroll', pageMovedByUser);
+  main.addEventListener('click', (event) => {
+    const link = event.target.closest?.('a[data-document]');
+    if (!link) return;
+    event.preventDefault();
+    followDocumentLink(link);
+  });
   main.addEventListener('wheel', pageMovedByUser, { passive: true });
   main.addEventListener('touchmove', pageMovedByUser, { passive: true });
   main.addEventListener('keydown', (event) => {

@@ -80,12 +80,12 @@ test('看板 Hotfix：the tree states the Hotfix entries of a requirement with t
   const [entry] = tree.json.requirements[0].hotfixes;
   assert.match(entry.id, /^[0-9a-f-]{36}$/);
   const { id, steps, ...head } = entry;
-  assert.deepEqual(head, { code: 'HOTFIX1', status: 'doing', symbol: '🔶', word: '修复中', title: '看板的列太窄', path: '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md' });
+  assert.deepEqual(head, { code: 'HOTFIX1', status: 'doing', symbol: '🔶', word: '修复中', title: '看板的列太窄', path: '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md', line: RECORD.split('\n').findIndex((line) => line.startsWith('## HOTFIX1')) + 1 });
   assert.deepEqual(
-    steps.map((step) => [step.code, step.status, step.symbol, step.word, step.title]),
+    steps.map((step) => [step.code, step.status, step.symbol, step.word, step.title, step.line]),
     [
-      ['HOTFIX1.1', 'done', '✅', '已完成', '样式'],
-      ['HOTFIX1.2', 'todo', '⬜', '待开始', '计划视图'],
+      ['HOTFIX1.1', 'done', '✅', '已完成', '样式', RECORD.split('\n').findIndex((line) => line.includes('**HOTFIX1.1**')) + 1],
+      ['HOTFIX1.2', 'todo', '⬜', '待开始', '计划视图', RECORD.split('\n').findIndex((line) => line.includes('**HOTFIX1.2**')) + 1],
     ],
   );
   // The entries are registered by the run of sync that precedes the read.

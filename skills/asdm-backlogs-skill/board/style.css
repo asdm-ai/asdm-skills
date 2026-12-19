@@ -59,6 +59,11 @@
   box-sizing: border-box;
 }
 
+/* What the page hides stays hidden, whatever display its class states */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -534,13 +539,346 @@ select {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-/* The view of a requirement */
+/* The view of a requirement takes the whole width of the page */
 .detail {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 1040px;
-  margin: 0 auto;
+}
+
+/* The reading view: the entries as a compact tree at the left, the document at the right */
+.split {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.tree-pane {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 82px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.tree-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 4px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.tree-pane-head .btn {
+  padding: 2px 8px;
+  font-size: 13px;
+}
+
+.tree-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 0;
+}
+
+.tree-view-list,
+.tree-node .children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree-node .children,
+.tree-group .children {
+  margin-left: 14px;
+  border-left: 1px solid var(--border);
+}
+
+.tree-group {
+  padding: 6px 0 2px 10px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.tree-group > .children {
+  margin-top: 2px;
+}
+
+.node-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.node-main:hover {
+  background: var(--surface-2);
+}
+
+.node-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tree-node .fold,
+.tree-node .fold-space {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dot.status-todo {
+  background: var(--todo);
+}
+
+.dot.status-doing {
+  background: var(--doing);
+}
+
+.dot.status-done {
+  background: var(--done);
+}
+
+.dot.status-blocked {
+  background: var(--blocked);
+}
+
+.dot.status-cancelled {
+  background: var(--cancelled);
+}
+
+.tree-node .code {
+  flex: none;
+  font-size: 12px;
+}
+
+.tree-node .node-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-node.level-step > .node-main {
+  color: var(--text-2);
+}
+
+.tree-node.is-current > .node-main {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--text);
+}
+
+.tree-node.is-current > .node-main .node-title {
+  font-weight: 600;
+}
+
+/* The document at the right of the tree */
+.doc-pane {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.doc-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--surface);
+}
+
+.doc-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.doc-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-tools {
+  display: flex;
+  flex: none;
+  gap: 14px;
+}
+
+.doc-body {
+  padding: 12px 32px 40px;
+  font-size: 15px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.doc-body > :first-child {
+  margin-top: 0;
+}
+
+.doc-body h1,
+.doc-body h2,
+.doc-body h3,
+.doc-body h4,
+.doc-body h5,
+.doc-body h6 {
+  margin: 1.5em 0 0.5em;
+  line-height: 1.35;
+}
+
+.doc-body h1 {
+  font-size: 1.6em;
+}
+
+.doc-body h2 {
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+  font-size: 1.35em;
+}
+
+.doc-body h3 {
+  font-size: 1.15em;
+}
+
+.doc-body h4,
+.doc-body h5,
+.doc-body h6 {
+  font-size: 1em;
+}
+
+.doc-body p,
+.doc-body ul,
+.doc-body ol {
+  margin: 0 0 0.8em;
+}
+
+.doc-body ul,
+.doc-body ol {
+  padding-left: 1.6em;
+}
+
+.doc-body li {
+  margin: 0.15em 0;
+}
+
+.doc-body li.task {
+  list-style: none;
+  margin-left: -1.4em;
+}
+
+.doc-body li.task input {
+  margin-right: 0.4em;
+  accent-color: var(--done);
+}
+
+.doc-body code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.doc-body pre {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  overflow-x: auto;
+}
+
+.doc-body pre code {
+  padding: 0;
+  background: none;
+}
+
+.doc-body blockquote {
+  margin: 0 0 0.8em;
+  padding: 4px 14px;
+  border-left: 3px solid var(--border);
+  border-radius: 0 6px 6px 0;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.doc-body blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.doc-body table {
+  display: block;
+  max-width: 100%;
+  margin: 0 0 1em;
+  border-collapse: collapse;
+  overflow-x: auto;
+  font-size: 14px;
+}
+
+.doc-body th,
+.doc-body td {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.doc-body th {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.doc-body hr {
+  margin: 20px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.doc-body img {
+  max-width: 100%;
+}
+
+.doc-body a {
+  color: var(--accent);
+}
+
+/* The block of the document that the entry opened it for */
+.doc-body [data-line].is-target {
+  border-radius: 0 6px 6px 0;
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+  transition: background 0.6s ease;
 }
 
 .detail-head {

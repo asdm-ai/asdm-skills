@@ -3,12 +3,12 @@
 // The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill and serves the page of the board. It listens on this machine only, and every call of its interface carries the access token of this start.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join, sep } from 'node:path';
+import { extname, isAbsolute, join, sep } from 'node:path';
 import { assignBacklog, backlogOf, checkedKind, checkedName, createBacklog, listBacklogs } from '../backlogs.mjs';
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
-import { titlesOf } from '../cli-inspect.mjs';
+import { suitesOf, titlesOf } from '../cli-inspect.mjs';
 import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
 import { kindOfCode } from '../codes.mjs';
 import { findSuiteEntry, scanSuite } from '../docs.mjs';
@@ -37,15 +37,20 @@ const PAGES = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/markdown.js', ['markdown.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
 
 const MAX_BODY = 64 * 1024;
+
+// The kinds of images a document may hold, by the end of their file names.
+const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 const SECURITY_HEADERS = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
-  'content-security-policy': "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  // The images of a document are shown from addresses the page makes itself.
+  'content-security-policy': "default-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
 // The texts of the command in the working languages.
@@ -159,6 +164,21 @@ function tree(ctx) {
   const { db, root, paths, lang } = ctx.workspace;
   const report = syncWorkspace(ctx.workspace);
   const titles = titlesOf(paths, root);
+  // Where every entry stands in its document — the line of its heading or of its checkbox, the first line for a feature document or a Plan — and the Plan of every requirement, so that the page can open a document at an entry.
+  const lines = new Map();
+  const plans = new Map();
+  const place = (entry, line) => lines.set(`${storePath(root, entry.path)}|${entry.code}`, line);
+  const visit = (entry, line) => {
+    place(entry, line);
+    for (const task of entry.tasks ?? []) visit(task, task.line);
+    // The verification steps of a Hotfix entry belong to it directly.
+    for (const step of entry.steps ?? []) place(step, step.line);
+  };
+  for (const suite of suitesOf(paths, root, [])) {
+    if (suite.files.plan !== null) plans.set(suite.code, storePath(root, join(suite.path, suite.files.plan)));
+    for (const feature of suite.features) visit(feature, 1);
+    for (const entry of suite.hotfix?.entries ?? []) visit(entry, entry.line);
+  }
   const children = new Map();
   for (const item of listRows(db, 'item')) {
     if (item.deleted_at !== null) continue;
@@ -176,6 +196,8 @@ function tree(ctx) {
     word: wordsOf(item.status, lang, { kind: item.kind }),
     title: titles.get(`${item.path}|${item.code}`) ?? null,
     path: item.path,
+    // The line of the document the entry stands at, for opening the document there.
+    line: lines.get(`${item.path}|${item.code}`) ?? 1,
   });
   const count = (entries, status) => entries.filter((entry) => entry.status === status).length;
   const requirements = kids(null)
@@ -200,6 +222,8 @@ function tree(ctx) {
         slug: reserved ? slugOfReservation(item) : null,
         backlog: plan ? { id: plan.id, name: plan.name, kind: plan.kind } : null,
         progress: { tasks: tasks.length, tasksDone: count(tasks, 'done'), steps: steps.length, stepsDone: count(steps, 'done') },
+        // The Plan of the requirement, which states its status; `null` when there is none.
+        plan: plans.get(item.code) ?? null,
         features,
         // The Hotfix entries of the requirement with their verification steps.
         hotfixes: kids(item.id)
@@ -316,12 +340,44 @@ async function openDocument(ctx, body) {
   return { path: relative, opened: await ctx.openDocument(file) };
 }
 
+/**
+ * A file of the requirement suites that `path` names relative to the root of
+ * the workspace: its absolute path and its path as the store writes it. Only
+ * a file inside `backlogs/` is served — a path that climbs out, a file of
+ * another kind of place or a file that is not there is refused.
+ */
+function documentFile(ctx, url) {
+  const { root, paths } = ctx.workspace;
+  const relative = url.searchParams.get('path');
+  if (typeof relative !== 'string' || relative === '' || relative.includes('..') || isAbsolute(relative)) throw badRequest('path must name a file of the requirement suites');
+  const file = join(root, relative);
+  if (!file.startsWith(`${paths.backlogs}${sep}`)) throw badRequest('path must name a file of the requirement suites');
+  if (!existsSync(file) || !statSync(file).isFile()) throw notFound(`there is no file at ${relative}`);
+  return { file, relative: storePath(root, file) };
+}
+
+/** `GET /api/doc?path=<path>`: the text of a Markdown document of the requirement suites, for the board to show it. */
+function documentOf(ctx, url) {
+  const { file, relative } = documentFile(ctx, url);
+  if (!/\.md$/i.test(relative)) throw badRequest('the board shows Markdown documents only');
+  return { path: relative, text: readFileSync(file, 'utf8') };
+}
+
+/** `GET /api/doc-image?path=<path>`: an image a document refers to, with its type; the page fetches it with the token and shows it from a local address. */
+function sendImage(ctx, res, url) {
+  const { file, relative } = documentFile(ctx, url);
+  const type = IMAGE_TYPES[extname(relative).toLowerCase()];
+  if (!type) throw notFound(`the file at ${relative} is not an image`);
+  send(res, 200, readFileSync(file), { 'content-type': type });
+}
+
 /** Answers a call of the interface: the reads, then the writes with the body of the request. */
 async function route(ctx, req, url) {
   const key = `${req.method} ${url.pathname}`;
   if (key === 'GET /api/tree') return tree(ctx);
   if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db) };
   if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal' };
+  if (key === 'GET /api/doc') return documentOf(ctx, url);
   const writes = {
     'POST /api/status': setStatus,
     'POST /api/backlogs': createPlan,
@@ -351,6 +407,10 @@ async function handle(ctx, req, res) {
       if (req.method !== 'GET') {
         const origin = req.headers.origin;
         if (origin !== undefined && !ctx.origins.has(origin)) throw new HttpError(403, 'the call does not come from the board');
+      }
+      if (url.pathname === '/api/doc-image') {
+        sendImage(ctx, res, url);
+        return;
       }
       sendJson(res, 200, await route(ctx, req, url));
       return;
