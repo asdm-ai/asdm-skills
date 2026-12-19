@@ -557,8 +557,11 @@ select {
   gap: 0;
 }
 
-/* The toolbar below the head: the ways of folding at the left, the tools of the requirement at the right */
+/* The toolbar below the head: the ways of folding at the left, the tools of the requirement at the right. It sticks below the bar of one line, so that it stays in the page however far the page scrolls. */
 .req-toolbar {
+  position: sticky;
+  top: var(--bar-height);
+  z-index: 5;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -583,7 +586,7 @@ select {
   font-size: 13px;
 }
 
-/* The bar that takes the place of the head of the requirement once the head has scrolled away: one line with what is needed to know where the page is */
+/* The bar that takes the place of the head of the requirement once the head has scrolled away: one line with what is needed to know where the page is. It stands first in the view and takes no room, so that it is at the top of the page whenever it is shown. */
 .compact-head {
   position: sticky;
   top: 0;
@@ -592,7 +595,7 @@ select {
   align-items: center;
   gap: 12px;
   height: var(--bar-height);
-  margin-top: calc(-1 * var(--bar-height));
+  margin-bottom: calc(-1 * var(--bar-height));
   padding: 0 16px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);

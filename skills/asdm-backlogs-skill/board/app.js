@@ -617,22 +617,26 @@ function scrollToNext() {
 }
 
 /**
- * How much of the top of the page the bar of the requirement covers when the
- * page stands at `scrollTop`: the bar is shown once the head of the
- * requirement has scrolled away, and what the page scrolls to has to stay
- * below it.
+ * How much of the top of the page is covered when the page stands at
+ * `scrollTop`: the bar of one line that takes the place of the head of the
+ * requirement, and below it the toolbar — which sticks below that bar and
+ * stays in the page however far it scrolls. The bar takes the place of the
+ * head from the moment the toolbar sticks, once what is left of the head is
+ * as high as the bar, so that the two change places without a gap. What the
+ * page scrolls to has to stay below both.
  */
 function barHeight(scrollTop) {
   const head = main.querySelector('.detail-head');
   const bar = main.querySelector('[data-testid=compact-head]');
-  return head && bar && scrollTop >= head.offsetHeight - 1 ? bar.offsetHeight : 0;
+  const toolbar = main.querySelector('.req-toolbar');
+  return head && bar && toolbar && scrollTop >= head.offsetHeight - bar.offsetHeight - 1 ? bar.offsetHeight + toolbar.offsetHeight : 0;
 }
 
-/** Shows the bar of the requirement once its head has scrolled away, and hides it again at the top of the page; what sticks in the page follows the bar. */
+/** Shows the bar of the requirement from the moment the toolbar sticks below it, and hides it again at the top of the page; what sticks in the page follows both. */
 function updateCompactHead() {
-  const shown = barHeight(main.scrollTop) > 0;
-  main.querySelector('[data-testid=compact-head]')?.classList.toggle('is-shown', shown);
-  main.style.setProperty('--compact-top', shown ? `${barHeight(main.scrollTop)}px` : '0px');
+  const height = barHeight(main.scrollTop);
+  main.querySelector('[data-testid=compact-head]')?.classList.toggle('is-shown', height > 0);
+  main.style.setProperty('--compact-top', `${height}px`);
 }
 
 /** Where the page stands before it is drawn again: the row the user works on, or else the first row in view, with its distance from the top of the page. */
@@ -693,6 +697,15 @@ function detailView(requirement) {
   return h(
     'section',
     { class: 'detail', 'data-testid': 'detail', 'data-req': requirement.code },
+    // Once the head has scrolled away, a bar of one line takes its place. It stands first, so that it is at the top of the page whenever it is shown.
+    h(
+      'div',
+      { class: 'compact-head', 'data-testid': 'compact-head' },
+      h('button', { type: 'button', class: 'btn btn-ghost', 'aria-label': t('back'), onclick: () => showView('plan') }, '←'),
+      h('span', { class: 'head-code' }, requirement.code),
+      h('h2', {}, requirement.title ?? t('noTitle')),
+      h('span', { class: `req-status status-${requirement.status}` }, `${requirement.symbol} ${requirement.word}`),
+    ),
     h(
       'header',
       { class: 'detail-head' },
@@ -705,17 +718,8 @@ function detailView(requirement) {
         h('div', { class: `req-status status-${requirement.status}` }, `${requirement.symbol} ${requirement.word}`),
       ),
     ),
-    // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only.
+    // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
     requirementToolbar(requirement),
-    // Once the head has scrolled away, a bar of one line takes its place.
-    h(
-      'div',
-      { class: 'compact-head', 'data-testid': 'compact-head' },
-      h('button', { type: 'button', class: 'btn btn-ghost', 'aria-label': t('back'), onclick: () => showView('plan') }, '←'),
-      h('span', { class: 'head-code' }, requirement.code),
-      h('h2', {}, requirement.title ?? t('noTitle')),
-      h('span', { class: `req-status status-${requirement.status}` }, `${requirement.symbol} ${requirement.word}`),
-    ),
     // By default the entries are the list; once a document was opened, they shrink into a tree at the left and the document stands at the right.
     state.doc === null
       ? h(
