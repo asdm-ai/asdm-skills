@@ -7,6 +7,7 @@ import { assignBacklog, createBacklog, listBacklogs } from './backlogs.mjs';
 import { isReservation, requirementByCode, slugOfReservation } from './cli-create.mjs';
 import { childItem, ISSUE_LINES, missingOf } from './cli-sync.mjs';
 import { compareItems, formatCode, kindOfCode, mustParseCode } from './codes.mjs';
+import { expectedFiles } from './files.mjs';
 import { scanSuite, statusFromWords } from './docs.mjs';
 import { CommandError, parseOptions, usage } from './options.mjs';
 import { storePath } from './paths.mjs';
@@ -105,8 +106,10 @@ function statusOf(value, lang) {
  * `check`: reports, without changing anything, the problems of the
  * workspace — issues of the documents, entries that could not be read in
  * the documents of their requirement, codes that appear twice or that the
- * ledger holds for another record, work sessions open for more than a day
- * and statuses that changed on both sides. What a run of `sync` would settle
+ * ledger holds for another record, work sessions open for more than a day,
+ * files and directories that no convention covers, links in documents that
+ * reach no file, Git LFS objects that were not downloaded and statuses that
+ * changed on both sides. What a run of `sync` would settle
  * — including the entries it would mark as deleted — is counted apart.
  * Returns the exit code 1 when there is a problem.
  */
@@ -145,6 +148,14 @@ export function check({ args = [], cwd, stdout }) {
     };
     const suites = suitesOf(paths, root, report.issues);
     for (const suite of suites) {
+      // The files of the suite: what no convention covers, the links that reach no file and the Git LFS objects that were not downloaded.
+      const owner = requirementByCode(db, suite.code);
+      if (owner && !isReservation(owner)) {
+        const scanned = expectedFiles(db, root, storePath(root, suite.path));
+        for (const path of scanned.unattributed) report.issues.push({ type: 'file-unattributed', path });
+        for (const broken of scanned.broken) report.issues.push({ type: 'link-broken', document: broken.path, target: broken.target });
+        for (const path of scanned.pointers) report.issues.push({ type: 'lfs-pointer', path });
+      }
       for (const issue of suite.issues) {
         if (issue.type === 'duplicate-feature') report.codes.push({ type: 'code-duplicate', path: storePath(root, issue.path), code: issue.code });
         else report.issues.push({ ...issue, path: storePath(root, issue.path ?? suite.path) });

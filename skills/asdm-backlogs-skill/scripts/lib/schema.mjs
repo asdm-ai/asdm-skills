@@ -49,8 +49,8 @@ export const SOURCES = ['cli', 'board', 'ui-agent', 'document', 'ledger', 'migra
 /** The types of a file that is linked to an item, by what the file holds. */
 export const FILE_TYPES = ['doc', 'report', 'evidence', 'image', 'other'];
 
-/** The roles a file takes for the item it is linked to. */
-export const FILE_ROLES = ['solution', 'plan', 'feature', 'hotfix', 'review-log', 'evidence', 'test-report', 'screenshots', 'asset'];
+/** The roles a file takes for the item it is linked to: a document of a requirement that is neither its Plan nor its Solution — a draft, for one — is a document. */
+export const FILE_ROLES = ['solution', 'plan', 'feature', 'hotfix', 'review-log', 'document', 'evidence', 'test-report', 'screenshots', 'asset'];
 
 /** How a file came to be linked to an item: by the convention of the directories, by a link in a document, or by a command that named it. */
 export const FILE_SOURCES = ['convention', 'link', 'explicit'];
@@ -189,7 +189,7 @@ CREATE TABLE IF NOT EXISTS item_file (
   item_id    TEXT NOT NULL REFERENCES item (id),
   path       TEXT NOT NULL,
   type       TEXT NOT NULL CHECK (type IN ('doc', 'report', 'evidence', 'image', 'other')),
-  role       TEXT NOT NULL CHECK (role IN ('solution', 'plan', 'feature', 'hotfix', 'review-log', 'evidence', 'test-report', 'screenshots', 'asset')),
+  role       TEXT NOT NULL CHECK (role IN ('solution', 'plan', 'feature', 'hotfix', 'review-log', 'document', 'evidence', 'test-report', 'screenshots', 'asset')),
   source     TEXT NOT NULL CHECK (source IN ('convention', 'link', 'explicit')),
   referrer   TEXT NOT NULL DEFAULT '',
   rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),

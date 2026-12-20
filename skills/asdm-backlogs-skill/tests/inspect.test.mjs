@@ -151,10 +151,15 @@ test('检查：missing documents and codes that appear twice are reported', { sk
   assert.match(twice.stdout, /^编号冲突（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-login\.md：特性 FT01 出现两次，只登记了排在前面的那份\n待同步（运行 sync 处理）：状态 0 处、进度概要 1 份、删除标记 0 个、账本记录 0 条\n/);
   rmSync(copy);
   rmSync(workspace.feature);
-  // A document that is gone is not a problem: a run of sync marks its entries as deleted.
+  // A document that is gone is not a problem by itself — a run of sync marks its entries as deleted —, but the links that reached it are broken until the progress summary of the Plan is written again.
   const gone = await call(workspace.root, ['check']);
-  assert.equal(gone.code, 0);
-  assert.match(gone.stdout, /^没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 1 份、删除标记 3 个、账本记录 0 条\n/);
+  assert.equal(gone.code, 1);
+  assert.match(gone.stdout, /^文档问题（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-Plan-demo\.md：指向 \.\/REQ001-FT01-login\.md 的链接没有可以打开的文件\n待同步（运行 sync 处理）：状态 0 处、进度概要 1 份、删除标记 3 个、账本记录 0 条\n/);
+  // Once sync ran, the entries are marked as deleted and the summary no longer links to the document.
+  assert.equal((await call(workspace.root, ['sync'])).code, 0);
+  const settled = await call(workspace.root, ['check']);
+  assert.equal(settled.code, 0);
+  assert.match(settled.stdout, /^没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、删除标记 0 个、账本记录 0 条\n/);
   // The ledger of another clone names a requirement whose code is held by another record.
   writeFileSync(workspace.feature, FEATURE);
   const ledger = join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl');

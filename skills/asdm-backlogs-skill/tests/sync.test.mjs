@@ -384,7 +384,7 @@ test('删除：a document that is gone and an entry that left its document are m
   const twice = await sync(workspace.root);
   assert.equal(twice.code, 1);
   assert.match(twice.stdout, /编号冲突（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-second\.md：特性 FT01 出现两次，只登记了排在前面的那份\n/);
-  assert.doesNotMatch(twice.stdout, /标记删除/);
+  assert.doesNotMatch(twice.stdout, /^标记删除：/m);
   assert.ok(workspace.items().every((item) => item.deleted_at === null));
 });
 

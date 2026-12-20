@@ -137,11 +137,13 @@ test('预估与计划：an estimate takes hours of 0 or more and is recorded on 
   assert.match(lines[8], /^实际工作时长：0 小时$/);
   assert.equal(lines[9], '上游依赖：TASK1.1（✅ 已完成）');
   assert.equal(lines[10], '下游依赖：—');
-  assert.equal(lines[11], '变迁：');
+  // A task without evidence has no file linked to it; the feature document belongs to the feature.
+  assert.equal(lines[11], '关联文件：—');
+  assert.equal(lines[12], '变迁：');
   // The entry has its event of creation and that of its estimate.
-  assert.match(lines[12], /^- \d{4}-\d{2}-\d{2} \d{2}:\d{2}  创建（未知，文档）$/);
-  assert.match(lines[13], /^- \d{4}-\d{2}-\d{2} \d{2}:\d{2}  预估（agent，命令行）$/);
-  assert.equal(lines[14], '');
+  assert.match(lines[13], /^- \d{4}-\d{2}-\d{2} \d{2}:\d{2}  创建（未知，文档）$/);
+  assert.match(lines[14], /^- \d{4}-\d{2}-\d{2} \d{2}:\d{2}  预估（agent，命令行）$/);
+  assert.equal(lines[15], '');
   const depended = await suite.run(['show', 'TASK1.1']);
   assert.match(depended.stdout, /^下游依赖：TASK1\.2（⬜ 待开始）\n/m);
   assert.match(depended.stdout, /^- \d{4}-\d{2}-\d{2} \d{2}:\d{2}  状态 ⬜ 待开始 → 🔶 进行中（agent，命令行）\n/m);
@@ -154,5 +156,5 @@ test('an English workspace states the sessions and the tracking in English', { s
   assert.equal((await suite.run(['work', 'list', '--open'])).stdout.split('\n')[1], '1 work session(s), 1 of them open');
   assert.match((await suite.run(['work', 'stop', 'TASK1.1'])).stdout, /^TASK1\.1: work session closed \(.+\), 0 hour\(s\) in this session\n$/);
   assert.equal((await suite.run(['estimate', 'TASK1.1', '2'])).stdout, 'TASK1.1: estimate 2 hour(s)\n');
-  assert.match((await suite.run(['show', 'TASK1.1'])).stdout, /^TASK1\.1  建页\nStatus: 🔶 In progress\nCreated: .+\nReview passed: —\nPlanned: —\nStarted: .+\nCompleted: —\nEstimate: 2 hour\(s\)\nWorked: 0 hour\(s\)\nDepends on: —\nNeeded by: —\nEvents:\n- .+  created \(unknown, document\)\n- .+  status ⬜ Not started → 🔶 In progress \(agent, command line\)\n- .+  work session \(agent, command line\)\n- .+  estimate \(agent, command line\)\n$/);
+  assert.match((await suite.run(['show', 'TASK1.1'])).stdout, /^TASK1\.1  建页\nStatus: 🔶 In progress\nCreated: .+\nReview passed: —\nPlanned: —\nStarted: .+\nCompleted: —\nEstimate: 2 hour\(s\)\nWorked: 0 hour\(s\)\nDepends on: —\nNeeded by: —\nFiles linked: —\nEvents:\n- .+  created \(unknown, document\)\n- .+  status ⬜ Not started → 🔶 In progress \(agent, command line\)\n- .+  work session \(agent, command line\)\n- .+  estimate \(agent, command line\)\n$/);
 });

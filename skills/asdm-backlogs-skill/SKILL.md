@@ -44,6 +44,9 @@ asdm-backlogs estimate <code> <hours>                         # the estimate of 
 asdm-backlogs schedule <code> [--start <day>] [--end <day>]    # the planned period of an entry
 asdm-backlogs review passed <code>                             # record that the review of an entry passed
 asdm-backlogs show <code>                                      # the status, the times, the hours, the dependencies and the events of an entry
+asdm-backlogs files <code> [--req REQnnn]                        # the files linked to an entry, by their type
+asdm-backlogs attach <code> <path> [--role <role>] [--type <type>]  # link a file no convention covers to an entry
+asdm-backlogs detach <code> <path>                             # take the link away that a command made
 asdm-backlogs dep add <code> depends_on <other>                # make an entry depend on another one; a circle is refused
 asdm-backlogs dep remove <code> depends_on <other>             # take a dependency away
 asdm-backlogs dep list [<code>]                                # the dependencies, or those of one entry

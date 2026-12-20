@@ -4,6 +4,8 @@
 import { compareCodes } from './codes.mjs';
 import { titlesOf } from './cli-inspect.mjs';
 import { statusLabel } from './cli-status.mjs';
+import { filesOf } from './files.mjs';
+import { fileLines } from './cli-files.mjs';
 import { CommandError } from './options.mjs';
 import { changeRow, transaction } from './schema.mjs';
 import { checkedDay, checkedHours, clock, displayHours, displayTime, estimateOf, eventsOf, HOUR_MS, parseArguments, plannedOf, recordEvent, resolveEntry, workedTotalMs } from './tracking.mjs';
@@ -38,6 +40,8 @@ const TEXT = {
     worked: '实际工作时长：',
     upstream: '上游依赖：',
     downstream: '下游依赖：',
+    files: '关联文件：',
+    noFiles: '—',
     events: '变迁：',
     pending: (codes) => codes.join('、'),
     none: '—',
@@ -74,6 +78,8 @@ const TEXT = {
     worked: 'Worked: ',
     upstream: 'Depends on: ',
     downstream: 'Needed by: ',
+    files: 'Files linked: ',
+    noFiles: '—',
     events: 'Events:',
     pending: (codes) => codes.join(', '),
     none: '—',
@@ -181,6 +187,7 @@ export function show({ args = [], cwd, stdout }) {
     const hours = (ms) => text.hours(displayHours(ms));
     const estimate = estimateOf(db, item);
     const depends = dependenciesOf(db, item);
+    const linked = filesOf(db, root, item.id);
     const dependency = (other) => `${other.code}（${statusLabel(other.status, lang, other.kind)}）`;
     const lines = [
       text.title(item.code, title ?? text.dash),
@@ -194,6 +201,8 @@ export function show({ args = [], cwd, stdout }) {
       `${text.worked}${hours(workedTotalMs(db, item))}`,
       `${text.upstream}${depends.upstream.length === 0 ? text.dash : depends.upstream.map(dependency).join(text.list)}`,
       `${text.downstream}${depends.downstream.length === 0 ? text.dash : depends.downstream.map(dependency).join(text.list)}`,
+      // The files linked to the entry, by their type; a line with a dash when there is none.
+      ...(linked.length === 0 ? [`${text.files}${text.noFiles}`] : [text.files, ...fileLines(linked, lang)]),
       text.events,
       ...eventsOf(db, item.id).map((event) => text.event(displayTime(event.at), text.kinds[event.kind] ?? event.kind, event.kind === 'status' ? `${statusLabel(event.from_status, lang, item.kind)} → ${statusLabel(event.to_status, lang, item.kind)}` : '', text.actors[event.actor] ?? event.actor, text.sources[event.source] ?? event.source, event.reason)),
     ];

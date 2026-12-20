@@ -14,6 +14,7 @@ import { planStatus, writePlanStatus, writeProgress } from './progress.mjs';
 import { changeRow, getRow, insertRow, listRows, newGuid, transaction } from './schema.mjs';
 import { decideSync, symbolOf, wordsOf, writeStatus } from './status.mjs';
 import { changeStatus, markDeleted, recordEvent } from './tracking.mjs';
+import { expectedFiles, syncFiles } from './files.mjs';
 import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 
@@ -35,6 +36,9 @@ export const ISSUE_LINES = {
     'code-taken': (conflict) => `${conflict.code} 的编号已被另一条记录占用，账本里的这条记录没有导入（标识 ${conflict.id}）`,
     'code-duplicate': (issue) => `${issue.path}：特性 ${issue.code} 出现两次，只登记了排在前面的那份`,
     'ledger-unreadable': (issue) => `账本无法读取：${issue.message}`,
+    'file-unattributed': (issue) => `${issue.path}：无法归属的文件或目录，不在目录约定覆盖的范围内；用 asdm-backlogs attach 登记`,
+    'link-broken': (issue) => `${issue.document}：指向 ${issue.target} 的链接没有可以打开的文件`,
+    'lfs-pointer': (issue) => `${issue.path}：Git LFS 对象还没有下载，文件是指针文本`,
   },
   'en-US': {
     'file-of-another-requirement': (issue) => `${issue.path}: its name carries the requirement ${issue.found}; the directory is ${issue.expected}`,
@@ -52,6 +56,9 @@ export const ISSUE_LINES = {
     'code-taken': (conflict) => `${conflict.code} is taken by another record, so this record of the ledger was not imported (identifier ${conflict.id})`,
     'code-duplicate': (issue) => `${issue.path}: feature ${issue.code} appears twice; only the one that sorts first was registered`,
     'ledger-unreadable': (issue) => `the ledger cannot be read: ${issue.message}`,
+    'file-unattributed': (issue) => `${issue.path}: a file or directory that no convention covers; link it with asdm-backlogs attach`,
+    'link-broken': (issue) => `${issue.document}: the link to ${issue.target} reaches no file`,
+    'lfs-pointer': (issue) => `${issue.path}: its Git LFS object was not downloaded; the file is the pointer`,
   },
 };
 
@@ -86,6 +93,8 @@ const TEXT = {
     missing: '文件缺失',
     deleted: '标记删除',
     restored: '恢复',
+    files: '关联文件',
+    filesChanged: (result) => `新增 ${result.added}、恢复 ${result.restored}、更新 ${result.changed}、标记删除 ${result.deleted}`,
     entries: (codes, count) => `${codes}（共 ${count} 个条目）`,
     issues: '文档问题',
     unreadable: '读不出的状态',
@@ -122,6 +131,8 @@ const TEXT = {
     missing: 'Missing files',
     deleted: 'Marked as deleted',
     restored: 'Restored',
+    files: 'Files linked',
+    filesChanged: (result) => `${result.added} added, ${result.restored} restored, ${result.changed} changed, ${result.deleted} marked as deleted`,
     entries: (codes, count) => `${codes} (${count} entries)`,
     issues: 'Document issues',
     unreadable: 'a status that cannot be read',
@@ -148,7 +159,7 @@ export function childItem(db, rootId, code) {
 
 /** The report of one run of the command. */
 function newReport() {
-  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, deleted: [], restored: [], conflicts: [], missing: [], codes: [], issues: [], warnings: [], plans: 0, agents: false };
+  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, deleted: [], restored: [], conflicts: [], missing: [], codes: [], issues: [], warnings: [], files: { added: 0, restored: 0, changed: 0, deleted: 0 }, plans: 0, agents: false };
 }
 
 /** The status of an entry as a line of the report states it. */
@@ -420,6 +431,12 @@ export function syncWorkspace(workspace) {
           else report.issues.push({ ...issue, path: storePath(root, issue.path ?? path) });
         }
         syncSuite(ctx, suite);
+        // The files of the suite are linked to the entries they belong to; a reservation has no directory.
+        const requirement = requirementByCode(db, suite.code);
+        if (requirement && !isReservation(requirement)) {
+          const linked = syncFiles(db, root, storePath(root, suite.path));
+          for (const name of Object.keys(report.files)) report.files[name] += linked[name];
+        }
         suites.push(suite);
       } else {
         report.issues.push({ type: 'unrecognized', path: storePath(root, path) });
@@ -478,6 +495,7 @@ export function reportLines(report, lang) {
   );
   lines.push(...problemLines(report, lang));
   lines.push(...group(TEXT[lang].upstreamOpen, report.warnings.map((item) => TEXT[lang].handEditedInProgress(item.code, item.entries))));
+  if (Object.values(report.files).some((count) => count > 0)) lines.push(`${text.files}${text.colon}${text.filesChanged(report.files)}`);
   if (report.deleted.length > 0) lines.push(`${text.deleted}${text.colon}${text.entries(codesOf(report.deleted), report.deleted.length)}`);
   if (report.restored.length > 0) lines.push(`${text.restored}${text.colon}${text.entries(codesOf(report.restored), report.restored.length)}`);
   return lines;
