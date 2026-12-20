@@ -3,7 +3,7 @@
 // The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill, serves the page of the board and tells it when the files of the workspace changed. It listens on this machine only, and every call of its interface carries the access token of this start.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, join, sep } from 'node:path';
 import { assignRequirement, backlogOf, checkedName, createPlanOn, listBacklogs, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
@@ -17,7 +17,12 @@ import { CommandError, parseOptions } from '../options.mjs';
 import { storePath } from '../paths.mjs';
 import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
 import { decideSync, STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
-import { changeStatus } from '../tracking.mjs';
+import { changeStatus, estimateOf, HOUR_MS, openSessions, plannedOf, workedTotalMs } from '../tracking.mjs';
+import { isReady, waitingFor, WORK_KINDS } from '../ready.mjs';
+import { filesOf, isLfsPointer, typeOfFile } from '../files.mjs';
+import { readyEntries } from '../ready.mjs';
+import { OPEN_SESSION_LIMIT_MS } from '../tracking.mjs';
+import { titlesOf as titlesOfDocuments } from '../cli-inspect.mjs';
 import { openWorkspace, updateWorkspace, workspaceOf } from '../workspace.mjs';
 import { watchWorkspace } from './watch.mjs';
 
@@ -49,6 +54,23 @@ const PAGES = new Map([
 
 const MAX_BODY = 64 * 1024;
 
+// The files the page shows as text, by the end of their names: documents, logs, data and sources. HTML is one of them — it is shown as text, never rendered by the page.
+const TEXT_TYPES = new Set(['.md', '.txt', '.log', '.json', '.csv', '.tsv', '.html', '.htm', '.xml', '.yml', '.yaml', '.toml', '.ini', '.cfg', '.conf', '.sh', '.js', '.mjs', '.css', '.svg', '.properties', '.env']);
+
+// How much of a text file the page shows: beyond this it is cut off and the page says so, for the whole of it is to be opened with the system application.
+const TEXT_LIMIT_BYTES = 256 * 1024;
+const TEXT_LIMIT_LINES = 2000;
+
+/** How a file is shown on the page: a Markdown document, a text, an image, a PDF, or a file of another kind that is only named. */
+function kindOf(relative) {
+  const extension = extname(relative).toLowerCase();
+  if (extension === '.md') return 'markdown';
+  if (TEXT_TYPES.has(extension)) return 'text';
+  if (extension === '.pdf') return 'pdf';
+  if (IMAGE_TYPES[extension]) return 'image';
+  return 'other';
+}
+
 // How often a word is written to every open channel of the page, so that a connection that died is noticed by both sides.
 const HEARTBEAT_MS = 25_000;
 
@@ -59,7 +81,8 @@ const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   // The images of a document are shown from addresses the page makes itself.
-  'content-security-policy': "default-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  // A PDF is shown from an address of the page itself, which read the file; the images are shown the same way.
+  'content-security-policy': "default-src 'self'; img-src 'self' blob:; frame-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
 // The texts of the command in the working languages.
@@ -206,6 +229,28 @@ function tree(ctx) {
   // The entries under a requirement come by their code, whatever sequence number they were registered with.
   for (const group of children.values()) group.sort(compareItems);
   const kids = (id) => children.get(id) ?? [];
+  // The files linked to an entry, with their type and their size.
+  const filesView = (item) => filesOf(db, root, item.id).map((file) => ({ path: file.path, type: typeOfFile(file.path), size: file.size }));
+  // What the tracking holds about an entry: its estimate and the time worked on it, the times that follow its status, the entries it waits for, whether it can be started, and the files linked to it.
+  const tracking = (item) => {
+    const waiting = waitingFor(db, item).filter((other) => other.status !== 'done' && other.status !== 'cancelled');
+    const open = openSessions(db, item.id);
+    const planned = plannedOf(db, item);
+    return {
+      estimate: estimateOf(db, item),
+      worked: workedTotalMs(db, item) / HOUR_MS,
+      startedAt: item.started_at,
+      doneAt: item.done_at,
+      reviewedAt: item.reviewed_at,
+      planned: { start: planned.start, end: planned.end, from: planned.from },
+      waiting: waiting.map((other) => other.code),
+      ready: WORK_KINDS.includes(item.kind) ? isReady(db, item) : false,
+      // The work session that is open began then; the page counts the time from it.
+      workStartedAt: open.length === 0 ? null : open.map((session) => session.started_at).sort()[0],
+      files: filesView(item),
+      fileCount: filesView(item).length,
+    };
+  };
   const view = (item) => ({
     id: item.id,
     code: item.code,
@@ -217,6 +262,7 @@ function tree(ctx) {
     path: item.path,
     // The line of the document the entry stands at, for opening the document there.
     line: lines.get(`${item.path}|${item.code}`) ?? 1,
+    ...tracking(item),
   });
   const count = (entries, status) => entries.filter((entry) => entry.status === status).length;
   const requirements = kids(null)
@@ -250,7 +296,33 @@ function tree(ctx) {
           .map((entry) => ({ ...view(entry), steps: kids(entry.id).filter((child) => child.kind === 'step').map(view) })),
       };
     });
-  return { lang, mode: getMeta(db, 'mode') ?? 'personal', requirements, problems: problemLines(report, lang), inConflict: hasProblems(report) };
+  return { lang, mode: getMeta(db, 'mode') ?? 'personal', requirements, ...nextOf(ctx.workspace), problems: problemLines(report, lang), inConflict: hasProblems(report) };
+}
+
+/** The entries that can be started now — as the `next` command lists them — and the work sessions that are open, for the page. */
+function nextOf(workspace) {
+  const { db, root, paths } = workspace;
+  const plans = listBacklogs(db);
+  return {
+    next: readyEntries(db, { plans, titles: titlesOf(paths, root) }).map((entry) => ({ code: entry.code, title: entry.title, plan: entry.plan?.name ?? null, estimate: entry.estimate, depends: entry.depends.map((other) => other.code) })),
+    // A session that is open, with the time it began and the hours since then; a session open for more than a day is pointed out.
+    work: db
+      .prepare('SELECT work_log.started_at, item.code FROM work_log JOIN item ON item.id = work_log.item_id WHERE work_log.ended_at IS NULL AND item.deleted_at IS NULL ORDER BY work_log.started_at')
+      .all()
+      .map((session) => ({ code: session.code, startedAt: session.started_at, hours: (Date.now() - new Date(session.started_at).getTime()) / HOUR_MS, overdue: Date.now() - new Date(session.started_at).getTime() > OPEN_SESSION_LIMIT_MS })),
+  };
+}
+
+/** `GET /api/next`: the entries that can be started now, in the order of the `next` command, after the workspace was kept in step. */
+function nextEntries(ctx) {
+  syncWorkspace(ctx.workspace);
+  return { next: nextOf(ctx.workspace).next };
+}
+
+/** `GET /api/work`: the work sessions that are open, after the workspace was kept in step. */
+function workSessions(ctx) {
+  syncWorkspace(ctx.workspace);
+  return { work: nextOf(ctx.workspace).work };
 }
 
 /** The requirement a call names, after the workspace was kept in step; one that is not registered cannot be addressed. */
@@ -393,23 +465,34 @@ function createReq(ctx, body) {
   return { code: created.code, path: storePath(root, created.dir), reservation: created.reservation, problems: problemLines(report, lang) };
 }
 
-/** `POST /api/open` `{ req, code }`: opens the document of an entry with the application the system opens Markdown files with — the Plan of a requirement, or the feature document of a feature, a task or a step. */
+/**
+ * `POST /api/open` `{ req, code? }` or `{ path }`: opens a document of the
+ * requirement suites with the application the system opens files of its
+ * kind with — the Plan of a requirement, the feature document of a
+ * feature, a task or a step, or any file of the suites by its path: an
+ * evidence, a report or a picture.
+ */
 async function openDocument(ctx, body) {
   const { db, root, paths } = ctx.workspace;
-  const req = textOf(body, 'req');
-  const code = textOf(body, 'code', { required: false });
-  if (code !== undefined && !kindOfCode(code)) throw badRequest('code must be a code, for example FT01 or TASK1.1');
-  const requirement = requirementOf(ctx, req);
-  if (isReservation(requirement)) throw notFound(`${req} is reserved and has no documents yet`);
   let relative;
-  if (code === undefined) {
-    const plan = scanSuite(join(root, requirement.path)).files.plan;
-    if (plan === null) throw notFound(`${req} has no Plan`);
-    relative = `${requirement.path}/${plan}`;
+  if (body.path !== undefined) {
+    // Only a file inside the requirement suites is opened, whatever the call says.
+    relative = documentFile(ctx, new URL(`http://board.internal/?path=${encodeURIComponent(textOf(body, 'path'))}`)).relative;
   } else {
-    const item = childItem(db, requirement.id, code);
-    if (!item) throw notFound(`there is no entry ${code} in ${req}`);
-    relative = item.path;
+    const req = textOf(body, 'req');
+    const code = textOf(body, 'code', { required: false });
+    if (code !== undefined && !kindOfCode(code)) throw badRequest('code must be a code, for example FT01 or TASK1.1');
+    const requirement = requirementOf(ctx, req);
+    if (isReservation(requirement)) throw notFound(`${req} is reserved and has no documents yet`);
+    if (code === undefined) {
+      const plan = scanSuite(join(root, requirement.path)).files.plan;
+      if (plan === null) throw notFound(`${req} has no Plan`);
+      relative = `${requirement.path}/${plan}`;
+    } else {
+      const item = childItem(db, requirement.id, code);
+      if (!item) throw notFound(`there is no entry ${code} in ${req}`);
+      relative = item.path;
+    }
   }
   // Only a document of the requirement suites is opened, whatever the store says.
   const file = join(root, relative);
@@ -433,11 +516,76 @@ function documentFile(ctx, url) {
   return { file, relative: storePath(root, file) };
 }
 
-/** `GET /api/doc?path=<path>`: the text of a Markdown document of the requirement suites, for the board to show it. */
-function documentOf(ctx, url) {
+/** A file of the requirement suites, with what is known of the file itself. */
+function fileOf(ctx, url) {
   const { file, relative } = documentFile(ctx, url);
-  if (!/\.md$/i.test(relative)) throw badRequest('the board shows Markdown documents only');
-  return { path: relative, text: readFileSync(file, 'utf8') };
+  return { file, relative, stats: statSync(file) };
+}
+
+/**
+ * `GET /api/doc?path=<path>`: a file of the requirement suites as the
+ * page shows it. A Markdown document comes as its text; a text comes as
+ * its text, cut off beyond 256 KB or 2000 lines — the answer then says so
+ * and states the whole number of lines —; an image, a PDF or a file of
+ * another kind is only named: the page fetches an image from
+ * `/api/doc-image`, and a PDF is read as the file itself. A Git LFS
+ * pointer whose object was not downloaded is said to be one. HTML is a
+ * text: the page never renders it.
+ */
+function documentOf(ctx, url) {
+  const { file, relative, stats } = fileOf(ctx, url);
+  const kind = kindOf(relative);
+  if (isLfsPointer(file)) return { path: relative, kind: 'lfs', size: stats.size };
+  if (kind !== 'markdown' && kind !== 'text') return { path: relative, kind, size: stats.size };
+  let bytes = readFileSync(file);
+  const whole = bytes.toString('utf8');
+  const total = whole.split(/\r?\n/).length;
+  const truncated = bytes.length > TEXT_LIMIT_BYTES || total > TEXT_LIMIT_LINES;
+  if (bytes.length > TEXT_LIMIT_BYTES) bytes = bytes.subarray(0, TEXT_LIMIT_BYTES);
+  let text = bytes.toString('utf8');
+  const lines = text.split(/\r?\n/);
+  if (lines.length > TEXT_LIMIT_LINES) text = lines.slice(0, TEXT_LIMIT_LINES).join('\n');
+  return { path: relative, kind, text, truncated, lines: truncated ? lines.slice(0, TEXT_LIMIT_LINES).length : total, total, size: stats.size };
+}
+
+/** A directory of the requirement suites that a call names — the directory of the requirement suites itself when none is named —, with its absolute path and its path as the store writes it; only a directory inside `backlogs/` is listed. */
+function directoryOf(ctx, url) {
+  const { root, paths } = ctx.workspace;
+  const given = url.searchParams.get('path') ?? storePath(root, paths.backlogs);
+  if (typeof given !== 'string' || given === '' || given.includes('..') || isAbsolute(given)) throw badRequest('path must name a directory of the requirement suites');
+  const dir = join(root, given);
+  if (dir !== paths.backlogs && !dir.startsWith(`${paths.backlogs}${sep}`)) throw badRequest('path must name a directory of the requirement suites');
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) throw notFound(`there is no directory at ${given}`);
+  return { dir, relative: storePath(root, dir) };
+}
+
+/**
+ * `GET /api/files?path=<path>`: the files and the directories a
+ * directory of the requirement suites holds, without the ones whose name
+ * starts with a dot — each with its kind, its type and its size. The files
+ * of the directory come first, then its directories, each by the code
+ * points of its name.
+ */
+function filesIn(ctx, url) {
+  const { dir, relative } = directoryOf(ctx, url);
+  const entries = readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => !entry.name.startsWith('.'))
+    .map((entry) => {
+      const path = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) return { name: entry.name, path, directory: true };
+      if (!entry.isFile()) return null;
+      return { name: entry.name, path, directory: false, kind: kindOf(path), type: typeOfFile(path), size: statSync(join(dir, entry.name)).size };
+    })
+    .filter(Boolean);
+  const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  return { path: relative, entries: [...entries.filter((entry) => !entry.directory).sort(byName), ...entries.filter((entry) => entry.directory).sort(byName)] };
+}
+
+/** A PDF is sent as the file itself, for the page to show it in its own viewer; a pointer whose object was not downloaded is not a PDF. */
+function sendPdf(ctx, res, url) {
+  const { file, relative } = fileOf(ctx, url);
+  if (kindOf(relative) !== 'pdf' || isLfsPointer(file)) throw notFound(`the file at ${relative} is not a PDF that was downloaded`);
+  send(res, 200, readFileSync(file), { 'content-type': 'application/pdf' });
 }
 
 /** `GET /api/doc-image?path=<path>`: an image a document refers to, with its type; the page fetches it with the token and shows it from a local address. */
@@ -456,6 +604,9 @@ async function route(ctx, req, url) {
   if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db).map((plan) => ({ ...planOf(plan), items: plan.items })) };
   if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal', workspace: workspaceOf(ctx.workspace), version: skillVersion() };
   if (key === 'GET /api/doc') return documentOf(ctx, url);
+  if (key === 'GET /api/files') return filesIn(ctx, url);
+  if (key === 'GET /api/next') return nextEntries(ctx);
+  if (key === 'GET /api/work') return workSessions(ctx);
   const writes = {
     'POST /api/status': setStatus,
     'POST /api/backlogs': createPlan,
@@ -543,6 +694,11 @@ async function handle(ctx, req, res) {
     }
     if (url.pathname === '/api/doc-image') {
       sendImage(ctx, res, url);
+      return;
+    }
+    // A PDF is read as the file itself; the page fetches it with the token.
+    if (url.pathname === '/api/doc' && /\.pdf$/i.test(url.searchParams.get('path') ?? '')) {
+      sendPdf(ctx, res, url);
       return;
     }
     sendJson(res, 200, await route(ctx, req, url));

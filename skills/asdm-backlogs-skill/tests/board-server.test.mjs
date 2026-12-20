@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -30,6 +30,12 @@ const FEATURE = `# REQ001 特性 1：登录
 `;
 
 const TOKEN = 'test-token-of-the-board';
+
+/** An entry of the tree without what the tracking holds about it — and without the keys named —: what the entry is. */
+function withoutTracking(entry, keys = []) {
+  const { estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, files, fileCount, ...rest } = entry;
+  return Object.fromEntries(Object.entries(rest).filter(([key]) => !keys.includes(key)));
+}
 
 /**
  * A workspace in a temporary directory — initialized, with a requirement and
@@ -166,7 +172,7 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
   const [requirement] = result.json.requirements;
   assert.equal(result.json.requirements.length, 1);
   assert.match(requirement.id, /^[0-9a-f-]{36}$/);
-  const { id, features, ...head } = requirement;
+  const { id, features, estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, files, fileCount, ...head } = requirement;
   assert.deepEqual(head, {
     code: 'REQ001',
     status: 'todo',
@@ -182,9 +188,19 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     plan: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md',
     line: 1,
   });
+  // What the tracking holds about an entry: no estimate and no work yet, no times, no period of its own, nothing it waits for, and the files linked to it — the documents of the requirement and the feature document the Plan links to.
+  assert.deepEqual([estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt], [0, 0, null, null, null, { start: null, end: null, from: null }, [], false, null]);
+  assert.deepEqual(files.map((file) => [file.path, file.type]), [
+    ['.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', 'doc'],
+    ['.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md', 'doc'],
+    ['.asdm/workspace/backlogs/REQ001/REQ001-Solution-demo.md', 'doc'],
+    ['.asdm/workspace/backlogs/REQ001/review-log.md', 'doc'],
+  ]);
+  assert.equal(fileCount, 4);
   assert.equal(features.length, 1);
   assert.match(features[0].id, /^[0-9a-f-]{36}$/);
-  const { id: featureId, tasks, ...featureHead } = features[0];
+  const { id: featureId, tasks } = features[0];
+  const featureHead = withoutTracking(features[0], ['id', 'tasks']);
   assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⏳', word: '待开始', title: '登录', path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', line: 1 });
   assert.deepEqual(tasks.map((task) => [task.code, task.title, task.status, task.word]), [
     ['TASK1.1', '建页', 'todo', '待开始'],
@@ -367,7 +383,7 @@ test('文档：the text of a Markdown document of the requirement suites is read
   const read = (path) => callApi(board, `/api/doc?path=${encodeURIComponent(path)}`);
   const document = await read('.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md');
   assert.equal(document.status, 200);
-  assert.deepEqual(document.json, { path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', text: FEATURE });
+  assert.deepEqual(document.json, { path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', kind: 'markdown', text: FEATURE, truncated: false, lines: FEATURE.split('\n').length, total: FEATURE.split('\n').length, size: Buffer.byteLength(FEATURE) });
   assert.equal((await read('.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md')).status, 200);
   assert.equal((await read('.asdm/workspace/backlogs/REQ001/REQ001-Plan-nothing.md')).status, 404);
   assert.equal((await read('.asdm/workspace/.data/backlogs.db')).status, 400);
@@ -513,4 +529,101 @@ test('路由：the page is served at the routes of the pages of the board, so th
   for (const path of ['/requirements', '/requirements/', '/requirements/XT001', '/requirements/REQ1', '/requirements/REQ001/XT01', '/requirements/REQ001/STEP1.1.1', '/requirements/REQ001/HOTFIX1.1', '/requirements/REQ001/REQ001', '/requirements/REQ001/FT01/TASK1.1']) {
     assert.equal((await callApi(board, path, { token: null })).status, 404, path);
   }
+});
+
+test('文档：a text comes with the number of its lines and is cut off beyond 2000 lines or 256 KB; HTML is a text; an image, a PDF and other files are named; a Git LFS pointer is said to be one', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, suite } = await setup(t);
+  const read = (path) => callApi(board, `/api/doc?path=${encodeURIComponent(path)}`);
+  const at = (name) => `.asdm/workspace/backlogs/REQ001/${name}`;
+  writeFileSync(join(suite, 'notes.txt'), 'first\nsecond\nthird\n');
+  const text = await read(at('notes.txt'));
+  assert.equal(text.status, 200);
+  assert.deepEqual([text.json.kind, text.json.text, text.json.truncated, text.json.lines, text.json.total], ['text', 'first\nsecond\nthird\n', false, 4, 4]);
+  // HTML is a text: the page never renders it.
+  writeFileSync(join(suite, 'page.html'), '<h1>Title</h1>\n<p>Body</p>\n');
+  assert.equal((await read(at('page.html'))).json.kind, 'text');
+  // A log of more lines than the page shows comes cut off, and the answer says so and states the whole number of lines.
+  writeFileSync(join(suite, 'run.log'), `${Array.from({ length: 2100 }, (_, index) => `line ${index + 1}`).join('\n')}\n`);
+  const cut = await read(at('run.log'));
+  assert.deepEqual([cut.json.kind, cut.json.truncated, cut.json.lines, cut.json.total], ['text', true, 2000, 2101]);
+  assert.equal(cut.json.text.split('\n').length, 2000);
+  assert.ok(cut.json.text.endsWith('line 2000'));
+  // A file of more than 256 KB is cut off as well.
+  writeFileSync(join(suite, 'big.txt'), `${'x'.repeat(300 * 1024)}\n`);
+  const big = await read(at('big.txt'));
+  assert.deepEqual([big.json.kind, big.json.truncated], ['text', true]);
+  // An image, a PDF and a file of another kind are named with their size; a pointer whose object was not downloaded is said to be one.
+  writeFileSync(join(suite, 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  assert.deepEqual((await read(at('shot.png'))).json, { path: at('shot.png'), kind: 'image', size: 8 });
+  writeFileSync(join(suite, 'archive.zip'), Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  assert.deepEqual((await read(at('archive.zip'))).json, { path: at('archive.zip'), kind: 'other', size: 4 });
+  writeFileSync(join(suite, 'pointer.png'), 'version https://git-lfs.github.com/spec/v1\noid sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef\nsize 123\n');
+  assert.equal((await read(at('pointer.png'))).json.kind, 'lfs');
+  // A PDF is read as the file itself, with its content type; the token is checked as everywhere.
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
+  writeFileSync(join(suite, 'report.pdf'), pdf);
+  const readPdf = await callApi(board, `/api/doc?path=${encodeURIComponent(at('report.pdf'))}`);
+  assert.equal(readPdf.status, 200);
+  assert.equal(readPdf.headers['content-type'], 'application/pdf');
+  assert.ok(readPdf.text.startsWith('%PDF-1.4'));
+  assert.equal((await callApi(board, `/api/doc?path=${encodeURIComponent(at('report.pdf'))}`, { token: null })).status, 403);
+  // The paths are checked as for every file of the suites.
+  assert.equal((await read('.asdm/workspace/.data/backlogs.db')).status, 400);
+  assert.equal((await callApi(board, '/api/files?path=../..')).status, 400);
+  assert.equal((await callApi(board, '/api/files?path=/etc')).status, 400);
+  assert.equal((await callApi(board, '/api/files?path=.asdm/workspace/backlogs/REQ001/none')).status, 404);
+});
+
+test('文件：GET /api/files lists a directory of the requirement suites — the files first, then the directories —, without the files whose name starts with a dot', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, suite } = await setup(t);
+  mkdirSync(join(suite, 'artifacts', 'FT01', 'TASK1.1'), { recursive: true });
+  mkdirSync(join(suite, 'assets'));
+  writeFileSync(join(suite, 'artifacts', 'FT01', 'TASK1.1', 'TASK1.1-evidence.txt'), 'evidence\n');
+  writeFileSync(join(suite, 'assets', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
+  writeFileSync(join(suite, '.hidden'), 'hidden\n');
+  const listed = await callApi(board, '/api/files?path=.asdm/workspace/backlogs/REQ001');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.json.path, '.asdm/workspace/backlogs/REQ001');
+  assert.deepEqual(
+    listed.json.entries.map((entry) => [entry.name, entry.directory, entry.kind, entry.type]),
+    [
+      ['REQ001-FT01-login.md', false, 'markdown', 'doc'],
+      ['REQ001-Plan-demo.md', false, 'markdown', 'doc'],
+      ['REQ001-Solution-demo.md', false, 'markdown', 'doc'],
+      ['review-log.md', false, 'markdown', 'doc'],
+      ['artifacts', true, undefined, undefined],
+      ['assets', true, undefined, undefined],
+    ],
+  );
+  // A file comes with its size, and a directory alone.
+  assert.equal(listed.json.entries[0].size, Buffer.byteLength(FEATURE));
+  assert.deepEqual(Object.keys(listed.json.entries[4]).sort(), ['directory', 'name', 'path']);
+  const inside = await callApi(board, '/api/files?path=.asdm/workspace/backlogs/REQ001/artifacts/FT01');
+  assert.deepEqual(inside.json.entries.map((entry) => [entry.name, entry.directory]), [['TASK1.1', true]]);
+  const evidence = await callApi(board, '/api/files?path=.asdm/workspace/backlogs/REQ001/artifacts/FT01/TASK1.1');
+  assert.deepEqual(evidence.json.entries.map((entry) => [entry.name, entry.kind, entry.type, entry.size]), [['TASK1.1-evidence.txt', 'text', 'evidence', 9]]);
+  // Without a path the directory of the requirement suites is listed.
+  assert.deepEqual((await callApi(board, '/api/files')).json.entries.map((entry) => entry.name), ['REQ001']);
+});
+
+test('读取：GET /api/next lists the entries that can be started as the next command does, and GET /api/work the sessions that are open', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  const next = await callApi(board, '/api/next');
+  assert.deepEqual(next.json.next.map((entry) => entry.code), ['TASK1.1', 'TASK1.2']);
+  assert.deepEqual(Object.keys(next.json.next[0]).sort(), ['code', 'depends', 'estimate', 'plan', 'title']);
+  assert.deepEqual([next.json.next[0].title, next.json.next[0].plan, next.json.next[0].estimate, next.json.next[0].depends], ['建页', null, 0, []]);
+  assert.deepEqual((await callApi(board, '/api/work')).json, { work: [] });
+  // An entry in progress is not listed any more, and its work session is.
+  assert.equal((await setStatus(board, 'TASK1.1', 'doing')).status, 200);
+  assert.deepEqual((await callApi(board, '/api/next')).json.next.map((entry) => entry.code), ['TASK1.2']);
+  const { work } = (await callApi(board, '/api/work')).json;
+  assert.deepEqual(work.map((session) => [session.code, session.overdue]), [['TASK1.1', false]]);
+  assert.ok(work[0].startedAt !== null && work[0].hours >= 0);
+  // The tree states the same of the entry, and carries the list as well.
+  const tree = (await callApi(board, '/api/tree')).json;
+  assert.deepEqual(tree.next.map((entry) => entry.code), ['TASK1.2']);
+  const task = tree.requirements[0].features[0].tasks[0];
+  assert.deepEqual([task.code, task.status, task.ready, task.workStartedAt !== null, task.startedAt !== null, task.worked > 0 || task.worked === 0], ['TASK1.1', 'doing', false, true, true, true]);
+  // What the entry depends on keeps it from being ready, and the entry states what it waits for.
+  assert.equal((await callApi(board, '/api/assign', { method: 'POST', body: { req: 'REQ001', backlog: null } })).status, 200);
 });
