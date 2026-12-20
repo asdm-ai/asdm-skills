@@ -18,9 +18,12 @@ try {
  * The version of the table structure in this module; `meta.schema_version`
  * holds it. Version 2 lets an item be a Hotfix entry (`hotfix`). Version 3
  * lets a plan hold a description and a period, and a plan no longer has a
- * kind.
+ * kind. Version 4 makes the store the source of the time and the work of an
+ * item: an item gains its estimate, its planned period and the times of its
+ * review, its start and its completion, and the store holds the events of an
+ * item, its work sessions and the files that are linked to it.
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** The kinds of the four levels of an item, and the Hotfix entry that belongs to a requirement like a feature does. */
 export const ITEM_KINDS = ['req', 'ft', 'task', 'step', 'hotfix'];
@@ -34,8 +37,26 @@ export const BACKLOG_STATUSES = ['planning', 'active', 'closed'];
 /** The types of a link between two items. */
 export const LINK_TYPES = ['depends_on', 'relates_to'];
 
+/** The kinds of the events of an item: it was created, its status, its review, its schedule or its estimate changed, a work session was opened or closed by hand, it was deleted or restored. */
+export const EVENT_KINDS = ['created', 'status', 'review', 'schedule', 'estimate', 'work', 'deleted', 'restored'];
+
+/** Who brought about an event or a work session: an agent, a person — or unknown, as for a change that was read in a document. */
+export const ACTORS = ['agent', 'human', 'unknown'];
+
+/** Where an event or a work session comes from: the command line, the page of the board, an agent that the page set to work, a document, the ledger or the migration of the store. */
+export const SOURCES = ['cli', 'board', 'ui-agent', 'document', 'ledger', 'migration'];
+
+/** The types of a file that is linked to an item, by what the file holds. */
+export const FILE_TYPES = ['doc', 'report', 'evidence', 'image', 'other'];
+
+/** The roles a file takes for the item it is linked to: a document of a requirement that is neither its Plan nor its Solution — a draft, for one — is a document. */
+export const FILE_ROLES = ['solution', 'plan', 'feature', 'hotfix', 'review-log', 'document', 'evidence', 'test-report', 'screenshots', 'asset'];
+
+/** How a file came to be linked to an item: by the convention of the directories, by a link in a document, or by a command that named it. */
+export const FILE_SOURCES = ['convention', 'link', 'explicit'];
+
 /** The tables that hold records with a revision number, sorted by name; the ledger exports them in this order. */
-export const RECORD_TABLES = ['backlog', 'backlog_item', 'item', 'link'];
+export const RECORD_TABLES = ['backlog', 'backlog_item', 'event', 'item', 'item_file', 'link', 'work_log'];
 
 /** Every table of the store. */
 export const TABLES = ['meta', ...RECORD_TABLES];
@@ -44,6 +65,18 @@ export const TABLES = ['meta', ...RECORD_TABLES];
 // other three levels are unique inside one requirement. A requirement has at most one
 // record that was not removed from a backlog.
 // The columns of the item table, apart from its name: the table is created from them, and so is the table that replaces it in a migration.
+// The columns that version 4 adds to the item table, each with its type: they start out empty — the estimate in hours, the planned period, the time the review passed, and the times of the actual start and completion. The time of completion of an item that was completed before is not known, so it stays empty.
+const ITEM_TRACKING_COLUMNS = [
+  ['estimate_hours', 'REAL'],
+  ['planned_start_at', 'TEXT'],
+  ['planned_end_at', 'TEXT'],
+  ['reviewed_at', 'TEXT'],
+  ['started_at', 'TEXT'],
+  ['done_at', 'TEXT'],
+];
+
+const ITEM_TRACKING = ITEM_TRACKING_COLUMNS.map(([name, type]) => `  ${name.padEnd(15)} ${type}`).join(',\n');
+
 const ITEM_COLUMNS = `
   id         TEXT PRIMARY KEY,
   kind       TEXT NOT NULL CHECK (kind IN ('req', 'ft', 'task', 'step', 'hotfix')),
@@ -57,7 +90,8 @@ const ITEM_COLUMNS = `
   rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
   deleted_at TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+${ITEM_TRACKING}
 `;
 
 // The columns of the plan table: the table is created from them, and so is the table that replaces it in a migration.
@@ -115,6 +149,58 @@ CREATE TABLE IF NOT EXISTS link (
 );
 
 CREATE INDEX IF NOT EXISTS link_to ON link (to_id);
+
+-- The events of an item, appended to and never changed: what happened to the item — its kind —, the status it had and the one it took, when, who brought it about, where the change came from, the session of an agent when an agent did it, and the reason when a rule was overridden.
+CREATE TABLE IF NOT EXISTS event (
+  id          TEXT PRIMARY KEY,
+  item_id     TEXT NOT NULL REFERENCES item (id),
+  kind        TEXT NOT NULL CHECK (kind IN ('created', 'status', 'review', 'schedule', 'estimate', 'work', 'deleted', 'restored')),
+  from_status TEXT CHECK (from_status IS NULL OR from_status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
+  to_status   TEXT CHECK (to_status IS NULL OR to_status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
+  at          TEXT NOT NULL,
+  actor       TEXT NOT NULL CHECK (actor IN ('agent', 'human', 'unknown')),
+  source      TEXT NOT NULL CHECK (source IN ('cli', 'board', 'ui-agent', 'document', 'ledger', 'migration')),
+  session_id  TEXT,
+  reason      TEXT,
+  rev         INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1)
+);
+
+CREATE INDEX IF NOT EXISTS event_item ON event (item_id);
+CREATE INDEX IF NOT EXISTS event_at ON event (at);
+
+-- A work session of an item: when it began and when it ended — the end is empty while it goes on —, who worked, where the session came from, and a note. The sessions of an item add up to the time actually worked on it.
+CREATE TABLE IF NOT EXISTS work_log (
+  id         TEXT PRIMARY KEY,
+  item_id    TEXT NOT NULL REFERENCES item (id),
+  actor      TEXT NOT NULL CHECK (actor IN ('agent', 'human', 'unknown')),
+  source     TEXT NOT NULL CHECK (source IN ('cli', 'board', 'ui-agent', 'document', 'ledger', 'migration')),
+  started_at TEXT NOT NULL,
+  ended_at   TEXT,
+  note       TEXT NOT NULL DEFAULT '',
+  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1)
+);
+
+CREATE INDEX IF NOT EXISTS work_log_item ON work_log (item_id);
+CREATE INDEX IF NOT EXISTS work_log_open ON work_log (item_id) WHERE ended_at IS NULL;
+
+-- A file that is linked to an item — a document, a report, evidence or an image of the requirement suite —, with its role for the item, how the link came about, and the document that refers to the file when a link in a document made it. A file that disappears gets its time of deletion and is restored when it appears again; the referrer is empty when no document made the link.
+CREATE TABLE IF NOT EXISTS item_file (
+  id         TEXT PRIMARY KEY,
+  item_id    TEXT NOT NULL REFERENCES item (id),
+  path       TEXT NOT NULL,
+  type       TEXT NOT NULL CHECK (type IN ('doc', 'report', 'evidence', 'image', 'other')),
+  role       TEXT NOT NULL CHECK (role IN ('solution', 'plan', 'feature', 'hotfix', 'review-log', 'document', 'evidence', 'test-report', 'screenshots', 'asset')),
+  source     TEXT NOT NULL CHECK (source IN ('convention', 'link', 'explicit')),
+  referrer   TEXT NOT NULL DEFAULT '',
+  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS item_file_live
+  ON item_file (item_id, path, referrer) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS item_file_path ON item_file (path);
 `;
 
 /** A new GUID, the identifier of a record. */
@@ -135,6 +221,9 @@ export function primaryKeyOf(table) {
     case 'item':
     case 'backlog':
     case 'backlog_item':
+    case 'event':
+    case 'work_log':
+    case 'item_file':
       return ['id'];
     case 'link':
       return ['from_id', 'to_id', 'type'];
@@ -196,13 +285,17 @@ function migrateToVersion2(db) {
   try {
     transaction(db, () => {
       db.exec(`CREATE TABLE item_next (${ITEM_COLUMNS.replace(/REFERENCES item \(id\)/g, 'REFERENCES item_next (id)')})`);
-      db.exec('INSERT INTO item_next SELECT * FROM item');
+      // The records are copied by the columns the old table has; the columns a later version adds start out empty.
+      const columns = db.prepare('PRAGMA table_info(item)').all().map((column) => column.name);
+      db.exec(`INSERT INTO item_next (${columns.join(', ')}) SELECT ${columns.join(', ')} FROM item`);
       db.exec('DROP TABLE item');
       db.exec('ALTER TABLE item_next RENAME TO item');
     });
   } finally {
     db.exec(`PRAGMA foreign_keys = ${foreignKeys === 0 ? 'OFF' : 'ON'}`);
   }
+  // What the table held was read before the table was rebuilt.
+  columnCache.get(db)?.delete('item');
   db.exec(SCHEMA);
   const broken = db.prepare('PRAGMA foreign_key_check').all();
   if (broken.length > 0) throw new Error(`the migration to schema version 2 left ${broken.length} broken reference(s)`);
@@ -235,6 +328,31 @@ function migrateToVersion3(db) {
 }
 
 /**
+ * Brings a store of version 3 to version 4: the item table gains the
+ * columns of version 4 — the estimate, the planned period and the times of
+ * the review, of the actual start and of the completion —, and the tables of
+ * the events, of the work sessions and of the files of an item are created.
+ * SQLite adds a column to a table in place, so every record stays as it is
+ * and the new columns start out empty: the time of completion of an item
+ * that was completed before is not known and is not made up. The columns
+ * that a store of an earlier version gained on its way here — a table that
+ * was rebuilt already has them — are left out.
+ */
+function migrateToVersion4(db) {
+  const present = new Set(db.prepare('PRAGMA table_info(item)').all().map((column) => column.name));
+  transaction(db, () => {
+    for (const [name, type] of ITEM_TRACKING_COLUMNS) {
+      if (!present.has(name)) db.exec(`ALTER TABLE item ADD COLUMN ${name} ${type}`);
+    }
+  });
+  // What the table holds was read into the cache of the columns before the columns were added.
+  columnCache.get(db)?.delete('item');
+  db.exec(SCHEMA);
+  const broken = db.prepare('PRAGMA foreign_key_check').all();
+  if (broken.length > 0) throw new Error(`the migration to schema version 4 left ${broken.length} broken reference(s)`);
+}
+
+/**
  * Creates the tables and the indexes of the store and records the schema
  * version; a store of an earlier version is brought to this version step by
  * step.
@@ -250,6 +368,7 @@ export function applySchema(db) {
   if (Number(version) >= SCHEMA_VERSION) throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}`);
   if (Number(version) < 2) migrateToVersion2(db);
   if (Number(version) < 3) migrateToVersion3(db);
+  if (Number(version) < 4) migrateToVersion4(db);
   setMeta(db, 'schema_version', SCHEMA_VERSION);
 }
 
@@ -399,6 +518,13 @@ export function changeRow(db, table, key, changes) {
   const names = Object.keys(data);
   db.prepare(`UPDATE ${table} SET ${names.map((name) => `${name} = ?`).join(', ')} WHERE ${whereOf(identity)}`).run(...names.map((name) => data[name]), ...identity.values);
   return getRow(db, table, key);
+}
+
+/** Deletes the row of a table that `key` names; the row has to be there. */
+export function deleteRow(db, table, key) {
+  const identity = keyOf(table, key);
+  assertRow(db, table, identity, getRow(db, table, key));
+  db.prepare(`DELETE FROM ${table} WHERE ${whereOf(identity)}`).run(...identity.values);
 }
 
 /**

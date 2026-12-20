@@ -6,6 +6,28 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Added / 新增
+
+- The tracking store is the source of the status, the time and the dependencies of the entries; its table structure reached version 4 and a store of version 3 is brought to it at the first `sync`. Every change is a command that writes the tracking store, records an event and writes the document back: `status` changes the status — it refuses what its rules refuse and carries a status through with `--force --reason` —, `work` keeps the work sessions by hand, `estimate`, `schedule` and `review passed` record the estimate, the planned period and the review, and `show` states all of it. An entry that is in progress opens a work session and one that leaves it closes the session; `check` reports a session open for more than a day.
+  跟踪库是条目的状态、时间与依赖的事实来源；表结构升到版本 4，版本 3 的跟踪库在第一次 `sync` 时迁移。每一种变更都是一个命令：写跟踪库、记变迁、把文档写回。`status` 改状态——硬规则拒绝的会被拒绝，`--force --reason` 带原因放行；`work` 手动管理工作时段；`estimate`、`schedule`、`review passed` 记录预估、计划时间与评审通过；`show` 列出条目的全部跟踪信息。条目进入「进行中」时开一段工作时段，离开时关掉；超过一天没有结束的时段由 `check` 报告。
+- Dependencies and the order of the work: `dep add`, `dep remove`, `dep list` and `dep import` keep the dependencies between entries — a circle is refused, and the line of dependencies of a feature document is written by the command —, and `next` lists the entries that can be started now; an entry that depends on one that is not completed is left out.
+  依赖与工作顺序：`dep add`、`dep remove`、`dep list`、`dep import` 维护条目之间的依赖（成环被拒绝，特性文档的「前置依赖」一行由命令生成）；`next` 列出现在可以开始的条目，依赖的上游没有完成的条目不列出。
+- Deletion: an entry the documents hold no longer is marked as deleted by `sync`, with the entries under it, and comes back when a document holds it again; `remove <code> --yes` takes an entry out of its documents on purpose and `restore <code>` takes the mark away; `list --deleted` lists the entries that were marked.
+  删除：文档里不再有的条目由 `sync` 标记为删除（连同它下面的条目），重新出现时恢复；`remove <编号> --yes` 主动删除，`restore <编号>` 撤销删除标记；`list --deleted` 列出已标记的条目。
+- The files of a requirement suite are linked to its entries — by the convention of the directories and by the links in its documents — and the ledger carries the links: `files`, `attach` and `detach`; `check` reports what cannot be attributed, the links that reach no file and the Git LFS objects that were not downloaded.
+  需求套件的文件按目录约定与文档里的链接关联到条目，账本带上这些关联：`files`、`attach`、`detach`；`check` 报告无法归属的文件、打不开的链接与未下载的 Git LFS 对象。
+- The commands of the plans and of the workspace — `plan`, `assign`, `order` and `workspace set` — do what the board does through the same functions.
+  计划与工作区的命令（`plan`、`assign`、`order`、`workspace set`）与看板经同一批函数完成同样的操作。
+- The board shows what can be started now on the plan page and on the page of a requirement, states for every entry what it waits for, its estimate and the time worked on it and the work session that is open, marks the first entry that can be started and offers the command that claims it; the files of an entry are listed under it and a browser of the files of the requirement opens texts, images and PDFs beside the tree. An inserted feature takes its place in the tree of the board and in `list`.
+  看板在计划页与需求页显示现在可以开始的条目，每个条目标出它在等待什么、预估与实际工时、进行中的工作时段，并标记第一个可以开始的条目、提供认领它的命令；条目关联的文件在条目下列出，「浏览文件」在条目树旁边打开文本、图片与 PDF。插入的特性在看板的条目树与 `list` 里排在正确的位置。
+
+### Changed / 变更
+
+- A status is changed with `asdm-backlogs status`; a status line or a checkbox changed in a document by hand is taken over by the next `sync` and pointed out.
+  状态用 `asdm-backlogs status` 修改；在文档里手改状态行或勾选框，下一次 `sync` 会采用并给出提示。
+
 ## [0.1.20261220-1] - 2026-12-20
 
 ### Added / 新增

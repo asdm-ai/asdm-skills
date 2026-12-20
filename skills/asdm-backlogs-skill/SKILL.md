@@ -35,8 +35,30 @@ asdm-backlogs ft create --req REQnnn --slug <slug> --title <title> [--after FTnn
 asdm-backlogs req reserve <number> <slug>                     # keep a number for a requirement that is to come
 asdm-backlogs sync                                            # import the ledger, register, align the statuses, export the ledger
 asdm-backlogs check                                           # report the problems; change nothing
-asdm-backlogs list [--req REQnnn] [--status <status>]         # the entries by level with their status; a requirement with its plan
+asdm-backlogs list [--req REQnnn] [--status <status>] [--deleted]  # the entries by level with their status; a requirement with its plan
 asdm-backlogs renumber REQnnn                                 # a new number for a requirement whose number is in conflict
+asdm-backlogs next [--req REQnnn]                              # the entries that can be started now, in their order
+asdm-backlogs status <code> <status> [--force --reason "<why>"]  # the status of an entry: the store, the event, the document and the ledger together
+asdm-backlogs work start <code> | work stop <code> | work list [--open]   # the work sessions
+asdm-backlogs estimate <code> <hours>                         # the estimate of a task
+asdm-backlogs schedule <code> [--start <day>] [--end <day>]    # the planned period of an entry
+asdm-backlogs review passed <code>                             # record that the review of an entry passed
+asdm-backlogs show <code>                                      # the status, the times, the hours, the dependencies and the events of an entry
+asdm-backlogs files <code> [--req REQnnn]                        # the files linked to an entry, by their type
+asdm-backlogs attach <code> <path> [--role <role>] [--type <type>]  # link a file no convention covers to an entry
+asdm-backlogs detach <code> <path>                             # take the link away that a command made
+asdm-backlogs dep add <code> depends_on <other>                # make an entry depend on another one; a circle is refused
+asdm-backlogs dep remove <code> depends_on <other>             # take a dependency away
+asdm-backlogs dep list [<code>]                                # the dependencies, or those of one entry
+asdm-backlogs dep import [--req REQnnn]                        # the codes the lines of dependencies name become dependencies
+asdm-backlogs remove <code> --yes                              # take an entry out of its documents and mark it as deleted
+asdm-backlogs restore <code>                                    # take the mark of deletion away from an entry
+asdm-backlogs plan create --name <name> [--start <day>] [--end <day>] [--status <status>]   # create a plan
+asdm-backlogs plan update <plan> [--name <name>] [--start <day>] [--end <day>] [--status <status>]   # change a plan
+asdm-backlogs plan remove <plan>                                # remove a plan
+asdm-backlogs assign REQnnn [--to <plan>] [--none]              # put a requirement into a plan, or out of every plan
+asdm-backlogs order REQnnn REQnnn …                             # the order of the requirements
+asdm-backlogs workspace set --name <name> [--description <text>]   # the name and the description of the workspace
 asdm-backlogs hotfix create --req REQnnn [--title <title>]   # the Hotfix record of a requirement, and an entry with the next number
 asdm-backlogs board                                           # the local board of the personal mode, on http://localhost:5279
 asdm-backlogs --version
@@ -50,12 +72,17 @@ asdm-backlogs --version
 
 | Module / 模块 | Contents / 内容 |
 |---|---|
-| `scripts/lib/schema.mjs` | The tracking store: the five tables, their indexes and the `meta` table / 跟踪库：五张表、索引与 `meta` 表 |
+| `scripts/lib/schema.mjs` | The tracking store: its eight tables — the entries, the plans and their members, the links between entries, the events, the work sessions and the files linked to entries —, their indexes and the `meta` table / 跟踪库：八张表（条目、计划及其成员、条目之间的链接、变迁、工作时段、条目关联的文件）、索引与 `meta` 表 |
+| `scripts/lib/tracking.mjs` | The events of an entry, the times and the work sessions that follow its status, the estimate and the planned period, and how a code names an entry / 条目的变迁、随状态变化的时间点与工作时段、预估与计划时间，以及按编号定位条目 |
+| `scripts/lib/ready.mjs` | What an entry depends on, what it waits for and whether it can be started; the order of the entries that can be started / 条目的依赖、它在等待什么、现在能否开始，以及可以开始的条目的顺序 |
+| `scripts/lib/files.mjs` | The files of a requirement suite: their type, the entry each belongs to by the convention of the directories or by a link in a document, and how the store keeps the links / 需求套件的文件：类型，按目录约定或文档链接归属到条目，以及跟踪库对这些关联的维护 |
 | `scripts/lib/codes.mjs` | Parsing, formatting and allocating the four kinds of codes / 四种编号的解析、格式化与取号 |
 | `scripts/lib/docs.mjs` | Reading a requirement suite out of its documents and locating an entry by document path and code / 从文档里读出需求套件，按“文档路径 + 编号”定位条目 |
 | `scripts/lib/status.mjs` | The status values, their symbols and lines, and the three-way comparison that keeps documents and the store in step / 状态值、符号与状态行，以及保持文档与跟踪库一致的三方比较 |
 | `scripts/lib/ledger.mjs` | Exporting the store to JSON Lines and importing it back with the revision rules / 把跟踪库导出为 JSON Lines，并按修订号规则导入 |
 | `scripts/lib/progress.mjs` | The status line and the progress summary of a Plan / Plan 的状态行与进度概要 |
+| `scripts/lib/tracking.mjs` | The events of an entry, the times and the work sessions that follow its status, the estimate and the planned period, and how a code names an entry / 条目的变迁、随状态变化的时间点与工作时段、预估与计划时间，以及按编号定位条目 |
+| `scripts/lib/ready.mjs` | What an entry depends on, what it waits for and whether it can be started; the order of the entries that can be started / 条目的依赖、它在等待什么、现在能否开始，以及可以开始的条目的顺序 |
 | `scripts/lib/backlogs.mjs` | The plans — a name, a description, a period and a status — and the name and the description of the workspace: creating a plan, changing it, removing it, putting a requirement into one and taking it out again / 计划（名称、说明、时间周期与状态）与工作区的名称和说明：新建、修改、删除计划，把需求放入计划与移出计划 |
 | `scripts/lib/board/server.mjs` | The local service of the board and the `board` command: the interface of the board on the library, the page, the access token and the channel `GET /api/events` that tells the page of a change of the workspace / 看板的本地服务与 `board` 命令：建在程序库之上的看板接口、页面、访问令牌，以及向页面报告工作区变化的通道 `GET /api/events` |
 | `scripts/lib/board/watch.mjs` | The watching of the files of the workspace for the board — the documents of the requirement suites and the ledger — which tells the service of a change once the files have stayed quiet / 看板对工作区文件（需求套件的文档与账本）的监听，文件安静下来后向服务报告一次变化 |
@@ -75,11 +102,21 @@ asdm-backlogs --version
    **证据按原样保存，凭据不进产物。** 归档命令的输出与退出码；令牌、密码、密钥不写进文档、日志或账本。
 5. **`init` comes first; `sync` follows every change.** Run `init` once in a workspace. Run `sync` after documents were changed by hand, after a pull and before a status is reported; `check` tells what `sync` would settle and what it would leave for the user.
    **先 `init`，每次改动后 `sync`。** 在一个工作区里先运行一次 `init`；手工改过文档、拉取之后、报告状态之前运行 `sync`；`check` 说明 `sync` 会处理什么、会把什么留给用户。
-6. **The progress summary of a Plan belongs to `sync`.** Do not edit the table between `<!-- backlogs:progress:start -->` and `<!-- backlogs:progress:end -->` by hand when the status of a task changes: update the status line in the feature document and run `sync`. The columns beyond the third are the Plan's own and are kept.
-   **Plan 的进度概要由 `sync` 维护。** 任务状态变化时不要手工修改两个标记之间的表格：改特性文档里的状态行，再运行 `sync`。第三列以外的列属于 Plan，会原样保留。
+6. **The progress summary of a Plan belongs to `sync`; a status is changed with `status`.** Do not edit the table between `<!-- backlogs:progress:start -->` and `<!-- backlogs:progress:end -->` by hand, and do not change a status line or a checkbox in a document by hand: `asdm-backlogs status <code> <status>` writes the tracking store, records the event and writes the line back into the document; the summary follows at the next `sync`, which the page of the board runs before every read. A status that was changed in a document by hand is taken over by the next `sync`, recorded as read from the document and pointed out. The columns beyond the third are the Plan's own and are kept.
+   **Plan 的进度概要由 `sync` 维护，状态用 `status` 修改。** 不要手工修改两个标记之间的表格，也不要手工改文档里的状态行或勾选框：`asdm-backlogs status <编号> <状态>` 写跟踪库、记变迁，并把状态行或勾选框写回文档；进度概要在下一次 `sync` 时更新（看板在每次读取之前都会运行它）。在文档里手改的状态，下一次 `sync` 会采用它，记为来自文档的变迁并给出提示。第三列以外的列属于 Plan，会原样保留。
 7. **The access token of the board never enters a product.** `board` prints the address of the board with the token of this start; a script reads the token from `.asdm/workspace/.data/board-token`. Record its length or its first six characters only, and stop the board when the work with it is done.
    **看板的访问令牌不进产物。** `board` 打印带本次访问令牌的看板地址；脚本从 `.asdm/workspace/.data/board-token` 读取令牌。只记录它的长度或前六位，用完看板就停掉它。
 8. **A fix to a feature that was merged is a Hotfix.** Record it with `hotfix create` in the Hotfix record of the requirement, with the six sections of the workspace's Hotfix rules; do not reopen the feature document and do not widen the feature. The entry is `HOTFIX<n>`, its verification steps `HOTFIX<n>.<sequence>`, the commit message carries the number, the evidence lies in `artifacts/hotfix<n>/`, and the entry is landed once the fix is merged and installed again.
    **已合入的特性出了问题是 Hotfix。** 用 `hotfix create` 记进需求的 Hotfix 记录，按工作区的 Hotfix 规则写齐六节；不重开特性的文档，也不扩大特性的范围。条目是 `HOTFIX<n>`，验证步骤是 `HOTFIX<n>.<序号>`，提交信息带编号，证据放在 `artifacts/hotfix<n>/`，修复合入并重新安装之后才是已落位。
 9. **An inserted feature keeps the numbers of the features around it.** Take it with `ft create --after FTnn`: it gets the next letter after the number of the feature it follows (`FT04A` after `FT04`), and so do its tasks and steps. Never renumber the features of a requirement to make room for one.
    **插入的特性不改动前后特性的编号。** 用 `ft create --after FTnn` 取号：它得到前一个特性的编号后面下一个字母（`FT04` 之后是 `FT04A`），任务与步骤的编号随之带字母。不要为了给一个特性腾位置而给需求里的特性重新编号。
+10. **An agent works with `next` and `status`.** Run `next` before starting and claim an entry it lists with `status <code> doing`; leave progress with `status <code> todo` when the work stops or is interrupted; complete the entry with `status <code> done` once its steps are done. When the command refuses, deal with the cause — an upstream entry that is not completed, steps that are open, an entry that is claimed —; carry a status through with `--force --reason "<why>"` only when it must go through after all. Do not change a status line or a checkbox by hand: a status changed in a document is taken over by the next `sync`, recorded as read from the document, and pointed out.
+    **agent 用 `next` 与 `status` 工作。** 开始之前运行 `next`，用它列出的条目，以 `status <编号> doing` 认领；工作中断或结束时用 `status <编号> todo` 离开「进行中」；步骤都完成之后用 `status <编号> done` 完成条目。命令拒绝时先处理原因——上游条目没有完成、还有步骤没有完成、条目已被认领；确实需要放行才用 `--force --reason "<原因>"`。不要手工改状态行或勾选框：在文档里改了状态，下一次 `sync` 会采用它，记为来自文档的变迁并给出提示。
+11. **Dependencies are made with `dep`; the line of dependencies is made by the command.** `dep add <code> depends_on <other>` makes an entry wait for another one until that is completed or cancelled, and `next` leaves the entry out until then; `dep import` turns the codes that the existing lines of dependencies name into dependencies and lists what it could not read. Do not edit the line of dependencies of a feature document by hand: `dep add` and `dep remove` write it.
+    **依赖用 `dep` 维护，「前置依赖」一行由命令生成。** `dep add <编号> depends_on <另一个编号>` 让一个条目等待另一个条目，直到后者「已完成」或「已取消」，在那之前 `next` 不列出它；`dep import` 把现有「前置依赖」一行里能识别的编号转成依赖，并列出识别不了的内容。不要手工修改特性文档的「前置依赖」一行：`dep add` 与 `dep remove` 会写它。
+
+12. **What is not done any more is cancelled or removed, not left behind.** An entry the documents hold no longer is marked as deleted by the next `sync` — with the entries under it — and comes back when a document holds it again; a document that cannot be read as a whole marks nothing. To take an entry out on purpose run `remove <code> --yes`: a requirement loses its directory, any other entry its section or its line, and nothing changes without `--yes`. What is not to be done any more is set to `cancelled` with `status`, so that its history stays; `restore <code>` takes the mark of deletion away, but does not bring back what the documents lost.
+    **不再做的条目改为已取消或删除，不放任不管。** 文档里不再有的条目，下一次 `sync` 会标记为删除（连同它下面的条目），文档里重新出现时恢复；文档读不完整时不做标记。要主动删除用 `remove <编号> --yes`：需求删除目录，其他条目从文档里移除对应的小节或那一行；没有 `--yes` 时什么都不改。不打算再做的条目用 `status` 改为 `cancelled`，历史得以保留；`restore <编号>` 撤销删除标记，但不会把文档里已经删掉的内容找回来。
+
+13. **The files of a requirement suite are linked to its entries by the convention of the directories and by the links in its documents.** The next `sync` links the Plan, the Solution, the Hotfix record and the review log to the requirement, a feature document to its feature, the files under `artifacts/FTnn/TASKn.n/` to the task, a test report or a set of screenshots at the top of `artifacts/FTnn/` to the feature, the files under `artifacts/hotfix<n>/` to the Hotfix entry and what lies under `assets/` to the requirement; a link in a document that reaches a file of the suites links the file to the entry of the document. A file no convention covers is linked with `attach <code> <path>` and unlinked with `detach`; `files <code>` lists the files of an entry, and `check` reports what cannot be attributed, the links that reach no file and the Git LFS objects that were not downloaded.
+    **需求套件的文件按目录约定与文档里的链接关联到条目。** 下一次 `sync` 把 Plan、Solution、Hotfix 记录与评审记录关联到需求，特性文档关联到特性，`artifacts/FTnn/TASKn.n/` 下的文件关联到任务，`artifacts/FTnn/` 顶层的测试报告与截图集关联到特性，`artifacts/hotfix<n>/` 下的文件关联到 Hotfix 条目，`assets/` 下的关联到需求；文档里指向套件内文件的链接，把文件关联到文档所属的条目。约定覆盖不到的文件用 `attach <编号> <路径>` 登记、用 `detach` 取消；`files <编号>` 列出条目关联的文件，`check` 报告无法归属的文件、打不开的链接与未下载的 Git LFS 对象。

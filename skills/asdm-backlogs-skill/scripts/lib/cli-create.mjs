@@ -8,6 +8,7 @@ import { classifyFile } from './docs.mjs';
 import { CommandError, parseOptions, required, usage } from './options.mjs';
 import { isDirectory, storePath } from './paths.mjs';
 import { changeRow, insertRow, newGuid, transaction } from './schema.mjs';
+import { recordEvent } from './tracking.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 
 /** The templates of the documents, one directory per working language. */
@@ -150,6 +151,8 @@ export function createRequirement(workspace, { slug, title }) {
         const id = newGuid();
         insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code, path, seq: number, status: 'todo', doc_status: 'todo' });
       }
+      // The requirement is created now, by the command line.
+      recordEvent(db, { itemId: db.prepare('SELECT id FROM item WHERE kind = ? AND code = ? AND deleted_at IS NULL').get('req', code).id, kind: 'created', toStatus: 'todo' });
       return { code, dir, files: files.map(([file]) => file), reservation: reservation !== undefined };
     } catch (error) {
       // Nothing of a requirement stays behind when its documents could not be written.

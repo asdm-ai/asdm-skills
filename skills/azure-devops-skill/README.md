@@ -28,7 +28,7 @@ skills/azure-devops-skill/bin/asdm-ado --help
 npx skills add asdm-ai/asdm-skills --skill azure-devops-skill
 ```
 
-See the [repository README](../../README.md) for npm and plugin marketplaces, and the [user guide](../../docs/en-US/user-guide.md) for every installation channel, configuration, and the commands by task.
+See the [repository README](../../README.md) for npm and plugin marketplaces, and the [user guide](../../docs/en-US/azure-devops/user-guide.md) for every installation channel, configuration, and the commands by task.
 
 ## Configure
 
@@ -52,6 +52,8 @@ ADO_SERVER_URL=https://<server>/<collection>
 Keep these files out of every repository and read [environment](references/en-US/environment.md) for every variable, including proxies, output and the wait and retry settings. [security.md](references/en-US/security.md) explains how to pass a secret by the name of an environment variable (`@env:NAME`).
 
 ## Quick start
+
+To be led through these steps by an agent, copy the prompt at the start of the quick start in the [user guide](../../docs/en-US/azure-devops/user-guide.md).
 
 ```bash
 asdm-ado env                                     # what is set, and where it comes from

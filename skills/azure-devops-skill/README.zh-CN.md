@@ -28,7 +28,7 @@ skills/azure-devops-skill/bin/asdm-ado --help
 npx skills add asdm-ai/asdm-skills --skill azure-devops-skill
 ```
 
-npm 与插件市场的安装方式见[仓库说明](../../README.zh-CN.md)；各种安装渠道、配置以及按场景查命令见[使用手册](../../docs/zh-CN/user-guide.md)。
+npm 与插件市场的安装方式见[仓库说明](../../README.zh-CN.md)；各种安装渠道、配置以及按场景查命令见[使用手册](../../docs/zh-CN/azure-devops/user-guide.md)。
 
 ## 配置
 
@@ -52,6 +52,8 @@ ADO_SERVER_URL=https://<server>/<collection>
 不要把这些文件放进任何仓库。全部变量（代理、输出、等待与重试的设置）见[环境与目标](references/zh-CN/environment.md)。[安全](references/zh-CN/security.md) 说明如何按环境变量的名称传递机密（`@env:NAME`）。
 
 ## 快速上手
+
+想让 agent 带着走完这些步骤，复制[使用手册](../../docs/zh-CN/azure-devops/user-guide.md)快速开始开头的那段提示词。
 
 ```bash
 asdm-ado env                                     # 设置了什么，来自哪里

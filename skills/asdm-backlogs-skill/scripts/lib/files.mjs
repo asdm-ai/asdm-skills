@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 asdm.ai
+// The files that belong to the entries of a requirement suite — the documents, the reports, the evidence, the screenshots and the assets —: how a file is typed, which entry it belongs to by the convention of the directories, which links the documents hold, and how the store keeps the links between entries and files.
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { openSync, readSync, closeSync } from 'node:fs';
+import { isAbsolute, join, posix, relative } from 'node:path';
+import { classifyFile } from './docs.mjs';
+import { kindOfCode } from './codes.mjs';
+import { storePath } from './paths.mjs';
+import { changeRow, getRow, insertRow, newGuid, nowIso } from './schema.mjs';
+
+/** The extensions of the images, of the evidence and of the documents by the type of a file. */
+const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
+const EVIDENCE = new Set(['.log', '.txt', '.json', '.csv']);
+
+/** How the store reads a path: relative to the root of the workspace, with forward slashes. */
+function stored(root, path) {
+  return storePath(root, path);
+}
+
+/**
+ * The type of a file by its extension and by where it lies: Markdown is a
+ * document in the directory of a requirement and a report under
+ * `artifacts/`; logs and data are evidence; pictures are images; anything
+ * else is of another type.
+ */
+export function typeOfFile(path) {
+  const extension = posix.extname(path).toLowerCase();
+  if (extension === '.md') return path.includes('/artifacts/') ? 'report' : 'doc';
+  if (EVIDENCE.has(extension)) return 'evidence';
+  if (IMAGES.has(extension)) return 'image';
+  return 'other';
+}
+
+// The directories of the artifacts of a requirement: one per feature and one per Hotfix entry.
+const FEATURE_DIR = /^FT\d{2}[A-Z]?$/;
+const HOTFIX_DIR = /^hotfix([1-9]\d*)$/;
+const TASK_DIR = /^TASK\d+[A-Z]?\.\d+$/;
+// The prefix of a file name that names the entry the file belongs to.
+const TASK_PREFIX = /^(TASK\d+[A-Z]?\.\d+)-/;
+const HOTFIX_PREFIX = /^(HOTFIX[1-9]\d*(?:\.\d+)?)-/;
+
+/**
+ * The entry a file of a requirement suite belongs to by the convention of
+ * the directories, with the role it takes for that entry — or `null` when
+ * no convention covers the file. `suitePath` is the path of the directory
+ * of the requirement and `path` the path of the file, both as the store
+ * writes them.
+ *
+ * - the Plan, the Solution, the Hotfix record, the review log and any other
+ *   document in the directory of the requirement belong to the requirement;
+ *   a feature document belongs to its feature;
+ * - what lies under `assets/` belongs to the requirement;
+ * - under `artifacts/`, a directory named for a feature holds its files: the
+ *   test report and the screenshots belong to the feature, the files of a
+ *   task's directory belong to the task, and a file named for a task
+ *   belongs to that task;
+ * - a directory named for a Hotfix entry holds the files of that entry, or
+ *   of one of its verification steps when the file is named for it.
+ */
+export function conventionOf(db, suitePath, path) {
+  if (!path.startsWith(`${suitePath}/`)) return null;
+  const requirement = db.prepare("SELECT * FROM item WHERE kind = 'req' AND path = ? AND deleted_at IS NULL").get(suitePath);
+  if (!requirement) return null;
+  const parts = path.slice(suitePath.length + 1).split('/');
+  const entry = (code) => db.prepare('SELECT * FROM item WHERE root_id = ? AND code = ? AND deleted_at IS NULL').get(requirement.id, code);
+  const of = (item, role) => (item ? { itemId: item.id, role, type: typeOfFile(path) } : null);
+  const [top, second, third] = parts;
+  if (parts.length === 1) {
+    const kind = classifyFile(top);
+    if (kind.req === requirement.code) {
+      if (kind.type === 'plan') return of(requirement, 'plan');
+      if (kind.type === 'solution') return of(requirement, 'solution');
+      if (kind.type === 'hotfix') return of(requirement, 'hotfix');
+      if (kind.type === 'feature') return of(entry(kind.code), 'feature');
+    }
+    if (top === 'review-log.md') return of(requirement, 'review-log');
+    // A draft or any other document of the requirement.
+    if (top.endsWith('.md')) return of(requirement, 'document');
+    return null;
+  }
+  if (top === 'assets') return of(requirement, 'asset');
+  if (top === 'artifacts' && parts.length >= 2) {
+    if (HOTFIX_DIR.test(second)) {
+      const number = Number(HOTFIX_DIR.exec(second)[1]);
+      const prefix = HOTFIX_PREFIX.exec(parts.at(-1));
+      // A file named for a verification step of the entry belongs to that step when the store knows the step; else to the entry.
+      const step = prefix && Number(prefix[1].slice(6).split('.')[0]) === number ? entry(prefix[1]) : undefined;
+      return of(step ?? entry(`HOTFIX${number}`), 'evidence');
+    }
+    if (FEATURE_DIR.test(second) && kindOfCode(second) === 'ft') {
+      const feature = entry(second);
+      // A file at the top of the directory of the feature.
+      if (parts.length === 3) {
+        const prefix = TASK_PREFIX.exec(third);
+        if (prefix && entry(prefix[1])?.parent_id === feature?.id) return of(entry(prefix[1]), 'evidence');
+        if (third.startsWith('test-report-')) return of(feature, 'test-report');
+        if (third === 'screenshots.md') return of(feature, 'screenshots');
+        return of(feature, 'evidence');
+      }
+      // A file in the directory of a task.
+      if (parts.length === 4 && TASK_DIR.test(third)) return of(entry(third), 'evidence');
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether a directory of the suite is one the convention knows: the
+ * directory itself, `assets/`, `artifacts/`, a directory of a feature or of
+ * a Hotfix entry under `artifacts/`, and the directory of a task under a
+ * feature. `false` for anything else — what lies under it cannot be
+ * attributed and is reported as a whole.
+ */
+function knownDirectory(suitePath, path) {
+  if (path === suitePath) return true;
+  const parts = path.slice(suitePath.length + 1).split('/');
+  const [top, second, third] = parts;
+  // What lies under `assets/` belongs to the requirement, at any depth.
+  if (top === 'assets') return true;
+  if (parts.length === 1) return top === 'artifacts';
+  if (top === 'artifacts' && parts.length === 2) return FEATURE_DIR.test(second) || HOTFIX_DIR.test(second);
+  if (top === 'artifacts' && parts.length === 3 && FEATURE_DIR.test(second)) return TASK_DIR.test(third);
+  return false;
+}
+
+/** Every file under a directory, as the store writes the paths, without the files and the directories whose name starts with a dot; a directory the convention does not know is reported in `unknown` and not entered. */
+function filesUnder(root, dir, suitePath, out, unknown) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!knownDirectory(suitePath, stored(root, full))) unknown.push(stored(root, full));
+      else filesUnder(root, full, suitePath, out, unknown);
+    } else if (entry.isFile()) out.push(stored(root, full));
+  }
+}
+
+/** Whether a file is the pointer that Git LFS writes in place of an object that was not downloaded. */
+export function isLfsPointer(file) {
+  let fd;
+  try {
+    if (statSync(file).size > 1024) return false;
+    fd = openSync(file, 'r');
+    const buffer = Buffer.alloc(200);
+    const read = readSync(fd, buffer, 0, 200, 0);
+    return /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/.test(buffer.subarray(0, read).toString('utf8'));
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+// A link in a Markdown document: an image or a link in brackets, or the definition of a reference — the destination follows the colon. What stands in angle brackets is not a link to a file of the suite: the templates write their parameters that way.
+const LINK = /(?:!?\[[^\]]*\]\(|^\s*\[([^\]]+)\]:\s*)([^\s)]+)(?:\s+"[^"]*")?(?:\)|$)/gm;
+
+/** The destinations the Markdown document `text` links to, each once: not the addresses of other sites, not the places in a document, and none inside code. */
+export function linksIn(text) {
+  const targets = [];
+  let fenced = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    // What is written in code is an example, not a link.
+    const plain = line.replace(/`[^`]*`/g, '');
+    for (const match of plain.matchAll(LINK)) {
+      const target = match[2];
+      // The definition of a footnote names no file.
+      if (match[1] !== undefined && match[1].startsWith('^')) continue;
+      // What follows the colon of a definition is a destination only when it looks like a path.
+      if (match[1] !== undefined && !/[/.]/.test(target)) continue;
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(target)) continue;
+      targets.push(target);
+    }
+  }
+  return [...new Set(targets)];
+}
+
+/** The file a link of a document names, as the store writes the path — `null` when it lies outside the requirement suites or names no file. */
+function targetOf(root, document, target) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(target);
+  } catch {
+    decoded = target;
+  }
+  const withoutPlace = decoded.split('#')[0].split('?')[0];
+  if (withoutPlace === '') return null;
+  const resolved = posix.normalize(posix.join(posix.dirname(document), withoutPlace));
+  if (resolved.startsWith('..') || posix.isAbsolute(resolved)) return null;
+  const file = join(root, resolved);
+  // Only a file inside `backlogs/` is linked. What is inside is told by the relative path — it does not climb out —, for the separator of the system is not the same everywhere.
+  const suites = relative(join(root, '.asdm', 'workspace', 'backlogs'), file);
+  if (suites.startsWith('..') || isAbsolute(suites)) return null;
+  if (!existsSync(file)) return { missing: true };
+  // A directory is listed where it is opened; it is no file to link.
+  if (!statSync(file).isFile()) return null;
+  return { path: stored(root, file) };
+}
+
+/**
+ * Scans the files of a requirement suite: which files belong to which entry
+ * by the convention of the directories; which directories and files no
+ * convention covers; which links its Markdown documents hold and whether
+ * they reach a file; and which files are Git LFS pointers.
+ */
+export function scanSuiteFiles(root, suitePath) {
+  const dir = join(root, suitePath);
+  const files = [];
+  const unknown = [];
+  if (existsSync(dir)) filesUnder(root, dir, suitePath, files, unknown);
+  return { files, unknown };
+}
+
+/**
+ * The rows of `item_file` a requirement suite calls for: one per file the
+ * convention covers, and one per link in a Markdown document that reaches a
+ * file of the requirement suites. `requirement` is the item of the
+ * requirement; `itemByPath` tells the entry a document belongs to.
+ */
+export function expectedFiles(db, root, suitePath) {
+  const { files, unknown } = scanSuiteFiles(root, suitePath);
+  const rows = [];
+  const unattributed = [...unknown];
+  const broken = [];
+  const pointers = [];
+  const documents = new Map();
+  for (const path of files) {
+    const file = join(root, path);
+    if (isLfsPointer(file)) pointers.push(path);
+    const convention = conventionOf(db, suitePath, path);
+    if (convention) {
+      rows.push({ path, source: 'convention', referrer: '', ...convention });
+      if (convention.type === 'doc' || convention.type === 'report') documents.set(path, convention.itemId);
+    } else unattributed.push(path);
+  }
+  // The links of the documents: the entry of the document depends on the file that is linked.
+  for (const [document, itemId] of documents) {
+    let text;
+    try {
+      text = readFileSync(join(root, document), 'utf8');
+    } catch {
+      continue;
+    }
+    for (const target of linksIn(text)) {
+      const reached = targetOf(root, document, target);
+      if (reached === null) continue;
+      if (reached.missing) {
+        broken.push({ path: document, target });
+        continue;
+      }
+      const path = reached.path;
+      // A document does not link to itself.
+      if (path === document) continue;
+      const convention = conventionOf(db, suitePath, path);
+      rows.push({ path, source: 'link', referrer: document, itemId, role: convention?.role ?? 'evidence', type: typeOfFile(path) });
+    }
+  }
+  return { rows, unattributed, broken, pointers };
+}
+
+/**
+ * Brings the files of a requirement suite into the store: a file that
+ * belongs to an entry is linked to it; one that was linked and is gone gets
+ * its time of deletion, and comes back when it is there again; a link that
+ * changed follows the change. The files that were linked by a command are
+ * left as they are. Returns how many links were added, restored, changed
+ * and marked as deleted.
+ */
+export function syncFiles(db, root, suitePath) {
+  const { rows } = expectedFiles(db, root, suitePath);
+  const existing = db.prepare("SELECT * FROM item_file WHERE (source = 'convention' AND path LIKE ?) OR (source = 'link' AND referrer LIKE ?)").all(`${suitePath}/%`, `${suitePath}/%`);
+  const keyOf = (row) => `${row.source}|${row.path}|${row.referrer}`;
+  const wanted = new Map(rows.map((row) => [keyOf(row), row]));
+  const result = { added: 0, restored: 0, changed: 0, deleted: 0 };
+  for (const row of rows) {
+    const found = existing.find((other) => keyOf(other) === keyOf(row));
+    if (!found) {
+      insertRow(db, 'item_file', { id: newGuid(), item_id: row.itemId, path: row.path, type: row.type, role: row.role, source: row.source, referrer: row.referrer });
+      result.added += 1;
+    } else if (found.deleted_at !== null) {
+      changeRow(db, 'item_file', found.id, { deleted_at: null, item_id: row.itemId, type: row.type, role: row.role });
+      result.restored += 1;
+    } else if (found.item_id !== row.itemId || found.type !== row.type || found.role !== row.role) {
+      changeRow(db, 'item_file', found.id, { item_id: row.itemId, type: row.type, role: row.role });
+      result.changed += 1;
+    }
+  }
+  for (const found of existing) {
+    if (found.deleted_at === null && !wanted.has(keyOf(found))) {
+      changeRow(db, 'item_file', found.id, { deleted_at: nowIso() });
+      result.deleted += 1;
+    }
+  }
+  return result;
+}
+
+/** The files linked to an entry — not deleted — each path once: the roles and the sources it takes, the documents that refer to it, and the size of the file. */
+export function filesOf(db, root, itemId) {
+  const byPath = new Map();
+  for (const row of db.prepare('SELECT * FROM item_file WHERE item_id = ? AND deleted_at IS NULL ORDER BY rowid').all(itemId)) {
+    const found = byPath.get(row.path) ?? { path: row.path, roles: [], sources: [], referrers: [] };
+    if (!found.roles.includes(row.role)) found.roles.push(row.role);
+    if (!found.sources.includes(row.source)) found.sources.push(row.source);
+    if (row.referrer !== '' && !found.referrers.includes(row.referrer)) found.referrers.push(row.referrer);
+    byPath.set(row.path, found);
+  }
+  const files = [...byPath.values()].map((file) => {
+    const full = join(root, file.path);
+    return { ...file, type: typeOfFile(file.path), size: existsSync(full) ? statSync(full).size : null };
+  });
+  // By the code points of the path, so that the order is the same everywhere.
+  return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** The entries that hold a file through a link in one of their documents — who refers to the file. */
+export function referrersOf(db, path) {
+  return db.prepare("SELECT item_file.referrer, item.code FROM item_file JOIN item ON item.id = item_file.item_id WHERE item_file.path = ? AND item_file.source = 'link' AND item_file.deleted_at IS NULL ORDER BY item_file.referrer").all(path);
+}
+
+/** Links or unlinks a file to an entry by a command. `path` is relative to the root of the workspace, or absolute inside it; `role` and `type` default to what the file is. */
+export function attachFile(db, root, item, path, { role, type, detach = false } = {}) {
+  const stored = storePath(root, path);
+  const rows = db.prepare("SELECT * FROM item_file WHERE item_id = ? AND path = ? AND source = 'explicit'").all(item.id, stored);
+  if (detach) {
+    for (const row of rows) if (row.deleted_at === null) changeRow(db, 'item_file', row.id, { deleted_at: nowIso() });
+    return rows.filter((row) => row.deleted_at === null).length;
+  }
+  const kind = type ?? typeOfFile(stored);
+  // Without a role of its own the file takes the one the convention gives it, else it is evidence.
+  const requirement = getRow(db, 'item', item.kind === 'req' ? item.id : item.root_id);
+  const part = role ?? (requirement ? conventionOf(db, requirement.path, stored)?.role : undefined) ?? 'evidence';
+  const live = rows.find((row) => row.deleted_at === null);
+  if (live) {
+    if (live.role !== part || live.type !== kind) changeRow(db, 'item_file', live.id, { role: part, type: kind });
+    return live;
+  }
+  const gone = rows.find((row) => row.deleted_at !== null);
+  if (gone) return changeRow(db, 'item_file', gone.id, { deleted_at: null, role: part, type: kind });
+  return insertRow(db, 'item_file', { id: newGuid(), item_id: item.id, path: stored, type: kind, role: part, source: 'explicit', referrer: '' });
+}

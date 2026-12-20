@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { exportLedger, exportRecords, importLedger, parseLedger } from '../scripts/lib/ledger.mjs';
-import { changeRow, getRow, listRows, newGuid, setMeta } from '../scripts/lib/schema.mjs';
+import { changeRow, getRow, insertRow, listRows, newGuid, nowIso, setMeta } from '../scripts/lib/schema.mjs';
 import { addBacklog, addItem, assign, link, NEEDS_SQLITE, openStore } from './helpers.mjs';
 
-/** Fills a store with records in every table the ledger holds. */
+/** Fills a store with records in every table the ledger holds: the items, a plan with its record, a link, an event, a work session and a file linked to an item. */
 function fill(db) {
   const reqA = addItem(db, { code: 'REQ001' });
   const reqB = addItem(db, { code: 'REQ002' });
@@ -16,7 +16,11 @@ function fill(db) {
   const backlog = addBacklog(db, { name: 'Sprint 1' });
   assign(db, backlog.id, reqA.id);
   link(db, task.id, reqA.id);
-  return { reqA, reqB, feature, task, backlog };
+  const at = '2026-12-20T01:00:00.000Z';
+  const event = insertRow(db, 'event', { id: newGuid(), item_id: task.id, kind: 'status', from_status: 'todo', to_status: 'doing', at, actor: 'agent', source: 'cli' });
+  const work = insertRow(db, 'work_log', { id: newGuid(), item_id: task.id, actor: 'agent', source: 'cli', started_at: at });
+  const file = insertRow(db, 'item_file', { id: newGuid(), item_id: reqB.id, path: '.asdm/workspace/backlogs/REQ002/a.png', type: 'image', role: 'evidence', source: 'explicit' });
+  return { reqA, reqB, feature, task, backlog, event, work, file };
 }
 
 const NOTHING = { updated: 0, unchanged: 0, superseded: 0, conflicts: [] };
@@ -31,13 +35,14 @@ test('账本：the export is sorted by table and by identifier and repeats itsel
   const first = exportLedger(db);
   assert.equal(exportLedger(db), first);
   assert.ok(first.endsWith('\n'));
-  assert.equal(first.trim().split('\n').length, 8);
+  assert.equal(first.trim().split('\n').length, 11);
   const records = exportRecords(db);
-  assert.deepEqual(records.map((record) => record.table), ['backlog', 'backlog_item', 'item', 'item', 'item', 'item', 'item', 'link']);
+  // The tables come in the order of their names; the records of a table in the order of their identifiers.
+  assert.deepEqual(records.map((record) => record.table), ['backlog', 'backlog_item', 'event', 'item', 'item', 'item', 'item', 'item', 'item_file', 'link', 'work_log']);
   const ids = records.filter((record) => record.table === 'item').map((record) => record.id);
   assert.deepEqual(ids, [...ids].sort());
   assert.deepEqual(Object.keys(records[0]), ['table', 'id', 'rev', 'data']);
-  assert.deepEqual(Object.keys(records[7]), ['table', 'rev', 'data']);
+  assert.deepEqual(Object.keys(records.find((record) => record.table === 'link')), ['table', 'rev', 'data']);
   assert.deepEqual(JSON.parse(first.split('\n')[0]), records[0]);
 });
 
@@ -53,11 +58,11 @@ test('账本：an export imported into an empty store leaves the same records', 
   fill(source);
   const text = exportLedger(source);
   const target = openStore();
-  assert.deepEqual(importLedger(target, text), { inserted: 8, ...NOTHING });
+  assert.deepEqual(importLedger(target, text), { inserted: 11, ...NOTHING });
   assert.equal(exportLedger(target), text);
   assert.deepEqual(exportRecords(target), exportRecords(source));
   // A second import of the same ledger changes nothing.
-  assert.deepEqual(importLedger(target, text), { inserted: 0, ...NOTHING, unchanged: 8 });
+  assert.deepEqual(importLedger(target, text), { inserted: 0, ...NOTHING, unchanged: 11 });
 });
 
 test('a record with a larger revision overwrites the older one', { skip: NEEDS_SQLITE }, () => {
@@ -157,4 +162,37 @@ test('账本：a plan of a ledger written before the store reached version 3 sta
   assert.deepEqual(importLedger(db, `${JSON.stringify(record)}\n`).unchanged, 1);
   // A record of a table that still holds the column is refused when it names a column the table does not have.
   assert.throws(() => importLedger(db, `${JSON.stringify({ table: 'backlog', id: newGuid(), rev: 1, data: { ...data, id: newGuid(), colour: 'red' } })}\n`), /backlog has no column colour/);
+});
+
+test('账本：the events, the work sessions and the files of an item travel with the ledger like the other records', { skip: NEEDS_SQLITE }, () => {
+  const source = openStore();
+  const { task, event, work, file } = fill(source);
+  const text = exportLedger(source);
+  const target = openStore();
+  assert.deepEqual(importLedger(target, text), { inserted: 11, ...NOTHING });
+  for (const [table, record] of [['event', event], ['work_log', work], ['item_file', file]]) {
+    assert.deepEqual(getRow(target, table, record.id), record);
+    assert.equal(exportRecords(target).find((entry) => entry.table === table && entry.id === record.id).rev, 1);
+  }
+  // The records of the three tables name their item, which the ledger brings in before them, whatever order the lines come in.
+  const reversed = text.trim().split('\n').reverse().join('\n');
+  const other = openStore();
+  assert.deepEqual(importLedger(other, reversed), { inserted: 11, ...NOTHING });
+  assert.deepEqual(getRow(other, 'event', event.id), event);
+  // The revision number decides as for the other tables: a larger one replaces the record, the same number with other content is a conflict.
+  const changed = importLedger(target, JSON.stringify({ table: 'work_log', id: work.id, rev: 2, data: { ...work, ended_at: '2026-12-20T02:00:00.000Z', rev: 2 } }));
+  assert.deepEqual(changed, { inserted: 0, ...NOTHING, updated: 1 });
+  assert.equal(getRow(target, 'work_log', work.id).ended_at, '2026-12-20T02:00:00.000Z');
+  const conflict = importLedger(target, JSON.stringify({ table: 'event', id: event.id, rev: 1, data: { ...event, reason: 'changed' } }));
+  assert.deepEqual(conflict.conflicts.map((entry) => [entry.table, entry.reason]), [['event', 'content']]);
+  // A record of one of the three tables that names an item the store does not hold is a conflict, and a kind, an actor or a source the store does not know is refused by the table.
+  const missing = importLedger(target, JSON.stringify({ table: 'item_file', id: newGuid(), rev: 1, data: { id: newGuid(), item_id: newGuid(), path: 'x', type: 'other', role: 'asset', source: 'explicit' } }));
+  assert.deepEqual(missing.conflicts.map((entry) => entry.reason), ['reference']);
+  const { data } = JSON.parse(text.split('\n').find((line) => line.includes('"table":"event"')));
+  assert.throws(() => importLedger(target, JSON.stringify({ table: 'event', id: newGuid(), rev: 1, data: { ...data, id: newGuid(), kind: 'later' } })), /CHECK constraint failed/);
+  // A ledger that was written before the store reached version 4 holds none of the three tables and is read as it is.
+  const old = text.split('\n').filter((line) => !/"table":"(event|work_log|item_file)"/.test(line)).join('\n');
+  const third = openStore();
+  assert.deepEqual(importLedger(third, old), { inserted: 8, ...NOTHING });
+  assert.deepEqual(listRows(third, 'event'), []);
 });

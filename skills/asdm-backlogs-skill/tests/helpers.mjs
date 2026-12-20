@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // Shared helpers of the tests: whether node:sqlite is available, records for a store, a workspace in a temporary directory and a call of the command line.
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../scripts/asdm-backlogs.mjs';
@@ -88,4 +89,109 @@ export async function call(cwd, argv, { stdin } = {}) {
 export function makeBareDirectory() {
   const dir = mkdtempSync(join(tmpdir(), 'asdm-backlogs-bare-'));
   return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/** A feature document of REQ001 written by hand: two tasks of two steps, all not started. */
+export const FEATURE_DOC = `# REQ001 特性 1：登录
+
+> **状态：⏳ 待开始**
+
+### TASK1.1: 建页
+
+**状态：⬜ 待开始**
+
+- [ ] **STEP1.1.1**（静态·准备）：准备。
+- [ ] **STEP1.1.2**（静态·检查）：检查。
+
+### TASK1.2: 联调
+
+**状态：⬜ 待开始**
+
+- [ ] **STEP1.2.1**（静态·联调）：联调。
+- [ ] **STEP1.2.2**（静态·验收）：验收。
+`;
+
+/** A Hotfix record of REQ001 written by hand: one entry that states all six sections and two verification steps. */
+export const HOTFIX_RECORD = `# REQ001 Hotfix 记录
+
+> 特性合入之后发现的缺陷与调整。
+
+## 当前条目
+
+## HOTFIX1：看板的列太窄（2026-12-19 立档 · 修复中）
+
+**日期**：2026-12-19　**发现环节**：看板的计划视图　**状态**：🔶 修复中
+
+### 问题
+
+列太窄。
+
+### 根因
+
+样式里的列宽太小。
+
+### 修复
+
+把列宽调大。
+
+### 影响范围
+
+看板的计划视图。
+
+### 验证
+
+- [ ] **HOTFIX1.1**（界面·计划视图）：打开看板 → 每一列不窄于 260 像素。
+- [ ] **HOTFIX1.2**（静态·样式）：样式文件里有列宽。
+
+### 与特性的关系
+
+特性 4 的看板。
+`;
+
+/**
+ * A workspace in a temporary directory, initialized in the working language
+ * `lang`, with the requirement REQ001 — a feature document and a Hotfix
+ * record written by hand — after a run of sync. Returns its root, the paths
+ * of its documents and store, a way to run the command line there, and ways
+ * to read the store; the directory goes away when the test ends.
+ */
+export async function makeSuite(t, { lang = 'zh-CN' } = {}) {
+  const made = makeWorkspace();
+  t.after(made.remove);
+  const run = (argv) => call(made.root, argv);
+  assert.equal((await run(['init', '--lang', lang])).code, 0);
+  assert.equal((await run(['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
+  const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
+  const feature = join(suite, 'REQ001-FT01-login.md');
+  const hotfix = join(suite, 'REQ001-Hotfix-demo.md');
+  writeFileSync(feature, FEATURE_DOC);
+  writeFileSync(hotfix, HOTFIX_RECORD);
+  const data = join(made.root, '.asdm', 'workspace', '.data');
+  const store = join(data, 'backlogs.db');
+  const ledger = join(data, 'backlogs.jsonl');
+  const read = (file) => readFileSync(file, 'utf8');
+  const query = (fn) => {
+    const db = openDatabase(store, { readOnly: true });
+    try {
+      return fn(db);
+    } finally {
+      db.close();
+    }
+  };
+  assert.equal((await run(['sync'])).code, 0);
+  return {
+    root: made.root,
+    suite,
+    feature,
+    hotfix,
+    store,
+    ledger,
+    run,
+    read,
+    /** The entry `code` names as the store holds it. */
+    item: (code) => query((db) => db.prepare('SELECT * FROM item WHERE code = ? AND deleted_at IS NULL').get(code)),
+    /** Every row of a table. */
+    rows: (table) => query((db) => db.prepare(`SELECT * FROM ${table}`).all()),
+    query,
+  };
 }

@@ -130,14 +130,14 @@ test('检查：a clean workspace has no problem, and a run changes nothing', { s
   const before = workspace.snapshot();
   const result = await call(workspace.root, ['check']);
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(result.stdout, '没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、账本记录 0 条\n');
+  assert.equal(result.stdout, '没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、删除标记 0 个、账本记录 0 条\n');
   assert.deepEqual(workspace.snapshot(), before);
   // What sync would settle is counted, not reported as a problem.
   writeFileSync(workspace.feature, FEATURE.replace('**状态：⬜ 待开始**', '**状态：🔶 进行中**'));
   const changed = workspace.snapshot();
   const pending = await call(workspace.root, ['check']);
   assert.equal(pending.code, 0, pending.stderr);
-  assert.match(pending.stdout, /^没有发现问题。\n待同步（运行 sync 处理）：状态 1 处、进度概要 1 份、账本记录 0 条\n$/);
+  assert.match(pending.stdout, /^没有发现问题。\n待同步（运行 sync 处理）：状态 1 处、进度概要 1 份、删除标记 0 个、账本记录 0 条\n$/);
   assert.deepEqual(workspace.snapshot(), changed);
 });
 
@@ -148,12 +148,18 @@ test('检查：missing documents and codes that appear twice are reported', { sk
   const twice = await call(workspace.root, ['check']);
   assert.equal(twice.code, 1);
   // The document that sorts last is the duplicate; the one that sorts first stays.
-  assert.match(twice.stdout, /^编号冲突（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-login\.md：特性 FT01 出现两次，只登记了排在前面的那份\n待同步（运行 sync 处理）：状态 0 处、进度概要 1 份、账本记录 0 条\n/);
+  assert.match(twice.stdout, /^编号冲突（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-login\.md：特性 FT01 出现两次，只登记了排在前面的那份\n待同步（运行 sync 处理）：状态 0 处、进度概要 1 份、删除标记 0 个、账本记录 0 条\n/);
   rmSync(copy);
   rmSync(workspace.feature);
+  // A document that is gone is not a problem by itself — a run of sync marks its entries as deleted —, but the links that reached it are broken until the progress summary of the Plan is written again.
   const gone = await call(workspace.root, ['check']);
   assert.equal(gone.code, 1);
-  assert.match(gone.stdout, /^文件缺失（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-login\.md：FT01、TASK1\.1、STEP1\.1\.1（共 3 个条目）\n/);
+  assert.match(gone.stdout, /^文档问题（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-Plan-demo\.md：指向 \.\/REQ001-FT01-login\.md 的链接没有可以打开的文件\n待同步（运行 sync 处理）：状态 0 处、进度概要 1 份、删除标记 3 个、账本记录 0 条\n/);
+  // Once sync ran, the entries are marked as deleted and the summary no longer links to the document.
+  assert.equal((await call(workspace.root, ['sync'])).code, 0);
+  const settled = await call(workspace.root, ['check']);
+  assert.equal(settled.code, 0);
+  assert.match(settled.stdout, /^没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、删除标记 0 个、账本记录 0 条\n/);
   // The ledger of another clone names a requirement whose code is held by another record.
   writeFileSync(workspace.feature, FEATURE);
   const ledger = join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl');
@@ -198,8 +204,11 @@ test('列表：the entries are listed by level with their status and the title f
   assert.match(all.stdout, /^REQ002  另一个  ⏳ 待开始$/m);
   assert.match(all.stdout, /^REQ003  （预留给 alink-entry）  ⏳ 待开始$/m);
   assert.match(all.stdout, /共 6 个条目：需求 3、特性 1、任务 1、步骤 1。\n$/);
-  // The listing ends with the total, so that the lines of the ledger and of a listing can be counted against each other.
-  assert.equal(readFileSync(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'), 'utf8').trim().split('\n').length, 6);
+  // The listing ends with the total, so that the item records of the ledger and the lines of a listing can be counted against each other.
+  const records = readFileSync(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(records.filter((record) => record.table === 'item').length, 6);
+  // A reserved number is not created; every other entry carries the event of its creation.
+  assert.equal(records.filter((record) => record.table === 'event').length, 5);
 });
 
 test('列表：the filter by status takes a status or its word in the working language', { skip: NEEDS_SQLITE }, async (t) => {
@@ -247,6 +256,38 @@ test('列表：a requirement in a plan is listed with the name of the plan, one 
     again.close();
   }
   assert.equal((await call(workspace.root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始');
+});
+
+// A feature document of the suite of the workspace: the feature `code` with the title `title`, a task and a step, as `ft create` writes it for the feature number `n` with the letter `letter` of an inserted feature.
+function featureDocument(code, n, letter, title) {
+  return FEATURE.replaceAll('TASK1.', `TASK${n}${letter}.`).replaceAll('STEP1.', `STEP${n}${letter}.`).replace('特性 1：登录', `特性 ${code}：${title}`);
+}
+
+test('列表：inserted features are listed by their code, whatever sequence number they were registered with', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  // Two features inserted after FT01 and the feature FT02.
+  writeFileSync(join(workspace.suite, 'REQ001-FT02-other.md'), featureDocument('FT02', 2, '', '另一个'));
+  writeFileSync(join(workspace.suite, 'REQ001-FT01B-more.md'), featureDocument('FT01B', 1, 'B', '再插入'));
+  writeFileSync(join(workspace.suite, 'REQ001-FT01A-extra.md'), featureDocument('FT01A', 1, 'A', '插入'));
+  await workspace.sync();
+  // `ft create --after` registers an inserted feature with the sequence number of the feature it follows.
+  const db = openDatabase(workspace.store);
+  try {
+    for (const [code, seq] of [['FT02', 2], ['FT01A', 1], ['FT01B', 1]]) changeRow(db, 'item', db.prepare('SELECT id FROM item WHERE code = ?').get(code).id, { seq });
+  } finally {
+    db.close();
+  }
+  const result = await call(workspace.root, ['list', '--req', 'REQ001']);
+  assert.equal(result.code, 0, result.stderr);
+  const codes = result.stdout.split('\n').map((line) => /^\s*(\S+)\s{2}/.exec(line)?.[1]).filter(Boolean);
+  assert.deepEqual(codes, [
+    'REQ001',
+    'FT01', 'TASK1.1', 'STEP1.1.1',
+    'FT01A', 'TASK1A.1', 'STEP1A.1.1',
+    'FT01B', 'TASK1B.1', 'STEP1B.1.1',
+    'FT02', 'TASK2.1', 'STEP2.1.1',
+  ]);
+  assert.match(result.stdout, /共 13 个条目：需求 1、特性 4、任务 4、步骤 4。\n$/);
 });
 
 test('重新编号：the directory and the files are renamed, the store follows and the links stay', { skip: NEEDS_SQLITE }, async (t) => {
@@ -333,7 +374,7 @@ test('an English workspace reports in English', { skip: NEEDS_SQLITE }, async (t
   assert.equal((await call(root, ['sync'])).code, 0);
   const check = await call(root, ['check']);
   assert.equal(check.code, 0, check.stderr);
-  assert.match(check.stdout, /^No problems were found\.\nWaiting for a run of sync: 0 statuses, 0 progress summaries, 0 records of the ledger\n$/);
+  assert.match(check.stdout, /^No problems were found\.\nWaiting for a run of sync: 0 statuses, 0 progress summaries, 0 entries to be marked as deleted, 0 records of the ledger\n$/);
   const list = await call(root, ['list']);
   assert.equal(list.stdout, 'REQ001  A Demo  ⏳ Not started\n  FT01  The First  ⏳ Not started\n    TASK1.1  Build  ⬜ Not started\n3 entries: 1 requirements, 1 features, 1 tasks, 0 steps.\n');
 });
@@ -365,9 +406,10 @@ test('列表 Hotfix：the Hotfix entries of a requirement and their verification
   assert.equal(fixing.stdout, '  HOTFIX1  看板的列太窄  🔶 修复中\n共 1 个条目：需求 0、特性 0、任务 0、步骤 0、Hotfix 1。\n');
   const all = await call(workspace.root, ['list']);
   assert.match(all.stdout, /共 10 个条目：需求 2、特性 1、任务 1、步骤 4、Hotfix 2。\n$/);
-  // Without a Hotfix record the total reads as before.
+  // Without a Hotfix record its entries are marked as deleted, and the total reads as before.
   rmSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'));
-  assert.equal((await call(workspace.root, ['sync'])).code, 1);
+  assert.equal((await call(workspace.root, ['sync'])).code, 0);
+  assert.equal((await call(workspace.root, ['list'])).stdout.trim().split('\n').at(-1), '共 5 个条目：需求 2、特性 1、任务 1、步骤 1。');
 });
 
 test('检查 Hotfix：the changes of a Hotfix entry that wait for sync are counted, and a clean record has no problem', { skip: NEEDS_SQLITE }, async (t) => {
@@ -376,12 +418,12 @@ test('检查 Hotfix：the changes of a Hotfix entry that wait for sync are count
   assert.equal((await call(workspace.root, ['sync'])).code, 0);
   const clean = await call(workspace.root, ['check']);
   assert.equal(clean.code, 0, clean.stderr);
-  assert.match(clean.stdout, /没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、账本记录 0 条\n/);
+  assert.match(clean.stdout, /没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、删除标记 0 个、账本记录 0 条\n/);
   workspace.storeStatus('HOTFIX1', 'done');
   writeFileSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'), readFileSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'), 'utf8').replace('- [ ] **HOTFIX2.1**', '- [x] **HOTFIX2.1**'));
   const pending = await call(workspace.root, ['check']);
   assert.equal(pending.code, 0, pending.stderr);
-  assert.match(pending.stdout, /待同步（运行 sync 处理）：状态 2 处、进度概要 0 份、账本记录 0 条\n/);
+  assert.match(pending.stdout, /待同步（运行 sync 处理）：状态 2 处、进度概要 0 份、删除标记 0 个、账本记录 0 条\n/);
   // A record that lacks a section is a document issue, stated without changing anything.
   const before = workspace.snapshot();
   writeFileSync(join(workspace.suite, 'REQ001-Hotfix-demo.md'), HOTFIX.replace('### 根因\n\n### 修复\n\n### 影响范围\n\n### 验证\n\n- [ ] **HOTFIX2.1**', '### 修复\n\n### 验证\n\n- [ ] **HOTFIX2.1**'));

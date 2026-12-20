@@ -404,3 +404,140 @@ test('页面：the outline stands at the right of the document, is shown when a 
     assert.ok(rule, `a heading of the level ${depth} is not indented`);
   }
 });
+
+// ---- What the tracking holds about the entries, and the files of the requirement
+
+test('页面：the elements the interface steps read are named in the page, the command a ready entry offers is named on its button, and the page writes no style into an element', () => {
+  // The identifiers the steps of the interface depend on, declared where they are made.
+  for (const [testid, declaration] of [
+    ['next-item', `'data-testid': 'next-item'`],
+    ['wait-for', `'data-testid': 'wait-for'`],
+    ['copy-command', `'data-testid': 'copy-command', 'data-command': \`asdm-backlogs status \${entry.code} doing\``],
+    ['work-timer', `'data-testid': 'work-timer', 'data-started': entry.workStartedAt`],
+    ['file-count', `'data-testid': 'file-count'`],
+    ['file-item', `'data-testid': 'file-item', 'data-path': file.path`],
+    ['file-browser', `'data-testid': 'file-browser'`],
+    ['pdf-viewer', `'data-testid': 'pdf-viewer'`],
+    ['file-info', `'data-testid': 'file-info'`],
+    ['file-owner', `'data-testid': 'file-owner'`],
+  ]) {
+    assert.ok(source.includes(declaration), `the page does not declare ${testid}`);
+  }
+  // Differences of look are made with classes and attributes, never with a style written into an element: the service refuses those.
+  assert.doesNotMatch(source, /setAttribute\('style'/);
+  assert.doesNotMatch(source, /'data-testid': '[a-z-]+', style:/);
+});
+
+/** A call of `h` for a test: what it was asked to make — the tag, its attributes and its children. */
+function fakeH(tag, attrs, ...children) {
+  return { tag, attrs: attrs ?? {}, children: children.flat(Infinity).filter((child) => child !== null && child !== false && child !== undefined) };
+}
+
+/** What a drawn element holds: its attributes, and the text of its children in their order. */
+const textOf = (node) => (typeof node === 'string' ? node : (node.children ?? []).map(textOf).join(''));
+
+test('页面：the second line of a row states the estimate, the time worked, the work session, what the entry waits for, the command to copy and the files — each when it is known', () => {
+  const state = { waitOpen: new Set(), filesOpen: new Set() };
+  const trackingOf = vm.runInNewContext(`(${partOf('function trackingOf(entry, level) {', '}')})`, {
+    state,
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    hoursText: (hours) => String(Math.round(hours * 10) / 10),
+    durationText: (hours) => (hours >= 1 ? `${Math.round(hours * 10) / 10}h` : `${Math.round(hours * 60)}min`),
+    workTimer: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'work-timer', 'data-started': entry.workStartedAt }, children: [] }),
+    toggleIn: (set, key) => (set.has(key) ? set.delete(key) : set.add(key)),
+    render: () => {},
+  });
+  // What comes out of the other realm is compared as plain data.
+  const of = (entry, level = 'task') => JSON.parse(JSON.stringify(trackingOf(entry, level).map((part) => [part.attrs['data-testid'] ?? part.tag, textOf(part), part.attrs['data-command'] ?? part.attrs['data-started'] ?? part.attrs['aria-expanded']])));
+  // An entry nothing is known about has no second line.
+  assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, waiting: [], fileCount: 0 }), []);
+  // A task states its estimate and the time worked; an entry that can be started offers the command that claims it.
+  assert.deepEqual(of({ code: 'TASK1.1', estimate: 2, worked: 0.5, ready: true }), [
+    ['estimate', 'estimate:2h', null],
+    ['worked', 'worked:30min', null],
+    ['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'],
+  ]);
+  // A feature states the totals and the difference between the estimate and the time worked; its command is not offered, for a feature is not started.
+  assert.deepEqual(of({ code: 'FT01', estimate: 4, worked: 3, ready: false }, 'ft'), [
+    ['estimate', 'estimateTotal:4h', null],
+    ['worked', 'worked:3h', null],
+    ['deviation', 'deviation:-1h', null],
+  ]);
+  // An entry that waits for another one says which one; the whole chain is shown once it is asked for.
+  const waiting = { code: 'TASK2.1', estimate: 0, worked: 0, waiting: ['TASK1.1', 'STEP1.1.1'], fileCount: 0 };
+  assert.deepEqual(of(waiting), [['wait-for', 'waitFor:TASK1.1', 'false']]);
+  state.waitOpen.add('TASK2.1');
+  assert.deepEqual(of(waiting), [
+    ['wait-for', 'waitFor:TASK1.1', 'true'],
+    ['wait-chain', 'TASK2.1 ← TASK1.1 ← STEP1.1.1', null],
+  ]);
+  // A work session that is open is stated with the time it began, and the files are counted.
+  assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, workStartedAt: '2026-12-20T01:00:00.000Z', fileCount: 2 }), [
+    ['work-timer', '', '2026-12-20T01:00:00.000Z'],
+    // The button shows the number of the files; what it means is its name for the page.
+    ['file-count', '2', 'false'],
+  ]);
+});
+
+test('页面：the first entry that can be started is the first row that is ready and not folded away', () => {
+  const row = (ready, hidden) => ({ dataset: { ready: String(ready) }, closest: (selector) => (hidden && selector === '[hidden]' ? {} : null) });
+  const nextRow = (rows) => vm.runInNewContext(`(${partOf('function nextRow() {', '}')})`, { main: { querySelectorAll: () => rows } })();
+  // The first row that is ready and not folded away is the one, whatever stands above it.
+  assert.equal(nextRow([row(false, false), row(false, true), row(true, true), row(true, false)]).dataset.ready, 'true');
+  // A row folded away is not the one the page marks, nor is one that cannot be started; when nothing can, nothing is marked.
+  assert.equal(nextRow([row(true, true), row(true, true)]), null);
+  assert.equal(nextRow([row(false, false)]), null);
+});
+
+test('页面：a text shows every line with its number, and says so above its lines when it was cut off', () => {
+  const textBody = vm.runInNewContext(`(${partOf('function textBody(doc) {', '}')})`, { h: fakeH, t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`, svgIcon: (icon) => ({ icon }), ICONS: { warning: 'warning' } });
+  const whole = textBody({ text: 'first\nsecond\n', truncated: false });
+  assert.equal(whole.children.length, 1);
+  const lines = whole.children[0].children;
+  // The empty line at the end is a line as well; an empty line is drawn with a space so that it keeps its height.
+  assert.deepEqual(lines.map((line) => [line.children[0].children[0], line.children[1]]), [['1', 'first'], ['2', 'second'], ['3', ' ']]);
+  // A line without a number does not exist; the numbers are not read out.
+  assert.ok(lines.every((line) => line.children[0].attrs['aria-hidden'] === 'true'));
+  // A file that was cut off says how many lines it has and how many are shown.
+  const cut = textBody({ text: 'a\nb\n', truncated: true, lines: 2000, total: 2101 });
+  assert.equal(textOf(cut.children[0]), 'truncated:2000,2101');
+});
+
+test('页面：the address names the file that is shown when it is not the document of the page, and leaves the address alone otherwise', () => {
+  const written = [];
+  const window = { location: { pathname: '/requirements/REQ001', search: '' }, history: { pushState: (_, __, address) => written.push(['push', address]), replaceState: (_, __, address) => written.push(['replace', address]) } };
+  const context = {
+    window,
+    state: { view: 'detail' },
+    selected: () => ({ code: 'REQ001', path: '.asdm/workspace/backlogs/REQ001' }),
+    pageEntry: () => null,
+    routeOf: (code) => `/requirements/${code}`,
+    routeOfEntry: (requirement, code) => `/requirements/${requirement}/${code}`,
+    PLAN_ROUTE: '/',
+  };
+  const writeRoute = vm.runInNewContext(`(${partOf('function writeRoute(mode) {', '}')})`, context);
+  // A file opened beside the list of the requirement, by a link or from the browser, is named by its path from the directory of the requirement.
+  context.state.doc = { path: '.asdm/workspace/backlogs/REQ001/artifacts/FT01/report.pdf' };
+  writeRoute('replace');
+  assert.deepEqual(written.pop(), ['replace', '/requirements/REQ001?doc=artifacts%2FFT01%2Freport.pdf']);
+  // The document of the page's entry is named by the route itself; so is the list of the requirement without a file.
+  context.pageEntry = () => ({ code: 'FT01', path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-x.md' });
+  context.state.doc = { path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-x.md' };
+  writeRoute('push');
+  assert.deepEqual(written.pop(), ['push', '/requirements/REQ001/FT01']);
+  // The parameter is read back as the path of the file; one that climbs out of the directory is ignored.
+  const docParam = vm.runInNewContext(`(${partOf('function docParam(requirement) {', '}')})`, { window: { location: { search: '?doc=assets%2Fimages%2Fa.svg' } }, URLSearchParams });
+  assert.equal(docParam({ path: '.asdm/workspace/backlogs/REQ001' }), '.asdm/workspace/backlogs/REQ001/assets/images/a.svg');
+  assert.equal(vm.runInNewContext(`(${partOf('function docParam(requirement) {', '}')})`, { window: { location: { search: '?doc=../x' } }, URLSearchParams })({ path: '.asdm/workspace/backlogs/REQ001' }), null);
+});
+
+test('页面：the type and the size of a file are stated as the service states them', () => {
+  const context = {};
+  const fileTypeOf = vm.runInNewContext(`(${partOf('function fileTypeOf(path) {', '}')})`, context);
+  const sizeText = vm.runInNewContext(`(${partOf('function sizeText(size) {', '}')})`, context);
+  assert.deepEqual(['REQ001-Plan-a.md', 'artifacts/FT01/test-report-1.md', 'x/TASK1.1-evidence.txt', 'x/run.log', 'x/a.json', 'x/a.csv', 'x/shot.png', 'x/logo.svg', 'x/archive.zip'].map(fileTypeOf), ['doc', 'report', 'evidence', 'evidence', 'evidence', 'evidence', 'image', 'image', 'other']);
+  assert.deepEqual([0, 1023, 1024, 300000, 5 * 1024 * 1024].map(sizeText), ['0 B', '1023 B', '1 KB', '293 KB', '5 MB']);
+});

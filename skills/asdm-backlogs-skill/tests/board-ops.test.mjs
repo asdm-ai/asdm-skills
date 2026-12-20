@@ -266,7 +266,7 @@ test('打开文档：the document of a requirement, of a feature and of a step i
   rmSync(feature);
   const gone = await api('/api/open', { req: 'REQ001', code: 'FT01' });
   assert.equal(gone.status, 404);
-  assert.match(gone.json.error, /the document is missing/);
+  assert.match(gone.json.error, /there is no entry FT01 in REQ001/);
   assert.equal(opened.length, 3);
 });
 
@@ -297,7 +297,7 @@ test('一致：after the changes of the board the documents, the store and the l
   // Nothing is left for a run of sync, and check finds no problem.
   const check = await call(root, ['check']);
   assert.equal(check.code, 0, check.stderr);
-  assert.equal(check.stdout, '没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、账本记录 0 条\n');
+  assert.equal(check.stdout, '没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、删除标记 0 个、账本记录 0 条\n');
   const sync = await call(root, ['sync']);
   assert.equal(sync.code, 0, sync.stderr);
   assert.match(sync.stdout, /采用文档 0、写入文档 0、位置更新 0\n进度概要：无\n/);
@@ -306,9 +306,18 @@ test('一致：after the changes of the board the documents, the store and the l
   const ledger = read(join(root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'));
   assert.match(ledger, /"code":"TASK1.1"[^\n]*"status":"done"/);
   assert.match(ledger, /"name":"迭代 1"/);
-  // The ledger holds a record per entry, plus the plan and its membership.
+  // The ledger holds a record per entry with the event of its creation, plus the plan and its membership.
   const total = Number(/共 (\d+) 个条目/.exec((await call(root, ['list'])).stdout)[1]);
-  assert.equal(ledger.trim().split('\n').length, total + 2);
+  const records = ledger.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(records.filter((record) => record.table === 'item').length, total);
+  assert.deepEqual(records.filter((record) => record.table === 'event' && record.data.kind === 'created').map((record) => record.data.kind), records.filter((record) => record.table === 'item').map(() => 'created'));
+  // The three statuses the board changed are events of their own, from the board.
+  assert.deepEqual(records.filter((record) => record.table === 'event' && record.data.kind === 'status').map((record) => [record.data.from_status, record.data.to_status, record.data.actor, record.data.source]), [
+    ['todo', 'done', 'human', 'board'],
+    ['todo', 'done', 'human', 'board'],
+    ['todo', 'done', 'human', 'board'],
+  ]);
+  assert.equal(records.filter((record) => record.table === 'backlog' || record.table === 'backlog_item').length, 2);
 });
 
 test('计划：a plan is changed through the board — its name, its description, its period or its status — and a field the call does not name stays', { skip: NEEDS_SQLITE }, async (t) => {

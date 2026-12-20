@@ -1,116 +1,62 @@
-# asdm-skills user guide
+# azure-devops-skill user guide
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
 
-English ｜ [中文](../zh-CN/user-guide.md)
+English ｜ [中文](../../zh-CN/azure-devops/user-guide.md)
 
-This guide leads from an empty machine to the first command and then serves as the reference for everyday work with the skills of this repository. It ships with every release (in `docs/` of the npm package) and lives in the repository. The reference documents of a skill, with every command and option, are linked from its own README; this guide gives the shorter path and the explanations around it.
+This guide leads from an empty machine to the first command and then serves as the reference for everyday work with `azure-devops-skill`. The skill is for anyone who works with Azure DevOps from scripts or agents and cannot, or does not want to, use the `az devops` extension: the extension cannot connect to an on-premises server, while the skill talks to both products with the same commands. It needs Node.js 20 or later and nothing else — no `az`, no Azure CLI login, no other package — and each of its commands was run against a cloud organization and an on-premises server; the verification record is part of its reference documents. The reference of every command and option is in [commands](../../../skills/azure-devops-skill/references/en-US/commands.md); this guide gives the shorter path and the explanations around it.
+## 1. Quick start
 
-## 1. What asdm-skills is, and who it is for
+### Agent-guided installation
 
-asdm-skills is the official collection of agent skills published by asdm.ai. A skill is a directory with a `SKILL.md` file that tells an agent when to use it and which rules to follow. Every skill of this repository also carries a command line that does the actual work, so it is just as useful from a script or a terminal, without an agent.
+Hand this prompt to your agent — in the chat of CodeBuddy, Claude Code or whichever agent you use. It lets the agent lead you through the steps of this quick start: it installs the skill, asks you what it needs to know, guides the configuration and the first steps, and explains each one as it goes.
 
-The skills of this repository:
+```text
+You are setting up azure-devops-skill for me, step by step, and then teaching me how to use it. Wait for my answer at each step and never guess a value.
 
-| Skill | What it does |
-|---|---|
-| [`azure-devops-skill`](../../skills/azure-devops-skill/) | Operates Azure DevOps Services (the cloud) and Azure DevOps Server (on-premises) with one command line: pull requests and branch policies, pipelines and their runs, repositories, branches and files, work items, service connections and agent pools. It calls the REST APIs directly. |
-
-`azure-devops-skill` is for anyone who works with Azure DevOps from scripts or agents and cannot, or does not want to, use the `az devops` extension. The extension cannot connect to an on-premises server; the skill talks to both products with the same commands. It needs Node.js 20 or later and nothing else — no `az`, no Azure CLI login, no other package — and each of its commands was run against a cloud organization and an on-premises server; the verification record is part of its reference documents.
-
-## 2. Install
-
-Four channels carry the same files. Choose by what your machine can reach.
-
-| Channel | Needs | What you get |
-|---|---|---|
-| Generic installer, the `skills` command | GitHub | One skill, placed for one agent |
-| npm package `@asdm-ai/asdm-skills` | npm, or a mirror of it | The whole package; its skills are then placed by the same installer |
-| CodeBuddy plugin marketplace | GitHub | Every skill of the repository, as one plugin |
-| Claude Code plugin marketplace | GitHub | The same |
-
-Node.js 20 or later runs the skill. The generic installer itself asks for Node.js 22.20 or later.
-
-### The generic installer
-
-```bash
-# Into the current project; the installer asks which agent it is for
-npx skills add asdm-ai/asdm-skills --skill azure-devops-skill
-
-# Without a prompt, for one agent (codebuddy, claude-code, ...)
-npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -a codebuddy -y
-
-# Into the user directory: available in every project
-npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -g
+1. Check that Node.js 20 or later is installed (node --version) and tell me what to do when it is missing.
+2. Install the skill for yourself: npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -a <your agent> -y — then read the SKILL.md of the installed skill and follow its rules from now on. The command line of the skill is the entry script scripts/asdm-ado.mjs inside the installed directory; call it with Node.js and tell me its path.
+3. Ask me which target I work with — Azure DevOps Services (the cloud) or Azure DevOps Server (on-premises) —, the organization or the server address, and the project. Never ask me for the personal access token in the chat. Tell me instead to write the variables into the file ~/.asdm/azure-devops.env (readable by my own account only, outside every repository) or to export them in my shell: ADO_TARGET together with ADO_CLOUD_PAT, ADO_CLOUD_ORG_URL and ADO_CLOUD_PROJECT for the cloud, or with ADO_SERVER_PAT, ADO_SERVER_URL and ADO_SERVER_PROJECT for a server.
+4. Once I confirm that the file is written, run the self-check of the skill — asdm-ado env, asdm-ado whoami and asdm-ado doctor — and explain the result in plain words; help me fix what fails before going on.
+5. Show me my first reads — asdm-ado project list --output table, asdm-ado repo list --output table and asdm-ado pr list --repo <repository> --output table — and one rehearsed write with --dry-run. Explain that you carry out a write only when I ask for it, and that you complete a pull request only when I say so.
+6. Finish with a short guide to everyday use: how to ask you for a pull request, a pipeline run or a work item, what --output and --query do, and where the user guide and the command reference are.
 ```
 
-### Project directory or user directory
+**Install the skill** for your agent with the installer of the Agent Skills specification; the [installation page](../install.md) describes the other channels.
 
-A project installation belongs to one project: the copy sits inside the project and `skills-lock.json` at its root records the repository, the commit and a hash of the content, so a team can pin one version and restore it in another checkout with `npx skills install`. With CodeBuddy as the agent, and the installer in its default copy mode, the copy is in `.codebuddy/skills/azure-devops-skill/`; the summary the installer prints names the path for any other agent. No link is created.
+**Configure the target.** The skill reads its target, its address and the token from environment variables and never asks for them on the command line. For the cloud, saved as `~/.asdm/azure-devops.env` or exported in your shell:
 
-A user installation (`-g`) is made once and works in every project; nothing of it is recorded with a project.
-
-To remove a skill: `npx skills remove azure-devops-skill`.
-
-### npm
-
-The npm package holds the same files as the repository. Use it when GitHub is hard to reach and an npm mirror is not:
-
-```bash
-npm install @asdm-ai/asdm-skills
-npx skills sync                       # places the skills of node_modules for your agent
-npx asdm-ado --version                     # runs the command line straight from the package
+```sh
+ADO_TARGET=cloud
+ADO_CLOUD_PAT=<personal access token>
+ADO_CLOUD_ORG_URL=https://dev.azure.com/<organization>
+ADO_CLOUD_PROJECT=<project>
 ```
 
-`skills sync` finds every `skills/<name>/SKILL.md` of the installed package and places the skills the same way `skills add` does; `-y` skips its prompt and `--no-gitignore` leaves `.gitignore` alone.
+Keep the file out of every repository and readable by your own account only.
 
-### Plugin marketplaces
-
-The repository is one plugin that contains every skill. Through a marketplace an agent installs it as a whole:
+**Check the connection and read before you write.** The path of the command line is `.codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs` with CodeBuddy as the agent; the installer's summary names the directory for another agent. This guide calls the command line `asdm-ado`.
 
 ```bash
-# CodeBuddy
-codebuddy plugin marketplace add asdm-ai/asdm-skills
-codebuddy plugin install asdm-skills@asdm-skills
-
-# Claude Code (inside Claude Code the same two exist as slash commands: /plugin marketplace add and /plugin install)
-claude plugin marketplace add asdm-ai/asdm-skills
-claude plugin install asdm-skills@asdm-skills
+node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs --version
+asdm-ado whoami
+asdm-ado doctor
+asdm-ado project list --output table
+asdm-ado repo list --output table
+asdm-ado pr list --repo <repository> --output table
 ```
 
-Where a marketplace puts the plugin and how it updates it is decided by the agent; to stay on one version, use the installer with a tag or the npm package with an exact version (section 9).
+`--output table` (short `-o table`) prints a table to read; the default is JSON, for scripts and agents; `-o tsv` gives tab-separated values.
 
-To undo: `codebuddy plugin uninstall asdm-skills@asdm-skills`, then `codebuddy plugin marketplace remove asdm-skills`; the same two with `claude`.
-
-### Pinning a version at install time
-
-Every release is a tag `azure-devops-skill/v<version>` and a version of the npm package (section 9 explains the format):
+**Rehearse the first write.** Every write command takes `--dry-run`: it prints the request it would send and sends nothing.
 
 ```bash
-npx skills add asdm-ai/asdm-skills@azure-devops-skill/v<version> --skill azure-devops-skill
-npm install --save-exact @asdm-ai/asdm-skills@<version>
+asdm-ado branch create --repo <repository> --name feature/example --dry-run
+asdm-ado branch create --repo <repository> --name feature/example
 ```
 
-The tags are listed on the [releases page](https://github.com/asdm-ai/asdm-skills/releases) of the repository.
-
-### Running the command line
-
-The command line is the entry script of the skill. It is run with Node.js and gets a command group, a command and options:
-
-```bash
-node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs --version    # after skills add -a codebuddy
-npx asdm-ado --version                                                      # after npm install
-skills/azure-devops-skill/bin/asdm-ado --version                            # in a checkout of this repository
-```
-
-This guide writes `asdm-ado` for it. An alias saves typing:
-
-```bash
-alias asdm-ado='node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs'   # adjust the path to your installation
-```
-
-## 3. Configure
+## 2. Configure
 
 The skill never asks for an address or a token on the command line; everything comes from variables. One variable selects the target, and each target has variables of its own, so one environment can hold both.
 
@@ -124,7 +70,7 @@ The skill never asks for an address or a token on the command line; everything c
 | `ADO_SERVER_URL` | For `server` | The collection address, `https://<server>/<collection>`. |
 | `ADO_SERVER_PROJECT` | No | The project commands use when `--project` is not given. |
 
-Proxies, output format, timeouts, retries and polling have variables of their own; [environment](../../skills/azure-devops-skill/references/en-US/environment.md) lists them all, and the template [`.env.example`](../../skills/azure-devops-skill/.env.example) has every name with a comment.
+Proxies, output format, timeouts, retries and polling have variables of their own; [environment](../../../skills/azure-devops-skill/references/en-US/environment.md) lists them all, and the template [`.env.example`](../../../skills/azure-devops-skill/.env.example) has every name with a comment.
 
 ### Where the values come from
 
@@ -156,31 +102,19 @@ asdm-ado doctor         # connectivity, identity, access to the project, ignored
 
 `asdm-ado doctor` exits with the code of the first failed check and names what to set. `asdm-ado doctor --probe --repo <repository>` goes one step further and creates and deletes a branch to show whether the credentials may write; use a repository set up for such tests.
 
-## 4. First use
+## 3. Basic commands
 
-With the variables in place, read before you write:
+A command is `asdm-ado <group> <command> [options]`. `asdm-ado --help` lists the groups and `asdm-ado <group> <command> --help` every option of one command. Every command takes `--target`, `--project`, `--output`, `--query`, `--verbose` and `--env-file`; write commands take `--dry-run` as well.
 
-```bash
-asdm-ado --version
-asdm-ado project list --output table
-asdm-ado repo list --output table
-asdm-ado pr list --repo <repository> --output table
-```
-
-`--output table` (short `-o table`) prints a table to read; the default is JSON, for scripts and agents; `-o tsv` gives tab-separated values.
-
-A write command is rehearsed first. Every write command accepts `--dry-run`: it prints the request it would send and sends nothing.
-
-```bash
-asdm-ado branch create --repo <repository> --name feature/example --dry-run
-asdm-ado branch create --repo <repository> --name feature/example
-```
-
-Before a write command runs it prints the target, the project and the signed-in identity on stderr — read the line before you act on the result. The rules the skill follows, and asks of an agent, are in its [SKILL.md](../../skills/azure-devops-skill/SKILL.md); the two that matter most: a pull request is queried and waited for, and completed only when that is stated; a write that failed in the network is not sent again without a look at the current state (exit code `6`).
-
-## 5. Commands by task
-
-A command is `asdm-ado <group> <command> [options]`. `asdm-ado --help` lists the groups and `asdm-ado <group> <command> --help` every option of one command; [commands](../../skills/azure-devops-skill/references/en-US/commands.md) has them all on one page. Every command takes `--target`, `--project`, `--output`, `--query`, `--verbose`, `--env-file`, and write commands take `--dry-run`.
+| Group | What it is for | A typical command |
+|---|---|---|
+| `project`, `repo`, `branch`, `item`, `commit`, `file` | Projects, repositories, branches and files: list, read, create, delete, push. | `asdm-ado file push --repo app --branch main --message "Fix" --add src/app.js` |
+| `pr`, `reviewer` | Pull requests and their reviewers: create, list, show, vote, wait for the policies, complete. | `asdm-ado pr create --repo app --source feature/login-fix --target-branch main --title "Fix the login"` |
+| `policy` | Branch policies: build validation, minimum reviewer count and policies of other types. | `asdm-ado policy build create --repo app --branch main --pipeline 3` |
+| `pipeline`, `artifact` | Pipelines and their runs: create, run, wait, read the timeline and the logs, download artifacts, cancel, rerun. | `asdm-ado pipeline run --id 3 --branch main --wait` |
+| `workitem`, `boards` | Work items and boards: types, create, update, query. | `asdm-ado workitem create --type Task --title "Read the logs"` |
+| `endpoint`, `pool`, `agent`, `queue` | Service connections, agent pools, agents and queues. | `asdm-ado pool list` |
+| `rest` | Any API of the organization or collection that has no command of its own. | `asdm-ado rest GET /_apis/build/definitions?project=app` |
 
 The examples use `app` as a repository, in a project named by `ADO_CLOUD_PROJECT` or `ADO_SERVER_PROJECT`. Replace the names with your own.
 
@@ -217,7 +151,7 @@ asdm-ado pr vote --id 123 --vote approve
 asdm-ado pr update --id 123 --status completed --wait
 ```
 
-Completing a pull request merges it. The skill does so only when `--status completed` is stated; completion is asynchronous, so `--wait` reads until the status has changed. `--delete-source-branch` removes the branch with the merge. The order of a change and the rules to follow: [pull request flow](../../skills/azure-devops-skill/references/en-US/pull-request-flow.md).
+Completing a pull request merges it. The skill does so only when `--status completed` is stated; completion is asynchronous, so `--wait` reads until the status has changed. `--delete-source-branch` removes the branch with the merge. The order of a change and the rules to follow: [pull request flow](../../../skills/azure-devops-skill/references/en-US/pull-request-flow.md).
 
 ### Branch policies
 
@@ -229,7 +163,7 @@ asdm-ado policy update --id 11 --enabled false
 asdm-ado policy delete --id 11
 ```
 
-Build validation makes a pipeline run before a pull request can be completed; `--pipeline` takes an ID or a name. A policy of any other type is created from a JSON file with `policy create`; see [branch policies](../../skills/azure-devops-skill/references/en-US/branch-policies.md).
+Build validation makes a pipeline run before a pull request can be completed; `--pipeline` takes an ID or a name. A policy of any other type is created from a JSON file with `policy create`; see [branch policies](../../../skills/azure-devops-skill/references/en-US/branch-policies.md).
 
 ### Pipelines and runs
 
@@ -245,7 +179,7 @@ asdm-ado pipeline cancel --id 55
 asdm-ado pipeline rerun --id 55
 ```
 
-`pipeline create` authorizes the new pipeline for its agent queue — a server requires that before a first run — and starts a first run unless `--skip-first-run` is given; `--queue` is the name of a queue from `asdm-ado queue list`. Variables, template parameters and reading a run: [pipeline operations](../../skills/azure-devops-skill/references/en-US/pipeline-operations.md).
+`pipeline create` authorizes the new pipeline for its agent queue — a server requires that before a first run — and starts a first run unless `--skip-first-run` is given; `--queue` is the name of a queue from `asdm-ado queue list`. Variables, template parameters and reading a run: [pipeline operations](../../../skills/azure-devops-skill/references/en-US/pipeline-operations.md).
 
 ### Work items
 
@@ -274,7 +208,48 @@ A service connection is created with `endpoint create`; its secrets go in by nam
 
 A task without a command of its own is done with `rest`: `asdm-ado rest METHOD PATH`, where `METHOD` is `GET`, `POST`, `PATCH`, `PUT` or `DELETE` and `PATH` is relative to the organization or collection address, as in `asdm-ado rest GET /_apis/build/definitions?project=app`.
 
-## 6. Output and exit codes
+## 4. Usage scenarios
+
+### A change with its pull request, seen through to the end
+
+From a branch to a completed pull request; the order of the steps and the rules to follow are in the [pull request flow](../../../skills/azure-devops-skill/references/en-US/pull-request-flow.md).
+
+```bash
+asdm-ado pr create --repo app --source feature/login-fix --target-branch main --title "Fix the login"
+asdm-ado pr list --repo app --status active --output table
+asdm-ado pr show --id 123
+asdm-ado pr policy wait --id 123          # exit code 0 once every policy approved
+asdm-ado pr policy list --id 123          # each evaluation and the run it launched
+asdm-ado pipeline timeline --id <run>
+asdm-ado pr reviewer add --id 123 --user "Ada Lovelace" --required
+asdm-ado pr vote --id 123 --vote approve
+asdm-ado pr update --id 123 --status completed --wait
+```
+
+### Why a pipeline run failed
+
+Read the timeline of a run, then the log of the step that failed; run it again or cancel it.
+
+```bash
+asdm-ado pipeline timeline --id 55
+asdm-ado pipeline logs get --id 55 --task Checkout
+asdm-ado pipeline cancel --id 55
+asdm-ado pipeline rerun --id 55
+```
+
+### A new pipeline on a server
+
+A server requires that a pipeline is authorized for its queue before a first run; `pipeline create` does it and starts a first run unless `--skip-first-run` is given.
+
+### Protecting a branch
+
+Build validation makes a pipeline run before a pull request can be completed; `--pipeline` takes an ID or a name.
+
+### The cloud and a server side by side
+
+One variable selects the target, so one environment can hold both; `--target` on a command names one for that command alone.
+
+## 5. Output and exit codes
 
 The result goes to stdout and everything else to stderr. `--output` (or `ADO_OUTPUT`) picks a format:
 
@@ -311,9 +286,9 @@ When a result is kept as evidence, keep the exit code with it:
 asdm-ado pr policy list --id 123 > policy.txt 2>&1; echo "exit=$?" >> policy.txt
 ```
 
-Details: [evidence and output](../../skills/azure-devops-skill/references/en-US/evidence-and-output.md).
+Details: [evidence and output](../../../skills/azure-devops-skill/references/en-US/evidence-and-output.md).
 
-## 7. The cloud and a server
+## 6. The cloud and a server
 
 The same commands work on Azure DevOps Services and on Azure DevOps Server. The skill applies the rules that are the same on both and handles their differences itself; these five are the ones you can see:
 
@@ -325,9 +300,9 @@ The same commands work on Azure DevOps Services and on Azure DevOps Server. The 
 | Artifacts of a run | Pipeline artifacts and build artifacts | Build artifacts only |
 | After a deletion | A deleted repository can stay in the list for a moment | Objects are gone from the list at once |
 
-To see which one a command talked to: `asdm-ado whoami` names the target, and every write command prints `asdm-ado: target cloud` or `asdm-ado: target server` before it runs. The complete lists of the shared rules and the differences: [cloud and server](../../skills/azure-devops-skill/references/en-US/cloud-vs-server.md).
+To see which one a command talked to: `asdm-ado whoami` names the target, and every write command prints `asdm-ado: target cloud` or `asdm-ado: target server` before it runs. The complete lists of the shared rules and the differences: [cloud and server](../../../skills/azure-devops-skill/references/en-US/cloud-vs-server.md).
 
-## 8. Common questions
+## 7. Common questions
 
 - **The command does not start: `missing required environment variable: ADO_TARGET` (exit code `3`).** No target is stated. Pass `--target cloud` or `--target server`, or set `ADO_TARGET`; the variables of that target must be set as well.
 - **`HTTP 401` (exit code `4`).** The token is not accepted: expired, or pasted with a line break. `asdm-ado whoami` shows whose it is.
@@ -343,25 +318,4 @@ To see which one a command talked to: `asdm-ado whoami` names the target, and ev
 - **Where is the installed skill?** The installer's summary names the path; with CodeBuddy as the agent it is `.codebuddy/skills/azure-devops-skill/` in the project. `npx skills list` shows what is installed.
 - **The network needs a proxy.** `ADO_PROXY` for both targets, or `ADO_CLOUD_PROXY` and `ADO_SERVER_PROXY` for one each; `ADO_PROXY_USERNAME`, `ADO_PROXY_PASSWORD` and `ADO_NO_PROXY` belong to them. `http://`, `https://` and `socks5://` addresses work without other software.
 
-Every message and what to do about it: [troubleshooting](../../skills/azure-devops-skill/references/en-US/troubleshooting.md).
-
-## 9. Versions, updates, help and contributing
-
-A version has the form `<major>.<minor>.<yyyymmdd>-<n>`, for example `0.1.20261216-1`: the date is the day of the release in the release time zone (`Asia/Shanghai`), and `n` counts the releases of that skill on that day. Each skill has its own version and its own tags, `azure-devops-skill/v<version>`; the npm package carries the version of the skill released with it.
-
-To stay on one version, install by tag or by an exact npm version (section 2); `skills-lock.json` records the commit of what was installed. To move on:
-
-```bash
-npx skills update azure-devops-skill                 # a project installation; -g for a user installation
-npm install --save-exact @asdm-ai/asdm-skills@<version> && npx skills sync
-codebuddy plugin update asdm-skills@asdm-skills
-claude plugin update asdm-skills@asdm-skills
-```
-
-After an update, `asdm-ado --version` tells what is installed. The changes of every version are in the changelog of the skill (`CHANGELOG.md` in its directory) and in the [release notes](https://github.com/asdm-ai/asdm-skills/releases).
-
-Help and contributions:
-
-- A problem or a question: the [issue templates](https://github.com/asdm-ai/asdm-skills/issues/new/choose) of the repository, naming the skill. Attach the output of `asdm-ado env` — it prints no value — and the error text, after checking them for anything private.
-- A security problem: the [security policy](../../SECURITY.md), never a public issue.
-- A contribution, or a new skill: the [contribution guide](../../CONTRIBUTING.md); every commit carries a sign-off.
+Every message and what to do about it: [troubleshooting](../../../skills/azure-devops-skill/references/en-US/troubleshooting.md).

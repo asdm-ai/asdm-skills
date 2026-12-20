@@ -78,6 +78,17 @@ const state = {
   writing: 0,
   // What the page showed when it was drawn last, as against what the workspace holds now.
   drawn: null,
+  // The entries whose linked files are shown under their line, and the entries whose chain of upstream entries is shown.
+  filesOpen: new Set(),
+  waitOpen: new Set(),
+  // The file browser: whether it stands at the left of the document, the directories it shows open, and what the directories hold once it was read.
+  browser: false,
+  browserOpen: new Set(),
+  browserCache: new Map(),
+  browserLoading: new Set(),
+  // The image that is enlarged over the page, with its address, and the images of its directory.
+  zoom: null,
+  zoomImages: null,
 };
 
 const main = document.getElementById('main');
@@ -216,7 +227,13 @@ function takeToken() {
   } catch {
     // A tab that keeps nothing for the session works until it is reloaded.
   }
-  if (fromAddress) window.history.replaceState(null, '', window.location.pathname);
+  if (fromAddress) {
+    // The other parameters of the address stay: the file the page shows is named in one of them.
+    const kept = new URLSearchParams(window.location.search);
+    kept.delete('token');
+    const query = kept.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${query === '' ? '' : `?${query}`}`);
+  }
   return fromAddress;
 }
 
@@ -243,7 +260,7 @@ async function load() {
 }
 
 /** What the page shows of the workspace at this moment, as one text: it is compared with what was drawn, and only a difference is drawn. */
-const shown = () => JSON.stringify([state.lang, state.workspace, state.tree, state.backlogs, state.doc?.path ?? null, state.doc?.text ?? null]);
+const shown = () => JSON.stringify([state.lang, state.workspace, state.tree, state.backlogs, state.doc?.path ?? null, state.doc?.text ?? null, state.doc?.kind ?? null, state.browser]);
 
 /** A message that shows for a moment; one about a failure stays longer. */
 let toastTimer;
@@ -940,7 +957,7 @@ function planView() {
   const workspace = state.workspace;
   // A plan that is gone — removed while it was selected — is replaced by the requirements that are not scheduled.
   if (state.plan !== null && !state.backlogs.some((plan) => plan.id === state.plan)) state.plan = null;
-  return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), h('div', { class: 'split', 'data-testid': 'split' }, planPane(), requirementsPane(selectedPlan())));
+  return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), nextPanel(), h('div', { class: 'split', 'data-testid': 'split' }, planPane(), requirementsPane(selectedPlan())));
 }
 
 /**
@@ -1033,10 +1050,12 @@ function foldButton(entry, folded) {
 /**
  * One line of the view of a requirement: a feature, a task, a Hotfix entry or
  * a step with its status and — for a node that has children — a button that
- * folds them away, with how many of them are done. Below a node that is not
- * folded, its children. A click on the line of an entry opens its document
- * in the reading view; the button that does the same is for the keyboard and
- * takes no place until it has the focus.
+ * folds them away, with how many of them are done. Below the line, when
+ * something is known about the entry, what the tracking holds about it
+ * (`trackingOf`); below that, when they are shown, the files linked to it.
+ * Below a node that is not folded, its children. A click on the line of an
+ * entry opens its document in the reading view; the button that does the
+ * same is for the keyboard and takes no place until it has the focus.
  */
 function row(entry, level, children = []) {
   const foldable = children.length > 0;
@@ -1045,6 +1064,8 @@ function row(entry, level, children = []) {
   const steps = level === 'ft' ? tasks.flatMap((task) => task.steps) : [];
   const progress = level === 'step' ? null : h('span', { class: 'progress-text' }, level === 'ft' ? [withIcon('task', t('tasks', { done: doneOf(tasks), total: tasks.length })), h('span', { 'aria-hidden': 'true' }, '·'), withIcon('list', t('steps', { done: doneOf(steps), total: steps.length }))] : [withIcon('list', t('steps', { done: doneOf(children), total: children.length }))]);
   const open = entry.path ? h('button', { type: 'button', class: 'link row-open', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc')) : null;
+  const meta = trackingOf(entry, level);
+  const filesShown = state.filesOpen.has(entry.code) && entry.files?.length > 0;
   return h(
     'li',
     {
@@ -1053,6 +1074,8 @@ function row(entry, level, children = []) {
       'data-code': entry.code,
       'data-level': level,
       'data-status': entry.status,
+      // Whether the entry can be started now: the page marks the first entry that can.
+      'data-ready': String(entry.ready === true),
       // Only a click on the line of the entry itself opens its document: not a click on one of its controls, nor one on an entry below it.
       onclick: (event) => {
         const line = event.currentTarget.querySelector(':scope > .row-main');
@@ -1062,8 +1085,130 @@ function row(entry, level, children = []) {
       },
     },
     h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), progress, open),
+    meta.length === 0 ? null : h('div', { class: 'row-meta' }, meta),
+    filesShown ? fileList(entry) : null,
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
+}
+
+/** An hour in milliseconds. */
+const HOUR_MS = 60 * 60 * 1000;
+
+// How the service names a file that is the pointer of a Git LFS object which was not downloaded.
+const LFS_POINTER = 'lfs';
+
+/** A number of hours as a line states it: up to one decimal, without a decimal point for whole hours. */
+const hoursText = (hours) => String(Math.round(hours * 10) / 10);
+
+/** A length of time as a line states it: in hours once there is an hour, in minutes below. */
+function durationText(hours) {
+  return hours >= 1 ? t('unitHours', { hours: hoursText(hours) }) : t('unitMinutes', { minutes: Math.max(0, Math.round(hours * 60)) });
+}
+
+/** Adds a key to a set or takes it out. */
+function toggleIn(set, key) {
+  if (set.has(key)) set.delete(key);
+  else set.add(key);
+}
+
+/** The work session of an entry that is open: the time since it began, drawn again now and then; a session open for more than a day is pointed out. */
+function workTimer(entry) {
+  return h('span', { class: 'meta is-working', 'data-testid': 'work-timer', 'data-started': entry.workStartedAt });
+}
+
+/** Draws again the work sessions that are shown: the time since each began. */
+function updateWorkTimers() {
+  for (const timer of main.querySelectorAll('[data-testid=work-timer]')) {
+    const hours = (Date.now() - new Date(timer.dataset.started).getTime()) / HOUR_MS;
+    // What is not drawn is left out: an empty node would be written as the word for it.
+    timer.replaceChildren(...[svgIcon(ICONS.clock), t('workTimer', { time: durationText(hours) }), hours >= 24 ? h('span', { class: 'is-overdue' }, t('workOvertime')) : null].filter(Boolean));
+  }
+}
+
+/** Copies the command a button names to the clipboard, for the user to hand it to an agent; a tab that may not write to the clipboard states the command instead. */
+async function copyCommand(button) {
+  const command = button.dataset.command;
+  try {
+    await navigator.clipboard.writeText(command);
+    toast(t('commandCopied', { command }));
+  } catch {
+    toast(t('copyFailed', { command }), { failure: true });
+  }
+}
+
+/**
+ * What the tracking holds about an entry, for the second line of its row:
+ * the estimate and the time worked on it — a feature or a requirement
+ * states the totals and the difference —, the work session that is open,
+ * the entries it waits for — with their whole chain on request —, the way
+ * to copy the command that claims an entry that can be started, and the
+ * files linked to it. Nothing for an entry none of this is known about.
+ */
+function trackingOf(entry, level) {
+  const whole = level === 'ft' || level === 'req';
+  const parts = [];
+  if (entry.estimate > 0) parts.push(h('span', { class: 'meta', 'data-testid': 'estimate' }, svgIcon(ICONS.clock), whole ? t('estimateTotal', { time: durationText(entry.estimate) }) : t('estimate', { time: durationText(entry.estimate) })));
+  if (entry.worked > 0) parts.push(h('span', { class: 'meta', 'data-testid': 'worked' }, svgIcon(ICONS.clock), t('worked', { time: durationText(entry.worked) })));
+  if (whole && entry.estimate > 0 && entry.worked > 0) {
+    const difference = entry.worked - entry.estimate;
+    parts.push(h('span', { class: 'meta', 'data-testid': 'deviation' }, t('deviation', { time: `${difference >= 0 ? '+' : '-'}${durationText(Math.abs(difference))}` })));
+  }
+  if (entry.workStartedAt) parts.push(workTimer(entry));
+  // What an entry waits for is stated for a task, a feature or a Hotfix entry; a step takes the state of its task and states nothing of its own.
+  if (entry.waiting?.length > 0 && level !== 'step') {
+    // The entry waits for the first of the chain; the whole chain is shown on request.
+    const shown = state.waitOpen.has(entry.code);
+    parts.push(h('button', { type: 'button', class: 'meta meta-button is-waiting', 'data-testid': 'wait-for', 'aria-expanded': String(shown), onclick: (event) => { event.stopPropagation(); toggleIn(state.waitOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.flag), t('waitFor', { code: entry.waiting[0] })));
+    if (shown) parts.push(h('ul', { class: 'wait-chain', 'data-testid': 'wait-chain' }, h('li', {}, [entry.code, ...entry.waiting].join(' ← '))));
+  }
+  if (entry.ready) parts.push(h('button', { type: 'button', class: 'meta meta-button', 'data-testid': 'copy-command', 'data-command': `asdm-backlogs status ${entry.code} doing`, onclick: (event) => { event.stopPropagation(); copyCommand(event.currentTarget); } }, svgIcon(ICONS.copy), t('copyCommand')));
+  if (entry.fileCount > 0) {
+    // The files linked to the entry are listed under its line on request, by their type.
+    const shown = state.filesOpen.has(entry.code);
+    // The number of the files is what the button shows; what it means is said to the page.
+    parts.push(h('button', { type: 'button', class: 'meta meta-button', 'data-testid': 'file-count', 'aria-label': t('files', { count: entry.fileCount }), 'aria-expanded': String(shown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.file), String(entry.fileCount)));
+  }
+  return parts;
+}
+
+/** The types of the files, in the order the page lists them. */
+const FILE_TYPES = ['doc', 'report', 'evidence', 'image', 'other'];
+
+/** The files linked to an entry, by their type; a click opens the file in the reading view — the document of the entry itself at the entry's place. */
+function fileList(entry) {
+  const groups = FILE_TYPES.filter((type) => entry.files.some((file) => file.type === type));
+  return h(
+    'ul',
+    { class: 'file-list', 'data-testid': 'file-list' },
+    groups.map((type) => h('li', { class: 'file-group' }, h('span', { class: 'file-group-title' }, t('fileTypes')[type]), h('ul', {}, entry.files.filter((file) => file.type === type).map((file) => h('li', {}, h('button', { type: 'button', class: 'link file-link', 'data-testid': 'file-item', 'data-path': file.path, onclick: (event) => { event.stopPropagation(); (file.path === entry.path ? showDocument(entry) : openFile(file.path)); } }, svgIcon(ICONS.file), file.path.split('/').pop())))))),
+  );
+}
+
+/**
+ * The entries that can be started now — as the `next` command lists them —
+ * on the plan page and on the page of a requirement: the code and the title
+ * of each, the plan its requirement is in, its estimate and what it depends
+ * on. A click opens the page of the entry. An entry in progress is not
+ * listed, so that two agents do not claim the same entry.
+ */
+function nextPanel() {
+  const entries = state.tree?.next ?? [];
+  return h(
+    'section',
+    { class: 'next-panel', 'data-testid': 'next-panel', 'aria-label': t('nextTitle') },
+    h('h2', { class: 'next-title' }, svgIcon(ICONS.flag), t('nextTitle')),
+    entries.length === 0 ? h('p', { class: 'next-empty' }, t('nextEmpty')) : h('ol', { class: 'next-list' }, entries.map((entry) => h('li', { class: 'next-item', 'data-testid': 'next-item', 'data-code': entry.code }, h('button', { type: 'button', class: 'link next-open', onclick: () => openNext(entry.code) }, h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle'))), h('span', { class: 'next-meta' }, [entry.plan ?? t('unscheduled'), entry.estimate > 0 ? t('estimate', { time: durationText(entry.estimate) }) : null, entry.depends.length > 0 ? t('dependsOn', { codes: entry.depends.join(', ') }) : null].filter(Boolean).map((part) => h('span', {}, part)))))),
+  );
+}
+
+/** Opens the page of an entry that can be started, in the requirement it belongs to. */
+function openNext(code) {
+  for (const requirement of state.tree.requirements) {
+    if (findEntry(requirement, code)) {
+      navigate(routeOfEntry(requirement.code, code));
+      return;
+    }
+  }
 }
 
 // ---- Scrolling of the view of a requirement
@@ -1095,16 +1240,16 @@ function scrollProgrammatically(change) {
   }, 250);
 }
 
-/** The first row of the view of a requirement that is not folded away and still waits for work: not done and not cancelled. */
+/** The first row of the view of a requirement that is not folded away and can be started now: not started, not blocked, and with every entry it depends on completed or cancelled. */
 function nextRow() {
   for (const row of main.querySelectorAll('[data-testid=item-row]')) {
     if (row.closest('[hidden]')) continue;
-    if (row.dataset.status !== 'done' && row.dataset.status !== 'cancelled') return row;
+    if (row.dataset.ready === 'true') return row;
   }
   return null;
 }
 
-/** Marks the first row that waits for work, so that the user sees where the page stands; the row, or `null` when every entry is done. */
+/** Marks the first row that can be started, so that the user sees where the page stands; the row, or `null` when nothing can be started. */
 function markNext() {
   main.querySelectorAll('.is-next').forEach((marked) => marked.classList.remove('is-next'));
   const row = nextRow();
@@ -1192,6 +1337,16 @@ async function openDocument(code) {
   }
 }
 
+/** Opens a file of the requirement suites with the application the system opens files of its kind with; the path is stated either way. */
+async function openPath(path) {
+  try {
+    const result = await api('/open', { method: 'POST', body: { path } });
+    toast(result.opened ? t('opened', { path: result.path }) : t('notOpened', { path: result.path }));
+  } catch (error) {
+    toast(t('failed', { message: error.message }), { failure: true });;
+  }
+}
+
 /** Copies the path of a document; a tab that may not write to the clipboard states the path instead. */
 async function copyPath(path) {
   try {
@@ -1233,6 +1388,8 @@ function detailView(requirement) {
     ),
     // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
     requirementToolbar(requirement),
+    // What can be started now stands above the entries, as on the plan page.
+    nextPanel(),
     // By default the entries are the list; once a document was opened, they shrink into a tree at the left and the document stands at the right.
     state.doc === null
       ? h(
@@ -1268,6 +1425,7 @@ function requirementToolbar(requirement) {
     h('label', { class: 'move' }, withIcon('move', t('moveTo')), moveMenu(requirement)),
     h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, svgIcon(ICONS.file), t('openDoc')),
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'copy-plan-path', onclick: () => copyPath(requirement.path) }, svgIcon(ICONS.copy), t('copyPath')),
+    h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'file-browser', 'aria-pressed': String(state.browser), onclick: (event) => (isEcho(event) ? undefined : toggleBrowser(requirement)) }, svgIcon(ICONS.folder), t('browseFiles')),
   );
 }
 
@@ -1338,10 +1496,16 @@ function statusIcon(status, word) {
   return svg;
 }
 
-/** One node of the tree: a fold button for a node with children, the icon of its status, its code and its title. */
+/**
+ * One node of the tree: a fold button for a node with children, the icon of
+ * its status, its code, its title and — when files are linked to it — their
+ * number, which shows the files on a click. Below a node that is not
+ * folded, its children.
+ */
 function treeNode(entry, level, children = []) {
   const foldable = children.length > 0;
   const folded = foldable && isFolded(entry);
+  const filesShown = state.filesOpen.has(entry.code) && entry.files?.length > 0;
   const open = () => showDocument(entry);
   return h(
     'li',
@@ -1367,34 +1531,273 @@ function treeNode(entry, level, children = []) {
       h('span', { class: 'code' }, entry.code),
       h('span', { class: 'node-title' }, entry.title ?? t('noTitle')),
       h('span', { class: 'visually-hidden' }, `${entry.symbol} ${entry.word}`),
+      // The files linked to the entry: their number, which shows and hides them; the click does not open the document.
+      entry.fileCount > 0 ? h('button', { type: 'button', class: 'node-files', 'data-testid': 'file-count', 'aria-label': t('files', { count: entry.fileCount }), 'aria-expanded': String(filesShown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.file), String(entry.fileCount)) : null,
     ),
+    filesShown ? fileList(entry) : null,
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
 }
 
-/** The document at the right of the tree: the name of the file, the ways to open it elsewhere or to copy its path, the way back to the list, and the document itself. */
+/** The type of a file for the page, by the end of its name: a document, a report, evidence, an image or a file of another kind. */
+function fileTypeOf(path) {
+  const end = path.slice(path.lastIndexOf('.')).toLowerCase();
+  if (end === '.md') return /(^|\/)artifacts\//.test(path) ? 'report' : 'doc';
+  if (['.log', '.txt', '.json', '.csv'].includes(end)) return 'evidence';
+  if (['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'].includes(end)) return 'image';
+  return 'other';
+}
+
+/** The size of a file as a line states it: in bytes up to a kilobyte, then in kilobytes or megabytes. */
+function sizeText(size) {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
+  return `${Math.round(size / (1024 * 1024))} MB`;
+}
+
+/** A text in the document: in a fixed-width font, every line with its number; a file that was cut off says so above its lines. */
+function textBody(doc) {
+  return h(
+    'div',
+    { class: 'doc-text-wrap' },
+    doc.truncated ? h('p', { class: 'doc-note', 'data-testid': 'truncated' }, svgIcon(ICONS.warning), t('truncated', { lines: doc.lines, total: doc.total })) : null,
+    h('pre', { class: 'doc-text' }, doc.text.split('\n').map((line, index) => h('span', { class: 'text-line' }, h('span', { class: 'line-number', 'aria-hidden': 'true' }, String(index + 1)), line === '' ? ' ' : line))),
+  );
+}
+
+/** An image in the document: fetched by `loadImages` and shown from an address of the page; a click enlarges it. */
+function imageBody(doc) {
+  return h('div', { class: 'doc-image' }, h('img', { 'data-source': doc.path, 'data-path': doc.path, alt: doc.path.split('/').pop(), onclick: (event) => zoomImage(event.currentTarget) }), h('p', { class: 'doc-note' }, t('zoomIn')));
+}
+
+/**
+ * A PDF in the document, read by the page with the token and shown by the
+ * viewer of the browser from an address of the page. Whether a browser can
+ * show a PDF is its own: one that states it cannot shows the way to open
+ * the file with the system application alone, and every other one shows the
+ * way above the viewer — for a browser may have no viewer without saying
+ * so, and then the page would be blank with nothing to do about it.
+ */
+function pdfBody(doc) {
+  const way = h('p', { class: 'doc-note' }, h('button', { type: 'button', class: 'link', onclick: () => openPath(doc.path) }, svgIcon(ICONS.external), t('openWithSystem')));
+  if (navigator.pdfViewerEnabled === false) return h('div', { class: 'doc-unsaid' }, emptyNote(t('pdfNotShown')), way);
+  return doc.objectUrl ? h('div', { class: 'doc-pdf-wrap' }, way, h('iframe', { class: 'doc-pdf', 'data-testid': 'pdf-viewer', src: doc.objectUrl, type: 'application/pdf', title: doc.path.split('/').pop() })) : h('div', { class: 'doc-unsaid' }, emptyNote(t('loadingDoc')), way);
+}
+
+/** A file the page cannot show — of another kind, or a Git LFS pointer whose object was not downloaded —: what is known about it and the way to open it with the system application. */
+function unsaidBody(doc, text) {
+  return h('div', { class: 'doc-unsaid' }, emptyNote(text), h('p', { class: 'doc-note' }, h('button', { type: 'button', class: 'link', onclick: () => openPath(doc.path) }, svgIcon(ICONS.external), t('openWithSystem'))));
+}
+
+/** Reads a PDF for the document with the token and keeps its address among the addresses that are released when the document goes; the page is drawn again once it is read. */
+async function loadPdf(doc) {
+  try {
+    const response = await fetch(`${CONFIG.api}/doc?path=${encodeURIComponent(doc.path)}`, { headers: { [CONFIG.tokenHeader]: state.token } });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = await response.blob();
+    const address = URL.createObjectURL(blob);
+    state.objectUrls.push(address);
+    if (state.doc !== doc) return;
+    doc.objectUrl = address;
+    doc.size = blob.size;
+  } catch (error) {
+    if (state.doc !== doc) return;
+    doc.objectUrl = null;
+  }
+  render();
+}
+
+/**
+ * The document at the right of the tree: the name of the file, the ways to
+ * open it elsewhere or to copy its path, the way back to the list, and the
+ * document itself — a Markdown document as rendered text, a text in a
+ * fixed-width font, an image or a PDF; a file of another kind is named and
+ * the way to open it with the system application is given. While the
+ * browser of the files is open, the tree of the directory of the requirement
+ * stands at the left of the document.
+ */
 function documentPane() {
   const doc = state.doc;
-  const body = doc.text === undefined ? emptyNote( t('loadingDoc')) : doc.text === null ? emptyNote( t('failed', { message: doc.error ?? '' })) : renderMarkdown(doc.text);
+  const kind = doc.kind ?? 'markdown';
+  let body;
+  if (kind === 'markdown') body = doc.text === undefined ? emptyNote(t('loadingDoc')) : doc.text === null ? emptyNote(t('failed', { message: doc.error ?? '' })) : renderMarkdown(doc.text);
+  else if (kind === 'text') body = doc.text === undefined ? emptyNote(t('loadingDoc')) : textBody(doc);
+  else if (kind === 'image') body = imageBody(doc);
+  else if (kind === 'pdf') body = pdfBody(doc);
+  else body = unsaidBody(doc, t(kind === LFS_POINTER ? 'lfsPointer' : 'notShown'));
   // The picture of the entry whose document is shown — a feature, a task, a Hotfix entry; a document that is not the page of an entry has the picture of a file.
-  const kind = levelIcon(doc.code);
+  const icon = levelIcon(doc.code);
+  const article = h('article', { class: `doc-body is-${kind}`, 'data-testid': 'doc-body' }, body);
   return h(
     'section',
     { class: 'doc-pane', 'data-testid': 'doc-pane', 'data-path': doc.path },
     h(
       'header',
       { class: 'doc-head' },
-      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, svgIcon(ICONS[kind === 'home' ? 'file' : kind]), doc.code), h('span', { class: 'doc-name' }, svgIcon(ICONS.file), doc.path.split('/').pop()), h('span', { class: 'visually-hidden' }, t('document'))),
+      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, svgIcon(ICONS[icon === 'home' ? 'file' : icon]), doc.code), h('span', { class: 'doc-name' }, svgIcon(ICONS.file), doc.path.split('/').pop()), h('span', { class: 'visually-hidden' }, t('document'))),
       h(
         'div',
         { class: 'doc-tools' },
-        h('button', { type: 'button', class: 'link', onclick: () => openDocument(doc.code === selected().code ? undefined : doc.code) }, svgIcon(ICONS.external), t('openWithSystem')),
+        h('button', { type: 'button', class: 'link', onclick: () => openPath(doc.path) }, svgIcon(ICONS.external), t('openWithSystem')),
         h('button', { type: 'button', class: 'link', onclick: () => copyPath(doc.path) }, svgIcon(ICONS.copy), t('copyPath')),
         h('button', { type: 'button', class: 'link', 'data-testid': 'close-doc', onclick: (event) => (isEcho(event) ? undefined : backToList()) }, svgIcon(ICONS.close), t('closeDoc')),
       ),
     ),
-    h('article', { class: 'doc-body', 'data-testid': 'doc-body' }, body),
+    // The browser of the files stands at the left of the document while it is open.
+    state.browser ? h('div', { class: 'browser-split' }, h('nav', { class: 'file-browser', 'data-testid': 'file-browser', 'aria-label': t('browseFiles') }, browserTree()), article) : article,
   );
+}
+
+// ---- The browser of the files: the tree of the directory of the requirement
+
+/** Shows or hides the browser of the files of the requirement; without a document, the Plan of the requirement stands beside the browser. */
+function toggleBrowser(requirement) {
+  state.browser = !state.browser;
+  if (state.browser && state.doc === null) {
+    const known = requirement.plan ? putDocument({ path: requirement.plan, line: 1, code: requirement.code }) : false;
+    if (!requirement.plan) state.doc = { path: '', code: null, kind: 'markdown', text: '' };
+    else if (!known) loadDocument(state.doc);
+  }
+  state.scrollMode = 'keep';
+  render();
+}
+
+/** Reads what a directory holds for the browser and draws the page again once it is read; a directory that is being read is not read twice. */
+async function loadDirectory(path) {
+  if (state.browserLoading.has(path)) return;
+  state.browserLoading.add(path);
+  try {
+    const result = await api(`/files?path=${encodeURIComponent(path)}`);
+    state.browserCache.set(path, result.entries);
+  } catch {
+    // A directory that cannot be read shows nothing.
+    state.browserCache.set(path, []);
+  }
+  state.browserLoading.delete(path);
+  render();
+}
+
+/**
+ * The tree of the directory of the requirement for the browser: the
+ * directories that are open, each with its files — a click opens a file in
+ * the document — and its directories; the documents come first, then the
+ * artifacts and the assets. What was not read yet is read, and the tree is
+ * drawn again once it is.
+ */
+function browserTree() {
+  const root = selected()?.path ?? '';
+  const list = h('ul', { class: 'browser-list' });
+  if (root === '') return list;
+  if (!state.browserCache.has(root)) {
+    loadDirectory(root);
+    return list;
+  }
+  const drawDirectory = (path, into) => {
+    for (const entry of state.browserCache.get(path) ?? []) {
+      if (!entry.directory) {
+        into.append(h('li', { class: 'browser-file' }, h('button', { type: 'button', class: 'link browser-open', 'data-testid': 'browser-file', 'data-path': entry.path, onclick: () => openFile(entry.path) }, svgIcon(ICONS.file), entry.name)));
+        continue;
+      }
+      const open = state.browserOpen.has(entry.path);
+      const item = h('li', { class: `browser-dir${open ? ' is-open' : ''}` }, h('button', { type: 'button', class: 'link browser-toggle', 'data-testid': 'browser-dir', 'aria-expanded': String(open), onclick: () => { toggleIn(state.browserOpen, entry.path); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.folder), entry.name), open ? h('ul', { class: 'browser-list' }) : null);
+      into.append(item);
+      if (open) {
+        if (!state.browserCache.has(entry.path)) loadDirectory(entry.path);
+        else drawDirectory(entry.path, item.querySelector('ul'));
+      }
+    }
+  };
+  drawDirectory(root, list);
+  return list;
+}
+
+/** Every entry of a requirement, at every level, with the Hotfix entries and their verification steps. */
+function entriesOf(requirement) {
+  return [requirement, ...requirement.features, ...requirement.features.flatMap((feature) => feature.tasks), ...requirement.features.flatMap((feature) => feature.tasks.flatMap((task) => task.steps)), ...requirement.hotfixes, ...requirement.hotfixes.flatMap((entry) => entry.steps)];
+}
+
+/**
+ * The card of a file at the right of the document, in the place of its
+ * outline: its path, its type and its size, the entries it is linked to — a
+ * click opens the page of the entry —, and the ways to open it elsewhere or
+ * to copy its path.
+ */
+function fileInfoCard(doc) {
+  const type = fileTypeOf(doc.path);
+  const owners = selected() ? entriesOf(selected()).filter((entry) => entry.files?.some((file) => file.path === doc.path)) : [];
+  return h(
+    'section',
+    { class: 'file-info', 'data-testid': 'file-info', 'aria-label': t('fileInfo') },
+    h('h2', { class: 'outline-label' }, svgIcon(ICONS.file), t('fileInfo')),
+    h(
+      'dl',
+      { class: 'file-info-list' },
+      h('dt', {}, t('filePath')),
+      h('dd', { class: 'file-info-path' }, doc.path.slice(suitesDirectory().length + 1)),
+      h('dt', {}, t('fileType')),
+      h('dd', {}, doc.kind === 'pdf' ? t('pdfDocument') : (t('fileTypes')[type] ?? type)),
+      h('dt', {}, t('fileSize')),
+      h('dd', {}, doc.size === undefined ? '—' : sizeText(doc.size)),
+      h('dt', {}, t('fileOwner')),
+      h('dd', {}, owners.length === 0 ? '—' : owners.map((entry) => h('button', { type: 'button', class: 'link', 'data-testid': 'file-owner', 'data-code': entry.code, onclick: () => openNext(entry.code) }, entry.code))),
+    ),
+    h('div', { class: 'file-info-tools' }, h('button', { type: 'button', class: 'link', onclick: () => openPath(doc.path) }, svgIcon(ICONS.external), t('openWithSystem')), h('button', { type: 'button', class: 'link', onclick: () => copyPath(doc.path) }, svgIcon(ICONS.copy), t('copyPath'))),
+  );
+}
+
+/** Enlarges an image of the document; the images of its directory are shown one after the other. */
+async function zoomImage(image) {
+  state.zoom = { path: image.dataset.source, src: image.src };
+  state.scrollMode = 'keep';
+  render();
+  // The other images of the directory are read, so that the enlarged one can be left for the next or the previous.
+  const directory = image.dataset.source.slice(0, image.dataset.source.lastIndexOf('/'));
+  try {
+    const result = await api(`/files?path=${encodeURIComponent(directory)}`);
+    state.zoomImages = result.entries.filter((entry) => !entry.directory && entry.kind === 'image').map((entry) => entry.path);
+  } catch {
+    state.zoomImages = [image.dataset.source];
+  }
+  render();
+}
+
+/** The image enlarged over the page, with the ways to close it and to show the next or the previous image of its directory. */
+function zoomOverlay() {
+  const zoom = state.zoom;
+  const images = state.zoomImages ?? [zoom.path];
+  const at = images.indexOf(zoom.path);
+  const step = (offset) => {
+    const next = images[(at + offset + images.length) % images.length];
+    const image = main.querySelector(`img[data-source="${CSS.escape(next)}"]`);
+    if (image) {
+      state.zoom = { path: next, src: image.src };
+      render();
+    }
+  };
+  return h(
+    'div',
+    { class: 'image-zoom', 'data-testid': 'image-zoom', role: 'dialog', 'aria-label': t('zoomIn'), onclick: (event) => { if (event.target === event.currentTarget) closeZoom(); } },
+    h('img', { src: zoom.src, alt: zoom.path.split('/').pop() }),
+    h('div', { class: 'image-zoom-tools' }, h('button', { type: 'button', class: 'btn', 'data-testid': 'image-previous', onclick: () => step(-1) }, svgIcon(ICONS.chevrons-left), t('previousImage')), h('button', { type: 'button', class: 'btn', 'data-testid': 'image-close', onclick: closeZoom }, svgIcon(ICONS.close), t('closeZoom')), h('button', { type: 'button', class: 'btn', 'data-testid': 'image-next', onclick: () => step(1) }, svgIcon(ICONS.chevrons-right), t('nextImage'))),
+  );
+}
+
+function closeZoom() {
+  state.zoom = null;
+  state.scrollMode = 'keep';
+  render();
+}
+
+/** Opens a file of the requirement suites in the document — a text, an image, a PDF or a Markdown document that is not the document of an entry —; what kind it is tells the service, and the document is read first. */
+function openFile(path) {
+  revokeImages();
+  state.zoom = null;
+  state.outlineScroll = 0;
+  state.outlineAt = undefined;
+  state.doc = { path, line: 1, code: null, locate: false };
+  state.scrollMode = 'keep';
+  render();
+  loadDocument(state.doc);
 }
 
 // ---- The outline of the document: its headings at the right of the document
@@ -1405,7 +1808,7 @@ let outline = [];
 /** The reading view: the tree of the entries at the left, the document, and the outline of the document at the right. */
 function readingView(requirement) {
   const pane = documentPane();
-  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}`, 'data-testid': 'split' }, treePane(requirement), pane, outlinePane(pane.querySelector('[data-testid=doc-body]')));
+  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}${state.browser ? ' is-browsing' : ''}`, 'data-testid': 'split' }, treePane(requirement), pane, outlinePane(pane.querySelector('[data-testid=doc-body]')));
 }
 
 /**
@@ -1423,6 +1826,8 @@ function outlinePane(body) {
     outline = [];
     return h('aside', { class: 'outline-pane is-folded', 'data-testid': 'outline-pane', 'aria-label': t('outline') }, h('header', { class: 'outline-head' }, button));
   }
+  // A file that is not a Markdown document has no outline: its card stands in the place of the outline.
+  if (state.doc?.kind !== undefined && state.doc.kind !== 'markdown') return h('aside', { class: 'outline-pane', 'data-testid': 'outline-pane', 'aria-label': t('fileInfo') }, fileInfoCard(state.doc));
   outline = outlineOf(body);
   const list = h('ol', { class: 'outline-list' });
   for (const item of outline) {
@@ -1543,12 +1948,19 @@ function putDocument(entry) {
   return known;
 }
 
-/** Reads the text of a document for the reading view; the view states it when the document cannot be read. */
+/** Reads a document for the reading view — its kind, its text and what is cut off —, and a PDF as the file itself; the view states when the document cannot be read. */
 async function loadDocument(doc) {
+  // A PDF is read as the file itself, not through the call that expects an answer in JSON.
+  if (/\.pdf$/i.test(doc.path)) {
+    doc.kind = 'pdf';
+    await loadPdf(doc);
+    return;
+  }
   try {
     const result = await api(`/doc?path=${encodeURIComponent(doc.path)}`);
     if (state.doc !== doc) return;
-    Object.assign(doc, { text: result.text, path: result.path });
+    Object.assign(doc, { text: result.text, path: result.path, kind: result.kind, size: result.size, truncated: result.truncated, lines: result.lines, total: result.total });
+    if (result.kind === 'pdf') await loadPdf(doc);
   } catch (error) {
     if (state.doc !== doc) return;
     doc.text = null;
@@ -1567,6 +1979,8 @@ function backToList() {
   }
   revokeImages();
   state.doc = null;
+  state.browser = false;
+  state.zoom = null;
   state.autoScrollArmed = true;
   state.scrollMode = 'auto';
   render();
@@ -1629,7 +2043,8 @@ function resolveDocumentPath(href) {
 /** Fetches the images of the document with the token and shows them from addresses of the page itself; the addresses are released when the document is drawn again. */
 async function loadImages() {
   for (const image of main.querySelectorAll('img[data-source]')) {
-    const path = resolveDocumentPath(image.dataset.source);
+    // An image of a document is named by its address in the document; an image that is the document itself is named by its path.
+    const path = image.dataset.path ?? resolveDocumentPath(image.dataset.source);
     if (!path) continue;
     try {
       const response = await fetch(`${CONFIG.api}/doc-image?path=${encodeURIComponent(path)}`, { headers: { [CONFIG.tokenHeader]: state.token } });
@@ -1648,8 +2063,8 @@ function revokeImages() {
   state.objectUrls = [];
 }
 
-/** A link inside a document: one to a document of the requirement suites opens in the reading view, one to a place in the document scrolls there, and one to another site opens in a new tab. */
-function followDocumentLink(link) {
+/** A link inside a document: one to a file of the requirement suites opens in the reading view — a Markdown document as rendered text, a text, an image or a PDF —, one to a directory of the suites opens the browser of the files there, one to a place in the document scrolls there, and one to another site opens in a new tab. */
+async function followDocumentLink(link) {
   const href = link.getAttribute('href') ?? '';
   const body = main.querySelector('[data-testid=doc-body]');
   if (href.startsWith('#') && body) {
@@ -1659,8 +2074,37 @@ function followDocumentLink(link) {
     return;
   }
   const path = resolveDocumentPath(href);
-  if (path && /\.md$/i.test(path)) showDocument({ path, line: 1, code: path.split('/').pop() });
-  else window.open(href, '_blank', 'noopener,noreferrer');
+  if (!path) {
+    window.open(href, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  if (/\.md$/i.test(path)) showDocument({ path, line: 1, code: path.split('/').pop() });
+  else {
+    try {
+      await api(`/doc?path=${encodeURIComponent(path)}`);
+      openFile(path);
+    } catch {
+      // What is no file may be a directory of the suites: the browser of the files opens there.
+      const listed = await api(`/files?path=${encodeURIComponent(path)}`).catch(() => null);
+      if (listed) openDirectory(path);
+      else toast(t('failed', { message: path }), { failure: true });
+    }
+  }
+}
+
+/** Opens the browser of the files at a directory of the requirement suites, beside the document that is shown — the Plan of the requirement when none is. */
+function openDirectory(path) {
+  if (state.doc === null) {
+    const requirement = selected();
+    if (requirement?.plan) {
+      if (!putDocument({ path: requirement.plan, line: 1, code: requirement.code })) loadDocument(state.doc);
+    } else state.doc = { path: '', code: null, kind: 'markdown', text: '' };
+  }
+  state.browser = true;
+  state.browserOpen.add(path);
+  if (!state.browserCache.has(path)) loadDirectory(path);
+  state.scrollMode = 'keep';
+  render();
 }
 
 /** The room between the head of the document and the block the page was moved to. */
@@ -1704,7 +2148,9 @@ function captureDocAnchor() {
 
 /** After the view was drawn: a document that was opened for an entry is placed at the entry, and its images are read. */
 function placeDocument() {
-  if (state.doc?.text === undefined) return;
+  if (state.doc === null) return;
+  // A document of text is placed at the entry it was opened for, and keeps its place when it is drawn again; an image or a PDF has no lines to place.
+  if (state.doc.text !== undefined) {
   if (state.doc.locate) locateInDocument();
   else {
     // The document keeps its place: the block that was being read shows at the same place, even when lines were added above it.
@@ -1714,6 +2160,7 @@ function placeDocument() {
       main.scrollTop = block ? main.scrollTop + block.getBoundingClientRect().top - main.getBoundingClientRect().top - anchor.offset : (state.doc.scrollTop ?? main.scrollTop);
     });
     markTarget(state.doc.target ? findBlock(state.doc.target) : null);
+  }
   }
   loadImages();
 }
@@ -1799,6 +2246,9 @@ function draw() {
   main.classList.add('is-detail');
   main.replaceChildren(state.view === 'detail' ? detailView(requirement) : planView());
   showNotice();
+  // The work sessions that are shown state the time since they began; an image that was enlarged lies over the page.
+  updateWorkTimers();
+  if (state.zoom) main.append(zoomOverlay());
   if (state.view !== 'detail') {
     // The plan view stays where the user left it when a change draws it again.
     if (planDrawn) {
@@ -1976,11 +2426,20 @@ function writeRoute(mode) {
   const requirement = state.view === 'detail' ? selected() : null;
   const entry = pageEntry();
   const route = !requirement ? PLAN_ROUTE : entry ? routeOfEntry(requirement.code, entry.code) : routeOf(requirement.code);
-  if (route === window.location.pathname) return;
-  if (mode === 'push') window.history.pushState(null, '', route);
-  else window.history.replaceState(null, '', route);
+  // A file that is shown, when it is not the document of the page's entry, is named in the address — by its path from the directory of the requirement —, so that a refresh stays on it.
+  const file = state.doc?.path && requirement && state.doc.path !== entry?.path && state.doc.path.startsWith(`${requirement.path}/`) ? state.doc.path.slice(requirement.path.length + 1) : null;
+  const address = `${route}${file === null ? '' : `?doc=${encodeURIComponent(file)}`}`;
+  if (address === `${window.location.pathname}${window.location.search}`) return;
+  if (mode === 'push') window.history.pushState(null, '', address);
+  else window.history.replaceState(null, '', address);
 }
 
+/** The file the address names, as the page of a requirement is opened: its path from the directory of the requirement, or `null` when the address names none. */
+function docParam(requirement) {
+  const value = new URLSearchParams(window.location.search).get('doc');
+  if (!value || value.includes('..')) return null;
+  return `${requirement.path}/${value}`;
+}
 /** Opens one view; a requirement that is open stays selected for the way back. A move between the pages adds an entry to the history of the browser. */
 function showView(view, { route = 'push' } = {}) {
   state.view = view;
@@ -2026,10 +2485,26 @@ function showRoute(line = undefined) {
       state.doc = null;
     }
     state.selected = page.code;
+    // The address names a file of the requirement: it is shown in the document.
+    // The address names a file of the requirement: it is shown in the document, on the list of the requirement or beside the page of an entry.
+    const named = docParam(page);
+    if (named !== null && route.entry === null) {
+      state.page = null;
+      state.doc = { path: named, line: 1, code: null, locate: false };
+      showView('detail', { route: 'replace' });
+      loadDocument(state.doc);
+      return;
+    }
     const entry = route.entry === null ? null : findEntry(page, route.entry);
     if (entry) {
       state.page = entry.code;
       const known = putDocument(entry);
+      if (named !== null) {
+        state.doc = { path: named, line: 1, code: null, locate: false };
+        showView('detail', { route: 'replace' });
+        loadDocument(state.doc);
+        return;
+      }
       if (line !== undefined) state.doc.line = line;
       showView('detail', { route: 'replace' });
       if (!known) loadDocument(state.doc);
@@ -2115,10 +2590,11 @@ async function refresh() {
     await load();
     // The language of the page follows the working language of the workspace while the user chose none on this browser; what was drawn is drawn again when the language changed or its texts were not read before.
     if (await loadTexts()) state.drawn = null;
-    // A document that is shown is read anew; one that cannot be read any more stays as it was.
-    if (state.doc !== null && state.doc.text !== undefined) {
+    // What the directories hold for the browser is read anew; a document that is shown is read anew as well, and one that cannot be read any more stays as it was.
+    state.browserCache.clear();
+    if (state.doc !== null && state.doc.path !== '' && state.doc.text !== undefined) {
       const result = await api(`/doc?path=${encodeURIComponent(state.doc.path)}`).catch(() => null);
-      if (result !== null) state.doc.text = result.text;
+      if (result !== null) Object.assign(state.doc, { text: result.text, kind: result.kind, size: result.size, truncated: result.truncated, lines: result.lines, total: result.total });
     }
   } catch {
     // The service does not answer: the channel is opened again and the next change reads the workspace anew.
@@ -2262,6 +2738,8 @@ async function start() {
   window.addEventListener('online', connectEvents);
   document.addEventListener('visibilitychange', checkLive);
   setInterval(checkLive, 10000);
+  // The work sessions that are shown state the time since they began, now and then.
+  setInterval(updateWorkTimers, 30000);
   // Going back and forward in the browser shows the page its address names.
   window.addEventListener('popstate', () => showRoute());
   // The channel opens before the workspace is read, so that a change that comes in between is told as well.

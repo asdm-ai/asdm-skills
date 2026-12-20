@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { changeRow, transaction } from '../scripts/lib/schema.mjs';
-import { compareCodes, featureCode, formatCode, kindOfCode, mustParseCode, nextFtNo, nextLetter, nextReqNo, parentCode, parseCode } from '../scripts/lib/codes.mjs';
+import { compareCodes, compareItems, featureCode, formatCode, kindOfCode, mustParseCode, nextFtNo, nextLetter, nextReqNo, parentCode, parseCode } from '../scripts/lib/codes.mjs';
 import { addItem, NEEDS_SQLITE, openStore } from './helpers.mjs';
 
 test('parsing and formatting are inverse operations', () => {
@@ -134,6 +134,20 @@ test('插入：an inserted feature sorts after the feature it follows and before
   assert.equal(compareCodes('FT04A', 'FT04A'), 0);
   // Codes that are not well formed sort by their text.
   assert.equal(compareCodes('no code', 'FT01') !== 0, true);
+});
+
+test('排序：entries of a requirement are compared by their code, a requirement by its sequence number', () => {
+  const entry = (kind, code, seq) => ({ kind, code, seq });
+  // An inserted feature was registered with the sequence number of the feature it follows; the code decides.
+  assert.deepEqual(['FT05', 'FT04B', 'FT04A', 'FT04'].map((code) => entry('ft', code, 4)).sort(compareItems).map((item) => item.code), ['FT04', 'FT04A', 'FT04B', 'FT05']);
+  assert.deepEqual([entry('task', 'TASK5.1', 5), entry('task', 'TASK4A.1', 5), entry('task', 'TASK4.1', 4)].sort(compareItems).map((item) => item.code), ['TASK4.1', 'TASK4A.1', 'TASK5.1']);
+  assert.deepEqual([entry('step', 'STEP4A.1.2', 2), entry('step', 'STEP4.1.1', 1), entry('step', 'STEP4A.1.1', 1)].sort(compareItems).map((item) => item.code), ['STEP4.1.1', 'STEP4A.1.1', 'STEP4A.1.2']);
+  assert.deepEqual([entry('hotfix', 'HOTFIX10', 10), entry('hotfix', 'HOTFIX2', 2)].sort(compareItems).map((item) => item.code), ['HOTFIX2', 'HOTFIX10']);
+  // A requirement comes by the sequence number `order` sets — the priority of the moment — and by its code when the numbers are equal or missing.
+  assert.deepEqual([entry('req', 'REQ001', 2), entry('req', 'REQ002', 1)].sort(compareItems).map((item) => item.code), ['REQ002', 'REQ001']);
+  // A requirement without a sequence number sorts as 0, before the numbered ones, and by its code among its likes.
+  assert.deepEqual([entry('req', 'REQ003', null), entry('req', 'REQ002', null), entry('req', 'REQ001', 1)].sort(compareItems).map((item) => item.code), ['REQ002', 'REQ003', 'REQ001']);
+  assert.equal(compareItems(entry('req', 'REQ001', undefined), entry('req', 'REQ001', null)), 0);
 });
 
 test('插入：the next letter is the one after the largest letter in use', () => {

@@ -13,6 +13,9 @@ import { isDirectory, MEMORY_FILES, storePath } from './paths.mjs';
 import { planStatus, writePlanStatus, writeProgress } from './progress.mjs';
 import { changeRow, getRow, insertRow, listRows, newGuid, transaction } from './schema.mjs';
 import { decideSync, symbolOf, wordsOf, writeStatus } from './status.mjs';
+import { changeStatus, markDeleted, recordEvent } from './tracking.mjs';
+import { expectedFiles, syncFiles } from './files.mjs';
+import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 
 // How the issues of a document are reported, by their type.
@@ -33,6 +36,9 @@ export const ISSUE_LINES = {
     'code-taken': (conflict) => `${conflict.code} 的编号已被另一条记录占用，账本里的这条记录没有导入（标识 ${conflict.id}）`,
     'code-duplicate': (issue) => `${issue.path}：特性 ${issue.code} 出现两次，只登记了排在前面的那份`,
     'ledger-unreadable': (issue) => `账本无法读取：${issue.message}`,
+    'file-unattributed': (issue) => `${issue.path}：无法归属的文件或目录，不在目录约定覆盖的范围内；用 asdm-backlogs attach 登记`,
+    'link-broken': (issue) => `${issue.document}：指向 ${issue.target} 的链接没有可以打开的文件`,
+    'lfs-pointer': (issue) => `${issue.path}：Git LFS 对象还没有下载，文件是指针文本`,
   },
   'en-US': {
     'file-of-another-requirement': (issue) => `${issue.path}: its name carries the requirement ${issue.found}; the directory is ${issue.expected}`,
@@ -50,6 +56,9 @@ export const ISSUE_LINES = {
     'code-taken': (conflict) => `${conflict.code} is taken by another record, so this record of the ledger was not imported (identifier ${conflict.id})`,
     'code-duplicate': (issue) => `${issue.path}: feature ${issue.code} appears twice; only the one that sorts first was registered`,
     'ledger-unreadable': (issue) => `the ledger cannot be read: ${issue.message}`,
+    'file-unattributed': (issue) => `${issue.path}: a file or directory that no convention covers; link it with asdm-backlogs attach`,
+    'link-broken': (issue) => `${issue.document}: the link to ${issue.target} reaches no file`,
+    'lfs-pointer': (issue) => `${issue.path}: its Git LFS object was not downloaded; the file is the pointer`,
   },
 };
 
@@ -66,6 +75,10 @@ const TEXT = {
     hotfix: 'Hotfix',
     count: (word, count) => `${word} ${count}`,
     adopted: '采用文档',
+    handEdited: (count) => `手改的状态 ${count} 处已采用；下次请用 asdm-backlogs status 改状态`,
+    upstreamOpen: '上游依赖没有完成',
+    handEditedInProgress: (code, entries) => `${code}：在文档里被改为「进行中」，但上游依赖还没有完成：${entries}`,
+    paren: (text) => `（${text}）`,
     written: '写入文档',
     moved: '位置更新',
     plans: '进度概要',
@@ -78,6 +91,11 @@ const TEXT = {
     inConflict: '冲突',
     codes: '编号冲突',
     missing: '文件缺失',
+    deleted: '标记删除',
+    restored: '恢复',
+    files: '关联文件',
+    filesChanged: (result) => `新增 ${result.added}、恢复 ${result.restored}、更新 ${result.changed}、标记删除 ${result.deleted}`,
+    entries: (codes, count) => `${codes}（共 ${count} 个条目）`,
     issues: '文档问题',
     unreadable: '读不出的状态',
     conflict: (item, document, store) => `${item.code}：文档里是 ${document}，跟踪库里是 ${store}；两边都不改，等人工决定`,
@@ -95,6 +113,10 @@ const TEXT = {
     hotfix: 'Hotfix entries',
     count: (word, count) => `${count} ${word}`,
     adopted: 'taken from the documents',
+    handEdited: (count) => `${count} status change(s) were read from the documents; change a status with asdm-backlogs status next time`,
+    upstreamOpen: 'Upstream entries not completed',
+    handEditedInProgress: (code, entries) => `${code}: set in progress in its document while the entries it depends on are not completed: ${entries}`,
+    paren: (text) => ` (${text})`,
     written: 'written into the documents',
     moved: 'relocated',
     plans: 'Progress summary',
@@ -107,6 +129,11 @@ const TEXT = {
     inConflict: 'in conflict',
     codes: 'Code conflicts',
     missing: 'Missing files',
+    deleted: 'Marked as deleted',
+    restored: 'Restored',
+    files: 'Files linked',
+    filesChanged: (result) => `${result.added} added, ${result.restored} restored, ${result.changed} changed, ${result.deleted} marked as deleted`,
+    entries: (codes, count) => `${codes} (${count} entries)`,
     issues: 'Document issues',
     unreadable: 'a status that cannot be read',
     conflict: (item, document, store) => `${item.code}: the document says ${document}, the store says ${store}; neither side is changed until the user decides`,
@@ -132,7 +159,7 @@ export function childItem(db, rootId, code) {
 
 /** The report of one run of the command. */
 function newReport() {
-  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, conflicts: [], missing: [], codes: [], issues: [], plans: 0, agents: false };
+  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, deleted: [], restored: [], conflicts: [], missing: [], codes: [], issues: [], warnings: [], files: { added: 0, restored: 0, changed: 0, deleted: 0 }, plans: 0, agents: false };
 }
 
 /** The status of an entry as a line of the report states it. */
@@ -154,7 +181,7 @@ function codesOf(codes) {
  * when the status of the document cannot be read.
  */
 function align(ctx, item, document, write) {
-  const { db, report } = ctx;
+  const { db, report, lang } = ctx;
   const decision = decideSync(document, item.doc_status, item.status);
   if (decision === 'none') return;
   if (decision === 'conflict') {
@@ -162,8 +189,12 @@ function align(ctx, item, document, write) {
     return;
   }
   if (decision === 'use-document') {
-    changeRow(db, 'item', item.id, { status: document, doc_status: document });
+    // The status was changed in the document by hand: the store takes it, and the event, the times and the work sessions that follow a status follow here too — read from a document, by nobody known, at the time of this run.
+    changeStatus(db, item, document, { actor: 'unknown', source: 'document', docStatus: document });
     report.adopted += 1;
+    // Set in progress by hand while an entry it depends on is not completed: the change stands, and it is pointed out.
+    const waiting = document === 'doing' ? waitingFor(db, getRow(db, 'item', item.id)).filter((other) => other.status !== 'done' && other.status !== 'cancelled') : [];
+    if (waiting.length > 0) report.warnings.push({ code: item.code, entries: waiting.map((other) => `${other.code}${TEXT[lang].paren(statusLabel(other.status, lang))}`).join(TEXT[lang].list) });
     return;
   }
   try {
@@ -176,12 +207,28 @@ function align(ctx, item, document, write) {
   report.written += 1;
 }
 
+/**
+ * The entry of a requirement that holds the code. One that was marked as
+ * deleted comes back when its document holds it again: its record is used
+ * as it was, with its events, and the return is recorded.
+ */
+function entryOf(ctx, rootId, code) {
+  const item = ctx.db.prepare('SELECT * FROM item WHERE root_id = ? AND code = ? ORDER BY deleted_at IS NOT NULL, rowid').get(rootId, code);
+  if (!item || item.deleted_at === null) return item;
+  changeRow(ctx.db, 'item', item.id, { deleted_at: null });
+  recordEvent(ctx.db, { itemId: item.id, kind: 'restored', toStatus: item.status, actor: 'unknown', source: 'document' });
+  ctx.report.restored.push(code);
+  return getRow(ctx.db, 'item', item.id);
+}
+
 /** Registers an entry of a requirement that the store does not know yet and returns it. */
 function register(ctx, { parent, kind, code, path, seq, status }) {
   const id = newGuid();
-  insertRow(ctx.db, 'item', { id, kind, parent_id: parent.id, root_id: parent.root_id, code, path: storePath(ctx.root, path), seq, status: status ?? 'todo', doc_status: status ?? null });
+  const item = insertRow(ctx.db, 'item', { id, kind, parent_id: parent.id, root_id: parent.root_id, code, path: storePath(ctx.root, path), seq, status: status ?? 'todo', doc_status: status ?? null });
+  // The entry comes into the store with its first event.
+  recordEvent(ctx.db, { itemId: id, kind: 'created', toStatus: item.status, at: item.created_at, actor: 'unknown', source: 'document' });
   ctx.report.registered[kind] += 1;
-  return getRow(ctx.db, 'item', id);
+  return item;
 }
 
 /**
@@ -195,12 +242,23 @@ function syncSuite(ctx, suite) {
   const planPath = suite.files.plan === null ? null : join(suite.path, suite.files.plan);
   const planDocument = planPath === null ? undefined : planStatus(textOf(planPath)).status;
 
-  // The requirement. A number that was reserved and whose documents appeared becomes the requirement itself.
+  // The requirement. A number that was reserved and whose documents appeared becomes the requirement itself; a requirement whose directory came back is restored.
   let requirement = requirementByCode(db, suite.code);
+  if (!requirement) {
+    const deleted = db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NOT NULL").get(suite.code);
+    if (deleted) {
+      changeRow(db, 'item', deleted.id, { deleted_at: null });
+      recordEvent(db, { itemId: deleted.id, kind: 'restored', toStatus: deleted.status, actor: 'unknown', source: 'document' });
+      report.restored.push(suite.code);
+      requirement = getRow(db, 'item', deleted.id);
+    }
+  }
   let fresh = false;
   if (requirement && isReservation(requirement)) {
     changeRow(db, 'item', requirement.id, { path: suitePath, status: planDocument ?? 'todo', doc_status: planDocument ?? null });
     requirement = getRow(db, 'item', requirement.id);
+    // The requirement is there now: it is created, with the status of its Plan.
+    recordEvent(db, { itemId: requirement.id, kind: 'created', toStatus: requirement.status, at: requirement.created_at, actor: 'unknown', source: 'document' });
     report.registered.req += 1;
   } else if (requirement && requirement.path !== suitePath) {
     changeRow(db, 'item', requirement.id, { path: suitePath });
@@ -210,6 +268,8 @@ function syncSuite(ctx, suite) {
     const id = newGuid();
     insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code: suite.code, path: suitePath, seq: parseCode(suite.code).numbers[0], status: planDocument ?? 'todo', doc_status: planDocument ?? null });
     requirement = getRow(db, 'item', id);
+    // The requirement comes into the store with its first event.
+    recordEvent(db, { itemId: id, kind: 'created', toStatus: requirement.status, at: requirement.created_at, actor: 'unknown', source: 'document' });
     report.registered.req += 1;
     fresh = true;
   }
@@ -225,7 +285,7 @@ function syncSuite(ctx, suite) {
   for (const [index, feature] of suite.features.entries()) {
     if (duplicated.has(feature.path)) continue;
     const featurePath = storePath(root, feature.path);
-    let ft = childItem(db, requirement.id, feature.code);
+    let ft = entryOf(ctx, requirement.id, feature.code);
     let registered = false;
     if (!ft) {
       ft = register(ctx, { parent: requirement, kind: 'ft', code: feature.code, path: feature.path, seq: index + 1, status: feature.status });
@@ -241,7 +301,7 @@ function syncSuite(ctx, suite) {
       align(ctx, ft, unreadable.has(feature.code) ? undefined : feature.status, () => write(feature.path, writeStatus(textOf(feature.path), feature.code, ft.status, { lang })));
     }
     for (const task of feature.tasks) {
-      let item = childItem(db, requirement.id, task.code);
+      let item = entryOf(ctx, requirement.id, task.code);
       registered = false;
       if (!item) {
         item = register(ctx, { parent: ft, kind: 'task', code: task.code, path: feature.path, seq: task.seq, status: task.status });
@@ -256,7 +316,7 @@ function syncSuite(ctx, suite) {
         align(ctx, item, unreadable.has(task.code) ? undefined : task.status, () => write(feature.path, writeStatus(textOf(feature.path), task.code, item.status, { lang })));
       }
       for (const step of task.steps) {
-        let entry = childItem(db, requirement.id, step.code);
+        let entry = entryOf(ctx, requirement.id, step.code);
         registered = false;
         if (!entry) {
           entry = register(ctx, { parent: item, kind: 'step', code: step.code, path: feature.path, seq: step.seq, status: step.status });
@@ -279,7 +339,7 @@ function syncSuite(ctx, suite) {
     const hotfixPath = join(suite.path, suite.files.hotfix);
     const hotfixStorePath = storePath(root, hotfixPath);
     for (const [index, entry] of suite.hotfix.entries.entries()) {
-      let item = childItem(db, requirement.id, entry.code);
+      let item = entryOf(ctx, requirement.id, entry.code);
       let registered = false;
       if (!item) {
         item = register(ctx, { parent: requirement, kind: 'hotfix', code: entry.code, path: hotfixPath, seq: index + 1, status: entry.status });
@@ -293,7 +353,7 @@ function syncSuite(ctx, suite) {
       seen.add(item.id);
       if (!registered) align(ctx, item, entry.status, () => write(hotfixPath, writeStatus(textOf(hotfixPath), entry.code, item.status, { lang })));
       for (const step of entry.steps) {
-        let stored = childItem(db, requirement.id, step.code);
+        let stored = entryOf(ctx, requirement.id, step.code);
         registered = false;
         if (!stored) {
           stored = register(ctx, { parent: item, kind: 'step', code: step.code, path: hotfixPath, seq: step.seq, status: step.status });
@@ -361,6 +421,7 @@ export function syncWorkspace(workspace) {
       }
     }
     // 2 and 3. The documents.
+    const suites = [];
     for (const entry of entriesOf(paths.backlogs).sort((a, b) => a.name.localeCompare(b.name))) {
       const path = join(paths.backlogs, entry.name);
       if (entry.isDirectory() && kindOfCode(entry.name) === 'req') {
@@ -370,12 +431,21 @@ export function syncWorkspace(workspace) {
           else report.issues.push({ ...issue, path: storePath(root, issue.path ?? path) });
         }
         syncSuite(ctx, suite);
+        // The files of the suite are linked to the entries they belong to; a reservation has no directory.
+        const requirement = requirementByCode(db, suite.code);
+        if (requirement && !isReservation(requirement)) {
+          const linked = syncFiles(db, root, storePath(root, suite.path));
+          for (const name of Object.keys(report.files)) report.files[name] += linked[name];
+        }
+        suites.push(suite);
       } else {
         report.issues.push({ type: 'unrecognized', path: storePath(root, path) });
       }
     }
-    // What the store holds and the documents hold no longer.
-    report.missing.push(...missingOf(ctx));
+    // What the store holds and the documents hold no longer: marked as deleted where the documents could be read as a whole, reported where they could not.
+    const gone = missingOf({ ...ctx, suites });
+    report.missing.push(...gone.reported);
+    for (const item of gone.markable) report.deleted.push(...markDeleted(db, item));
   });
 
   // 5. The ledger and AGENTS.md.
@@ -418,10 +488,16 @@ export function reportLines(report, lang) {
   lines.push(
     `${text.registered}${text.colon}${registered.join(text.list)}`,
     `${text.adopted} ${report.adopted}${text.list}${text.written} ${report.written}${text.list}${text.moved} ${report.moved}`,
+    // A status that was changed in a document by hand is pointed out, so that the command is used the next time.
+    ...(report.adopted > 0 ? [text.handEdited(report.adopted)] : []),
     `${text.plans}${text.colon}${report.plans === 0 ? text.none : text.planUpdated(report.plans)}`,
     `${text.agents}${text.colon}${report.agents ? text.regenerated : text.upToDate}`,
   );
   lines.push(...problemLines(report, lang));
+  lines.push(...group(TEXT[lang].upstreamOpen, report.warnings.map((item) => TEXT[lang].handEditedInProgress(item.code, item.entries))));
+  if (Object.values(report.files).some((count) => count > 0)) lines.push(`${text.files}${text.colon}${text.filesChanged(report.files)}`);
+  if (report.deleted.length > 0) lines.push(`${text.deleted}${text.colon}${text.entries(codesOf(report.deleted), report.deleted.length)}`);
+  if (report.restored.length > 0) lines.push(`${text.restored}${text.colon}${text.entries(codesOf(report.restored), report.restored.length)}`);
   return lines;
 }
 
@@ -451,22 +527,38 @@ function group(title, entries) {
 }
 
 /**
- * The entries of the store that the documents hold no longer, grouped by
- * the file that is missing (`file`) or by the entry that is no longer in its
- * document (`entry`). The children of a requirement whose directory is gone
- * are covered by the line of the requirement.
+ * The entries of the store that the documents hold no longer, in two parts.
+ *
+ * - `markable`: the entries a run of `sync` marks as deleted — those of a
+ *   requirement whose directory is gone, those whose document is gone, and
+ *   those that a document holds no longer while every document of their
+ *   requirement could be read as a whole.
+ * - `reported`: the entries that are only reported, grouped by the document
+ *   they were in — because an issue was found in the documents of their
+ *   requirement, which may be half written or malformed; nothing is marked
+ *   for them until the documents can be read.
+ *
+ * Reservations are left out: they name no documents.
  */
 export function missingOf(ctx) {
-  const { db, root, seen } = ctx;
+  const { db, root, seen, suites = [] } = ctx;
   const items = listRows(db, 'item').filter((item) => item.deleted_at === null && !seen.has(item.id) && !isReservation(item));
   const exists = (item) => existsSync(join(root, item.path));
   const rootsGone = new Set(items.filter((item) => item.kind === 'req' && !exists(item)).map((item) => item.id));
+  const unreadable = new Set(suites.filter((suite) => suite.issues.length > 0).map((suite) => suite.code));
+  const markable = [];
   const gone = new Map();
   for (const item of items) {
-    if (rootsGone.has(item.root_id) && item.kind !== 'req') continue;
     const present = exists(item);
+    const requirement = item.kind === 'req' ? item : getRow(db, 'item', item.root_id);
+    // A requirement whose directory is gone, an entry of such a requirement and an entry whose document is gone are deleted; what a document holds no longer is deleted when the documents could be read.
+    const mark = rootsGone.has(item.root_id) || !present || !unreadable.has(requirement?.code);
+    if (mark) {
+      markable.push(item);
+      continue;
+    }
     if (!gone.has(item.path)) gone.set(item.path, { path: item.path, reason: present ? 'entry' : 'file', codes: [] });
     gone.get(item.path).codes.push(item.code);
   }
-  return [...gone.values()];
+  return { markable, reported: [...gone.values()] };
 }
