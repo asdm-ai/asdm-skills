@@ -6,6 +6,38 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Changed / 变更
+
+- The plan page of the board no longer shows the entries that can be started now: that list names the tasks and Hotfix entries of the whole workspace, whatever plan is selected, so it stood on the plan page without a relation to it. It stays on the page of a requirement, above its entries (REQ000 HOTFIX20).
+  看板的计划页面不再显示现在可以开始的条目：这份列表列出的是整个工作区的任务与 Hotfix 条目，与选中的计划无关，放在计划页面上没有对应关系；它保留在需求页面上，位于条目之上（REQ000 的 HOTFIX20）。
+- The entries that can be started now are reached from a button of the toolbar of a requirement — in the list and in the reading view alike: it counts them, and unfolds their list below itself in the order of their priority; a click on an entry opens its document beside the tree of the entries, in the requirement the entry belongs to. The list no longer stands above the entries of the page. Every entry that can be started carries a mark — on the line of a row of the list and at the end of a node of the tree (REQ000 HOTFIX22).
+  现在可以开始的条目改从需求工具栏上的一个按钮进入——列表页与阅读视图都有：按钮标出条目的数量，点击后在按钮下方按可以执行的优先级展开列表；点击一个条目，在它所属的需求里打开它的文档与条目树。列表不再放在页面条目的上方。每个可以开始的条目带有标记——在列表的一行上、在条目树节点的末端（REQ000 的 HOTFIX22）。
+- In the reading view, the files linked to an entry are listed as child nodes of its node in the tree — a line each, like the nodes of the entries, with the icon of the file and the word of its type before its name; a click shows the file at the right, in the place of the document. The document of the entry itself is not among them: its node opens it. The number on the node counts these files alone. While a file is shown, a click on the node of the entry brings its document back (REQ000 HOTFIX23).
+  在阅读视图里，条目关联的文件作为它所在节点的子节点列在条目树里——每个文件一行，与条目的节点同样式，先是文件的图标与它的类型文字，再是文件名；点击后在右侧文档的位置显示这个文件。条目自己的文档不在其中：点击它的节点即打开。节点上的数字只计这些文件。显示着某个文件时，点击条目的节点会回到条目自己的文档（REQ000 的 HOTFIX23）。
+- A row of the list is one line: what the tracking holds about the entry — the estimate, the time worked, the work session that is open, what it waits for (the whole chain in place of the first entry on request), the mark of an entry that can be started, the way to copy the command that claims it and the files linked to it — stands after the title, before the statistics of tasks and steps, in their style, with the parts parted by a dot; the second line of a row is gone, and what can be asked for is a button without a border. A title too long for the line is cut off with an ellipsis and states its whole text as a tip (REQ000 HOTFIX25).
+  列表的一行在一行里显示：跟踪库里关于条目的信息——预估、实际工时、进行中的工作时段、它在等待什么（点击后整条依赖链就地替换第一项）、可以开始的标记、复制认领命令的方式、关联的文件——紧跟在标题之后、任务与步骤统计之前，与统计同样式，各项之间以圆点分隔；行不再有第二行，可以点击的各项是不带边框的按钮。放不下的标题以省略号截断，完整文字是标题的提示（REQ000 的 HOTFIX25）。
+- The number of the files linked to an entry, in the list, opens the reading view on the entry with its files shown as child nodes of its node; they are no longer listed under the row. "Browse the files" shows the files of the requirement as a tree in the place of the tree of the entries — the list of the files that stood beside the document is gone. The tree is as tall as the room between its top and the foot of the page (REQ000 HOTFIX26).
+  列表里条目关联文件的数量，点击后在阅读视图里打开这个条目，它的文件作为节点的子节点列出；行下不再列出文件。「浏览文件」把需求的文件以目录树的形式显示在左侧条目树的位置——文档旁的文件列表去掉了。树的高度取它的上沿到页面底栏之间的空间（REQ000 的 HOTFIX26）。
+- The choice between the files and the entries stands in the head of the tree, where the name of the tree stood — two buttons, "Entries" and "Files", the one shown pressed; the foot of the tree is gone. The tree of the files lists the folders first, each list in the order of the alphabet, with a line down the children of a folder and a line to each child; the tree keeps some room from the edge of the pane. The divider between the tree and the document is dragged to change how wide the tree is — the arrow keys do the same — and the width is kept on this browser. The list of the plans on the page of the plans has a divider of its own, kept apart (REQ000 HOTFIX27, HOTFIX30).
+  文件与条目的选择放在树的顶部，原来写树名的地方——「条目」「文件」两个按钮，显示着的那个为按下状态；树底部的切换去掉了。文件树把文件夹列在前面，每一层按字母顺序排列，文件夹的子项左侧有一条竖线，并有一条短线连到每一项；树与面板左沿之间留出一些空白。树与文档之间的分割线可以拖动来调整树的宽度，方向键也可以，宽度记在浏览器里（REQ000 的 HOTFIX27、HOTFIX30）。
+- The heading of the Hotfix entries of a requirement — in the list and in the tree of the reading view — is a node that folds like the others: its button comes first, the three ways of folding in the toolbar apply to it, and it counts as done when every entry of it is (REQ000 HOTFIX28).
+  需求的 Hotfix 条目的标题——在列表里、在阅读视图的条目树里——是可以折叠的节点，与其它节点一样：标题前有折叠按钮，工具栏上的三种折叠方式对它同样起作用，它的条目全部完成时算作已完成（REQ000 的 HOTFIX28）。
+- The statistics at the right of the head of the workspace and of a requirement state the hours the agents worked — the time of the work sessions of the entries —, and the duration: the days since the first task was started. In the list of a plan the progress of a requirement is a bar by steps with the count beside it, followed by the hours and the duration; the column of the menu that moves a requirement to a plan is gone — the toolbar of the requirement still moves it (REQ000 HOTFIX29).
+  工作区与需求右上方的统计增加两项：Agent 工时（各条目工作时段的时间之和）与工期（从第一个任务启动到现在的天数）。计划页面的需求列表里，需求的进度改为以步骤为单位的进度条，旁边是步骤数，其后是工时与工期；把需求移到计划的菜单那一列去掉了——需求页面的工具栏仍然可以移动（REQ000 的 HOTFIX29）。
+- The list of what can be started goes down to the features: one line for each feature with the number of its tasks that can be started and what they depend on — a Hotfix entry stands for itself —, and a click opens the page of the feature, where its tasks that can be started are marked (REQ000 HOTFIX32).
+  「下一步」列表只显示到特性：每个特性一行，写明它有几个任务可以开始、依赖什么（Hotfix 条目自成一行的除外）；点击进入该特性的页面，那里标出了它可以开始的任务（REQ000 的 HOTFIX32）。
+- A picture and the text beside it stand on one line in the title of a document — the code of the entry, the name of the file — and in the name of the switch that scrolls by itself; the picture stood higher than the text (REQ000 HOTFIX31).
+  文档标题的两部分（条目的编号、文件的名字）与「自动滚动」开关的名称里，图标和文字在同一条线上；此前图标比文字高（REQ000 的 HOTFIX31）。
+
+### Fixed / 修复
+
+- `check` no longer reports a file or a directory of a requirement suite that no convention covers once it was linked to an entry with `attach`: the report named `attach` as the way to attribute the file, but went on listing it and ended with exit code 1 (REQ000 HOTFIX21).
+  `check` 不再把已经用 `attach` 登记到条目上的文件或目录报告为「无法归属」：此前的报告一边指明用 `attach` 登记，一边继续列出它，并以退出码 1 结束（REQ000 的 HOTFIX21）。
+- A command no longer fails with `database is locked` when the board keeps the workspace in step at the same moment: every connection to the tracking store waits up to five seconds for a lock another process holds, as the board already did for its own (REQ000 HOTFIX24).
+  看板正在同步工作区时执行的命令不再报 `database is locked`：每一条打开跟踪库的连接都会为别的进程持有的锁等待至多五秒，看板自己的连接此前已经如此（REQ000 的 HOTFIX24）。
+
 ## [0.1.20261220-2] - 2026-12-20
 
 ### Added / 新增

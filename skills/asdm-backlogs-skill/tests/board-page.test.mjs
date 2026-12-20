@@ -17,6 +17,50 @@ test('页面：the script of the page is whole — Node reads it to its end with
   assert.equal(checked.status, 0, checked.stderr);
 });
 
+test('页面：the script of the page runs from its first line to its last without naming something that is not there yet', async () => {
+  // A constant that is used at the top of the script before it is declared leaves the page blank: the browser stops at the first line. The script is run here once, against a page that answers anything, up to the point where it waits for the service.
+  const anything = new Proxy(function () {}, {
+    get: (_, key) => (key === Symbol.toPrimitive ? () => '' : key === 'then' ? undefined : anything),
+    apply: () => anything,
+    construct: () => anything,
+    set: () => true,
+  });
+  const unhandled = [];
+  const onUnhandled = (error) => unhandled.push(error);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    // What the script takes from the renderer of the documents stands for anything as well.
+    const imported = /^import \{ ([^}]+) \} from '[^']+';/m.exec(source)[1].split(',').map((name) => name.trim());
+    const run = vm.runInNewContext(`${source.replace(/^import \{ [^}]+ \} from '[^']+';\n/m, '').replace(/\nstart\(\);\s*$/, '\n')}\nstart`, {
+      ...Object.fromEntries(imported.map((name) => [name, anything])),
+      document: anything,
+      window: anything,
+      localStorage: anything,
+      navigator: anything,
+      sessionStorage: anything,
+      history: anything,
+      location: anything,
+      fetch: () => new Promise(() => {}),
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {},
+      URLSearchParams: class { get() { return null; } },
+      CSS: { escape: (text) => text },
+      AbortController,
+      URL,
+      performance,
+      console,
+    });
+    // The page starts and waits for the service; a rejection before that is a mistake of the script.
+    run().catch((error) => unhandled.push(error));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+  assert.deepEqual(unhandled.map((error) => String(error?.message ?? error)), []);
+});
+
 /** A declaration of the page as text: from `start` to the first line after it that is `end` on its own. */
 function partOf(start, end) {
   const from = source.indexOf(start);
@@ -383,7 +427,7 @@ test('页面：the outline marks the heading the document stands at, and scrolls
 
 test('页面：the outline stands at the right of the document, is shown when a document opens and folds away to the right', () => {
   // The reading view: the tree of the entries, the document and the outline of the document, in this order.
-  assert.match(partOf('function readingView(requirement) {', '}'), /treePane\(requirement\), pane, outlinePane\(/);
+  assert.match(partOf('function readingView(requirement) {', '}'), /treePane\(requirement\), paneResizer\('tree'\), pane, outlinePane\(/);
   assert.match(stated('const state = ', '};'), /outlineFolded: false/);
   for (const part of ['outline-pane', 'outline-view', 'outline-item', 'outline-fold', 'outline-show']) assert.ok(source.includes(`'${part}'`), `the page has no ${part}`);
   // The outline takes a column of its own; folded away, the column is as wide as its button. The page of the plans keeps its two columns.
@@ -394,8 +438,9 @@ test('页面：the outline stands at the right of the document, is shown when a 
     return rule[1];
   };
   assert.equal(columnsOf('.split'), '300px minmax(0, 1fr)');
-  assert.equal(columnsOf('.split.is-reading'), '300px minmax(0, 1fr) 264px');
-  assert.equal(columnsOf('.split.is-reading.is-outline-folded'), '300px minmax(0, 1fr) 40px');
+  // The tree takes the width the user gave it, and the divider between the tree and the document is a column of its own.
+  assert.equal(columnsOf('.split.is-reading'), 'var(--tree-width, 300px) 6px minmax(0, 1fr) 264px');
+  assert.equal(columnsOf('.split.is-reading.is-outline-folded'), 'var(--tree-width, 300px) 6px minmax(0, 1fr) 40px');
   // The service refuses styles written into the page — the browser drops them and reports each one —, so the page writes none: a heading of the outline is indented through the attribute that states its level.
   assert.doesNotMatch(source, /[{,]\s*'?style'?\s*:/);
   assert.match(source, /'data-depth': item\.depth/);
@@ -415,8 +460,9 @@ test('页面：the elements the interface steps read are named in the page, the 
     ['copy-command', `'data-testid': 'copy-command', 'data-command': \`asdm-backlogs status \${entry.code} doing\``],
     ['work-timer', `'data-testid': 'work-timer', 'data-started': entry.workStartedAt`],
     ['file-count', `'data-testid': 'file-count'`],
-    ['file-item', `'data-testid': 'file-item', 'data-path': file.path`],
+    ['file-node', `'data-testid': 'file-node', 'data-path': file.path`],
     ['file-browser', `'data-testid': 'file-browser'`],
+    ['tree-mode', `'data-testid': 'tree-mode'`],
     ['pdf-viewer', `'data-testid': 'pdf-viewer'`],
     ['file-info', `'data-testid': 'file-info'`],
     ['file-owner', `'data-testid': 'file-owner'`],
@@ -436,9 +482,9 @@ function fakeH(tag, attrs, ...children) {
 /** What a drawn element holds: its attributes, and the text of its children in their order. */
 const textOf = (node) => (typeof node === 'string' ? node : (node.children ?? []).map(textOf).join(''));
 
-test('页面：the second line of a row states the estimate, the time worked, the work session, what the entry waits for, the command to copy and the files — each when it is known', () => {
+test('页面：the line of a row states, in the style of the statistics of tasks and steps, the estimate, the time worked, the work session, what the entry waits for, the mark of an entry that can be started, the command to copy and the files — each when it is known', () => {
   const state = { waitOpen: new Set(), filesOpen: new Set() };
-  const trackingOf = vm.runInNewContext(`(${partOf('function trackingOf(entry, level) {', '}')})`, {
+  const context = {
     state,
     h: fakeH,
     t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
@@ -447,17 +493,21 @@ test('页面：the second line of a row states the estimate, the time worked, th
     hoursText: (hours) => String(Math.round(hours * 10) / 10),
     durationText: (hours) => (hours >= 1 ? `${Math.round(hours * 10) / 10}h` : `${Math.round(hours * 60)}min`),
     workTimer: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'work-timer', 'data-started': entry.workStartedAt }, children: [] }),
+    readyMark: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'ready-mark', 'data-code': entry.code }, children: [] }),
     toggleIn: (set, key) => (set.has(key) ? set.delete(key) : set.add(key)),
     render: () => {},
-  });
+  };
+  context.statButton = vm.runInNewContext(`(${partOf('function statButton(attributes, name, ...text) {', '}')})`, context);
+  const trackingOf = vm.runInNewContext(`(${partOf('function trackingOf(entry, level) {', '}')})`, context);
   // What comes out of the other realm is compared as plain data.
-  const of = (entry, level = 'task') => JSON.parse(JSON.stringify(trackingOf(entry, level).map((part) => [part.attrs['data-testid'] ?? part.tag, textOf(part), part.attrs['data-command'] ?? part.attrs['data-started'] ?? part.attrs['aria-expanded']])));
-  // An entry nothing is known about has no second line.
+  const of = (entry, level = 'task') => JSON.parse(JSON.stringify(trackingOf(entry, level).map((part) => [part.attrs['data-testid'], textOf(part), part.attrs['data-command'] ?? part.attrs['data-started'] ?? part.attrs['aria-expanded']])));
+  // An entry nothing is known about states nothing.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, waiting: [], fileCount: 0 }), []);
-  // A task states its estimate and the time worked; an entry that can be started offers the command that claims it.
+  // A task states the estimate and the time worked on it; an entry that can be started carries the mark and offers the command that claims it.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 2, worked: 0.5, ready: true }), [
     ['estimate', 'estimate:2h', null],
     ['worked', 'worked:30min', null],
+    ['ready-mark', '', null],
     ['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'],
   ]);
   // A feature states the totals and the difference between the estimate and the time worked; its command is not offered, for a feature is not started.
@@ -466,20 +516,342 @@ test('页面：the second line of a row states the estimate, the time worked, th
     ['worked', 'worked:3h', null],
     ['deviation', 'deviation:-1h', null],
   ]);
-  // An entry that waits for another one says which one; the whole chain is shown once it is asked for.
+  // An entry that waits for another one says which one; on request the whole chain takes the place of the first, on the same line.
   const waiting = { code: 'TASK2.1', estimate: 0, worked: 0, waiting: ['TASK1.1', 'STEP1.1.1'], fileCount: 0 };
   assert.deepEqual(of(waiting), [['wait-for', 'waitFor:TASK1.1', 'false']]);
   state.waitOpen.add('TASK2.1');
-  assert.deepEqual(of(waiting), [
-    ['wait-for', 'waitFor:TASK1.1', 'true'],
-    ['wait-chain', 'TASK2.1 ← TASK1.1 ← STEP1.1.1', null],
-  ]);
-  // A work session that is open is stated with the time it began, and the files are counted.
+  assert.deepEqual(of(waiting), [['wait-for', 'waitFor:TASK1.1 ← STEP1.1.1', 'true']]);
+  // A work session that is open is stated with the time it began, and the files are counted in words; their number leads to the reading view.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, workStartedAt: '2026-12-20T01:00:00.000Z', fileCount: 2 }), [
     ['work-timer', '', '2026-12-20T01:00:00.000Z'],
-    // The button shows the number of the files; what it means is its name for the page.
-    ['file-count', '2', 'false'],
+    ['file-count', 'files:2', null],
   ]);
+  assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, ready: true, fileCount: 3 }), [
+    ['ready-mark', '', null],
+    ['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'],
+    ['file-count', 'files:3', null],
+  ]);
+  // A click on the number of the files does not list them under the row: it leads to the reading view with the files of the entry shown.
+  const leads = [];
+  context.openFilesOf = (entry) => leads.push(entry.code);
+  const opened = vm.runInNewContext(`(${partOf('function trackingOf(entry, level) {', '}')})`, context)({ code: 'TASK1.1', estimate: 0, worked: 0, fileCount: 2 }, 'task').at(-1);
+  opened.attrs.onclick({ stopPropagation: () => {} });
+  assert.deepEqual(leads, ['TASK1.1']);
+});
+
+test('页面：a row is one line — what the tracking holds about the entry and the statistics of its tasks and steps stand after its title in one group, parted by dots; a long title is cut off and states its whole text as a tip', () => {
+  const context = {
+    state: { filesOpen: new Set() },
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    withIcon: (name, ...children) => ({ tag: 'span', attrs: { class: 'with-icon', icon: name }, children }),
+    doneOf: (entries) => entries.filter((entry) => entry.status === 'done').length,
+    isFolded: () => false,
+    foldButton: () => null,
+    stepState: () => null,
+    statusLabel: () => ({ tag: 'span', attrs: { class: 'status' }, children: ['status'] }),
+    trackingOf: (entry) => (entry.code.startsWith('STEP') ? [] : [{ tag: 'span', attrs: { 'data-testid': 'wait-for' }, children: ['waitFor:FT05'] }]),
+    showDocument: () => {},
+  };
+  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = []) {', '}')})`, context);
+  const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', []);
+  const [foldSpace, status, code, title, stats] = feature.children[0].children;
+  assert.equal(foldSpace.attrs.class, 'fold-space');
+  assert.deepEqual([status.attrs.class, textOf(code), title.attrs.title, textOf(title)], ['status', 'FT06', '中心工作区的工具集、配置脱敏与命令', '中心工作区的工具集、配置脱敏与命令']);
+  assert.equal(stats.attrs['data-testid'], 'row-stats');
+  assert.equal(stats.attrs.class, 'progress-text row-stats');
+  assert.deepEqual(stats.children.map(textOf), ['waitFor:FT05', '·', 'tasks:1,3', '·', 'steps:2,3']);
+  assert.equal(feature.children.some((child) => child.attrs?.class === 'row-meta'), false);
+  // A step has no statistics of its own and states nothing of its own: its line ends with its title.
+  const step = row({ code: 'STEP1.1.1', title: '建分支' }, 'step', []);
+  assert.equal(step.children[0].children.at(-1).attrs.class, 'title');
+});
+
+test('页面：the tree at the left of the document shows the entries or the files of the requirement, as its head chooses; the way "Browse the files" shows the files and opens the Plan when no document is shown', () => {
+  const calls = [];
+  const state = { browser: false, doc: null, scrollMode: 'auto', overrides: new Map(), foldMode: 'none' };
+  const context = {
+    state,
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    treeNode: (entry) => ({ tag: 'li', attrs: { 'data-code': entry.code }, children: [] }),
+    isFolded: () => false,
+    hotfixGroupOf: () => ({ code: 'HOTFIX', status: 'todo', folded: false }),
+    foldButton: () => ({ tag: 'button', attrs: { 'data-testid': 'fold' }, children: [] }),
+    browserTree: () => ({ tag: 'ul', attrs: { class: 'browser-list' }, children: [] }),
+    isEcho: () => false,
+    backToList: () => calls.push('list'),
+    render: () => calls.push('render'),
+  };
+  context.treeModeButton = vm.runInNewContext(`(${partOf('function treeModeButton(mode) {', '}')})`, context);
+  const treePane = vm.runInNewContext(`(${partOf('function treePane(requirement) {', '}')})`, context);
+  const requirement = { code: 'REQ001', plan: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md', features: [{ code: 'FT01', tasks: [] }], hotfixes: [{ code: 'HOTFIX1', steps: [] }] };
+  // By default the tree shows the entries. Its head holds the two ways at the left — where the name of the tree stood — and the way back to the list at the right; the tree has no foot.
+  const entries = treePane(requirement);
+  assert.equal(entries.attrs['data-mode'], 'entries');
+  assert.equal(entries.children.length, 2);
+  const [head, body] = entries.children;
+  const [modes, tools] = head.children;
+  assert.equal(modes.attrs['data-testid'], 'tree-mode');
+  assert.deepEqual(modes.children.map((button) => [button.attrs['data-testid'], button.attrs['aria-pressed'], textOf(button)]), [['tree-mode-entries', 'true', 'entries:'], ['tree-mode-files', 'false', 'treeFiles:']]);
+  assert.equal(tools.children[0].attrs['data-testid'], 'back-to-list');
+  assert.equal(body.attrs.class, 'tree-view');
+  // The way of the files shows the tree of the directory in the place of the entries; the pressed way changes with it.
+  modes.children[1].attrs.onclick();
+  assert.deepEqual(calls, ['render']);
+  assert.equal(state.browser, true);
+  const files = treePane(requirement);
+  assert.equal(files.attrs['data-mode'], 'files');
+  assert.equal(files.children.length, 2);
+  assert.deepEqual(files.children[0].children[0].children.map((button) => button.attrs['aria-pressed']), ['false', 'true']);
+  assert.equal(files.children[1].attrs['data-testid'], 'file-browser');
+  assert.equal(files.children[1].children[0].attrs.class, 'browser-list');
+  // The pressed way does nothing; the other way shows the entries again.
+  calls.length = 0;
+  files.children[0].children[0].children[1].attrs.onclick();
+  assert.deepEqual(calls, []);
+  files.children[0].children[0].children[0].attrs.onclick();
+  assert.equal(state.browser, false);
+  // "Browse the files" shows the files and, without a document, the Plan of the requirement beside the tree.
+  const opened = [];
+  const toggleBrowser = vm.runInNewContext(`(${partOf('function toggleBrowser(requirement) {', '}')})`, { ...context, state, putDocument: (entry) => (opened.push(`put:${entry.path}`), (state.doc = { path: entry.path }), false), loadDocument: (doc) => opened.push(`load:${doc.path}`) });
+  state.doc = { path: 'x.md' };
+  toggleBrowser(requirement);
+  assert.deepEqual([state.browser, opened], [true, []]);
+  toggleBrowser(requirement);
+  assert.equal(state.browser, false);
+  state.doc = null;
+  calls.length = 0;
+  toggleBrowser(requirement);
+  assert.deepEqual([state.browser, state.doc.path, opened], [true, requirement.plan, [`put:${requirement.plan}`, `load:${requirement.plan}`]]);
+});
+
+test('页面：the document stands alone — the list of the files beside it is gone, and so is the list of the files under a row', () => {
+  assert.doesNotMatch(source, /browser-split|is-browsing|fileList\(|file-list/);
+  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc: { path: 'a.md', kind: 'markdown', text: '' } }, renderMarkdown: () => ({ tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'ft', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, h: fakeH })();
+  assert.deepEqual(pane.children.map((child) => child.tag), ['header', 'article']);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(style, /browser-split|is-browsing|\.file-list/);
+  assert.match(style, /\.pane-resizer \{/);
+  assert.match(style, /\.tree-mode\[aria-pressed='true'\] \{/);
+  assert.doesNotMatch(style, /tree-pane-foot/);
+});
+
+test('页面：the tree at the left of a document is as tall as the room between its top and the foot of the page, so that its foot stays in sight', () => {
+  const set = {};
+  const removed = [];
+  const pane = { getBoundingClientRect: () => ({ top: 215 }) };
+  const main = { clientHeight: 707, scrollTop: 0, style: { setProperty: (name, value) => (set[name] = value), removeProperty: (name) => removed.push(name) }, querySelector: (selector) => (selector === '[data-testid=compact-head]' ? { classList: { toggle() {} } } : selector === '.tree-pane:not(.plan-pane)' ? pane : null), getBoundingClientRect: () => ({ top: 60 }) };
+  const updateCompactHead = () => vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, barHeight: () => 0 })();
+  // The page stands at its top: the tree lies 155 pixels below the top of what is visible and may take the room from there to the foot of the page.
+  updateCompactHead();
+  assert.equal(set['--pane-room'], '552px');
+  // Once the head of the requirement has scrolled away, the tree sticks below the bar of one line and takes the room from there.
+  pane.getBoundingClientRect = () => ({ top: 148 });
+  assert.equal(vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, barHeight: () => 88 })() ?? set['--pane-room'], '619px');
+  // A page without the tree — the plan page — leaves its height as it was.
+  main.querySelector = () => null;
+  updateCompactHead();
+  assert.deepEqual(removed, ['--pane-room']);
+  // The style of the tree takes its room from that distance, else from the height of the window.
+  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.tree-pane \{[^}]*max-height: var\(--pane-room, calc\(100vh - 62px - var\(--compact-top, 0px\)\)\);/);
+});
+
+test('页面：the dividers of the panes at the left — the tree of the reading view and the list of the plans — give each pane its width when they are dragged, each kept apart on this browser between a least and a most; the arrow keys do the same', () => {
+  const stored = {};
+  const properties = {};
+  const kept = { 'asdm-backlogs.board.treeWidth': '420', 'asdm-backlogs.board.planWidth': '9000' };
+  const context = {
+    state: { paneWidths: { tree: 300, plan: 300 } },
+    main: { style: { setProperty: (name, value) => (properties[name] = value) } },
+    localStorage: { getItem: (key) => kept[key] ?? null, setItem: (key, value) => (stored[key] = value) },
+    CONFIG: { paneWidthKeys: { tree: 'asdm-backlogs.board.treeWidth', plan: 'asdm-backlogs.board.planWidth' } },
+    h: fakeH,
+    t: (key) => key,
+  };
+  context.PANE_WIDTH = vm.runInNewContext(`${source.match(/^const PANE_WIDTH = .*$/m)[0]}\nPANE_WIDTH`, context);
+  context.PANE_LABELS = vm.runInNewContext(`${source.match(/^const PANE_LABELS = .*$/m)[0]}\nPANE_LABELS`, context);
+  context.readPaneWidth = vm.runInNewContext(`(${partOf('function readPaneWidth(pane) {', '}')})`, context);
+  context.storePaneWidth = vm.runInNewContext(`(${partOf('function storePaneWidth(pane, width) {', '}')})`, context);
+  context.setPaneWidth = vm.runInNewContext(`(${partOf('function setPaneWidth(pane, width) {', '}')})`, context);
+  context.paneResizer = vm.runInNewContext(`(${partOf('function paneResizer(pane) {', '}')})`, context);
+  const { readPaneWidth: read, setPaneWidth: set, paneResizer: resizer } = context;
+  // The width the browser keeps is taken when the pane can take it; otherwise the width it starts with — each pane on its own.
+  assert.deepEqual([read('tree'), read('plan')], [420, 300]);
+  kept['asdm-backlogs.board.treeWidth'] = '9000';
+  assert.equal(read('tree'), 300);
+  // The divider states the width and its bounds to the page, and takes the focus; each divider is named for its pane.
+  const divider = resizer('tree');
+  assert.deepEqual([divider.attrs.role, divider.attrs['aria-valuenow'], divider.attrs.tabindex, divider.attrs['data-testid']], ['separator', '300', '0', 'tree-resizer']);
+  assert.equal(resizer('plan').attrs['data-testid'], 'plan-resizer');
+  // A drag: the width follows the pointer, and is kept once the pointer is let go.
+  let captured = null;
+  const target = { setPointerCapture: (id) => (captured = id), releasePointerCapture: () => (captured = null) };
+  divider.attrs.onpointerdown({ clientX: 400, pointerId: 7, currentTarget: target, preventDefault: () => {} });
+  assert.equal(captured, 7);
+  divider.attrs.onpointermove({ clientX: 470 });
+  assert.deepEqual([context.state.paneWidths.tree, properties['--tree-width']], [370, '370px']);
+  divider.attrs.onpointermove({ clientX: 9000 });
+  assert.equal(context.state.paneWidths.tree, 560);
+  divider.attrs.onpointermove({ clientX: -9000 });
+  assert.equal(context.state.paneWidths.tree, 200);
+  divider.attrs.onpointerup({ pointerId: 7, currentTarget: target });
+  assert.deepEqual([stored['asdm-backlogs.board.treeWidth'], captured], ['200', null]);
+  // A move without a drag changes nothing.
+  divider.attrs.onpointermove({ clientX: 500 });
+  assert.equal(context.state.paneWidths.tree, 200);
+  // The arrow keys move the width a step at a time.
+  divider.attrs.onkeydown({ key: 'ArrowRight', preventDefault: () => {} });
+  divider.attrs.onkeydown({ key: 'ArrowRight', preventDefault: () => {} });
+  divider.attrs.onkeydown({ key: 'ArrowDown', preventDefault: () => {} });
+  assert.equal(context.state.paneWidths.tree, 232);
+  assert.equal(stored['asdm-backlogs.board.treeWidth'], '232');
+  // The list of the plans has a divider of its own, kept under a name of its own; the tree keeps its width.
+  const planDivider = resizer('plan');
+  planDivider.attrs.onpointerdown({ clientX: 300, pointerId: 8, currentTarget: target, preventDefault: () => {} });
+  planDivider.attrs.onpointermove({ clientX: 250 });
+  planDivider.attrs.onpointerup({ pointerId: 8, currentTarget: target });
+  assert.deepEqual([context.state.paneWidths, properties['--plan-width'], stored['asdm-backlogs.board.planWidth'], stored['asdm-backlogs.board.treeWidth']], [{ tree: 232, plan: 250 }, '250px', '250', '232']);
+  // The page of the plans puts the divider between the list of the plans and the requirements, and gives the list the width the user chose.
+  assert.match(partOf('function planView() {', '}'), /planPane\(\), paneResizer\('plan'\), requirementsPane\(selectedPlan\(\)\)/);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.match(style, /\.split\.is-plans \{\s*grid-template-columns: var\(--plan-width, 300px\) 6px minmax\(0, 1fr\);/);
+  // The divider is as tall as the page it stands in: a divider without height cannot be taken.
+  assert.match(style, /\.pane-resizer \{[^}]*align-self: stretch;/);
+});
+
+test('页面：the file tree lists the folders first, each list in the order of the alphabet, and draws a line to every child', () => {
+  // A document that keeps what was appended, with the first list inside a node — what the tree needs.
+  const node = (tag, attrs = {}, ...children) => ({ tag, attrs, children: children.filter((child) => child !== null && child !== false), append(...more) { this.children.push(...more); }, querySelector(selector) { return this.children.find((child) => child.tag === selector) ?? null; } });
+  const state = {
+    browserCache: new Map([
+      ['root', [
+        { path: 'root/zeta.md', name: 'zeta.md' },
+        { path: 'root/assets', name: 'assets', directory: true },
+        { path: 'root/Alpha.md', name: 'Alpha.md' },
+        { path: 'root/artifacts', name: 'artifacts', directory: true },
+      ]],
+      ['root/artifacts', [
+        { path: 'root/artifacts/FT10', name: 'FT10', directory: true },
+        { path: 'root/artifacts/FT2', name: 'FT2', directory: true },
+        { path: 'root/artifacts/b.md', name: 'b.md' },
+        { path: 'root/artifacts/a.md', name: 'a.md' },
+      ]],
+    ]),
+    browserOpen: new Set(['root/artifacts']),
+    browserLoading: new Set(),
+    doc: null,
+  };
+  const browserTree = vm.runInNewContext(`(${partOf('function browserTree() {', '}')})`, { state, selected: () => ({ path: 'root' }), h: node, svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), openFile: () => {}, toggleIn: () => {}, render: () => {}, loadDirectory: () => {}, scrollMode: 'auto', t: (key) => key });
+  const names = (list) => list.children.map((item) => item.children[0].children.at(-1).children[0]);
+  const root = browserTree();
+  assert.deepEqual(names(root), ['artifacts', 'assets', 'Alpha.md', 'zeta.md']);
+  const folder = root.children[0];
+  assert.deepEqual(names(folder.querySelector('ul')), ['FT2', 'FT10', 'a.md', 'b.md']);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.match(style, /\.tree-view \.browser-list \.browser-list > li::before \{[^}]*border-top: 1px solid var\(--border\);/);
+  assert.match(style, /\.tree-view \{[^}]*padding: 6px 0 6px 10px;/);
+});
+
+test('页面：the Hotfix entries of a requirement are one node that folds like the others — by the choice of the user, by the mode of folding, and as done when every entry is done', () => {
+  const state = { overrides: new Map(), foldMode: 'done' };
+  const context = { state };
+  context.isFolded = vm.runInNewContext(`(${partOf('function isFolded(entry) {', '}')})`, context);
+  // What comes out of the other realm is compared as plain data.
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const hotfixGroupOf = (requirement) => plain(vm.runInNewContext(`(${partOf('function hotfixGroupOf(requirement) {', '}')})`, context)(requirement));
+  const requirement = (...statuses) => ({ hotfixes: statuses.map((status) => ({ status })) });
+  // Not every entry done: the group stands open in the mode that folds what is done.
+  assert.deepEqual(hotfixGroupOf(requirement('done', 'doing', 'todo')), { code: 'HOTFIX', status: 'todo', folded: false });
+  // Every entry done: the group counts as done and is folded by that mode; the modes that show or fold everything treat it like any node.
+  assert.deepEqual(hotfixGroupOf(requirement('done', 'done')), { code: 'HOTFIX', status: 'done', folded: true });
+  state.foldMode = 'none';
+  assert.equal(hotfixGroupOf(requirement('done', 'done')).folded, false);
+  state.foldMode = 'all';
+  assert.equal(hotfixGroupOf(requirement('todo')).folded, true);
+  // The choice the user makes for the group comes first, and is kept apart from the entries HOTFIX1 and the like.
+  state.foldMode = 'none';
+  state.overrides.set('HOTFIX', false);
+  assert.equal(hotfixGroupOf(requirement('todo')).folded, true);
+  state.overrides.set('HOTFIX', true);
+  assert.equal(hotfixGroupOf(requirement('done')).folded, false);
+  // The list and the tree give the group the button of a node, and hide its entries while it is folded.
+  const list = partOf('function detailView(requirement) {', '}');
+  assert.match(list, /'data-testid': 'hotfix' \}, h\('h2', \{ class: 'group-title' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), svgIcon\(ICONS\.hotfix\), t\('hotfix'\)\), h\('ol', \{ class: 'tree', hidden: hotfixGroup\.folded \}/);
+  assert.match(partOf('function treePane(requirement) {', '}'), /'data-testid': 'tree-group' \}, h\('div', \{ class: 'tree-group-head' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), t\('hotfix'\)\), h\('ol', \{ class: 'children', hidden: hotfixGroup\.folded \}/);
+  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.group:not\(\.is-folded\) \.group-title \.fold::before/);
+});
+
+test('页面：the work on a requirement and on the workspace is stated as the hours the agents worked and the days since the first task was started; the list of the plan shows the progress by steps in a bar, with the hours and the duration beside it', () => {
+  const context = {
+    state: { backlogs: [], tree: { requirements: [] } },
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    h: fakeH,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+  };
+  context.TREE_WIDTH = undefined;
+  vm.runInNewContext(source.match(/\/\*\* An hour, and a day, in milliseconds\. \*\/\nconst HOUR_MS = [^\n]*\nconst DAY_MS = [^\n]*/)[0], context);
+  for (const [name, signature] of [
+    ['hoursText', 'const hoursText = '],
+    ['daysText', 'function daysText(since, { now = Date.now() } = {}) {'],
+    ['workOf', 'function workOf(requirement) {'],
+    ['workOfWorkspace', 'function workOfWorkspace() {'],
+    ['workspaceStats', 'function workspaceStats() {'],
+    ['requirementStats', 'function requirementStats(requirement) {'],
+  ]) {
+    context[name] = name === 'hoursText' ? vm.runInNewContext(`${source.match(/^const hoursText = .*$/m)[0]}\nhoursText`, context) : vm.runInNewContext(`(${partOf(signature, '}')})`, context);
+  }
+  const task = (startedAt) => ({ startedAt });
+  const requirement = {
+    code: 'REQ001',
+    reserved: false,
+    worked: 12.34,
+    startedAt: '2026-12-01T00:00:00.000Z',
+    progress: { tasks: 2, tasksDone: 1, steps: 10, stepsDone: 4 },
+    features: [{ tasks: [task('2026-12-18T08:00:00.000Z'), task(null)] }, { tasks: [task('2026-12-17T08:00:00.000Z')] }],
+    hotfixes: [{ startedAt: '2026-12-19T08:00:00.000Z' }],
+  };
+  // The hours are those worked on the requirement and the entries under it; the duration counts from the first task started, not from the requirement itself.
+  assert.deepEqual(JSON.parse(JSON.stringify(context.workOf(requirement))), { hours: 12.34, firstStartedAt: '2026-12-17T08:00:00.000Z' });
+  assert.deepEqual(JSON.parse(JSON.stringify(context.workOf({ ...requirement, worked: undefined, features: [{ tasks: [task(null)] }], hotfixes: [] }))), { hours: 0, firstStartedAt: null });
+  // The days since a moment: up to one decimal, never below zero.
+  assert.equal(context.daysText('2026-12-19T00:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '1.5');
+  assert.equal(context.daysText('2026-12-21T00:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '0');
+  // The statistics of a requirement: tasks, steps, the hours of the agents and the duration; without a start the duration is a dash.
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const statsOf = plain(context.requirementStats(requirement));
+  assert.deepEqual(statsOf.slice(0, 3), [
+    ['task', 'statTasks:', '1/2'],
+    ['list', 'statSteps:', '4/10'],
+    ['clock', 'statHours:', '12.3'],
+  ]);
+  // The duration is counted to the moment of the page, so it is a number of days and grows.
+  assert.equal(statsOf[3].slice(0, 2).join(' '), 'plan statDuration:');
+  assert.match(statsOf[3][2], /^\d+(\.\d)?$/);
+  assert.equal(plain(context.requirementStats({ ...requirement, features: [{ tasks: [task(null)] }], hotfixes: [] }))[3][2], '—');
+  // The statistics of the workspace: the counts, then the hours of every requirement and the duration from the first task started anywhere.
+  context.state.tree.requirements = [requirement, { ...requirement, code: 'REQ002', worked: 1, features: [{ tasks: [task('2026-12-10T08:00:00.000Z')] }], hotfixes: [] }, { ...requirement, code: 'REQ003', reserved: true, worked: 100 }];
+  const stats = plain(context.workspaceStats());
+  // The requirement whose number is reserved is not counted.
+  assert.deepEqual(stats.slice(0, 4), [['plan', 'statPlans:', 0], ['req', 'statRequirements:', 2], ['ft', 'statFeatures:', 3], ['task', 'statTasks:', 4]]);
+  assert.deepEqual([stats[4][0], stats[4][1], stats[4][2]], ['clock', 'statHours:', '13.3']);
+  assert.equal(stats[5][1], 'statDuration:');
+  assert.equal(context.daysText('2026-12-10T08:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '10.2');
+  // In the list of the plan the progress is a bar by steps — the part that is done out of the whole —, then the hours and the duration; the menu of the plans is gone from the row.
+  const row = partOf('function requirementRow(requirement, index, list) {', '}');
+  assert.match(row, /progress\.steps > 0 \? h\('progress', \{ class: 'progress-bar', 'data-testid': 'progress-bar', max: String\(progress\.steps\), value: String\(progress\.stepsDone\)/);
+  assert.match(row, /'data-testid': 'req-hours'.*t\('unitHours', \{ hours: hoursText\(work\.hours\) \}\)/);
+  assert.match(row, /'data-testid': 'req-duration'.*work\.firstStartedAt === null \? '—' : t\('unitDays'/);
+  assert.doesNotMatch(row, /moveMenu|class: 'move'/);
+  const head = partOf('function requirementsHead() {', '}');
+  assert.match(head, /class: 'cell-hours' \}, t\('columnHours'\)\),\s*h\('span', \{ class: 'cell-duration' \}, t\('columnDuration'\)\)/);
+  assert.doesNotMatch(head, /cell-actions/);
+  assert.doesNotMatch(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /cell-actions/);
 });
 
 test('页面：the first entry that can be started is the first row that is ready and not folded away', () => {
@@ -490,6 +862,218 @@ test('页面：the first entry that can be started is the first row that is read
   // A row folded away is not the one the page marks, nor is one that cannot be started; when nothing can, nothing is marked.
   assert.equal(nextRow([row(true, true), row(true, true)]), null);
   assert.equal(nextRow([row(false, false)]), null);
+});
+
+test('页面：the plan page does not show what can be started now — the way to it stands in the toolbar of a requirement alone', () => {
+  // The list names the tasks and Hotfix entries of the whole workspace, whatever plan is selected: on the plan page it had no relation to what the page shows.
+  const context = {
+    state: { workspace: { name: 'ws' }, plan: null, backlogs: [] },
+    h: fakeH,
+    workspaceHead: () => ({ tag: 'header', attrs: { 'data-testid': 'workspace-head' }, children: [] }),
+    planPane: () => ({ tag: 'nav', attrs: {}, children: [] }),
+    paneResizer: (pane) => ({ tag: 'div', attrs: { 'data-testid': `${pane}-resizer` }, children: [] }),
+    requirementsPane: () => ({ tag: 'section', attrs: {}, children: [] }),
+    selectedPlan: () => null,
+  };
+  const page = vm.runInNewContext(`(${partOf('function planView() {', '}')})`, context)();
+  assert.deepEqual(page.children.map((child) => child.attrs['data-testid'] ?? child.tag), ['workspace-head', 'split']);
+  // Between the list of the plans and the requirements stands the divider of the list.
+  assert.deepEqual(page.children[1].children.map((child) => child.tag), ['nav', 'div', 'section']);
+  // The page of a requirement offers the list behind a button of its toolbar: the function is declared once and called there once; the panel that stood above the entries is gone.
+  assert.equal(source.match(/\n\s*nextControl\(requirement\),/g).length, 1);
+  assert.match(partOf('function requirementToolbar(requirement) {', '}'), /\n\s*nextControl\(requirement\),/);
+  assert.doesNotMatch(source, /next-panel|nextPanel/);
+});
+
+test('页面：the button of the toolbar counts the entries that can be started and unfolds their list in the order of their priority, by feature; a click on a feature opens its page', () => {
+  const calls = [];
+  const state = {
+    tree: {
+      next: [
+        { code: 'TASK1.1', title: 'First', plan: null, estimate: 2, depends: [] },
+        { code: 'TASK1.2', title: 'Second', plan: null, estimate: 0, depends: ['FT09'] },
+        { code: 'TASK2.1', title: 'Third', plan: 'Iteration 1', estimate: 0, depends: ['TASK1.1'] },
+        { code: 'HOTFIX1', title: 'Fix', plan: null, estimate: 1, depends: [] },
+      ],
+      requirements: [{ code: 'REQ001' }, { code: 'REQ002' }],
+    },
+    nextOpen: false,
+  };
+  const inRequirement = (requirement, code) => ((code === 'TASK1.1' || code === 'TASK1.2' || code === 'HOTFIX1') && requirement.code === 'REQ001') || (code === 'TASK2.1' && requirement.code === 'REQ002');
+  const context = {
+    state,
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    durationText: (hours) => `${hours}h`,
+    findEntry: (requirement, code) => (inRequirement(requirement, code) ? { code } : null),
+    // The feature above a task; nothing above a Hotfix entry.
+    parentOf: (requirement, entry) => ({ 'TASK1.1': { code: 'FT01', title: 'Feature 1' }, 'TASK1.2': { code: 'FT01', title: 'Feature 1' }, 'TASK2.1': { code: 'FT02', title: 'Feature 2' } })[entry.code] ?? null,
+    openNext: (code) => calls.push(code),
+    render: () => calls.push('render'),
+  };
+  context.nextMenu = vm.runInNewContext(`(${partOf('function nextMenu(entries, requirement) {', '}')})`, context);
+  const nextControl = vm.runInNewContext(`(${partOf('function nextControl(requirement) {', '}')})`, context);
+  const page = { code: 'REQ001' };
+  // Closed: the button counts the entries; no list is drawn.
+  const [button] = nextControl(page).children;
+  assert.equal(button.attrs['data-testid'], 'next-button');
+  assert.equal(button.attrs['aria-expanded'], 'false');
+  assert.equal(textOf(button), 'nextTitle:4');
+  assert.equal(nextControl(page).children.length, 1);
+  // The button unfolds the list and folds it back.
+  button.attrs.onclick({ stopPropagation: () => calls.push('stop') });
+  assert.equal(state.nextOpen, true);
+  button.attrs.onclick({ stopPropagation: () => calls.push('stop') });
+  assert.equal(state.nextOpen, false);
+  // Open: the list goes down to the features — the tasks of a feature on one line, with how many of them can be started —, in the order of the service; a Hotfix entry stands for itself.
+  state.nextOpen = true;
+  const [, menu] = nextControl(page).children;
+  assert.equal(menu.attrs['data-testid'], 'next-menu');
+  const [caption, list] = menu.children;
+  assert.equal(textOf(caption), 'nextOrder:');
+  const items = list.children;
+  assert.deepEqual(
+    items.map((item) => [item.attrs['data-code'], item.attrs['data-testid'], textOf(item.children[0])]),
+    [
+      ['FT01', 'next-item', 'FT01Feature 1'],
+      ['FT02', 'next-item', 'FT02Feature 2'],
+      ['HOTFIX1', 'next-item', 'HOTFIX1Fix'],
+    ],
+  );
+  // A feature of the page states how many of its tasks can be started, its plan, the estimate of those tasks and what they depend on; a feature of another requirement names that requirement.
+  assert.deepEqual(items.map((item) => item.children[1].children.map(textOf)), [['readyTasks:2', 'unscheduled:', 'estimate:2h', 'dependsOn:FT09'], ['REQ002', 'Iteration 1', 'dependsOn:TASK1.1'], ['unscheduled:', 'estimate:1h']]);
+  // A click on a feature closes the list and opens the page of the feature.
+  items[1].children[0].attrs.onclick();
+  assert.deepEqual(calls, ['stop', 'render', 'stop', 'render', 'FT02']);
+  assert.equal(state.nextOpen, false);
+  // When nothing can be started the list says so.
+  const empty = context.nextMenu([], page);
+  assert.equal(textOf(empty), 'nextEmpty:');
+});
+
+test('页面：a picture and its text stand on one line — the title of a document, the name of the auto-scroll switch — each part a row that centres them', () => {
+  // A picture set inline sits on the baseline of the text beside it and stands higher than the text: the parts that hold a picture and a text centre them instead.
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  // The rules are read as they are written: a part is a row that centres what it holds.
+  assert.ok(style.includes('.doc-title .code,\n.doc-title .doc-name {\n  display: inline-flex;\n  align-items: center;'), 'the code and the name of a document title do not centre their picture and their text');
+  assert.ok(style.includes('.switch-label {\n  display: inline-flex;\n  align-items: center;'), 'the name of the switch does not centre its picture and its text');
+});
+
+test('页面：the list of what can be started closes on a click anywhere else and on Escape, and hangs below its button without a style written into the page', () => {
+  assert.match(source, /main\.addEventListener\('click'[\s\S]{0,200}state\.nextOpen && !event\.target\.closest\?\.\('\.next-wrap'\)[\s\S]{0,200}state\.nextOpen = false;/);
+  assert.match(source, /document\.addEventListener\('keydown'[\s\S]{0,120}event\.key === 'Escape' && state\.nextOpen[\s\S]{0,200}state\.nextOpen = false;/);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  for (const [selector, property] of [
+    ['.next-wrap', 'position: relative'],
+    ['.next-menu', 'position: absolute'],
+    ['.next-menu', 'top: calc(100% + 6px)'],
+  ]) {
+    const rule = new RegExp(`${selector.replaceAll('.', '\\.')} \\{[^}]*${property.replaceAll(/[()+*]/g, '\\$&')};`).exec(style);
+    assert.ok(rule, `${selector} does not state ${property}`);
+  }
+});
+
+test('页面：a node of the tree carries the mark of an entry that can be started at its right end, beside the number of its files', () => {
+  const context = {
+    state: { doc: null, filesOpen: new Set() },
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    isFolded: () => false,
+    foldButton: () => null,
+    statusIcon: () => ({ tag: 'svg', attrs: {}, children: [] }),
+    showDocument: () => {},
+    readyMark: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'ready-mark', 'data-code': entry.code }, children: [] }),
+    linkedFiles: vm.runInNewContext(`${source.match(/^const linkedFiles = .*$/m)[0]}\nlinkedFiles`, {}),
+    fileNodes: () => null,
+    toggleIn: () => {},
+    render: () => {},
+  };
+  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = []) {', '}')})`, context);
+  const endOf = (entry) => treeNode(entry, 'task').children[0].children.at(-1);
+  const holds = (entry) => JSON.parse(JSON.stringify(endOf(entry).children.map((child) => child.attrs['data-testid'])));
+  // An entry that can be started and has files: the mark and the number of the files stand together in one group.
+  assert.equal(endOf({ code: 'TASK1.1', ready: true, path: 'a.md', files: [{ path: 'a.md' }, { path: 'b.png' }] }).attrs.class, 'node-end');
+  assert.deepEqual(holds({ code: 'TASK1.1', ready: true, path: 'a.md', files: [{ path: 'a.md' }, { path: 'b.png' }] }), ['ready-mark', 'file-count']);
+  // An entry that cannot be started shows its files alone; one with no file beside its document has no group at its end.
+  assert.deepEqual(holds({ code: 'TASK1.2', ready: false, path: 'a.md', files: [{ path: 'b.png' }] }), ['file-count']);
+  assert.equal(endOf({ code: 'TASK1.3', ready: false, path: 'a.md', files: [{ path: 'a.md' }] }).attrs.class, 'visually-hidden');
+});
+
+test('页面：the files linked to an entry are child nodes of its node in the tree — the document of the entry itself is left out, and a click shows the file at the right', () => {
+  const calls = [];
+  const state = { doc: null, filesOpen: new Set(['TASK1.1']) };
+  const context = {
+    state,
+    h: fakeH,
+    t: (key, args) => (key === 'fileTypes' ? { doc: '文档', image: '图片', evidence: '证据' } : `${key}:${Object.values(args ?? {}).join(',')}`),
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    isFolded: () => false,
+    foldButton: () => null,
+    statusIcon: () => ({ tag: 'svg', attrs: {}, children: [] }),
+    showDocument: () => {},
+    readyMark: () => null,
+    toggleIn: () => {},
+    render: () => {},
+    scrollMode: 'auto',
+    openFile: (path) => calls.push(path),
+  };
+  context.linkedFiles = vm.runInNewContext(`${source.match(/^const linkedFiles = .*$/m)[0]}\nlinkedFiles`, context);
+  context.fileNodes = vm.runInNewContext(`(${partOf('function fileNodes(files) {', '}')})`, context);
+  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = []) {', '}')})`, context);
+  const own = '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md';
+  const shot = '.asdm/workspace/backlogs/REQ001/artifacts/FT01/TASK1.1/TASK1.1-shot.png';
+  const log = '.asdm/workspace/backlogs/REQ001/artifacts/FT01/TASK1.1/TASK1.1-tests.log';
+  const entry = { code: 'TASK1.1', path: own, files: [{ path: own, type: 'doc' }, { path: shot, type: 'image' }, { path: log, type: 'evidence' }] };
+  // The document of the entry itself is not one of the files beside it: the number is that of the other files.
+  const [line, nodes] = treeNode(entry, 'task').children;
+  assert.equal(textOf(line.children.at(-1).children[0]), '2');
+  // The files are child nodes like those of the entries, each with the icon of a file or an image and the word of its type before its name.
+  assert.equal(nodes.attrs['data-testid'], 'file-nodes');
+  assert.equal(nodes.attrs.class, 'children file-nodes');
+  assert.deepEqual(
+    nodes.children.map((node) => [node.attrs['data-testid'], node.attrs['data-path'], textOf(node.children[0])]),
+    [
+      ['file-node', shot, '图片TASK1.1-shot.png'],
+      ['file-node', log, '证据TASK1.1-tests.log'],
+    ],
+  );
+  assert.deepEqual(nodes.children[0].children[0].children.map((child) => (child.attrs === undefined ? `icon:${child.icon}` : child.attrs.class)), ['fold-space', 'icon:image', 'file-type', 'node-title']);
+  // A click on a file shows it at the right, in the place of the document; the click does not reach the node of the entry.
+  let stopped = false;
+  nodes.children[0].children[0].attrs.onclick({ stopPropagation: () => (stopped = true) });
+  assert.deepEqual(calls, [shot]);
+  assert.equal(stopped, true);
+  // The file shown at the right is the current node.
+  state.doc = { path: log, code: null };
+  assert.match(treeNode(entry, 'task').children[1].children[1].attrs.class, /is-current/);
+  assert.doesNotMatch(treeNode(entry, 'task').children[1].children[0].attrs.class, /is-current/);
+  // An entry whose files are not asked for shows none; an entry with no file beside its document shows no number.
+  state.filesOpen.clear();
+  assert.equal(treeNode(entry, 'task').children.length, 1);
+  assert.equal(treeNode({ code: 'TASK1.2', path: own, files: [{ path: own, type: 'doc' }] }, 'task').children[0].children.at(-1).attrs.class, 'visually-hidden');
+});
+
+test('页面：the document of an entry opens when its node is clicked while one of its files is shown beside the tree', () => {
+  const written = [];
+  const shown = [];
+  const window = { location: { pathname: '/requirements/REQ001/FT01', search: '?doc=artifacts%2FT01%2Fa.png' }, history: { pushState: (_, __, address) => written.push(address) } };
+  const navigate = vm.runInNewContext(`(${partOf('function navigate(route, line = undefined) {', '}')})`, { window, showRoute: (line) => shown.push(line ?? null) });
+  // The parameter of the address names a file: going to the page of the entry shows the page anew, with the document of the entry.
+  navigate('/requirements/REQ001/FT01');
+  assert.deepEqual([written, shown], [['/requirements/REQ001/FT01'], [null]]);
+  // On the page of the entry already, without a file named, nothing happens.
+  window.location.search = '';
+  navigate('/requirements/REQ001/FT01', 12);
+  assert.deepEqual([written, shown], [['/requirements/REQ001/FT01'], [null]]);
+  // Another line of the same page is gone to.
+  window.location.search = '?doc=x';
+  navigate('/requirements/REQ001/FT01', 12);
+  assert.equal(shown.at(-1), 12);
 });
 
 test('页面：a text shows every line with its number, and says so above its lines when it was cut off', () => {

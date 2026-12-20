@@ -762,37 +762,89 @@ select {
   min-width: 0;
 }
 
+/* The progress by steps: a bar and the count of the steps; then the hours the agents worked and the duration. */
 .list-head .cell-progress,
-.level-req > .row-main .progress-text {
+.level-req > .row-main .req-progress {
   flex: 0 1 auto;
-  width: 176px;
-  min-width: 4rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  width: 188px;
+  min-width: 9rem;
   white-space: nowrap;
 }
 
-.list-head .cell-actions,
-.level-req > .row-main .move {
-  flex: 0 1 auto;
-  width: 195px;
-  min-width: 8rem;
+.req-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.level-req > .row-main .move select {
-  flex: 1;
-  min-width: 0;
-  max-width: none;
+.req-progress .progress-text {
+  flex: none;
 }
 
-/* When the pane is too narrow for every column, the progress is left out, the status is stated by its picture alone and the menu takes less room, so that the title keeps its place */
+/* The bar of the progress: the part of the steps that are done, in the colour of what is done. */
+.progress-bar {
+  flex: 1 1 auto;
+  width: 96px;
+  min-width: 2rem;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.progress-bar::-webkit-progress-bar {
+  border-radius: 3px;
+  background: var(--surface-2);
+}
+
+.progress-bar::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--done);
+}
+
+.progress-bar::-moz-progress-bar {
+  border-radius: 3px;
+  background: var(--done);
+}
+
+.list-head .cell-hours,
+.level-req > .row-main .req-hours {
+  flex: 0 0 auto;
+  width: 84px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.list-head .cell-duration,
+.level-req > .row-main .req-duration {
+  flex: 0 0 auto;
+  width: 72px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.list-head .cell-hours,
+.list-head .cell-duration {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.level-req > .row-main .req-hours,
+.level-req > .row-main .req-duration {
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* When the pane is too narrow for every column, the progress is left out, the status is stated by its picture alone and the hours and the duration take less room, so that the title keeps its place */
 .plan-requirements-body {
   container: requirements / inline-size;
 }
 
 @container requirements (max-width: 680px) {
   .list-head .cell-progress,
-  .level-req > .row-main .progress-text {
+  .level-req > .row-main .req-progress {
     display: none;
   }
 
@@ -811,9 +863,11 @@ select {
     display: none;
   }
 
-  .list-head .cell-actions,
-  .level-req > .row-main .move {
-    width: 9.5rem;
+  .list-head .cell-hours,
+  .level-req > .row-main .req-hours,
+  .list-head .cell-duration,
+  .level-req > .row-main .req-duration {
+    width: 5rem;
   }
 }
 
@@ -890,6 +944,9 @@ select {
 }
 
 .group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0 0 8px 4px;
   font-size: 14px;
   font-weight: 600;
@@ -914,6 +971,13 @@ select {
   font-size: 13px;
   cursor: pointer;
   user-select: none;
+}
+
+/* The name of the switch keeps its picture and its text centred on one line. */
+.switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .switch input {
@@ -1109,14 +1173,50 @@ select {
   align-items: start;
 }
 
+/* The page of the plans: the list of the plans takes the width the user gave it by dragging its divider; the divider is a column of its own. */
+.split.is-plans {
+  grid-template-columns: var(--plan-width, 300px) 6px minmax(0, 1fr);
+}
+
 /* The outline of the document takes a column of its own at the right of the document */
 .split.is-reading {
-  grid-template-columns: 300px minmax(0, 1fr) 264px;
+  /* The tree takes the width the user gave it by dragging its divider; the divider is a column of its own. */
+  grid-template-columns: var(--tree-width, 300px) 6px minmax(0, 1fr) 264px;
+}
+
+/* The divider between the tree and the document: dragged to change how wide the tree is. It shows a line that darkens under the pointer, over its whole height. */
+.pane-resizer {
+  position: relative;
+  /* As tall as the reading view: the line can be taken anywhere beside the document. */
+  align-self: stretch;
+  z-index: 7;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.pane-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+.pane-resizer:hover::before,
+.pane-resizer:focus-visible::before {
+  background: var(--highlight);
+}
+
+.pane-resizer:focus-visible {
+  outline: none;
 }
 
 /* The outline folded away to the right: only its button remains, as wide as the button */
 .split.is-reading.is-outline-folded {
-  grid-template-columns: 300px minmax(0, 1fr) 40px;
+  grid-template-columns: var(--tree-width, 300px) 6px minmax(0, 1fr) 40px;
 }
 
 /* What sticks below the bar of the requirement while that bar is shown */
@@ -1125,7 +1225,8 @@ select {
   top: var(--compact-top, 0px);
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 62px - var(--compact-top, 0px));
+  /* `--pane-room` is the height from the top of the tree to the foot of the page, so that the tree — with its foot — ends there; without it the room is counted from the height of the window. */
+  max-height: var(--pane-room, calc(100vh - 62px - var(--compact-top, 0px)));
   border: 0;
   border-right: 1px solid var(--border);
   border-radius: 0;
@@ -1141,10 +1242,22 @@ select {
   justify-content: space-between;
   gap: 8px;
   min-height: var(--bar-height);
-  padding: 0 6px 0 12px;
+  padding: 0 6px 0 6px;
   border-bottom: 1px solid var(--border);
   color: var(--text-2);
   font-size: 13px;
+}
+
+/* The two ways of the tree at the left of the head, where the name of the tree stood: the one that is shown is pressed. */
+.tree-pane-modes {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tree-mode[aria-pressed='true'] {
+  background: var(--highlight-soft);
+  color: var(--text);
 }
 
 .tree-pane-head .btn {
@@ -1201,7 +1314,8 @@ select {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 6px 0;
+  /* Some room at the left, so that the nodes are not against the edge of the pane. */
+  padding: 6px 0 6px 10px;
 }
 
 .tree-view-list,
@@ -1228,6 +1342,18 @@ select {
 
 .tree-group > .children {
   margin-top: 2px;
+}
+
+/* The heading of the Hotfix entries in the tree: its button to fold comes first. */
+.tree-group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tree-group .fold {
+  width: 18px;
+  height: 18px;
 }
 
 .node-main {
@@ -1333,8 +1459,17 @@ select {
 
 .doc-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+/* The parts of the title of a document — the picture of the entry with its code, the picture of the file with its name — keep their picture and their text centred on one line. */
+.doc-title .code,
+.doc-title .doc-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -1709,6 +1844,18 @@ select {
   margin-left: 20px;
 }
 
+/* The heading of the Hotfix entries is a node that folds, like the rows: a folded one points to the right and takes no room below it. */
+.group:not(.is-folded) .group-title .fold::before,
+.tree-group:not(.is-folded) .tree-group-head .fold::before {
+  transform: rotate(45deg);
+  margin-left: 0;
+  margin-top: -3px;
+}
+
+.group.is-folded .group-title {
+  margin-bottom: 0;
+}
+
 .tree {
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -2030,28 +2177,47 @@ input[type='checkbox'] {
 
 /* ---- What the tracking holds about the entries: the entries that can be started, the second line of a row and the files linked to an entry */
 
-/* The panel of the entries that can be started, on the plan page and on the page of a requirement. */
-.next-panel {
-  padding: 8px 16px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+/* The entries that can be started: a button of the toolbar that counts them, and the list that hangs open below the button while it is asked for. */
+.next-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
 }
 
-.next-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.next-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.next-button .next-count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--highlight-soft);
+  color: var(--highlight);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.next-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  width: min(460px, calc(100vw - 32px));
+  max-height: 60vh;
+  overflow: auto;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.next-order {
   margin: 0 0 6px;
   color: var(--text-2);
   font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-}
-
-.next-title svg {
-  width: 14px;
-  height: 14px;
 }
 
 .next-empty {
@@ -2061,24 +2227,32 @@ input[type='checkbox'] {
 }
 
 .next-list {
-  display: flex;
-  flex-wrap: wrap;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .next-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 8px;
   font-size: 13px;
 }
 
 .next-item .next-open {
-  display: inline-flex;
+  display: flex;
+  align-items: baseline;
   gap: 8px;
+  width: 100%;
+  padding: 3px 6px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+.next-item .next-open:hover {
+  background: var(--surface-2);
+}
+
+.next-item .next-open .title {
+  flex: 1;
+  min-width: 0;
 }
 
 .next-item .code {
@@ -2087,8 +2261,9 @@ input[type='checkbox'] {
 }
 
 .next-meta {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
+  padding: 0 6px 2px;
   color: var(--text-2);
   font-size: 12px;
 }
@@ -2098,58 +2273,63 @@ input[type='checkbox'] {
   margin-left: 8px;
 }
 
-/* The room between the parts of the second line, made with margins for a browser without the gap of a row. */
-.row-meta > * + * {
-  margin: 2px 0 2px 10px;
-}
-
-/* The second line of the row of an entry: the estimate, the time worked, the work session that is open, what the entry waits for, the way to copy the command, and the files. */
-.row-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  margin: -2px 0 6px 34px;
-  color: var(--text-2);
-  font-size: 12px;
-}
-
-.row-meta .meta {
+/* The mark of an entry that can be started: a small triangle, on the line of a row or at the end of a node of the tree. */
+.ready-mark {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  flex: none;
+  color: var(--highlight);
 }
 
-.row-meta .meta svg,
-.next-title svg {
+.ready-mark svg {
   width: 13px;
   height: 13px;
 }
 
-.row-meta .meta-button {
-  padding: 1px 7px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
+/* The mark of an entry that can be started and the files linked to it stand together at the right end of a node of the tree. */
+.tree-node .node-end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.tree-node .ready-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* What the tracking holds about an entry stands on the line of its row, before the statistics of tasks and steps, in their style; what can be asked for is a button without a border. */
+.item-row .row-stats {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.row-stats .stat-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
   font: inherit;
   cursor: pointer;
 }
 
-.row-meta .meta-button:hover {
-  border-color: var(--accent);
+.row-stats .stat-button:hover {
+  color: var(--text);
+  text-decoration: underline;
 }
 
-.row-meta .meta-button.is-waiting {
-  border-color: var(--doing);
-  background: var(--doing-soft);
+.row-stats .is-working {
   color: var(--doing);
 }
 
-.row-meta .is-working {
-  color: var(--doing);
-}
-
-.row-meta .is-overdue {
+.row-stats .is-overdue {
   margin-left: 4px;
   padding: 0 5px;
   border-radius: 3px;
@@ -2157,103 +2337,73 @@ input[type='checkbox'] {
   color: var(--blocked);
 }
 
-.row-meta .wait-chain {
-  flex-basis: 100%;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-/* The files linked to an entry, under its row, by their type. */
-.file-list {
-  margin: 0 0 6px 52px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-  list-style: none;
-}
-
-.file-list .file-group + .file-group {
-  margin-top: 4px;
-}
-
-.file-group-title {
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
-.file-group ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  margin: 2px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.file-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 13px;
+/* A row is one line: a title too long for it is cut off with an ellipsis, and states its whole text as a tip. */
+.item-row > .row-main > .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- The browser of the files and the files that are not Markdown documents */
 
-/* The browser of the files at the left of the document. */
-.browser-split {
-  display: grid;
-  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
-  min-height: 0;
-  flex: 1;
-}
-
-.file-browser {
-  overflow: auto;
-  border-right: 1px solid var(--border);
-  background: var(--surface-2);
-  font-size: 13px;
-}
-
-.browser-list {
+/* The tree of the files of the requirement, in the place of the tree of the entries: a directory opens on a click, a file opens in the document, and the file shown is the current line. */
+.tree-view .browser-list {
   margin: 0;
-  padding: 2px 0 2px 10px;
+  padding: 0;
   list-style: none;
 }
 
-.file-browser > .browser-list {
-  padding-left: 6px;
+/* The lines between the nodes of the file tree: a line down the children of a folder, and a line from it to each child. */
+.tree-view .browser-list .browser-list {
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
 }
 
-.browser-file,
-.browser-dir > .browser-toggle {
-  display: block;
+.tree-view .browser-list .browser-list > li {
+  position: relative;
 }
 
-.browser-toggle,
-.browser-open {
-  display: inline-flex;
+.tree-view .browser-list .browser-list > li::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -10px;
+  width: 9px;
+  border-top: 1px solid var(--border);
+}
+
+.tree-view .browser-toggle,
+.tree-view .browser-open {
+  display: flex;
+  width: 100%;
   align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 2px 6px;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  font-size: 13px;
   text-align: left;
-  overflow-wrap: anywhere;
 }
 
-.browser-dir.is-open > .browser-toggle {
+.tree-view .browser-toggle:hover,
+.tree-view .browser-open:hover {
+  background: var(--surface-2);
+}
+
+.tree-view .browser-dir.is-open > .browser-toggle {
   font-weight: 600;
 }
 
-.browser-toggle svg,
-.browser-open svg {
+.tree-view .browser-toggle svg,
+.tree-view .browser-open svg {
   flex: none;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
+}
+
+.tree-view .browser-open.is-current {
+  background: var(--highlight-soft);
+  box-shadow: inset 3px 0 0 var(--highlight);
+  color: var(--text);
 }
 
 /* A text in the document: a fixed-width font and the number of every line. */
@@ -2386,19 +2536,6 @@ input[type='checkbox'] {
   border-top: 1px solid var(--border);
 }
 
-@media (max-width: 860px) {
-  .browser-split {
-    grid-template-columns: minmax(140px, 180px) minmax(0, 1fr);
-  }
-
-  .row-meta {
-    margin-left: 26px;
-  }
-
-  .file-list {
-    margin-left: 26px;
-  }
-}
 
 /* The number of the files linked to an entry, at the end of its node in the tree of the reading view; the files are listed under the node. */
 .node-files {
@@ -2422,13 +2559,35 @@ input[type='checkbox'] {
   height: 12px;
 }
 
-.tree-node > .file-list {
-  margin: 2px 0 4px 22px;
+/* The files linked to an entry as child nodes of its node: a line like a node of an entry — the icon of the file, the word of its type in a small badge, then its name. The file shown at the right is the current node. */
+.tree-node.file-node > .node-main {
+  color: var(--text-2);
+}
+
+.tree-node.file-node > .node-main > svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.file-node .file-type {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 11px;
+}
+
+.tree-node.file-node.is-current > .node-main {
+  background: var(--highlight-soft);
+  box-shadow: inset 3px 0 0 var(--highlight);
+  color: var(--text);
 }
 
 /* The room between the entries that can be started, made with margins for a browser without the gap of a row. */
 .next-list > li + li {
-  margin: 6px 0 0 18px;
+  margin-top: 2px;
 }
 
 .doc-pdf-wrap .doc-note {
@@ -2439,13 +2598,4 @@ input[type='checkbox'] {
   height: calc(100vh - 330px);
 }
 
-/* In a narrow window the browser of the files takes the place of the card at the right: the ways to open the file elsewhere or to copy its path stand in the head of the document. */
-@media (max-width: 1100px) {
-  .split.is-browsing .outline-pane {
-    display: none;
-  }
 
-  .split.is-browsing .browser-split {
-    grid-template-columns: minmax(120px, 160px) minmax(0, 1fr);
-  }
-}

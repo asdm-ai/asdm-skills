@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { FEATURE_DOC, makeSuite, NEEDS_SQLITE } from './helpers.mjs';
 
 /** The lines of a document that differ between two texts. */
@@ -161,4 +163,27 @@ test('status：an English workspace states the rule of the upstream entries', { 
   await suite.run(['dep', 'add', 'TASK1.2', 'depends_on', 'TASK1.1']);
   const refused = await suite.run(['status', 'TASK1.2', 'In progress']);
   assert.match(refused.stderr, /TASK1\.2 cannot be set to 🔶 In progress: the entries it depends on are not all completed: TASK1\.1 \(⬜ Not started\); to carry it through after all, use --force --reason "<why>"/);
+});
+
+test('status：a command waits for the store while another process holds it for writing, instead of failing with "database is locked"', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const { DatabaseSync } = await import('node:sqlite');
+  // Another process — the board keeping the workspace in step — holds the store for writing.
+  const holder = new DatabaseSync(suite.store);
+  holder.exec('BEGIN IMMEDIATE');
+  // The command runs in a process of its own, as it does beside the board; the store is synchronous, so a call in this process could not wait.
+  const writing = new Promise((resolve) => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../scripts/asdm-backlogs.mjs', import.meta.url)), 'status', 'TASK1.1', 'doing'], { cwd: suite.root, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (text) => (stdout += text));
+    child.stderr.setEncoding('utf8').on('data', (text) => (stderr += text));
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  holder.exec('ROLLBACK');
+  holder.close();
+  const result = await writing;
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(suite.item('TASK1.1').status, 'doing');
 });
