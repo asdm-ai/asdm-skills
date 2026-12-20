@@ -1541,12 +1541,15 @@ function statusIcon(status, word) {
  * One node of the tree: a fold button for a node with children, the icon of
  * its status, its code, its title, the mark of an entry that can be started
  * now and — when files are linked to it — their number, which shows the
- * files on a click. Below a node that is not folded, its children.
+ * files as child nodes on a click. Below a node that is not folded, its
+ * children.
  */
 function treeNode(entry, level, children = []) {
   const foldable = children.length > 0;
   const folded = foldable && isFolded(entry);
-  const filesShown = state.filesOpen.has(entry.code) && entry.files?.length > 0;
+  // The document of the entry itself is not one of the files beside it: the node opens it.
+  const files = linkedFiles(entry);
+  const filesShown = state.filesOpen.has(entry.code) && files.length > 0;
   const open = () => showDocument(entry);
   return h(
     'li',
@@ -1573,18 +1576,65 @@ function treeNode(entry, level, children = []) {
       h('span', { class: 'node-title' }, entry.title ?? t('noTitle')),
       h('span', { class: 'visually-hidden' }, `${entry.symbol} ${entry.word}`),
       // The mark of an entry that can be started and the files linked to it stand together at the right end of the node.
-      entry.ready || entry.fileCount > 0
+      entry.ready || files.length > 0
         ? h(
             'span',
             { class: 'node-end' },
             entry.ready ? readyMark(entry) : null,
             // The files linked to the entry: their number, which shows and hides them; the click does not open the document.
-            entry.fileCount > 0 ? h('button', { type: 'button', class: 'node-files', 'data-testid': 'file-count', 'aria-label': t('files', { count: entry.fileCount }), 'aria-expanded': String(filesShown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.file), String(entry.fileCount)) : null,
+            files.length > 0 ? h('button', { type: 'button', class: 'node-files', 'data-testid': 'file-count', 'aria-label': t('files', { count: files.length }), 'aria-expanded': String(filesShown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.file), String(files.length)) : null,
           )
         : null,
     ),
-    filesShown ? fileList(entry) : null,
+    filesShown ? fileNodes(files) : null,
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
+  );
+}
+
+/** The files linked to an entry, leaving out the document of the entry itself — the node opens it, so it is not one of the files beside it. */
+const linkedFiles = (entry) => (entry.files ?? []).filter((file) => file.path !== entry.path);
+
+/**
+ * The files linked to an entry as child nodes of its node in the tree: one
+ * line each, like the nodes of the entries — the icon and the word of the
+ * type of the file, then its name. A click shows the file at the right, in
+ * the place of the document; the node of the file shown is marked as the
+ * current one.
+ */
+function fileNodes(files) {
+  return h(
+    'ol',
+    { class: 'children file-nodes', 'data-testid': 'file-nodes' },
+    files.map((file) => {
+      const name = file.path.split('/').pop();
+      const show = (event) => {
+        event.stopPropagation();
+        openFile(file.path);
+      };
+      return h(
+        'li',
+        { class: `tree-node file-node${state.doc?.path === file.path ? ' is-current' : ''}`, 'data-testid': 'file-node', 'data-path': file.path },
+        h(
+          'div',
+          {
+            class: 'node-main',
+            role: 'button',
+            tabindex: '0',
+            'aria-label': `${t('fileTypes')[file.type]} ${name}`,
+            onclick: show,
+            onkeydown: (event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              event.preventDefault();
+              show(event);
+            },
+          },
+          h('span', { class: 'fold-space', 'aria-hidden': 'true' }),
+          svgIcon(file.type === 'image' ? ICONS.image : ICONS.file),
+          h('span', { class: 'file-type' }, t('fileTypes')[file.type]),
+          h('span', { class: 'node-title' }, name),
+        ),
+      );
+    }),
   );
 }
 
@@ -2456,7 +2506,8 @@ function drawTrail() {
  * step, which has no page of its own.
  */
 function navigate(route, line = undefined) {
-  if (route === window.location.pathname) return;
+  // The address of the page is its path and its parameters: while a file is shown beside the page of an entry, the parameter names it — going to the page of the entry then shows its document.
+  if (route === window.location.pathname && window.location.search === '') return;
   window.history.pushState(null, '', route);
   showRoute(line);
 }

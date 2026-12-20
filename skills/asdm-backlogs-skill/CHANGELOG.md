@@ -14,6 +14,8 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   看板的计划页面不再显示现在可以开始的条目：这份列表列出的是整个工作区的任务与 Hotfix 条目，与选中的计划无关，放在计划页面上没有对应关系；它保留在需求页面上，位于条目之上（REQ000 的 HOTFIX20）。
 - The entries that can be started now are reached from a button of the toolbar of a requirement — in the list and in the reading view alike: it counts them, and unfolds their list below itself in the order of their priority; a click on an entry opens its document beside the tree of the entries, in the requirement the entry belongs to. The list no longer stands above the entries of the page. Every entry that can be started carries a mark — in the second line of a row of the list and at the end of a node of the tree — beside the number of the files linked to it; the two stand together at the right end, on one line (REQ000 HOTFIX22).
   现在可以开始的条目改从需求工具栏上的一个按钮进入——列表页与阅读视图都有：按钮标出条目的数量，点击后在按钮下方按可以执行的优先级展开列表；点击一个条目，在它所属的需求里打开它的文档与条目树。列表不再放在页面条目的上方。每个可以开始的条目带有标记——在列表一行的第二行、在条目树节点的末端——与它关联文件的数量并排，两者一起靠右对齐、保持一行（REQ000 的 HOTFIX22）。
+- In the reading view, the files linked to an entry are listed as child nodes of its node in the tree — a line each, like the nodes of the entries, with the icon of the file and the word of its type before its name; a click shows the file at the right, in the place of the document. The document of the entry itself is not among them: its node opens it. The number on the node counts these files alone. While a file is shown, a click on the node of the entry brings its document back (REQ000 HOTFIX23).
+  在阅读视图里，条目关联的文件作为它所在节点的子节点列在条目树里——每个文件一行，与条目的节点同样式，先是文件的图标与它的类型文字，再是文件名；点击后在右侧文档的位置显示这个文件。条目自己的文档不在其中：点击它的节点即打开。节点上的数字只计这些文件。显示着某个文件时，点击条目的节点会回到条目自己的文档（REQ000 的 HOTFIX23）。
 
 ### Fixed / 修复
 

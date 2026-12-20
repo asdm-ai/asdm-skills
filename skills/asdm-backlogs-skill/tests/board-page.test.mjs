@@ -610,6 +610,8 @@ test('页面：a node of the tree carries the mark of an entry that can be start
     statusIcon: () => ({ tag: 'svg', attrs: {}, children: [] }),
     showDocument: () => {},
     readyMark: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'ready-mark', 'data-code': entry.code }, children: [] }),
+    linkedFiles: vm.runInNewContext(`${source.match(/^const linkedFiles = .*$/m)[0]}\nlinkedFiles`, {}),
+    fileNodes: () => null,
     toggleIn: () => {},
     render: () => {},
   };
@@ -617,11 +619,84 @@ test('页面：a node of the tree carries the mark of an entry that can be start
   const endOf = (entry) => treeNode(entry, 'task').children[0].children.at(-1);
   const holds = (entry) => JSON.parse(JSON.stringify(endOf(entry).children.map((child) => child.attrs['data-testid'])));
   // An entry that can be started and has files: the mark and the number of the files stand together in one group.
-  assert.equal(endOf({ code: 'TASK1.1', ready: true, fileCount: 2 }).attrs.class, 'node-end');
-  assert.deepEqual(holds({ code: 'TASK1.1', ready: true, fileCount: 2 }), ['ready-mark', 'file-count']);
-  // An entry that cannot be started shows its files alone; one with neither has no group at its end.
-  assert.deepEqual(holds({ code: 'TASK1.2', ready: false, fileCount: 1 }), ['file-count']);
-  assert.equal(endOf({ code: 'TASK1.3', ready: false, fileCount: 0 }).attrs.class, 'visually-hidden');
+  assert.equal(endOf({ code: 'TASK1.1', ready: true, path: 'a.md', files: [{ path: 'a.md' }, { path: 'b.png' }] }).attrs.class, 'node-end');
+  assert.deepEqual(holds({ code: 'TASK1.1', ready: true, path: 'a.md', files: [{ path: 'a.md' }, { path: 'b.png' }] }), ['ready-mark', 'file-count']);
+  // An entry that cannot be started shows its files alone; one with no file beside its document has no group at its end.
+  assert.deepEqual(holds({ code: 'TASK1.2', ready: false, path: 'a.md', files: [{ path: 'b.png' }] }), ['file-count']);
+  assert.equal(endOf({ code: 'TASK1.3', ready: false, path: 'a.md', files: [{ path: 'a.md' }] }).attrs.class, 'visually-hidden');
+});
+
+test('页面：the files linked to an entry are child nodes of its node in the tree — the document of the entry itself is left out, and a click shows the file at the right', () => {
+  const calls = [];
+  const state = { doc: null, filesOpen: new Set(['TASK1.1']) };
+  const context = {
+    state,
+    h: fakeH,
+    t: (key, args) => (key === 'fileTypes' ? { doc: '文档', image: '图片', evidence: '证据' } : `${key}:${Object.values(args ?? {}).join(',')}`),
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    isFolded: () => false,
+    foldButton: () => null,
+    statusIcon: () => ({ tag: 'svg', attrs: {}, children: [] }),
+    showDocument: () => {},
+    readyMark: () => null,
+    toggleIn: () => {},
+    render: () => {},
+    scrollMode: 'auto',
+    openFile: (path) => calls.push(path),
+  };
+  context.linkedFiles = vm.runInNewContext(`${source.match(/^const linkedFiles = .*$/m)[0]}\nlinkedFiles`, context);
+  context.fileNodes = vm.runInNewContext(`(${partOf('function fileNodes(files) {', '}')})`, context);
+  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = []) {', '}')})`, context);
+  const own = '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md';
+  const shot = '.asdm/workspace/backlogs/REQ001/artifacts/FT01/TASK1.1/TASK1.1-shot.png';
+  const log = '.asdm/workspace/backlogs/REQ001/artifacts/FT01/TASK1.1/TASK1.1-tests.log';
+  const entry = { code: 'TASK1.1', path: own, files: [{ path: own, type: 'doc' }, { path: shot, type: 'image' }, { path: log, type: 'evidence' }] };
+  // The document of the entry itself is not one of the files beside it: the number is that of the other files.
+  const [line, nodes] = treeNode(entry, 'task').children;
+  assert.equal(textOf(line.children.at(-1).children[0]), '2');
+  // The files are child nodes like those of the entries, each with the icon of a file or an image and the word of its type before its name.
+  assert.equal(nodes.attrs['data-testid'], 'file-nodes');
+  assert.equal(nodes.attrs.class, 'children file-nodes');
+  assert.deepEqual(
+    nodes.children.map((node) => [node.attrs['data-testid'], node.attrs['data-path'], textOf(node.children[0])]),
+    [
+      ['file-node', shot, '图片TASK1.1-shot.png'],
+      ['file-node', log, '证据TASK1.1-tests.log'],
+    ],
+  );
+  assert.deepEqual(nodes.children[0].children[0].children.map((child) => (child.attrs === undefined ? `icon:${child.icon}` : child.attrs.class)), ['fold-space', 'icon:image', 'file-type', 'node-title']);
+  // A click on a file shows it at the right, in the place of the document; the click does not reach the node of the entry.
+  let stopped = false;
+  nodes.children[0].children[0].attrs.onclick({ stopPropagation: () => (stopped = true) });
+  assert.deepEqual(calls, [shot]);
+  assert.equal(stopped, true);
+  // The file shown at the right is the current node.
+  state.doc = { path: log, code: null };
+  assert.match(treeNode(entry, 'task').children[1].children[1].attrs.class, /is-current/);
+  assert.doesNotMatch(treeNode(entry, 'task').children[1].children[0].attrs.class, /is-current/);
+  // An entry whose files are not asked for shows none; an entry with no file beside its document shows no number.
+  state.filesOpen.clear();
+  assert.equal(treeNode(entry, 'task').children.length, 1);
+  assert.equal(treeNode({ code: 'TASK1.2', path: own, files: [{ path: own, type: 'doc' }] }, 'task').children[0].children.at(-1).attrs.class, 'visually-hidden');
+});
+
+test('页面：the document of an entry opens when its node is clicked while one of its files is shown beside the tree', () => {
+  const written = [];
+  const shown = [];
+  const window = { location: { pathname: '/requirements/REQ001/FT01', search: '?doc=artifacts%2FT01%2Fa.png' }, history: { pushState: (_, __, address) => written.push(address) } };
+  const navigate = vm.runInNewContext(`(${partOf('function navigate(route, line = undefined) {', '}')})`, { window, showRoute: (line) => shown.push(line ?? null) });
+  // The parameter of the address names a file: going to the page of the entry shows the page anew, with the document of the entry.
+  navigate('/requirements/REQ001/FT01');
+  assert.deepEqual([written, shown], [['/requirements/REQ001/FT01'], [null]]);
+  // On the page of the entry already, without a file named, nothing happens.
+  window.location.search = '';
+  navigate('/requirements/REQ001/FT01', 12);
+  assert.deepEqual([written, shown], [['/requirements/REQ001/FT01'], [null]]);
+  // Another line of the same page is gone to.
+  window.location.search = '?doc=x';
+  navigate('/requirements/REQ001/FT01', 12);
+  assert.equal(shown.at(-1), 12);
 });
 
 test('页面：a text shows every line with its number, and says so above its lines when it was cut off', () => {

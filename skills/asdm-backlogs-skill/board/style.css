@@ -2485,8 +2485,30 @@ input[type='checkbox'] {
   height: 12px;
 }
 
-.tree-node > .file-list {
-  margin: 2px 0 4px 22px;
+/* The files linked to an entry as child nodes of its node: a line like a node of an entry — the icon of the file, the word of its type in a small badge, then its name. The file shown at the right is the current node. */
+.tree-node.file-node > .node-main {
+  color: var(--text-2);
+}
+
+.tree-node.file-node > .node-main > svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.file-node .file-type {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 11px;
+}
+
+.tree-node.file-node.is-current > .node-main {
+  background: var(--highlight-soft);
+  box-shadow: inset 3px 0 0 var(--highlight);
+  color: var(--text);
 }
 
 /* The room between the entries that can be started, made with margins for a browser without the gap of a row. */
