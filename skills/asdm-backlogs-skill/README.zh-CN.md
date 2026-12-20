@@ -15,6 +15,8 @@
 
 ## 快速开始
 
+想让 agent 带着走完这些步骤，复制[使用手册](../../docs/zh-CN/asdm-backlogs/user-guide.md)快速开始开头的那段提示词。
+
 1. **安装**：用上面的命令把 skill 装给你的 agent，安装工具的摘要写明命令行所在的目录；agent 是 CodeBuddy 时在项目里的 `.codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs`。
 2. **准备工作区**（只需一次）：命令行按 `.asdm` 目录找到工作区根目录，建出跟踪库与账本。
 

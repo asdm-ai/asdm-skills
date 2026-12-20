@@ -8,6 +8,21 @@
 本手册从一台空白的机器讲到第一条命令，之后作为日常使用 `azure-devops-skill` 的参考。这个 skill 适合在脚本或 agent 里操作 Azure DevOps、却不能或不想用 `az devops` 扩展的人：这个扩展连不上本地部署的服务器，本 skill 用同一套命令与两种产品交互。它只需要 Node.js 20 或更高版本，别的什么都不需要——不需要 `az`、不需要登录 Azure CLI、不需要其他包——每条命令都在一个云端组织与一台本地部署的服务器上运行过，验证记录是它参考文档的一部分。每条命令与参数的参考在[命令参考](../../../skills/azure-devops-skill/references/zh-CN/commands.md)里；本手册给出较短的路子和围绕它的说明。
 ## 1. 快速开始
 
+### 由 agent 引导安装
+
+把下面这段提示词交给你用的 agent——CodeBuddy、Claude Code 或其他 agent 的对话框都可以。它让 agent 带你走完本快速开始的各步：安装 skill、问你它需要知道的事、引导配置与最初的几步，边做边解释。
+
+```text
+请一步一步帮我装好 azure-devops-skill，然后教我怎样使用它。每一步都等我回答，不要猜任何值。
+
+1. 检查是否安装了 Node.js 20 或更高版本（node --version）；没有安装时告诉我怎样安装。
+2. 为你自己安装这个 skill：npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -a <你的 agent 名称> -y——然后阅读已安装 skill 的 SKILL.md，此后遵守其中的规则。这个 skill 的命令行是安装目录里的入口脚本 scripts/asdm-ado.mjs，用 Node.js 运行它，并告诉我它的路径。
+3. 问我使用哪个目标——云端的 Azure DevOps Services 还是本地部署的 Azure DevOps Server——、组织或服务器的地址，以及项目。不要在对话里向我要个人访问令牌。请让我把变量写进文件 ~/.asdm/azure-devops.env（只有我自己的账号能读，放在所有仓库之外），或在 shell 里导出：云端写 ADO_TARGET、ADO_CLOUD_PAT、ADO_CLOUD_ORG_URL 与 ADO_CLOUD_PROJECT；服务器写 ADO_TARGET、ADO_SERVER_PAT、ADO_SERVER_URL 与 ADO_SERVER_PROJECT。
+4. 等我确认文件写好之后，运行 skill 的自检——asdm-ado env、asdm-ado whoami 与 asdm-ado doctor——并用平实的语言解释结果；先帮我解决没通过的检查，再往下走。
+5. 给我演示最初的几次读取——asdm-ado project list --output table、asdm-ado repo list --output table 与 asdm-ado pr list --repo <仓库> --output table——以及一次带 --dry-run 的写入预演。说明只有在我要求时你才真正执行写入，只有在我明说时你才完成拉取请求的合并。
+6. 最后用几句话讲讲日常怎样使用：怎样让我帮你处理拉取请求、运行流水线或处理工作项，--output 与 --query 有什么用，以及使用手册和命令参考在哪里。
+```
+
 **安装**：用 Agent Skills 规范的安装工具把这个 skill 装给你的 agent；其他安装渠道见[安装页](../install.md)。
 
 **配置目标。** 目标、地址与令牌从环境变量读取，命令行从不询问。以云端为例，保存在 `~/.asdm/azure-devops.env` 里，或在 shell 里导出：

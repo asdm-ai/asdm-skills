@@ -53,6 +53,8 @@ ADO_SERVER_URL=https://<server>/<collection>
 
 ## 快速上手
 
+想让 agent 带着走完这些步骤，复制[使用手册](../../docs/zh-CN/azure-devops/user-guide.md)快速开始开头的那段提示词。
+
 ```bash
 asdm-ado env                                     # 设置了什么，来自哪里
 asdm-ado doctor --project <project>               # 连通性、身份、项目访问权限

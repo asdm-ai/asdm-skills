@@ -15,6 +15,8 @@ Tracks the requirement suites of a workspace with the `asdm-backlogs` command li
 
 ## Quick start
 
+To be led through these steps by an agent, copy the prompt at the start of the quick start in the [user guide](../../docs/en-US/asdm-backlogs/user-guide.md).
+
 1. **Install** the skill for your agent (above); the installer's summary names the directory of the command line. With CodeBuddy as the agent it is `.codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs` inside the project.
 2. **Prepare the workspace** once: the command line finds the root of the workspace by its `.asdm` directory and creates the tracking store and the ledger.
 

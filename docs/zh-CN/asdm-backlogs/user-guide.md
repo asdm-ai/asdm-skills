@@ -15,6 +15,22 @@
 
 ## 2. 快速开始
 
+### 由 agent 引导安装
+
+把下面这段提示词交给你用的 agent——CodeBuddy、Claude Code 或其他 agent 的对话框都可以。它让 agent 带你走完本快速开始的各步：安装 skill、问你它需要知道的事、准备工作区，边做边解释最初的几步。
+
+```text
+请一步一步帮我装好 asdm-backlogs-skill，然后教我怎样使用它。每一步都等我回答，不要猜任何值。
+
+1. 检查是否安装了 Node.js 22.13 或更高版本（node --version）；没有安装时告诉我怎样安装。
+2. 为你自己安装这个 skill：npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill -a <你的 agent 名称> -y——然后阅读已安装 skill 的 SKILL.md，此后遵守其中的规则。这个 skill 的命令行是安装目录里的入口脚本 scripts/asdm-backlogs.mjs，用 Node.js 运行它，并告诉我它的路径。
+3. 问我工作区根目录在哪里——含有管理区 .asdm 的目录，.asdm 是一个独立的 Git 仓库——以及文档用哪种工作语言：zh-CN 或 en-US。没有 .asdm 目录时，提出可以帮我建一个，并且只有在我同意后才建。
+4. 在这个目录里用命令行运行：init --lang <我选的语言>。给我看输出，并解释建出了什么：标准骨架，以及 .asdm/workspace/.data/ 下的跟踪库与账本。
+5. 和我一起创建第一个需求：问我要一个小写字母的简短标识和一个标题，然后运行 req create --slug <简短标识> --title "<标题>"，给我看它生成的文档——Solution、Plan 与评审记录——并说明怎样用 ft create --req REQ001 --slug <简短标识> --title "<标题>" 添加特性，特性的任务与步骤怎样写在文档里。
+6. 运行 sync 把文档里的条目登记进跟踪库，然后给我演示 next，并说明怎样工作：next 列出可以开始什么，status <编号> doing 认领一个条目，status <步骤> done 勾选一个步骤，status <编号> done 完成条目。只有在我要求时才修改状态。
+7. 提出可以用 board 启动本地看板，并说明看板的地址带着访问令牌、不要分享给别人。最后用几句话讲讲日常怎样使用：怎样让我规划一个特性、记录一天的工作、把需求排进计划，以及使用手册在哪里。
+```
+
 1. **安装**：把这个 skill 装给你的 agent；其他安装渠道见[安装页](../install.md)：
 
    ```bash

@@ -15,6 +15,22 @@ Every change is a command: it writes the tracking store, records an event and wr
 
 ## 2. Quick start
 
+### Agent-guided installation
+
+Hand this prompt to your agent — in the chat of CodeBuddy, Claude Code or whichever agent you use. It lets the agent lead you through the steps of this quick start: it installs the skill, asks you what it needs to know, prepares the workspace, and explains the first steps as it goes.
+
+```text
+You are setting up asdm-backlogs-skill for me, step by step, and then teaching me how to use it. Wait for my answer at each step and never guess a value.
+
+1. Check that Node.js 22.13 or later is installed (node --version) and tell me what to do when it is missing.
+2. Install the skill for yourself: npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill -a <your agent> -y — then read the SKILL.md of the installed skill and follow its rules from now on. The command line of the skill is the entry script scripts/asdm-backlogs.mjs inside the installed directory; call it with Node.js and tell me its path.
+3. Ask me where the workspace root is — the directory that holds the management area .asdm, a Git repository of its own —, and which working language the documents should have: zh-CN or en-US. Offer to create the .asdm directory when there is none, and do so only with my consent.
+4. In that directory run the command line with: init --lang <the language I chose>. Show me the output and explain what was created: the standard skeleton, the tracking store and the ledger under .asdm/workspace/.data/.
+5. Create the first requirement with me: ask me for a short slug in lower-case letters and a title, then run req create --slug <slug> --title "<title>" and show me the documents it made — the Solution, the Plan and the review log — and explain how a feature is added with ft create --req REQ001 --slug <slug> --title "<title>" and how its tasks and steps are written in the document.
+6. Run sync to register what the documents hold, then show me next and explain how work is done: next lists what can be started, status <code> doing claims an entry, status <step> done ticks a step and status <code> done completes the entry. Change a status only when I ask for it.
+7. Offer to start the local board with board and explain that its address carries an access token that is not to be shared. Finish with a short guide to everyday use: how to ask you to plan a feature, to record the work of a day, to put a requirement into a plan, and where the user guide is.
+```
+
 1. **Install the skill** for your agent; the other channels are on the [installation page](../install.md):
 
    ```bash

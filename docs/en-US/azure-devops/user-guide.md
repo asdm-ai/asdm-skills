@@ -8,6 +8,21 @@ English ｜ [中文](../../zh-CN/azure-devops/user-guide.md)
 This guide leads from an empty machine to the first command and then serves as the reference for everyday work with `azure-devops-skill`. The skill is for anyone who works with Azure DevOps from scripts or agents and cannot, or does not want to, use the `az devops` extension: the extension cannot connect to an on-premises server, while the skill talks to both products with the same commands. It needs Node.js 20 or later and nothing else — no `az`, no Azure CLI login, no other package — and each of its commands was run against a cloud organization and an on-premises server; the verification record is part of its reference documents. The reference of every command and option is in [commands](../../../skills/azure-devops-skill/references/en-US/commands.md); this guide gives the shorter path and the explanations around it.
 ## 1. Quick start
 
+### Agent-guided installation
+
+Hand this prompt to your agent — in the chat of CodeBuddy, Claude Code or whichever agent you use. It lets the agent lead you through the steps of this quick start: it installs the skill, asks you what it needs to know, guides the configuration and the first steps, and explains each one as it goes.
+
+```text
+You are setting up azure-devops-skill for me, step by step, and then teaching me how to use it. Wait for my answer at each step and never guess a value.
+
+1. Check that Node.js 20 or later is installed (node --version) and tell me what to do when it is missing.
+2. Install the skill for yourself: npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -a <your agent> -y — then read the SKILL.md of the installed skill and follow its rules from now on. The command line of the skill is the entry script scripts/asdm-ado.mjs inside the installed directory; call it with Node.js and tell me its path.
+3. Ask me which target I work with — Azure DevOps Services (the cloud) or Azure DevOps Server (on-premises) —, the organization or the server address, and the project. Never ask me for the personal access token in the chat. Tell me instead to write the variables into the file ~/.asdm/azure-devops.env (readable by my own account only, outside every repository) or to export them in my shell: ADO_TARGET together with ADO_CLOUD_PAT, ADO_CLOUD_ORG_URL and ADO_CLOUD_PROJECT for the cloud, or with ADO_SERVER_PAT, ADO_SERVER_URL and ADO_SERVER_PROJECT for a server.
+4. Once I confirm that the file is written, run the self-check of the skill — asdm-ado env, asdm-ado whoami and asdm-ado doctor — and explain the result in plain words; help me fix what fails before going on.
+5. Show me my first reads — asdm-ado project list --output table, asdm-ado repo list --output table and asdm-ado pr list --repo <repository> --output table — and one rehearsed write with --dry-run. Explain that you carry out a write only when I ask for it, and that you complete a pull request only when I say so.
+6. Finish with a short guide to everyday use: how to ask you for a pull request, a pipeline run or a work item, what --output and --query do, and where the user guide and the command reference are.
+```
+
 **Install the skill** for your agent with the installer of the Agent Skills specification; the [installation page](../install.md) describes the other channels.
 
 **Configure the target.** The skill reads its target, its address and the token from environment variables and never asks for them on the command line. For the cloud, saved as `~/.asdm/azure-devops.env` or exported in your shell:

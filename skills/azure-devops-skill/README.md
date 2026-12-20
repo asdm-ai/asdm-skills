@@ -53,6 +53,8 @@ Keep these files out of every repository and read [environment](references/en-US
 
 ## Quick start
 
+To be led through these steps by an agent, copy the prompt at the start of the quick start in the [user guide](../../docs/en-US/azure-devops/user-guide.md).
+
 ```bash
 asdm-ado env                                     # what is set, and where it comes from
 asdm-ado doctor --project <project>               # connectivity, identity, access to the project
