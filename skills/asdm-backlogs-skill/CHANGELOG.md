@@ -17,6 +17,8 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
 
 - `check` no longer reports a file or a directory of a requirement suite that no convention covers once it was linked to an entry with `attach`: the report named `attach` as the way to attribute the file, but went on listing it and ended with exit code 1 (REQ000 HOTFIX21).
   `check` 不再把已经用 `attach` 登记到条目上的文件或目录报告为「无法归属」：此前的报告一边指明用 `attach` 登记，一边继续列出它，并以退出码 1 结束（REQ000 的 HOTFIX21）。
+- A command no longer fails with `database is locked` when the board keeps the workspace in step at the same moment: every connection to the tracking store waits up to five seconds for a lock another process holds, as the board already did for its own (REQ000 HOTFIX24).
+  看板正在同步工作区时执行的命令不再报 `database is locked`：每一条打开跟踪库的连接都会为别的进程持有的锁等待至多五秒，看板自己的连接此前已经如此（REQ000 的 HOTFIX24）。
 
 ## [0.1.20261220-2] - 2026-12-20
 

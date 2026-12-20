@@ -25,6 +25,9 @@ try {
  */
 export const SCHEMA_VERSION = 4;
 
+// How long a call on the store waits for a lock another process holds, in milliseconds — the board keeps the workspace in step while a command writes, and the other way round.
+export const BUSY_TIMEOUT_MS = 5000;
+
 /** The kinds of the four levels of an item, and the Hotfix entry that belongs to a requirement like a feature does. */
 export const ITEM_KINDS = ['req', 'ft', 'task', 'step', 'hotfix'];
 
@@ -391,7 +394,10 @@ function assertStore(db, file) {
  * Opens the tracking store at `file` (`:memory:` by default), creates the
  * table structure when it is missing and returns the database. With
  * `readOnly` the store is opened for reading only: nothing is created, and
- * the file has to be a store of the table structure of this module.
+ * the file has to be a store of the table structure of this module. The
+ * board and the commands may hold the store at the same time: a call that
+ * finds it locked by another process waits for it, instead of failing at
+ * once.
  */
 export function openDatabase(file = ':memory:', { readOnly = false } = {}) {
   if (typeof file !== 'string' || file.length === 0) throw new TypeError('the path of the tracking store must be a string');
@@ -403,6 +409,8 @@ export function openDatabase(file = ':memory:', { readOnly = false } = {}) {
   } catch (error) {
     throw new Error(`the tracking store at ${file} cannot be opened: ${error.message}`);
   }
+  // How long a call waits for a lock another process holds — the board keeps the workspace in step while a command writes, and the other way round.
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
   db.exec('PRAGMA foreign_keys = ON');
   if (readOnly) {
     try {
