@@ -4,7 +4,7 @@
 // The page runs in a browser; these checks need none — a browser that is not the one the user has
 // would show them what it likes and hide what it refuses.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -91,18 +91,47 @@ test('页面：a status is stated and never changed — nothing on the page writ
   }
 });
 
+/** The texts of the page: a file per language under `board/locales/`, named by the code of the language, and the list of the languages. */
+const LOCALES = new URL('../board/locales/', import.meta.url);
+const readJson = (name) => JSON.parse(readFileSync(new URL(name, LOCALES), 'utf8'));
+
+/** The keys of a table of texts, the key of a nested table in front of its own: `planStatuses.planning`. */
+const keysOf = (value, prefix = '') =>
+  Object.entries(value)
+    .flatMap(([key, entry]) => (entry !== null && typeof entry === 'object' ? keysOf(entry, `${prefix}${key}.`) : [`${prefix}${key}`]))
+    .sort();
+
+/** The names in the placeholders of a text — `{done}/{total}` names `done` and `total` — in the order they stand. */
+const placeholdersOf = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]);
+
 test('页面：the words of the two languages name the same things', () => {
-  const words = vm.runInNewContext(`(${stated('const TEXT = ', '};')})`, {});
-  assert.deepEqual(Object.keys(words), ['zh-CN', 'en-US']);
-  const keysOf = (value, prefix = '') =>
-    Object.entries(value)
-      .filter(([, entry]) => typeof entry !== 'function')
-      .flatMap(([key, entry]) => (entry !== null && typeof entry === 'object' ? keysOf(entry, `${prefix}${key}.`) : [`${prefix}${key}`]))
-      .sort();
-  const [chinese, english] = [words['zh-CN'], words['en-US']].map((language) => keysOf(language));
-  assert.deepEqual(english, chinese);
-  // A text of one language that is a function is one in the other too.
-  for (const key of Object.keys(words['zh-CN'])) assert.equal(typeof words['en-US'][key], typeof words['zh-CN'][key], key);
+  // The page reads its texts from these files; a language is added by adding its file and one entry to the list.
+  const languages = readJson('languages.json');
+  assert.deepEqual(
+    languages.map(({ code }) => code),
+    ['zh-CN', 'en-US'],
+  );
+  const tables = languages.map(({ code }) => {
+    assert.ok(existsSync(new URL(`${code}.json`, LOCALES)), `the language ${code} is listed but has no file`);
+    return [code, readJson(`${code}.json`)];
+  });
+  // Every text is a text — a file cannot hold the function a text with parameters once was — and every pair of braces in it names a parameter.
+  for (const [code, table] of tables) {
+    for (const key of keysOf(table)) {
+      const text = key.split('.').reduce((value, part) => value[part], table);
+      assert.equal(typeof text, 'string', `${code}.${key} is not text`);
+      for (const braces of text.matchAll(/\{([^}]*)\}/g)) assert.match(braces[1], /^\w+$/, `${code}.${key}: "${braces[0]}" does not name a parameter`);
+    }
+  }
+  // The languages name the same things, and a text that takes parameters takes the same ones in each of them.
+  const [first, ...others] = tables.map(([, table]) => table);
+  for (const other of others) {
+    assert.deepEqual(keysOf(other), keysOf(first));
+    for (const key of keysOf(first)) {
+      const text = (table) => key.split('.').reduce((value, part) => value[part], table);
+      assert.deepEqual(placeholdersOf(text(other)).sort(), placeholdersOf(text(first)).sort(), `${key} does not take the same parameters in every language`);
+    }
+  }
 });
 
 /** A document as the page draws it, for the outline: its headings by level, by the line they start at and by their text. */
