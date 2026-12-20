@@ -14,6 +14,7 @@ import { planStatus, writePlanStatus, writeProgress } from './progress.mjs';
 import { changeRow, getRow, insertRow, listRows, newGuid, transaction } from './schema.mjs';
 import { decideSync, symbolOf, wordsOf, writeStatus } from './status.mjs';
 import { changeStatus, recordEvent } from './tracking.mjs';
+import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 
 // How the issues of a document are reported, by their type.
@@ -68,6 +69,9 @@ const TEXT = {
     count: (word, count) => `${word} ${count}`,
     adopted: '采用文档',
     handEdited: (count) => `手改的状态 ${count} 处已采用；下次请用 asdm-backlogs status 改状态`,
+    upstreamOpen: '上游依赖没有完成',
+    handEditedInProgress: (code, entries) => `${code}：在文档里被改为「进行中」，但上游依赖还没有完成：${entries}`,
+    paren: (text) => `（${text}）`,
     written: '写入文档',
     moved: '位置更新',
     plans: '进度概要',
@@ -98,6 +102,9 @@ const TEXT = {
     count: (word, count) => `${count} ${word}`,
     adopted: 'taken from the documents',
     handEdited: (count) => `${count} status change(s) were read from the documents; change a status with asdm-backlogs status next time`,
+    upstreamOpen: 'Upstream entries not completed',
+    handEditedInProgress: (code, entries) => `${code}: set in progress in its document while the entries it depends on are not completed: ${entries}`,
+    paren: (text) => ` (${text})`,
     written: 'written into the documents',
     moved: 'relocated',
     plans: 'Progress summary',
@@ -135,7 +142,7 @@ export function childItem(db, rootId, code) {
 
 /** The report of one run of the command. */
 function newReport() {
-  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, conflicts: [], missing: [], codes: [], issues: [], plans: 0, agents: false };
+  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, conflicts: [], missing: [], codes: [], issues: [], warnings: [], plans: 0, agents: false };
 }
 
 /** The status of an entry as a line of the report states it. */
@@ -157,7 +164,7 @@ function codesOf(codes) {
  * when the status of the document cannot be read.
  */
 function align(ctx, item, document, write) {
-  const { db, report } = ctx;
+  const { db, report, lang } = ctx;
   const decision = decideSync(document, item.doc_status, item.status);
   if (decision === 'none') return;
   if (decision === 'conflict') {
@@ -168,6 +175,9 @@ function align(ctx, item, document, write) {
     // The status was changed in the document by hand: the store takes it, and the event, the times and the work sessions that follow a status follow here too — read from a document, by nobody known, at the time of this run.
     changeStatus(db, item, document, { actor: 'unknown', source: 'document', docStatus: document });
     report.adopted += 1;
+    // Set in progress by hand while an entry it depends on is not completed: the change stands, and it is pointed out.
+    const waiting = document === 'doing' ? waitingFor(db, getRow(db, 'item', item.id)).filter((other) => other.status !== 'done' && other.status !== 'cancelled') : [];
+    if (waiting.length > 0) report.warnings.push({ code: item.code, entries: waiting.map((other) => `${other.code}${TEXT[lang].paren(statusLabel(other.status, lang))}`).join(TEXT[lang].list) });
     return;
   }
   try {
@@ -434,6 +444,7 @@ export function reportLines(report, lang) {
     `${text.agents}${text.colon}${report.agents ? text.regenerated : text.upToDate}`,
   );
   lines.push(...problemLines(report, lang));
+  lines.push(...group(TEXT[lang].upstreamOpen, report.warnings.map((item) => TEXT[lang].handEditedInProgress(item.code, item.entries))));
   return lines;
 }
 

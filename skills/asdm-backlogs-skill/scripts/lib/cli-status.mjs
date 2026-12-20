@@ -7,6 +7,7 @@ import { statusFromWords } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { STEP_STATUSES, STATUSES, symbolOf, TODO_SYMBOL, wordsOf, writeStatus } from './status.mjs';
 import { changeStatus, clock, closeWork, displayHours, displayTime, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry } from './tracking.mjs';
+import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 
 // The texts of the commands in the working languages. The messages of the rules are stated in the language of the workspace.
@@ -14,10 +15,12 @@ const TEXT = {
   'zh-CN': {
     colon: '：',
     separator: '；',
+    paren: (text) => `（${text}）`,
     forced: (reason) => `（已放行：${reason}）`,
     already: (code, label) => `${code}已经是 ${label}`,
     claim: '它已是「进行中」，且有一个没有结束的工作时段——已被认领',
     incomplete: (codes) => `它下面的条目还没有全部完成：${codes.join('、')}`,
+    upstream: (entries) => `它的上游依赖还没有完成：${entries.join('、')}`,
     carry: '确实需要放行时，用 --force --reason "<原因>"',
     forceNeedsReason: 'option --force takes --reason "<why>"',
     requirement: 'a requirement takes the status of its Plan; change the status line of the Plan instead',
@@ -35,10 +38,12 @@ const TEXT = {
   'en-US': {
     colon: ': ',
     separator: '; ',
+    paren: (text) => ` (${text})`,
     forced: (reason) => ` (carried through: ${reason})`,
     already: (code, label) => `${code} is ${label} already`,
     claim: 'it is in progress already and a work session is open — it is claimed',
     incomplete: (codes) => `its entries are not all completed: ${codes.join(', ')}`,
+    upstream: (entries) => `the entries it depends on are not all completed: ${entries.join(', ')}`,
     carry: 'to carry it through after all, use --force --reason "<why>"',
     forceNeedsReason: 'option --force takes --reason "<why>"',
     requirement: 'a requirement takes the status of its Plan; change the status line of the Plan instead',
@@ -73,14 +78,18 @@ export function statusLabel(status, lang, kind = 'task') {
  * rules are hard, an agent does not decide about them — or `null` when it
  * can, in the working language:
  *
- * - an entry that is in progress with a work session that has not ended is claimed; it cannot be set in progress again;
+ * - an entry is not set in progress while an entry it depends on is neither completed nor cancelled — nor is it when it is in progress with a work session that has not ended, as it is claimed then;
  * - an entry is completed only when every entry under it is completed or cancelled.
  *
  * What needs a judgment — an upstream entry that was completed without being marked so — is not decided here: the agent decides, and carries a status through with a reason.
  */
 export function refusalFor(db, item, status, lang) {
   const text = TEXT[lang];
-  if (status === 'doing' && item.status === 'doing' && isClaimed(db, item)) return text.claim;
+  if (status === 'doing') {
+    const waiting = waitingFor(db, item).filter((other) => other.status !== 'done' && other.status !== 'cancelled');
+    if (waiting.length > 0) return text.upstream(waiting.map((other) => `${other.code}${text.paren(statusLabel(other.status, lang, other.kind))}`));
+    if (item.status === 'doing' && isClaimed(db, item)) return text.claim;
+  }
   if (status === 'done') {
     const open = openChildren(db, item);
     if (open.length > 0) return text.incomplete(open.map((child) => child.code));

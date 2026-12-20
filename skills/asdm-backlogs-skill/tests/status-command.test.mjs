@@ -135,3 +135,30 @@ test('status：an English workspace takes the English words of a status and stat
   const refused = await suite.run(['status', 'TASK1.1', 'Done']);
   assert.match(refused.stderr, /TASK1\.1 cannot be set to ✅ Done: its entries are not all completed: STEP1\.1\.1, STEP1\.1\.2; to carry it through after all, use --force --reason "<why>"/);
 });
+
+test('status：an entry is not set in progress while an entry it depends on is not completed; a reason carries it through, and once the upstream entry is completed the entry starts', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  assert.equal((await suite.run(['dep', 'add', 'TASK1.2', 'depends_on', 'TASK1.1'])).code, 0);
+  const refused = await suite.run(['status', 'TASK1.2', 'doing']);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /^asdm-backlogs: TASK1\.2 cannot be set to 🔶 进行中：它的上游依赖还没有完成：TASK1\.1（⬜ 待开始）；确实需要放行时，用 --force --reason "<原因>"\n$/);
+  assert.equal(suite.item('TASK1.2').status, 'todo');
+  assert.deepEqual(suite.rows('work_log'), []);
+  const forced = await suite.run(['status', 'TASK1.2', 'doing', '--force', '--reason', '上游其实在别的分支上完成了']);
+  assert.equal(forced.code, 0, forced.stderr);
+  assert.equal(forced.stdout, 'TASK1.2：⬜ 待开始 → 🔶 进行中（已放行：上游其实在别的分支上完成了）\n');
+  assert.equal(suite.rows('event').filter((event) => event.item_id === suite.item('TASK1.2').id && event.kind === 'status').at(-1).reason, '上游其实在别的分支上完成了');
+  // Once the upstream entry is completed, the entry starts without a reason.
+  await suite.run(['status', 'TASK1.2', 'todo']);
+  for (const code of ['STEP1.1.1', 'STEP1.1.2', 'TASK1.1']) await suite.run(['status', code, 'done']);
+  const started = await suite.run(['status', 'TASK1.2', 'doing']);
+  assert.equal(started.code, 0, started.stderr);
+  assert.equal(suite.item('TASK1.2').status, 'doing');
+});
+
+test('status：an English workspace states the rule of the upstream entries', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t, { lang: 'en-US' });
+  await suite.run(['dep', 'add', 'TASK1.2', 'depends_on', 'TASK1.1']);
+  const refused = await suite.run(['status', 'TASK1.2', 'In progress']);
+  assert.match(refused.stderr, /TASK1\.2 cannot be set to 🔶 In progress: the entries it depends on are not all completed: TASK1\.1 \(⬜ Not started\); to carry it through after all, use --force --reason "<why>"/);
+});

@@ -65,6 +65,11 @@ const COMMANDS = [
   { words: ['schedule'], usage: 'schedule <code> [--start <day>] [--end <day>]', description: 'Record the period an entry is planned for', load: () => import('./lib/cli-track.mjs').then((module) => module.schedule) },
   { words: ['review', 'passed'], usage: 'review passed <code>', description: 'Record that the review of an entry passed', load: () => import('./lib/cli-track.mjs').then((module) => module.reviewPassed) },
   { words: ['show'], usage: 'show <code>', description: 'Show the status, the times, the hours, the dependencies and the events of an entry', load: () => import('./lib/cli-track.mjs').then((module) => module.show) },
+  { words: ['dep', 'add'], usage: 'dep add <code> depends_on <other>', description: 'Make an entry depend on another one; a circle is refused', load: () => import('./lib/cli-dep.mjs').then((module) => module.depAdd) },
+  { words: ['dep', 'remove'], usage: 'dep remove <code> depends_on <other>', description: 'Take a dependency away', load: () => import('./lib/cli-dep.mjs').then((module) => module.depRemove) },
+  { words: ['dep', 'list'], usage: 'dep list [<code>]', description: 'List the dependencies, or those of one entry', load: () => import('./lib/cli-dep.mjs').then((module) => module.depList) },
+  { words: ['dep', 'import'], usage: 'dep import [--req REQnnn]', description: 'Turn the codes in the lines of dependencies of the documents into dependencies', load: () => import('./lib/cli-dep.mjs').then((module) => module.depImport) },
+  { words: ['next'], usage: 'next [--req REQnnn]', description: 'List the entries that can be started now, in their order', load: () => import('./lib/cli-next.mjs').then((module) => module.next) },
   { words: ['board'], usage: 'board', description: 'Start the local board of the personal mode and print its address', load: () => import('./lib/board/server.mjs').then((module) => module.board) },
 ];
 

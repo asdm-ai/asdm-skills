@@ -557,3 +557,21 @@ test('手改：a status that was changed in a document by hand is taken over by 
   assert.match(again.stdout, /^采用文档 0、写入文档 0、位置更新 0\n进度概要：无\n/m);
   assert.doesNotMatch(again.stdout, /手改的状态/);
 });
+
+test('手改：an entry that was set in progress in its document while what it depends on is not completed is taken over and pointed out', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  assert.equal((await sync(workspace.root)).code, 0);
+  assert.equal((await call(workspace.root, ['dep', 'add', 'TASK1.2', 'depends_on', 'TASK1.1'])).code, 0);
+  // The status line of TASK1.2 is changed in the document while TASK1.1 has not started.
+  workspace.replace(workspace.feature, '### TASK1.2: 联调\n\n**状态：⬜ 待开始**', '### TASK1.2: 联调\n\n**状态：🔶 进行中**');
+  const result = await sync(workspace.root);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stdout,
+    /^采用文档 1、写入文档 0、位置更新 0\n手改的状态 1 处已采用；下次请用 asdm-backlogs status 改状态\n[\s\S]*上游依赖没有完成（1）\n- TASK1\.2：在文档里被改为「进行中」，但上游依赖还没有完成：TASK1\.1（⬜ 待开始）\n$/m,
+  );
+  assert.equal(workspace.items().find((item) => item.code === 'TASK1.2').status, 'doing');
+  // Once nothing is changed by hand any more, nothing is pointed out.
+  const again = await sync(workspace.root);
+  assert.doesNotMatch(again.stdout, /上游依赖没有完成/);
+});

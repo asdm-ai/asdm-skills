@@ -2,7 +2,7 @@
 
 > **Status: ⏳ Not started**
 
-> **Depends on**: (the features or the external conditions this feature depends on; write "none".)
+> **Depends on**: none
 > **Branch and archive**: (the working branch; the evidence goes to `artifacts/{{FT_CODE}}/`.)
 
 ---

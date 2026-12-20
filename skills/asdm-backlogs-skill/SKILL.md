@@ -37,6 +37,17 @@ asdm-backlogs sync                                            # import the ledge
 asdm-backlogs check                                           # report the problems; change nothing
 asdm-backlogs list [--req REQnnn] [--status <status>]         # the entries by level with their status; a requirement with its plan
 asdm-backlogs renumber REQnnn                                 # a new number for a requirement whose number is in conflict
+asdm-backlogs next [--req REQnnn]                              # the entries that can be started now, in their order
+asdm-backlogs status <code> <status> [--force --reason "<why>"]  # the status of an entry: the store, the event, the document and the ledger together
+asdm-backlogs work start <code> | work stop <code> | work list [--open]   # the work sessions
+asdm-backlogs estimate <code> <hours>                         # the estimate of a task
+asdm-backlogs schedule <code> [--start <day>] [--end <day>]    # the planned period of an entry
+asdm-backlogs review passed <code>                             # record that the review of an entry passed
+asdm-backlogs show <code>                                      # the status, the times, the hours, the dependencies and the events of an entry
+asdm-backlogs dep add <code> depends_on <other>                # make an entry depend on another one; a circle is refused
+asdm-backlogs dep remove <code> depends_on <other>             # take a dependency away
+asdm-backlogs dep list [<code>]                                # the dependencies, or those of one entry
+asdm-backlogs dep import [--req REQnnn]                        # the codes the lines of dependencies name become dependencies
 asdm-backlogs hotfix create --req REQnnn [--title <title>]   # the Hotfix record of a requirement, and an entry with the next number
 asdm-backlogs board                                           # the local board of the personal mode, on http://localhost:5279
 asdm-backlogs --version
@@ -56,6 +67,8 @@ asdm-backlogs --version
 | `scripts/lib/status.mjs` | The status values, their symbols and lines, and the three-way comparison that keeps documents and the store in step / 状态值、符号与状态行，以及保持文档与跟踪库一致的三方比较 |
 | `scripts/lib/ledger.mjs` | Exporting the store to JSON Lines and importing it back with the revision rules / 把跟踪库导出为 JSON Lines，并按修订号规则导入 |
 | `scripts/lib/progress.mjs` | The status line and the progress summary of a Plan / Plan 的状态行与进度概要 |
+| `scripts/lib/tracking.mjs` | The events of an entry, the times and the work sessions that follow its status, the estimate and the planned period, and how a code names an entry / 条目的变迁、随状态变化的时间点与工作时段、预估与计划时间，以及按编号定位条目 |
+| `scripts/lib/ready.mjs` | What an entry depends on, what it waits for and whether it can be started; the order of the entries that can be started / 条目的依赖、它在等待什么、现在能否开始，以及可以开始的条目的顺序 |
 | `scripts/lib/backlogs.mjs` | The plans — a name, a description, a period and a status — and the name and the description of the workspace: creating a plan, changing it, removing it, putting a requirement into one and taking it out again / 计划（名称、说明、时间周期与状态）与工作区的名称和说明：新建、修改、删除计划，把需求放入计划与移出计划 |
 | `scripts/lib/board/server.mjs` | The local service of the board and the `board` command: the interface of the board on the library, the page, the access token and the channel `GET /api/events` that tells the page of a change of the workspace / 看板的本地服务与 `board` 命令：建在程序库之上的看板接口、页面、访问令牌，以及向页面报告工作区变化的通道 `GET /api/events` |
 | `scripts/lib/board/watch.mjs` | The watching of the files of the workspace for the board — the documents of the requirement suites and the ledger — which tells the service of a change once the files have stayed quiet / 看板对工作区文件（需求套件的文档与账本）的监听，文件安静下来后向服务报告一次变化 |
@@ -83,3 +96,7 @@ asdm-backlogs --version
    **已合入的特性出了问题是 Hotfix。** 用 `hotfix create` 记进需求的 Hotfix 记录，按工作区的 Hotfix 规则写齐六节；不重开特性的文档，也不扩大特性的范围。条目是 `HOTFIX<n>`，验证步骤是 `HOTFIX<n>.<序号>`，提交信息带编号，证据放在 `artifacts/hotfix<n>/`，修复合入并重新安装之后才是已落位。
 9. **An inserted feature keeps the numbers of the features around it.** Take it with `ft create --after FTnn`: it gets the next letter after the number of the feature it follows (`FT04A` after `FT04`), and so do its tasks and steps. Never renumber the features of a requirement to make room for one.
    **插入的特性不改动前后特性的编号。** 用 `ft create --after FTnn` 取号：它得到前一个特性的编号后面下一个字母（`FT04` 之后是 `FT04A`），任务与步骤的编号随之带字母。不要为了给一个特性腾位置而给需求里的特性重新编号。
+10. **An agent works with `next` and `status`.** Run `next` before starting and claim an entry it lists with `status <code> doing`; leave progress with `status <code> todo` when the work stops or is interrupted; complete the entry with `status <code> done` once its steps are done. When the command refuses, deal with the cause — an upstream entry that is not completed, steps that are open, an entry that is claimed —; carry a status through with `--force --reason "<why>"` only when it must go through after all. Do not change a status line or a checkbox by hand: a status changed in a document is taken over by the next `sync`, recorded as read from the document, and pointed out.
+    **agent 用 `next` 与 `status` 工作。** 开始之前运行 `next`，用它列出的条目，以 `status <编号> doing` 认领；工作中断或结束时用 `status <编号> todo` 离开「进行中」；步骤都完成之后用 `status <编号> done` 完成条目。命令拒绝时先处理原因——上游条目没有完成、还有步骤没有完成、条目已被认领；确实需要放行才用 `--force --reason "<原因>"`。不要手工改状态行或勾选框：在文档里改了状态，下一次 `sync` 会采用它，记为来自文档的变迁并给出提示。
+11. **Dependencies are made with `dep`; the line of dependencies is made by the command.** `dep add <code> depends_on <other>` makes an entry wait for another one until that is completed or cancelled, and `next` leaves the entry out until then; `dep import` turns the codes that the existing lines of dependencies name into dependencies and lists what it could not read. Do not edit the line of dependencies of a feature document by hand: `dep add` and `dep remove` write it.
+    **依赖用 `dep` 维护，「前置依赖」一行由命令生成。** `dep add <编号> depends_on <另一个编号>` 让一个条目等待另一个条目，直到后者「已完成」或「已取消」，在那之前 `next` 不列出它；`dep import` 把现有「前置依赖」一行里能识别的编号转成依赖，并列出识别不了的内容。不要手工修改特性文档的「前置依赖」一行：`dep add` 与 `dep remove` 会写它。

@@ -520,6 +520,13 @@ export function changeRow(db, table, key, changes) {
   return getRow(db, table, key);
 }
 
+/** Deletes the row of a table that `key` names; the row has to be there. */
+export function deleteRow(db, table, key) {
+  const identity = keyOf(table, key);
+  assertRow(db, table, identity, getRow(db, table, key));
+  db.prepare(`DELETE FROM ${table} WHERE ${whereOf(identity)}`).run(...identity.values);
+}
+
 /**
  * Overwrites a row with the columns of `row`, exactly as given; it is the import
  * of a ledger that brings a record in this way. Returns the row as it is stored.
