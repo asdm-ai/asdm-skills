@@ -27,7 +27,7 @@ test('工作时段：a session opens when an entry comes into progress, closes w
   const open = await suite.run(['work', 'list', '--open']);
   // The line of the session, the total and the end of the output.
   assert.equal(open.stdout.split('\n').length, 3);
-  assert.match(open.stdout, /^TASK1\.2  \d{4}-\d{2}-\d{2} \d{2}:\d{2} → 进行中  0 h\n共 1 个工作时段（进行中 1 个）\n$/);
+  assert.match(open.stdout, /^TASK1\.2  \d{4}-\d{2}-\d{2} \d{2}:\d{2} → 进行中  1 分钟\n共 1 个工作时段（进行中 1 个）\n$/);
   // Leaving progress closes the session.
   await suite.run(['status', 'TASK1.2', 'todo']);
   assert.ok(sessions('TASK1.2')[0].ended_at !== null);
@@ -59,9 +59,9 @@ test('工作时段：a session is opened and closed by hand, and an entry is not
   // A session is open already: the entry is not timed twice.
   assert.equal((await suite.run(['work', 'start', 'TASK1.1'])).code, 1);
   assert.match((await suite.run(['work', 'start', 'TASK1.1'])).stderr, /TASK1\.1 has a work session open already, since .+; stop it with `asdm-backlogs work stop TASK1\.1`/);
-  assert.match((await suite.run(['work', 'list', '--open'])).stdout, /^TASK1\.1  .+ → 进行中  0 h  补充记录\n共 1 个工作时段（进行中 1 个）\n$/);
+  assert.match((await suite.run(['work', 'list', '--open'])).stdout, /^TASK1\.1  .+ → 进行中  1 分钟  补充记录\n共 1 个工作时段（进行中 1 个）\n$/);
   const stopped = await suite.run(['work', 'stop', 'TASK1.1']);
-  assert.match(stopped.stdout, /^TASK1\.1：结束计时（.+），这一段 0 小时\n$/);
+  assert.match(stopped.stdout, /^TASK1\.1：结束计时（.+），这一段 1 分钟\n$/);
   assert.equal((await suite.run(['work', 'stop', 'TASK1.1'])).stdout, 'TASK1.1：没有进行中的工作时段\n');
   // A session by hand is an event of its own, with the note as its reason; the status of the entry did not change.
   assert.deepEqual(suite.rows('event').filter((event) => event.item_id === suite.item('TASK1.1').id).map((event) => [event.kind, event.reason]), [['created', null], ['work', '补充记录'], ['work', null]]);
@@ -154,7 +154,7 @@ test('an English workspace states the sessions and the tracking in English', { s
   const suite = await makeSuite(t, { lang: 'en-US' });
   await suite.run(['status', 'TASK1.1', 'doing']);
   assert.equal((await suite.run(['work', 'list', '--open'])).stdout.split('\n')[1], '1 work session(s), 1 of them open');
-  assert.match((await suite.run(['work', 'stop', 'TASK1.1'])).stdout, /^TASK1\.1: work session closed \(.+\), 0 hour\(s\) in this session\n$/);
+  assert.match((await suite.run(['work', 'stop', 'TASK1.1'])).stdout, /^TASK1\.1: work session closed \(.+\), 1 min in this session\n$/);
   assert.equal((await suite.run(['estimate', 'TASK1.1', '2'])).stdout, 'TASK1.1: estimate 2 hour(s)\n');
-  assert.match((await suite.run(['show', 'TASK1.1'])).stdout, /^TASK1\.1  建页\nStatus: 🔶 In progress\nCreated: .+\nReview passed: —\nPlanned: —\nStarted: .+\nCompleted: —\nEstimate: 2 hour\(s\)\nWorked: 0 hour\(s\)\nDepends on: —\nNeeded by: —\nFiles linked: —\nEvents:\n- .+  created \(unknown, document\)\n- .+  status ⬜ Not started → 🔶 In progress \(agent, command line\)\n- .+  work session \(agent, command line\)\n- .+  estimate \(agent, command line\)\n$/);
+  assert.match((await suite.run(['show', 'TASK1.1'])).stdout, /^TASK1\.1  建页\nStatus: 🔶 In progress\nCreated: .+\nReview passed: —\nPlanned: —\nStarted: .+\nCompleted: —\nEstimate: 2 hour\(s\)\nWorked: 1 min\nDepends on: —\nNeeded by: —\nFiles linked: —\nEvents:\n- .+  created \(unknown, document\)\n- .+  status ⬜ Not started → 🔶 In progress \(agent, command line\)\n- .+  work session \(agent, command line\)\n- .+  estimate \(agent, command line\)\n$/);
 });

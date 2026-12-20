@@ -8,7 +8,7 @@ import { filesOf } from './files.mjs';
 import { fileLines } from './cli-files.mjs';
 import { CommandError } from './options.mjs';
 import { changeRow, transaction } from './schema.mjs';
-import { checkedDay, checkedHours, clock, displayHours, displayTime, estimateOf, eventsOf, HOUR_MS, parseArguments, plannedOf, recordEvent, resolveEntry, workedTotalMs } from './tracking.mjs';
+import { checkedDay, checkedHours, clock, displayHours, displayTime, durationLabel, estimateOf, eventsOf, HOUR_MS, parseArguments, plannedOf, recordEvent, resolveEntry, workedTotalMs } from './tracking.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 
 // The texts of the commands in the working languages.
@@ -185,6 +185,8 @@ export function show({ args = [], cwd, stdout }) {
     const planned = plannedOf(db, item);
     const plannedText = planned.start === null && planned.end === null ? text.dash : planned.from === 'plan' ? text.plannedFrom(orDash(planned.start), orDash(planned.end), planned.plan.name) : text.between(orDash(planned.start), orDash(planned.end));
     const hours = (ms) => text.hours(displayHours(ms));
+    // An estimate is stated in hours; the time worked may be a matter of minutes.
+    const workedLabel = (ms) => (ms === 0 ? hours(ms) : durationLabel(ms, lang));
     const estimate = estimateOf(db, item);
     const depends = dependenciesOf(db, item);
     const linked = filesOf(db, root, item.id);
@@ -198,7 +200,7 @@ export function show({ args = [], cwd, stdout }) {
       `${text.started}${orDash(displayTime(item.started_at))}`,
       `${text.done}${orDash(displayTime(item.done_at))}`,
       `${text.estimateLabel}${hours(estimate * HOUR_MS)}${estimate !== item.estimate_hours && estimate > 0 ? text.total : ''}`,
-      `${text.worked}${hours(workedTotalMs(db, item))}`,
+      `${text.worked}${workedLabel(workedTotalMs(db, item))}`,
       `${text.upstream}${depends.upstream.length === 0 ? text.dash : depends.upstream.map(dependency).join(text.list)}`,
       `${text.downstream}${depends.downstream.length === 0 ? text.dash : depends.downstream.map(dependency).join(text.list)}`,
       // The files linked to the entry, by their type; a line with a dash when there is none.

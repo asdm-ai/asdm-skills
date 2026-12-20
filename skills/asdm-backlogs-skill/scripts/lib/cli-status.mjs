@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { statusFromWords } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { STEP_STATUSES, STATUSES, symbolOf, TODO_SYMBOL, wordsOf, writeStatus } from './status.mjs';
-import { changeStatus, clock, closeWork, displayHours, displayTime, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry } from './tracking.mjs';
+import { changeStatus, clock, closeWork, displayTime, durationLabel, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry } from './tracking.mjs';
 import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 
@@ -28,7 +28,7 @@ const TEXT = {
     stepStatus: 'a step is either todo or done',
     missingDocument: (path) => `the document at ${path} is missing; run \`asdm-backlogs sync\` first`,
     started: (code, at) => `${code}：开始计时（${at}）`,
-    stopped: (code, at, hours) => `${code}：结束计时（${at}），这一段 ${hours} 小时`,
+    stopped: (code, at, time) => `${code}：结束计时（${at}），这一段 ${time}`,
     nothingToStop: (code) => `${code}：没有进行中的工作时段`,
     openAlready: (code, at) => `${code} has a work session open already, since ${at}; stop it with \`asdm-backlogs work stop ${code}\``,
     open: '进行中',
@@ -51,7 +51,7 @@ const TEXT = {
     stepStatus: 'a step is either todo or done',
     missingDocument: (path) => `the document at ${path} is missing; run \`asdm-backlogs sync\` first`,
     started: (code, at) => `${code}: work session opened (${at})`,
-    stopped: (code, at, hours) => `${code}: work session closed (${at}), ${hours} hour(s) in this session`,
+    stopped: (code, at, time) => `${code}: work session closed (${at}), ${time} in this session`,
     nothingToStop: (code) => `${code} has no work session open`,
     openAlready: (code, at) => `${code} has a work session open already, since ${at}; stop it with \`asdm-backlogs work stop ${code}\``,
     open: 'open',
@@ -205,14 +205,14 @@ function work({ action, args = [], cwd, stdout }) {
       closeWork(db, item.id, { at });
       recordEvent(db, { itemId: item.id, kind: 'work', at, reason: options.note ?? null });
       writeLedger(paths, db);
-      stdout.write(`${text.stopped(item.code, displayTime(at), displayHours(ms))}\n`);
+      stdout.write(`${text.stopped(item.code, displayTime(at), durationLabel(ms, lang))}\n`);
       return 0;
     }
     if (action === 'list') {
       const { options } = parseArguments(rest, { count: 0, flags: ['open'], values: ['req'], command: 'work list' });
       const sessions = listSessions(db, { open: options.open === true, req: options.req });
       for (const session of sessions) {
-        stdout.write(`${session.code}  ${displayTime(session.started_at)} → ${session.ended_at === null ? text.open : displayTime(session.ended_at)}  ${displayHours(session.ms)} h${session.note ? `  ${session.note}` : ''}\n`);
+        stdout.write(`${session.code}  ${displayTime(session.started_at)} → ${session.ended_at === null ? text.open : displayTime(session.ended_at)}  ${durationLabel(session.ms, lang)}${session.note ? `  ${session.note}` : ''}\n`);
       }
       stdout.write(`${text.total(sessions.length, sessions.filter((session) => session.ended_at === null).length)}\n`);
       return 0;

@@ -243,6 +243,14 @@ export function displayTime(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** A length of time in the working language: in hours once there is an hour, in minutes below — so that a short session is not stated as no time at all. */
+export function durationLabel(ms, lang = 'zh-CN') {
+  const hours = ms / HOUR_MS;
+  if (hours === 0 || hours >= 1) return lang === 'zh-CN' ? `${displayHours(ms)} 小时` : `${displayHours(ms)} hour(s)`;
+  const minutes = Math.max(1, Math.round(hours * 60));
+  return lang === 'zh-CN' ? `${minutes} 分钟` : `${minutes} min`;
+}
+
 /** A duration in hours as a line states it: up to one decimal, without a decimal point for whole hours. */
 export function displayHours(ms) {
   const hours = Math.round((ms / HOUR_MS) * 10) / 10;
