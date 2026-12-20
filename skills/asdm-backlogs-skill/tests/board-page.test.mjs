@@ -492,6 +492,24 @@ test('页面：the first entry that can be started is the first row that is read
   assert.equal(nextRow([row(false, false)]), null);
 });
 
+test('页面：the plan page does not show what can be started now — the list stands on the page of a requirement alone', () => {
+  // The list names the tasks and Hotfix entries of the whole workspace, whatever plan is selected: on the plan page it had no relation to what the page shows.
+  const context = {
+    state: { workspace: { name: 'ws' }, plan: null, backlogs: [] },
+    h: fakeH,
+    workspaceHead: () => ({ tag: 'header', attrs: { 'data-testid': 'workspace-head' }, children: [] }),
+    nextPanel: () => ({ tag: 'section', attrs: { 'data-testid': 'next-panel' }, children: [] }),
+    planPane: () => ({ tag: 'nav', attrs: {}, children: [] }),
+    requirementsPane: () => ({ tag: 'section', attrs: {}, children: [] }),
+    selectedPlan: () => null,
+  };
+  const page = vm.runInNewContext(`(${partOf('function planView() {', '}')})`, context)();
+  assert.deepEqual(page.children.map((child) => child.attrs['data-testid'] ?? child.tag), ['workspace-head', 'split']);
+  // The page of a requirement keeps the list: its function is declared once and called once.
+  assert.equal(source.match(/nextPanel\(\)/g).length, 2);
+  assert.match(partOf('function detailView(requirement) {', '}'), /\n\s*nextPanel\(\),/);
+});
+
 test('页面：a text shows every line with its number, and says so above its lines when it was cut off', () => {
   const textBody = vm.runInNewContext(`(${partOf('function textBody(doc) {', '}')})`, { h: fakeH, t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`, svgIcon: (icon) => ({ icon }), ICONS: { warning: 'warning' } });
   const whole = textBody({ text: 'first\nsecond\n', truncated: false });

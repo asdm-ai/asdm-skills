@@ -951,13 +951,16 @@ function workspaceHead(workspace) {
  * The plan page, drawn like the page of a requirement: the head names the
  * workspace with its statistics; below it the plans stand at the left and
  * the requirements of the plan that is selected at the right. The forms —
- * a plan, the workspace, a new requirement — open in the modal window.
+ * a plan, the workspace, a new requirement — open in the modal window. What
+ * can be started now is not shown here: that list names the entries of the
+ * whole workspace, whatever plan is selected, and stands on the page of a
+ * requirement alone.
  */
 function planView() {
   const workspace = state.workspace;
   // A plan that is gone — removed while it was selected — is replaced by the requirements that are not scheduled.
   if (state.plan !== null && !state.backlogs.some((plan) => plan.id === state.plan)) state.plan = null;
-  return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), nextPanel(), h('div', { class: 'split', 'data-testid': 'split' }, planPane(), requirementsPane(selectedPlan())));
+  return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), h('div', { class: 'split', 'data-testid': 'split' }, planPane(), requirementsPane(selectedPlan())));
 }
 
 /**
@@ -1186,10 +1189,12 @@ function fileList(entry) {
 
 /**
  * The entries that can be started now — as the `next` command lists them —
- * on the plan page and on the page of a requirement: the code and the title
+ * on the page of a requirement, above its entries: the code and the title
  * of each, the plan its requirement is in, its estimate and what it depends
- * on. A click opens the page of the entry. An entry in progress is not
- * listed, so that two agents do not claim the same entry.
+ * on. The list is that of the whole workspace — it does not follow the
+ * requirement of the page nor the entry selected. A click opens the page of
+ * the entry. An entry in progress is not listed, so that two agents do not
+ * claim the same entry.
  */
 function nextPanel() {
   const entries = state.tree?.next ?? [];
@@ -1388,7 +1393,7 @@ function detailView(requirement) {
     ),
     // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
     requirementToolbar(requirement),
-    // What can be started now stands above the entries, as on the plan page.
+    // What can be started now stands above the entries; the plan page does without it.
     nextPanel(),
     // By default the entries are the list; once a document was opened, they shrink into a tree at the left and the document stands at the right.
     state.doc === null

@@ -6,6 +6,13 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Changed / 变更
+
+- The plan page of the board no longer shows the entries that can be started now: that list names the tasks and Hotfix entries of the whole workspace, whatever plan is selected, so it stood on the plan page without a relation to it. It stays on the page of a requirement, above its entries (REQ000 HOTFIX20).
+  看板的计划页面不再显示现在可以开始的条目：这份列表列出的是整个工作区的任务与 Hotfix 条目，与选中的计划无关，放在计划页面上没有对应关系；它保留在需求页面上，位于条目之上（REQ000 的 HOTFIX20）。
+
 ## [0.1.20261220-2] - 2026-12-20
 
 ### Added / 新增
