@@ -213,6 +213,29 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
   assert.equal(result.headers['cache-control'], 'no-store');
 });
 
+test('读取：an inserted feature comes after the feature it follows in the tree, whatever its sequence number', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, suite, workspace } = await setup(t);
+  // A feature document of the feature `code` with a task and a step, for the feature number `n` with the letter `letter` of an inserted feature.
+  const document = (code, n, letter, title) => FEATURE.replaceAll('TASK1.', `TASK${n}${letter}.`).replaceAll('STEP1.', `STEP${n}${letter}.`).replace('特性 1：登录', `特性 ${code}：${title}`);
+  // Two features inserted after FT01 and the feature FT02.
+  writeFileSync(join(suite, 'REQ001-FT02-other.md'), document('FT02', 2, '', '另一个'));
+  writeFileSync(join(suite, 'REQ001-FT01B-more.md'), document('FT01B', 1, 'B', '再插入'));
+  writeFileSync(join(suite, 'REQ001-FT01A-extra.md'), document('FT01A', 1, 'A', '插入'));
+  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  // `ft create --after` registers an inserted feature with the sequence number of the feature it follows.
+  for (const [code, seq] of [['FT02', 2], ['FT01A', 1], ['FT01B', 1]]) changeRow(workspace.db, 'item', workspace.db.prepare('SELECT id FROM item WHERE code = ?').get(code).id, { seq });
+  const result = await callApi(board, '/api/tree');
+  assert.equal(result.status, 200, result.text);
+  const [requirement] = result.json.requirements;
+  assert.deepEqual(requirement.features.map((feature) => feature.code), ['FT01', 'FT01A', 'FT01B', 'FT02']);
+  assert.deepEqual(requirement.features.map((feature) => [feature.tasks[0].code, feature.tasks[0].steps[0].code]), [
+    ['TASK1.1', 'STEP1.1.1'],
+    ['TASK1A.1', 'STEP1A.1.1'],
+    ['TASK1B.1', 'STEP1B.1.1'],
+    ['TASK2.1', 'STEP2.1.1'],
+  ]);
+});
+
 test('写入：POST /api/status changes the status line of the document and keeps the rest of it', { skip: NEEDS_SQLITE }, async (t) => {
   const { root, board, feature, plan, read, data } = await setup(t);
   const result = await setStatus(board, 'TASK1.1', 'doing');

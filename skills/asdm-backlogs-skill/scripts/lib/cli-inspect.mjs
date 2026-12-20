@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { assignBacklog, createBacklog, listBacklogs } from './backlogs.mjs';
 import { isReservation, requirementByCode, slugOfReservation } from './cli-create.mjs';
 import { childItem, ISSUE_LINES, missingOf } from './cli-sync.mjs';
-import { formatCode, kindOfCode, mustParseCode } from './codes.mjs';
+import { compareItems, formatCode, kindOfCode, mustParseCode } from './codes.mjs';
 import { scanSuite, statusFromWords } from './docs.mjs';
 import { CommandError, parseOptions, usage } from './options.mjs';
 import { storePath } from './paths.mjs';
@@ -254,8 +254,8 @@ export function list({ args = [], cwd, stdout }) {
       if (!children.has(item.parent_id)) children.set(item.parent_id, []);
       children.get(item.parent_id).push(item);
     }
-    // The features of a requirement come first, then its Hotfix entries; inside each by their sequence, then by their code.
-    for (const group of children.values()) group.sort((a, b) => (a.kind === 'hotfix') - (b.kind === 'hotfix') || (a.seq ?? 0) - (b.seq ?? 0) || a.code.localeCompare(b.code));
+    // The features of a requirement come first, then its Hotfix entries; inside each group by their code, whatever sequence number they were registered with.
+    for (const group of children.values()) group.sort((a, b) => (a.kind === 'hotfix') - (b.kind === 'hotfix') || compareItems(a, b));
     const counts = { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 };
     const lines = [];
     const walk = (item, depth) => {

@@ -10,7 +10,7 @@ import { assignBacklog, backlogOf, checkedName, createBacklog, listBacklogs, ord
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
 import { suitesOf, titlesOf } from '../cli-inspect.mjs';
 import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
-import { kindOfCode } from '../codes.mjs';
+import { compareItems, kindOfCode } from '../codes.mjs';
 import { findSuiteEntry, scanSuite } from '../docs.mjs';
 import { ensureDataIgnored } from '../manifest.mjs';
 import { CommandError, parseOptions } from '../options.mjs';
@@ -202,7 +202,8 @@ function tree(ctx) {
     if (!children.has(item.parent_id)) children.set(item.parent_id, []);
     children.get(item.parent_id).push(item);
   }
-  for (const group of children.values()) group.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.code.localeCompare(b.code));
+  // The entries under a requirement come by their code, whatever sequence number they were registered with.
+  for (const group of children.values()) group.sort(compareItems);
   const kids = (id) => children.get(id) ?? [];
   const view = (item) => ({
     id: item.id,

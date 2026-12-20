@@ -157,6 +157,21 @@ export function compareCodes(a, b) {
 }
 
 /**
+ * Compares two entries of the tracking store — rows that carry a kind, a
+ * code and a sequence number — in the order the board and `list` show them.
+ * A requirement comes by its sequence number, which `order` sets as the
+ * priority of the moment, and by its code when the numbers are equal or
+ * missing. Every other entry comes by `compareCodes`, whatever sequence
+ * number it was registered with: a feature that was inserted after another
+ * one (`FT04A`) then follows that feature and precedes the next one, as do
+ * its tasks and steps.
+ */
+export function compareItems(a, b) {
+  if (a.kind === 'req' && b.kind === 'req') return (a.seq ?? 0) - (b.seq ?? 0) || compareCodes(a.code, b.code);
+  return compareCodes(a.code, b.code);
+}
+
+/**
  * The letter for a feature that is inserted after the features of one number:
  * the one after the largest letter in `used`, `A` when there is none — a
  * letter is not handed out twice. An error when `Z` is taken.

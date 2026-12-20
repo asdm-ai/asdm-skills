@@ -249,6 +249,38 @@ test('列表：a requirement in a plan is listed with the name of the plan, one 
   assert.equal((await call(workspace.root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始');
 });
 
+// A feature document of the suite of the workspace: the feature `code` with the title `title`, a task and a step, as `ft create` writes it for the feature number `n` with the letter `letter` of an inserted feature.
+function featureDocument(code, n, letter, title) {
+  return FEATURE.replaceAll('TASK1.', `TASK${n}${letter}.`).replaceAll('STEP1.', `STEP${n}${letter}.`).replace('特性 1：登录', `特性 ${code}：${title}`);
+}
+
+test('列表：inserted features are listed by their code, whatever sequence number they were registered with', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  // Two features inserted after FT01 and the feature FT02.
+  writeFileSync(join(workspace.suite, 'REQ001-FT02-other.md'), featureDocument('FT02', 2, '', '另一个'));
+  writeFileSync(join(workspace.suite, 'REQ001-FT01B-more.md'), featureDocument('FT01B', 1, 'B', '再插入'));
+  writeFileSync(join(workspace.suite, 'REQ001-FT01A-extra.md'), featureDocument('FT01A', 1, 'A', '插入'));
+  await workspace.sync();
+  // `ft create --after` registers an inserted feature with the sequence number of the feature it follows.
+  const db = openDatabase(workspace.store);
+  try {
+    for (const [code, seq] of [['FT02', 2], ['FT01A', 1], ['FT01B', 1]]) changeRow(db, 'item', db.prepare('SELECT id FROM item WHERE code = ?').get(code).id, { seq });
+  } finally {
+    db.close();
+  }
+  const result = await call(workspace.root, ['list', '--req', 'REQ001']);
+  assert.equal(result.code, 0, result.stderr);
+  const codes = result.stdout.split('\n').map((line) => /^\s*(\S+)\s{2}/.exec(line)?.[1]).filter(Boolean);
+  assert.deepEqual(codes, [
+    'REQ001',
+    'FT01', 'TASK1.1', 'STEP1.1.1',
+    'FT01A', 'TASK1A.1', 'STEP1A.1.1',
+    'FT01B', 'TASK1B.1', 'STEP1B.1.1',
+    'FT02', 'TASK2.1', 'STEP2.1.1',
+  ]);
+  assert.match(result.stdout, /共 13 个条目：需求 1、特性 4、任务 4、步骤 4。\n$/);
+});
+
 test('重新编号：the directory and the files are renamed, the store follows and the links stay', { skip: NEEDS_SQLITE }, async (t) => {
   const workspace = await setup(t);
   const byCode = (code) => workspace.items().find((item) => item.code === code && item.kind !== 'req' && item.kind !== 'ft');
