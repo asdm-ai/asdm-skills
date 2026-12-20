@@ -182,3 +182,32 @@ test('关联：a file no convention covers is linked by a command and unlinked a
   assert.equal(linksOf(suite, 'TASK1.2', 'explicit').length, 1);
   assert.equal(linksOf(suite, 'TASK1.2', 'explicit')[0].deleted_at, null);
 });
+
+test('关联：check leaves out a file or a directory of the suite that no convention covers once a command linked it, and reports it again once the link is taken away', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const stray = put(suite, 'stray.txt');
+  // A directory no convention covers is reported as a whole, not entered.
+  put(suite, 'artifacts/FT01/unknown/x.txt');
+  const unknownDir = `${SUITE}/artifacts/FT01/unknown`;
+  const word = '无法归属的文件或目录，不在目录约定覆盖的范围内；用 asdm-backlogs attach 登记';
+  const reported = (out) => out.split("\n").filter((line) => line.includes(word)).map((line) => line.slice(2, -word.length - 1)).sort(byText);
+  const both = [stray, unknownDir].sort(byText);
+  // What no convention covers is reported until a command links it.
+  const before = await suite.run(['check']);
+  assert.equal(before.code, 1);
+  assert.deepEqual(reported(before.stdout), both);
+  for (const path of [stray, unknownDir]) assert.equal((await suite.run(['attach', 'REQ001', path])).code, 0);
+  const after = await suite.run(['check']);
+  assert.equal(after.code, 0, after.stdout);
+  assert.deepEqual(reported(after.stdout), []);
+  // A run of sync leaves the links of a command alone, and the report stays clear.
+  assert.equal((await suite.run(['sync'])).code, 0);
+  assert.deepEqual(reported((await suite.run(['check'])).stdout), []);
+  const files = await suite.run(['files', 'REQ001']);
+  for (const path of [stray, unknownDir]) assert.ok(files.stdout.includes(`- ${path}（`), path);
+  // What a command linked is unlinked by a command: the report names it again.
+  for (const path of [stray, unknownDir]) assert.equal((await suite.run(['detach', 'REQ001', path])).code, 0);
+  const again = await suite.run(['check']);
+  assert.equal(again.code, 1);
+  assert.deepEqual(reported(again.stdout), both);
+});

@@ -219,7 +219,9 @@ export function scanSuiteFiles(root, suitePath) {
 /**
  * The rows of `item_file` a requirement suite calls for: one per file the
  * convention covers, and one per link in a Markdown document that reaches a
- * file of the requirement suites. `requirement` is the item of the
+ * file of the requirement suites. What no convention covers is told apart:
+ * it is attributed once a command linked it — `attach` is the way `check`
+ * names —, and is unattributed otherwise. `requirement` is the item of the
  * requirement; `itemByPath` tells the entry a document belongs to.
  */
 export function expectedFiles(db, root, suitePath) {
@@ -238,6 +240,8 @@ export function expectedFiles(db, root, suitePath) {
       if (convention.type === 'doc' || convention.type === 'report') documents.set(path, convention.itemId);
     } else unattributed.push(path);
   }
+  // A file or a directory no convention covers belongs to an entry once a command linked it; the report leaves it out from then on.
+  const linked = new Set(db.prepare("SELECT path FROM item_file WHERE source = 'explicit' AND deleted_at IS NULL").all().map((row) => row.path));
   // The links of the documents: the entry of the document depends on the file that is linked.
   for (const [document, itemId] of documents) {
     let text;
@@ -260,7 +264,7 @@ export function expectedFiles(db, root, suitePath) {
       rows.push({ path, source: 'link', referrer: document, itemId, role: convention?.role ?? 'evidence', type: typeOfFile(path) });
     }
   }
-  return { rows, unattributed, broken, pointers };
+  return { rows, unattributed: unattributed.filter((path) => !linked.has(path)), broken, pointers };
 }
 
 /**

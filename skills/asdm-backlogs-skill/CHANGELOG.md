@@ -13,6 +13,11 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
 - The plan page of the board no longer shows the entries that can be started now: that list names the tasks and Hotfix entries of the whole workspace, whatever plan is selected, so it stood on the plan page without a relation to it. It stays on the page of a requirement, above its entries (REQ000 HOTFIX20).
   看板的计划页面不再显示现在可以开始的条目：这份列表列出的是整个工作区的任务与 Hotfix 条目，与选中的计划无关，放在计划页面上没有对应关系；它保留在需求页面上，位于条目之上（REQ000 的 HOTFIX20）。
 
+### Fixed / 修复
+
+- `check` no longer reports a file or a directory of a requirement suite that no convention covers once it was linked to an entry with `attach`: the report named `attach` as the way to attribute the file, but went on listing it and ended with exit code 1 (REQ000 HOTFIX21).
+  `check` 不再把已经用 `attach` 登记到条目上的文件或目录报告为「无法归属」：此前的报告一边指明用 `attach` 登记，一边继续列出它，并以退出码 1 结束（REQ000 的 HOTFIX21）。
+
 ## [0.1.20261220-2] - 2026-12-20
 
 ### Added / 新增
