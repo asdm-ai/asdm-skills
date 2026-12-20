@@ -973,6 +973,13 @@ select {
   user-select: none;
 }
 
+/* The name of the switch keeps its picture and its text centred on one line. */
+.switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .switch input {
   position: absolute;
   width: 1px;
@@ -1452,8 +1459,17 @@ select {
 
 .doc-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+/* The parts of the title of a document — the picture of the entry with its code, the picture of the file with its name — keep their picture and their text centred on one line. */
+.doc-title .code,
+.doc-title .doc-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
 
