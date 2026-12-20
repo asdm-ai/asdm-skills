@@ -5,17 +5,18 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { changeRow, getMeta, getRow, insertRow, listRows, newGuid, openDatabase, readMeta, setMeta, TABLES, transaction } from '../scripts/lib/schema.mjs';
+import { changeRow, getMeta, getRow, insertRow, listRows, newGuid, nowIso, openDatabase, readMeta, setMeta, TABLES, transaction } from '../scripts/lib/schema.mjs';
 import { addBacklog, addItem, assign, link, NEEDS_SQLITE, openStore } from './helpers.mjs';
 
 test('the five tables and their indexes are created', { skip: NEEDS_SQLITE }, () => {
   const db = openStore();
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name);
   assert.deepEqual(tables, [...TABLES].sort());
-  assert.equal(TABLES.length, 5);
+  assert.deepEqual([...TABLES].sort(), ['backlog', 'backlog_item', 'event', 'item', 'item_file', 'link', 'meta', 'work_log']);
+  assert.equal(TABLES.length, 8);
   const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name").all().map((row) => row.name);
-  assert.deepEqual(indexes, ['backlog_item_item', 'backlog_item_open', 'item_child_code', 'item_parent', 'item_req_code', 'item_root', 'link_to']);
-  assert.equal(readMeta(db).schema_version, '3');
+  assert.deepEqual(indexes, ['backlog_item_item', 'backlog_item_open', 'event_at', 'event_item', 'item_child_code', 'item_file_live', 'item_file_path', 'item_parent', 'item_req_code', 'item_root', 'link_to', 'work_log_item', 'work_log_open']);
+  assert.equal(readMeta(db).schema_version, '4');
 });
 
 test('a duplicate requirement code is rejected', { skip: NEEDS_SQLITE }, () => {
@@ -72,7 +73,7 @@ test('meta values are written, replaced and read back', { skip: NEEDS_SQLITE }, 
   setMeta(db, 'lang', 'zh-CN');
   setMeta(db, 'mode', 'personal');
   setMeta(db, 'lang', 'en-US');
-  assert.deepEqual(readMeta(db), { lang: 'en-US', mode: 'personal', schema_version: '3' });
+  assert.deepEqual(readMeta(db), { lang: 'en-US', mode: 'personal', schema_version: '4' });
 });
 
 test('an unknown kind, status, type or link type is rejected', { skip: NEEDS_SQLITE }, () => {
@@ -123,7 +124,7 @@ test('a store in a file is created with its directory', { skip: NEEDS_SQLITE }, 
 
 test('版本 2：a new store is of version 2 and holds a Hotfix entry with its verification steps', { skip: NEEDS_SQLITE }, () => {
   const db = openStore();
-  assert.equal(getMeta(db, 'schema_version'), '3');
+  assert.equal(getMeta(db, 'schema_version'), '4');
   const requirement = addItem(db, { code: 'REQ001' });
   const entry = addItem(db, { kind: 'hotfix', code: 'HOTFIX1', rootId: requirement.id, parentId: requirement.id });
   assert.equal(entry.kind, 'hotfix');
@@ -157,7 +158,7 @@ function asVersion1(file) {
     db.exec('PRAGMA foreign_keys = OFF');
     transaction(db, () => {
       db.exec(ITEM_VERSION_1);
-      db.exec('INSERT INTO item_old SELECT * FROM item');
+      db.exec('INSERT INTO item_old SELECT id, kind, parent_id, root_id, code, path, seq, status, doc_status, rev, deleted_at, created_at, updated_at FROM item');
       db.exec('DROP TABLE item');
       db.exec('ALTER TABLE item_old RENAME TO item');
     });
@@ -193,7 +194,7 @@ function asVersion2(file) {
   }
 }
 
-test('迁移：a store of version 2 is brought to version 3 when it is opened for writing: the plans lose their kind and gain a description and a period', { skip: NEEDS_SQLITE }, (t) => {
+test('迁移：a store of version 2 is brought to the version this skill reads when it is opened for writing: the plans lose their kind and gain a description and a period', { skip: NEEDS_SQLITE }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'asdm-backlogs-schema-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'backlogs.db');
@@ -204,10 +205,10 @@ test('迁移：a store of version 2 is brought to version 3 when it is opened fo
   db.close();
   asVersion2(file);
   // Opened for reading only, the store of version 2 is refused with a hint.
-  assert.throws(() => openDatabase(file, { readOnly: true }), /schema version 2; this version of the skill reads version 3\. Run `asdm-backlogs sync` once/);
+  assert.throws(() => openDatabase(file, { readOnly: true }), /schema version 2; this version of the skill reads version 4\. Run `asdm-backlogs sync` once/);
   db = openDatabase(file);
   try {
-    assert.equal(getMeta(db, 'schema_version'), '3');
+    assert.equal(getMeta(db, 'schema_version'), '4');
     const plan = getRow(db, 'backlog', backlog.id);
     // The plan keeps what it held, starts without a description and without a period, and has no kind any more.
     assert.deepEqual(Object.keys(plan), ['id', 'name', 'description', 'starts_on', 'ends_on', 'status', 'rev', 'created_at', 'updated_at', 'deleted_at']);
@@ -237,15 +238,15 @@ test('迁移：a store of version 1 is brought to the version this skill reads w
   db.close();
   asVersion1(file);
   // Opened for reading only, the store of version 1 is refused with a hint.
-  assert.throws(() => openDatabase(file, { readOnly: true }), /schema version 1; this version of the skill reads version 3\. Run `asdm-backlogs sync` once/);
+  assert.throws(() => openDatabase(file, { readOnly: true }), /schema version 1; this version of the skill reads version 4\. Run `asdm-backlogs sync` once/);
   db = openDatabase(file);
   try {
-    assert.equal(getMeta(db, 'schema_version'), '3');
+    assert.equal(getMeta(db, 'schema_version'), '4');
     assert.deepEqual(listRows(db, 'item'), before);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
     assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
     const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name").all().map((row) => row.name);
-    assert.deepEqual(indexes, ['backlog_item_item', 'backlog_item_open', 'item_child_code', 'item_parent', 'item_req_code', 'item_root', 'link_to']);
+    assert.deepEqual(indexes, ['backlog_item_item', 'backlog_item_open', 'event_at', 'event_item', 'item_child_code', 'item_file_live', 'item_file_path', 'item_parent', 'item_req_code', 'item_root', 'link_to', 'work_log_item', 'work_log_open']);
     // The records of the other tables still name the items, and the kind `hotfix` is accepted now.
     assert.deepEqual(db.prepare('SELECT item_id FROM backlog_item').all().map((row) => row.item_id), [requirement.id]);
     const entry = addItem(db, { kind: 'hotfix', code: 'HOTFIX1', rootId: requirement.id, parentId: requirement.id });
@@ -258,7 +259,132 @@ test('迁移：a store of version 1 is brought to the version this skill reads w
   db = openDatabase(file);
   try {
     assert.equal(listRows(db, 'item').length, before.length + 1);
-    assert.equal(getMeta(db, 'schema_version'), '3');
+    assert.equal(getMeta(db, 'schema_version'), '4');
+  } finally {
+    db.close();
+  }
+});
+
+// The item table as version 3 of the skill wrote it: without the columns that version 4 adds.
+const ITEM_VERSION_3 = `  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL CHECK (kind IN ('req', 'ft', 'task', 'step', 'hotfix')),
+  parent_id  TEXT REFERENCES item (id),
+  root_id    TEXT NOT NULL REFERENCES item (id),
+  code       TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  seq        INTEGER,
+  status     TEXT NOT NULL CHECK (status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
+  doc_status TEXT CHECK (doc_status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
+  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
+  deleted_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL`;
+
+/** Turns the store at `file` into one of version 3, as an earlier version of the skill left it: the items have none of the columns of version 4, and the store has no events, no work sessions and no files of an item. */
+function asVersion3(file) {
+  const db = openDatabase(file);
+  try {
+    db.exec('PRAGMA foreign_keys = OFF');
+    transaction(db, () => {
+      db.exec(`CREATE TABLE item_old (${ITEM_VERSION_3})`);
+      db.exec('INSERT INTO item_old SELECT id, kind, parent_id, root_id, code, path, seq, status, doc_status, rev, deleted_at, created_at, updated_at FROM item');
+      db.exec('DROP TABLE item');
+      db.exec('ALTER TABLE item_old RENAME TO item');
+      db.exec('DROP TABLE item_file');
+      db.exec('DROP TABLE work_log');
+      db.exec('DROP TABLE event');
+    });
+    setMeta(db, 'schema_version', '3');
+  } finally {
+    db.close();
+  }
+}
+
+const TRACKING_COLUMNS = ['estimate_hours', 'planned_start_at', 'planned_end_at', 'reviewed_at', 'started_at', 'done_at'];
+
+test('版本 4：a new store is of version 4; the items have the columns of version 4 and the store holds the events, the work sessions and the files of an item', { skip: NEEDS_SQLITE }, () => {
+  const db = openStore();
+  assert.equal(getMeta(db, 'schema_version'), '4');
+  const requirement = addItem(db, { code: 'REQ001' });
+  // The columns of version 4 start out empty.
+  assert.deepEqual(Object.fromEntries(TRACKING_COLUMNS.map((column) => [column, requirement[column]])), Object.fromEntries(TRACKING_COLUMNS.map((column) => [column, null])));
+  const at = nowIso();
+  const event = insertRow(db, 'event', { id: newGuid(), item_id: requirement.id, kind: 'status', from_status: 'todo', to_status: 'doing', at, actor: 'agent', source: 'cli' });
+  assert.deepEqual([event.rev, event.session_id, event.reason], [1, null, null]);
+  assert.throws(() => insertRow(db, 'event', { id: newGuid(), item_id: requirement.id, kind: 'later', at, actor: 'agent', source: 'cli' }), /CHECK constraint failed/);
+  assert.throws(() => insertRow(db, 'event', { id: newGuid(), item_id: requirement.id, kind: 'status', to_status: 'open', at, actor: 'agent', source: 'cli' }), /CHECK constraint failed/);
+  assert.throws(() => insertRow(db, 'event', { id: newGuid(), item_id: requirement.id, kind: 'status', at, actor: 'robot', source: 'cli' }), /CHECK constraint failed/);
+  assert.throws(() => insertRow(db, 'event', { id: newGuid(), item_id: requirement.id, kind: 'status', at, actor: 'agent', source: 'mail' }), /CHECK constraint failed/);
+  assert.throws(() => insertRow(db, 'event', { id: newGuid(), item_id: newGuid(), kind: 'status', at, actor: 'agent', source: 'cli' }), /FOREIGN KEY constraint failed/);
+  const work = insertRow(db, 'work_log', { id: newGuid(), item_id: requirement.id, actor: 'agent', source: 'cli', started_at: at });
+  assert.deepEqual([work.ended_at, work.note, work.rev], [null, '', 1]);
+  assert.throws(() => insertRow(db, 'work_log', { id: newGuid(), item_id: requirement.id, actor: 'robot', source: 'cli', started_at: at }), /CHECK constraint failed/);
+  const file = insertRow(db, 'item_file', { id: newGuid(), item_id: requirement.id, path: 'a.png', type: 'image', role: 'evidence', source: 'explicit' });
+  assert.deepEqual([file.referrer, file.rev, file.deleted_at], ['', 1, null]);
+  assert.throws(() => insertRow(db, 'item_file', { id: newGuid(), item_id: requirement.id, path: 'b.txt', type: 'text', role: 'evidence', source: 'explicit' }), /CHECK constraint failed/);
+  assert.throws(() => insertRow(db, 'item_file', { id: newGuid(), item_id: requirement.id, path: 'b.txt', type: 'evidence', role: 'proof', source: 'explicit' }), /CHECK constraint failed/);
+  assert.throws(() => insertRow(db, 'item_file', { id: newGuid(), item_id: requirement.id, path: 'b.txt', type: 'evidence', role: 'evidence', source: 'guess' }), /CHECK constraint failed/);
+  // A file is linked to an item once — for each document that refers to it.
+  assert.throws(() => insertRow(db, 'item_file', { id: newGuid(), item_id: requirement.id, path: 'a.png', type: 'image', role: 'evidence', source: 'link' }), /UNIQUE constraint failed: item_file\.item_id, item_file\.path, item_file\.referrer/);
+  insertRow(db, 'item_file', { id: newGuid(), item_id: requirement.id, path: 'a.png', type: 'image', role: 'evidence', source: 'link', referrer: 'REQ001-Plan.md' });
+  // Once the link is marked as deleted, the file can be linked again.
+  changeRow(db, 'item_file', file.id, { deleted_at: at });
+  insertRow(db, 'item_file', { id: newGuid(), item_id: requirement.id, path: 'a.png', type: 'image', role: 'evidence', source: 'explicit' });
+});
+
+test('迁移：a store of version 3 is brought to version 4 when it is opened for writing: the items gain the columns of version 4 and keep their records', { skip: NEEDS_SQLITE }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'asdm-backlogs-schema-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'backlogs.db');
+  let db = openDatabase(file);
+  const requirement = addItem(db, { code: 'REQ001' });
+  const task = changeRow(db, 'item', addItem(db, { kind: 'task', code: 'TASK1.1', rootId: requirement.id, parentId: requirement.id }).id, { status: 'done' });
+  const backlog = addBacklog(db, { name: '迭代 1' });
+  assign(db, backlog.id, requirement.id);
+  link(db, task.id, requirement.id);
+  const before = listRows(db, 'item');
+  db.close();
+  asVersion3(file);
+  // Opened for reading only, the store of version 3 is refused with a hint.
+  assert.throws(() => openDatabase(file, { readOnly: true }), /schema version 3; this version of the skill reads version 4\. Run `asdm-backlogs sync` once/);
+  db = openDatabase(file);
+  try {
+    assert.equal(getMeta(db, 'schema_version'), '4');
+    const after = listRows(db, 'item');
+    assert.equal(after.length, before.length);
+    for (const [index, row] of after.entries()) {
+      const tracking = Object.fromEntries(TRACKING_COLUMNS.map((column) => [column, row[column]]));
+      const record = Object.fromEntries(Object.entries(row).filter(([column]) => !TRACKING_COLUMNS.includes(column)));
+      assert.deepEqual(record, Object.fromEntries(Object.entries(before[index]).filter(([column]) => !TRACKING_COLUMNS.includes(column))));
+      // The columns of version 4 start out empty — also the time of completion of the item that was completed before.
+      assert.deepEqual(Object.values(tracking), TRACKING_COLUMNS.map(() => null));
+    }
+    assert.equal(after[1].status, 'done');
+    // The columns of version 4 follow the columns of version 3, in their order.
+    assert.deepEqual(Object.keys(after[1]).slice(-TRACKING_COLUMNS.length), TRACKING_COLUMNS);
+    // The tables of version 4 are there and empty; the records of the other tables still name the items.
+    for (const table of ['event', 'work_log', 'item_file']) assert.deepEqual(listRows(db, table), []);
+    assert.deepEqual(db.prepare('SELECT item_id, backlog_id FROM backlog_item').all().map((row) => ({ ...row })), [{ item_id: requirement.id, backlog_id: backlog.id }]);
+    assert.equal(listRows(db, 'link').length, 1);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+    const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name").all().map((row) => row.name);
+    assert.deepEqual(indexes, ['backlog_item_item', 'backlog_item_open', 'event_at', 'event_item', 'item_child_code', 'item_file_live', 'item_file_path', 'item_parent', 'item_req_code', 'item_root', 'link_to', 'work_log_item', 'work_log_open']);
+    // The columns that were added are written to from now on.
+    const changed = changeRow(db, 'item', task.id, { estimate_hours: 2.5, started_at: '2026-12-20T01:00:00.000Z', done_at: '2026-12-20T02:00:00.000Z' });
+    assert.deepEqual([changed.estimate_hours, changed.started_at, changed.done_at, changed.rev], [2.5, '2026-12-20T01:00:00.000Z', '2026-12-20T02:00:00.000Z', 3]);
+    insertRow(db, 'event', { id: newGuid(), item_id: task.id, kind: 'estimate', at: nowIso(), actor: 'agent', source: 'cli' });
+    assert.equal(listRows(db, 'event').length, 1);
+  } finally {
+    db.close();
+  }
+  // Opening it again does not change anything.
+  db = openDatabase(file);
+  try {
+    assert.equal(getMeta(db, 'schema_version'), '4');
+    assert.equal(listRows(db, 'item').length, before.length);
+    assert.equal(getRow(db, 'item', task.id).estimate_hours, 2.5);
+    assert.equal(listRows(db, 'event').length, 1);
   } finally {
     db.close();
   }
