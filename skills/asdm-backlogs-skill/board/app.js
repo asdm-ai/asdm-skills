@@ -351,6 +351,7 @@ function moveMenu(requirement) {
  */
 function requirementRow(requirement, index, list) {
   const { progress } = requirement;
+  const work = workOf(requirement);
   const open = () => {
     if (requirement.reserved) return;
     navigate(routeOf(requirement.code));
@@ -364,9 +365,9 @@ function requirementRow(requirement, index, list) {
       'data-status': requirement.status,
       tabindex: '0',
       'aria-label': `${requirement.code} ${requirement.title ?? t('reserved', { slug: requirement.slug })}`,
-      // A row is dragged from anywhere but its menu; the menu is used with the mouse itself.
+      // A row is dragged from anywhere on it.
       onmousedown: (event) => {
-        event.currentTarget.draggable = !event.target.closest('select');
+        event.currentTarget.draggable = true;
       },
       ondragstart: (event) => {
         event.dataTransfer.setData('text/plain', requirement.code);
@@ -399,9 +400,7 @@ function requirementRow(requirement, index, list) {
         event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
         reorder(draggedRequirement(event), requirement, above, list);
       },
-      onclick: (event) => {
-        if (!event.target.closest('select')) open();
-      },
+      onclick: () => open(),
       onkeydown: (event) => {
         if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault();
@@ -416,11 +415,43 @@ function requirementRow(requirement, index, list) {
       h('span', { class: 'with-icon grip', 'aria-hidden': 'true', title: t('dragHint') }, svgIcon(ICONS.grip)),
       h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word)),
       h('span', { class: 'code' }, requirement.code),
-      h('span', { class: 'title' }, requirement.title ?? (requirement.reserved ? t('reserved', { slug: requirement.slug }) : t('noTitle'))),
-      h('span', { class: 'progress-text' }, `${t('tasks', { done: progress.tasksDone, total: progress.tasks })} · ${t('steps', { done: progress.stepsDone, total: progress.steps })}`),
-      h('label', { class: 'move' }, h('span', { class: 'visually-hidden' }, t('moveTo')), svgIcon(ICONS.move), moveMenu(requirement)),
+      h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? (requirement.reserved ? t('reserved', { slug: requirement.slug }) : t('noTitle'))),
+      // The progress by steps: a bar that fills as the steps are done, and the count beside it.
+      h(
+        'span',
+        { class: 'req-progress', 'data-testid': 'req-progress' },
+        // A requirement without steps has no bar: there is nothing to fill.
+        progress.steps > 0 ? h('progress', { class: 'progress-bar', 'data-testid': 'progress-bar', max: String(progress.steps), value: String(progress.stepsDone), 'aria-label': t('steps', { done: progress.stepsDone, total: progress.steps }) }) : null,
+        h('span', { class: 'progress-text' }, t('steps', { done: progress.stepsDone, total: progress.steps })),
+      ),
+      h('span', { class: 'req-hours', 'data-testid': 'req-hours', title: t('statHours') }, t('unitHours', { hours: hoursText(work.hours) })),
+      h('span', { class: 'req-duration', 'data-testid': 'req-duration', title: t('statDuration') }, work.firstStartedAt === null ? '—' : t('unitDays', { days: daysText(work.firstStartedAt) })),
     ),
   );
+}
+
+/**
+ * The work done on a requirement: the hours worked on it and on the entries
+ * under it — the time of the agents —, and when its first task was started,
+ * from which its duration counts; `null` when no task was started yet.
+ */
+function workOf(requirement) {
+  const entries = [...requirement.features.flatMap((feature) => feature.tasks), ...(requirement.hotfixes ?? [])];
+  const started = entries.map((entry) => entry.startedAt).filter((at) => typeof at === 'string' && at !== '').sort();
+  return { hours: requirement.worked ?? 0, firstStartedAt: started[0] ?? null };
+}
+
+/** The days since a moment, as a line states them: up to one decimal. */
+function daysText(since, { now = Date.now() } = {}) {
+  return String(Math.max(0, Math.round(((now - new Date(since).getTime()) / DAY_MS) * 10) / 10));
+}
+
+/** The work done on the whole workspace: the hours worked on its requirements, and when the first task among them was started. */
+function workOfWorkspace() {
+  const requirements = state.tree.requirements.filter((requirement) => !requirement.reserved);
+  const works = requirements.map(workOf);
+  const started = works.map((work) => work.firstStartedAt).filter((at) => at !== null).sort();
+  return { hours: works.reduce((sum, work) => sum + work.hours, 0), firstStartedAt: started[0] ?? null };
 }
 
 /**
@@ -449,7 +480,8 @@ function requirementsHead() {
     h('span', { class: 'cell-code' }, t('columnCode')),
     h('span', { class: 'cell-title' }, t('columnRequirement')),
     h('span', { class: 'cell-progress' }, t('columnProgress')),
-    h('span', { class: 'cell-actions' }, t('columnActions')),
+    h('span', { class: 'cell-hours' }, t('columnHours')),
+    h('span', { class: 'cell-duration' }, t('columnDuration')),
   );
 }
 
@@ -937,11 +969,25 @@ function workspaceStats() {
   const requirements = state.tree.requirements.filter((requirement) => !requirement.reserved);
   const features = requirements.reduce((sum, requirement) => sum + requirement.features.length, 0);
   const tasks = requirements.reduce((sum, requirement) => sum + requirement.features.reduce((count, feature) => count + feature.tasks.length, 0), 0);
+  const work = workOfWorkspace();
   return [
     ['plan', t('statPlans'), state.backlogs.length],
     ['req', t('statRequirements'), requirements.length],
     ['ft', t('statFeatures'), features],
     ['task', t('statTasks'), tasks],
+    ['clock', t('statHours'), hoursText(work.hours)],
+    ['plan', t('statDuration'), work.firstStartedAt === null ? '—' : daysText(work.firstStartedAt)],
+  ];
+}
+
+/** The statistics of a requirement: its tasks and its steps, the hours the agents worked on it, and its duration. */
+function requirementStats(requirement) {
+  const work = workOf(requirement);
+  return [
+    ['task', t('statTasks'), `${requirement.progress.tasksDone}/${requirement.progress.tasks}`],
+    ['list', t('statSteps'), `${requirement.progress.stepsDone}/${requirement.progress.steps}`],
+    ['clock', t('statHours'), hoursText(work.hours)],
+    ['plan', t('statDuration'), work.firstStartedAt === null ? '—' : daysText(work.firstStartedAt)],
   ];
 }
 
@@ -1103,8 +1149,9 @@ function row(entry, level, children = []) {
   );
 }
 
-/** An hour in milliseconds. */
+/** An hour, and a day, in milliseconds. */
 const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 // How the service names a file that is the pointer of a Git LFS object which was not downloaded.
 const LFS_POINTER = 'lfs';
@@ -1433,7 +1480,7 @@ function detailView(requirement) {
         h('h1', {}, requirement.title ?? t('noTitle')),
         h('div', { class: `req-status status-${requirement.status}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
       ),
-      h('ul', { class: 'workspace-stats', 'data-testid': 'requirement-stats' }, stat('task', t('statTasks'), `${requirement.progress.tasksDone}/${requirement.progress.tasks}`), stat('list', t('statSteps'), `${requirement.progress.stepsDone}/${requirement.progress.steps}`)),
+      h('ul', { class: 'workspace-stats', 'data-testid': 'requirement-stats' }, requirementStats(requirement).map(([icon, label, value]) => stat(icon, label, value))),
     ),
     // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
     requirementToolbar(requirement),

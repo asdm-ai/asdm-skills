@@ -762,37 +762,89 @@ select {
   min-width: 0;
 }
 
+/* The progress by steps: a bar and the count of the steps; then the hours the agents worked and the duration. */
 .list-head .cell-progress,
-.level-req > .row-main .progress-text {
+.level-req > .row-main .req-progress {
   flex: 0 1 auto;
-  width: 176px;
-  min-width: 4rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  width: 188px;
+  min-width: 9rem;
   white-space: nowrap;
 }
 
-.list-head .cell-actions,
-.level-req > .row-main .move {
-  flex: 0 1 auto;
-  width: 195px;
-  min-width: 8rem;
+.req-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.level-req > .row-main .move select {
-  flex: 1;
-  min-width: 0;
-  max-width: none;
+.req-progress .progress-text {
+  flex: none;
 }
 
-/* When the pane is too narrow for every column, the progress is left out, the status is stated by its picture alone and the menu takes less room, so that the title keeps its place */
+/* The bar of the progress: the part of the steps that are done, in the colour of what is done. */
+.progress-bar {
+  flex: 1 1 auto;
+  width: 96px;
+  min-width: 2rem;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.progress-bar::-webkit-progress-bar {
+  border-radius: 3px;
+  background: var(--surface-2);
+}
+
+.progress-bar::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--done);
+}
+
+.progress-bar::-moz-progress-bar {
+  border-radius: 3px;
+  background: var(--done);
+}
+
+.list-head .cell-hours,
+.level-req > .row-main .req-hours {
+  flex: 0 0 auto;
+  width: 84px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.list-head .cell-duration,
+.level-req > .row-main .req-duration {
+  flex: 0 0 auto;
+  width: 72px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.list-head .cell-hours,
+.list-head .cell-duration {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.level-req > .row-main .req-hours,
+.level-req > .row-main .req-duration {
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* When the pane is too narrow for every column, the progress is left out, the status is stated by its picture alone and the hours and the duration take less room, so that the title keeps its place */
 .plan-requirements-body {
   container: requirements / inline-size;
 }
 
 @container requirements (max-width: 680px) {
   .list-head .cell-progress,
-  .level-req > .row-main .progress-text {
+  .level-req > .row-main .req-progress {
     display: none;
   }
 
@@ -811,9 +863,11 @@ select {
     display: none;
   }
 
-  .list-head .cell-actions,
-  .level-req > .row-main .move {
-    width: 9.5rem;
+  .list-head .cell-hours,
+  .level-req > .row-main .req-hours,
+  .list-head .cell-duration,
+  .level-req > .row-main .req-duration {
+    width: 5rem;
   }
 }
 

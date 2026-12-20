@@ -17,6 +17,50 @@ test('页面：the script of the page is whole — Node reads it to its end with
   assert.equal(checked.status, 0, checked.stderr);
 });
 
+test('页面：the script of the page runs from its first line to its last without naming something that is not there yet', async () => {
+  // A constant that is used at the top of the script before it is declared leaves the page blank: the browser stops at the first line. The script is run here once, against a page that answers anything, up to the point where it waits for the service.
+  const anything = new Proxy(function () {}, {
+    get: (_, key) => (key === Symbol.toPrimitive ? () => '' : key === 'then' ? undefined : anything),
+    apply: () => anything,
+    construct: () => anything,
+    set: () => true,
+  });
+  const unhandled = [];
+  const onUnhandled = (error) => unhandled.push(error);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    // What the script takes from the renderer of the documents stands for anything as well.
+    const imported = /^import \{ ([^}]+) \} from '[^']+';/m.exec(source)[1].split(',').map((name) => name.trim());
+    const run = vm.runInNewContext(`${source.replace(/^import \{ [^}]+ \} from '[^']+';\n/m, '').replace(/\nstart\(\);\s*$/, '\n')}\nstart`, {
+      ...Object.fromEntries(imported.map((name) => [name, anything])),
+      document: anything,
+      window: anything,
+      localStorage: anything,
+      navigator: anything,
+      sessionStorage: anything,
+      history: anything,
+      location: anything,
+      fetch: () => new Promise(() => {}),
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {},
+      URLSearchParams: class { get() { return null; } },
+      CSS: { escape: (text) => text },
+      AbortController,
+      URL,
+      performance,
+      console,
+    });
+    // The page starts and waits for the service; a rejection before that is a mistake of the script.
+    run().catch((error) => unhandled.push(error));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+  assert.deepEqual(unhandled.map((error) => String(error?.message ?? error)), []);
+});
+
 /** A declaration of the page as text: from `start` to the first line after it that is `end` on its own. */
 function partOf(start, end) {
   const from = source.indexOf(start);
@@ -729,6 +773,74 @@ test('页面：the Hotfix entries of a requirement are one node that folds like 
   assert.match(list, /'data-testid': 'hotfix' \}, h\('h2', \{ class: 'group-title' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), svgIcon\(ICONS\.hotfix\), t\('hotfix'\)\), h\('ol', \{ class: 'tree', hidden: hotfixGroup\.folded \}/);
   assert.match(partOf('function treePane(requirement) {', '}'), /'data-testid': 'tree-group' \}, h\('div', \{ class: 'tree-group-head' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), t\('hotfix'\)\), h\('ol', \{ class: 'children', hidden: hotfixGroup\.folded \}/);
   assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.group:not\(\.is-folded\) \.group-title \.fold::before/);
+});
+
+test('页面：the work on a requirement and on the workspace is stated as the hours the agents worked and the days since the first task was started; the list of the plan shows the progress by steps in a bar, with the hours and the duration beside it', () => {
+  const context = {
+    state: { backlogs: [], tree: { requirements: [] } },
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    h: fakeH,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+  };
+  context.TREE_WIDTH = undefined;
+  vm.runInNewContext(source.match(/\/\*\* An hour, and a day, in milliseconds\. \*\/\nconst HOUR_MS = [^\n]*\nconst DAY_MS = [^\n]*/)[0], context);
+  for (const [name, signature] of [
+    ['hoursText', 'const hoursText = '],
+    ['daysText', 'function daysText(since, { now = Date.now() } = {}) {'],
+    ['workOf', 'function workOf(requirement) {'],
+    ['workOfWorkspace', 'function workOfWorkspace() {'],
+    ['workspaceStats', 'function workspaceStats() {'],
+    ['requirementStats', 'function requirementStats(requirement) {'],
+  ]) {
+    context[name] = name === 'hoursText' ? vm.runInNewContext(`${source.match(/^const hoursText = .*$/m)[0]}\nhoursText`, context) : vm.runInNewContext(`(${partOf(signature, '}')})`, context);
+  }
+  const task = (startedAt) => ({ startedAt });
+  const requirement = {
+    code: 'REQ001',
+    reserved: false,
+    worked: 12.34,
+    startedAt: '2026-12-01T00:00:00.000Z',
+    progress: { tasks: 2, tasksDone: 1, steps: 10, stepsDone: 4 },
+    features: [{ tasks: [task('2026-12-18T08:00:00.000Z'), task(null)] }, { tasks: [task('2026-12-17T08:00:00.000Z')] }],
+    hotfixes: [{ startedAt: '2026-12-19T08:00:00.000Z' }],
+  };
+  // The hours are those worked on the requirement and the entries under it; the duration counts from the first task started, not from the requirement itself.
+  assert.deepEqual(JSON.parse(JSON.stringify(context.workOf(requirement))), { hours: 12.34, firstStartedAt: '2026-12-17T08:00:00.000Z' });
+  assert.deepEqual(JSON.parse(JSON.stringify(context.workOf({ ...requirement, worked: undefined, features: [{ tasks: [task(null)] }], hotfixes: [] }))), { hours: 0, firstStartedAt: null });
+  // The days since a moment: up to one decimal, never below zero.
+  assert.equal(context.daysText('2026-12-19T00:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '1.5');
+  assert.equal(context.daysText('2026-12-21T00:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '0');
+  // The statistics of a requirement: tasks, steps, the hours of the agents and the duration; without a start the duration is a dash.
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const statsOf = plain(context.requirementStats(requirement));
+  assert.deepEqual(statsOf.slice(0, 3), [
+    ['task', 'statTasks:', '1/2'],
+    ['list', 'statSteps:', '4/10'],
+    ['clock', 'statHours:', '12.3'],
+  ]);
+  // The duration is counted to the moment of the page, so it is a number of days and grows.
+  assert.equal(statsOf[3].slice(0, 2).join(' '), 'plan statDuration:');
+  assert.match(statsOf[3][2], /^\d+(\.\d)?$/);
+  assert.equal(plain(context.requirementStats({ ...requirement, features: [{ tasks: [task(null)] }], hotfixes: [] }))[3][2], '—');
+  // The statistics of the workspace: the counts, then the hours of every requirement and the duration from the first task started anywhere.
+  context.state.tree.requirements = [requirement, { ...requirement, code: 'REQ002', worked: 1, features: [{ tasks: [task('2026-12-10T08:00:00.000Z')] }], hotfixes: [] }, { ...requirement, code: 'REQ003', reserved: true, worked: 100 }];
+  const stats = plain(context.workspaceStats());
+  // The requirement whose number is reserved is not counted.
+  assert.deepEqual(stats.slice(0, 4), [['plan', 'statPlans:', 0], ['req', 'statRequirements:', 2], ['ft', 'statFeatures:', 3], ['task', 'statTasks:', 4]]);
+  assert.deepEqual([stats[4][0], stats[4][1], stats[4][2]], ['clock', 'statHours:', '13.3']);
+  assert.equal(stats[5][1], 'statDuration:');
+  assert.equal(context.daysText('2026-12-10T08:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '10.2');
+  // In the list of the plan the progress is a bar by steps — the part that is done out of the whole —, then the hours and the duration; the menu of the plans is gone from the row.
+  const row = partOf('function requirementRow(requirement, index, list) {', '}');
+  assert.match(row, /progress\.steps > 0 \? h\('progress', \{ class: 'progress-bar', 'data-testid': 'progress-bar', max: String\(progress\.steps\), value: String\(progress\.stepsDone\)/);
+  assert.match(row, /'data-testid': 'req-hours'.*t\('unitHours', \{ hours: hoursText\(work\.hours\) \}\)/);
+  assert.match(row, /'data-testid': 'req-duration'.*work\.firstStartedAt === null \? '—' : t\('unitDays'/);
+  assert.doesNotMatch(row, /moveMenu|class: 'move'/);
+  const head = partOf('function requirementsHead() {', '}');
+  assert.match(head, /class: 'cell-hours' \}, t\('columnHours'\)\),\s*h\('span', \{ class: 'cell-duration' \}, t\('columnDuration'\)\)/);
+  assert.doesNotMatch(head, /cell-actions/);
+  assert.doesNotMatch(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /cell-actions/);
 });
 
 test('页面：the first entry that can be started is the first row that is ready and not folded away', () => {

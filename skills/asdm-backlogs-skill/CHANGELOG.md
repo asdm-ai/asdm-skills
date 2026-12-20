@@ -24,6 +24,8 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   文件与条目的选择放在树的顶部，原来写树名的地方——「条目」「文件」两个按钮，显示着的那个为按下状态；树底部的切换去掉了。文件树把文件夹列在前面，每一层按字母顺序排列，文件夹的子项左侧有一条竖线，并有一条短线连到每一项；树与面板左沿之间留出一些空白。树与文档之间的分割线可以拖动来调整树的宽度，方向键也可以，宽度记在浏览器里（REQ000 的 HOTFIX27）。
 - The heading of the Hotfix entries of a requirement — in the list and in the tree of the reading view — is a node that folds like the others: its button comes first, the three ways of folding in the toolbar apply to it, and it counts as done when every entry of it is (REQ000 HOTFIX28).
   需求的 Hotfix 条目的标题——在列表里、在阅读视图的条目树里——是可以折叠的节点，与其它节点一样：标题前有折叠按钮，工具栏上的三种折叠方式对它同样起作用，它的条目全部完成时算作已完成（REQ000 的 HOTFIX28）。
+- The statistics at the right of the head of the workspace and of a requirement state the hours the agents worked — the time of the work sessions of the entries —, and the duration: the days since the first task was started. In the list of a plan the progress of a requirement is a bar by steps with the count beside it, followed by the hours and the duration; the column of the menu that moves a requirement to a plan is gone — the toolbar of the requirement still moves it (REQ000 HOTFIX29).
+  工作区与需求右上方的统计增加两项：Agent 工时（各条目工作时段的时间之和）与工期（从第一个任务启动到现在的天数）。计划页面的需求列表里，需求的进度改为以步骤为单位的进度条，旁边是步骤数，其后是工时与工期；把需求移到计划的菜单那一列去掉了——需求页面的工具栏仍然可以移动（REQ000 的 HOTFIX29）。
 
 ### Fixed / 修复
 
