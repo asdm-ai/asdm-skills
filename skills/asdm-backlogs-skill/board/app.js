@@ -1740,10 +1740,28 @@ function drawFrame() {
   for (const [testid, key, icon, words] of [['link-site', 'site', 'globe', 'asdm.ai'], ['link-github', 'github', 'code', t('github')], ['link-feedback', 'feedback', 'message', t('feedback')]]) {
     const link = links.querySelector(`[data-testid=${testid}]`);
     link.href = CONFIG.links[key];
-    link.replaceChildren(svgIcon(ICONS[icon]), words);
+    // The words of a link are named to the page as well: on a narrow window the style sheet shows the icon alone.
+    link.setAttribute('aria-label', words);
+    link.title = words;
+    link.replaceChildren(svgIcon(ICONS[icon]), h('span', { class: 'topbar-link-text' }, words));
   }
   find('[data-testid=footer-version]').replaceChildren(...(state.version === null ? [] : [svgIcon(ICONS.tag), t('version', { value: state.version })]));
   find('[data-testid=footer-copyright]').textContent = t('copyright', { year: new Date().getFullYear() });
+  drawLangSwitch();
+}
+
+/**
+ * Draws the menu of the languages at the top right — a globe and the names
+ * of the languages in their own words, as the list of the languages states
+ * them —, with the language of the page chosen. Choosing another one shows
+ * the page in that language; see `switchLang`.
+ */
+function drawLangSwitch() {
+  const select = find('[data-testid=lang-select]');
+  if (select.parentElement.querySelector('svg') === null) select.before(svgIcon(ICONS.globe));
+  select.setAttribute('aria-label', t('language'));
+  select.replaceChildren(...texts.list.map(({ code, name }) => h('option', { value: code }, name)));
+  select.value = state.lang;
 }
 
 /** Draws the page from its state: the labels in the language of the page, the way to the page at the top, the notice and the view that is open. */
@@ -2200,6 +2218,12 @@ function checkLive() {
 /** Starts the page: takes the token, reads the texts of the page in its language and the workspace, and draws it; without a token, or when the service does not answer, the page says so. */
 async function start() {
   state.token = takeToken();
+  // The menu of the languages: a choice shows the page in that language; the menu names the language of the page again when that language cannot be shown.
+  const select = find('[data-testid=lang-select]');
+  select.addEventListener('change', async () => {
+    await switchLang(select.value);
+    select.value = state.lang;
+  });
   // The page stops moving by itself once the user moves it. The outline follows the page.
   main.addEventListener('scroll', () => {
     pageMovedByUser();

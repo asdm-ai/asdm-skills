@@ -127,13 +127,34 @@ select {
   border-bottom: 1px solid var(--border);
 }
 
+/* The menu of the languages at the top right — a globe and the names of the languages in their own words —, to the left of the links; the same control as the menu that moves a requirement to a plan */
+.lang-switch {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.lang-switch select {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
 /* The links at the top right: the site of asdm.ai, the organization on GitHub and the way to report back */
 .topbar-links {
   display: flex;
   flex: none;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
 }
 
 .topbar-link {
@@ -151,6 +172,21 @@ select {
 .topbar-link:hover {
   background: var(--surface);
   color: var(--accent);
+}
+
+.brand-name {
+  white-space: nowrap;
+}
+
+/* On a narrow window the links at the top right show their icon alone — the page names each one to the reader —, so that the name of the board, the way to the page and the menu of the languages keep their room */
+@media (max-width: 900px) {
+  .topbar-link-text {
+    display: none;
+  }
+
+  .topbar-link {
+    padding: 4px 8px;
+  }
 }
 
 /* The foot of the page: the version of the skill and the copyright, on the second surface */
@@ -1862,6 +1898,7 @@ input[type='checkbox'] {
 .plan-status > svg,
 .req-status > svg,
 .topbar-link > svg,
+.lang-switch > svg,
 .stat-label > svg {
   flex: none;
   width: 16px;

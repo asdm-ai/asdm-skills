@@ -120,5 +120,6 @@
   "outlineTitle": "The headings of the document: click one to move the document there",
   "foldOutline": "Fold the outline away to the right",
   "showOutline": "Show the outline",
-  "outlineEmpty": "The document has no headings"
+  "outlineEmpty": "The document has no headings",
+  "language": "Language"
 }

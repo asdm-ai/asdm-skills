@@ -120,5 +120,6 @@
   "outlineTitle": "文档里的标题：点击一个，文档就移到那里",
   "foldOutline": "向右折叠目录",
   "showOutline": "展开目录",
-  "outlineEmpty": "文档里没有标题"
+  "outlineEmpty": "文档里没有标题",
+  "language": "语言"
 }
