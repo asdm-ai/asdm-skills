@@ -3,6 +3,8 @@
 // The plans of a workspace on the tracking store: creating one, changing it, removing it, putting a requirement into one and taking it out again, and the order of the requirements. What a plan is for is stated in its name and its description; a plan has no kind.
 import { CommandError } from './options.mjs';
 import { BACKLOG_STATUSES, changeRow, getRow, insertRow, listRows, newGuid, nowIso, transaction } from './schema.mjs';
+// The operations below export the ledger once they changed the store; the module of the workspace reads the description check of this one.
+import { writeLedger } from './workspace.mjs';
 
 /** How long the description of a plan or of the workspace may be. */
 export const MAX_DESCRIPTION = 2000;
@@ -186,4 +188,49 @@ export function listBacklogs(db) {
     members.get(row.backlog_id).push(row.code);
   }
   return backlogs.map((backlog) => ({ ...backlog, items: members.get(backlog.id) ?? [] }));
+}
+
+/** The plan of a workspace that `name` names — its name or its identifier — and that is not deleted; a command error when there is none. */
+export function planNamed(db, name) {
+  const plan = db.prepare('SELECT * FROM backlog WHERE (name = ? OR id = ?) AND deleted_at IS NULL').get(name, name);
+  if (!plan) throw new CommandError(`there is no plan named "${name}"`);
+  return plan;
+}
+
+// The operations on the plans and on the order of the requirements as every caller carries them out — the command line and the page of the board alike: what the caller names is checked, the store is changed and the ledger is exported.
+
+/** Creates a plan on an open workspace and exports the ledger. */
+export function createPlanOn(workspace, fields) {
+  // The name is checked here, as every caller hands it over.
+  const plan = createBacklog(workspace.db, { ...fields, name: checkedName(fields.name) });
+  writeLedger(workspace.paths, workspace.db);
+  return plan;
+}
+
+/** Changes a plan on an open workspace and exports the ledger. */
+export function updatePlanOn(workspace, id, changes = {}) {
+  const plan = updateBacklog(workspace.db, id, changes);
+  writeLedger(workspace.paths, workspace.db);
+  return plan;
+}
+
+/** Removes a plan on an open workspace and exports the ledger; returns how many requirements it held. */
+export function removePlanOn(workspace, id) {
+  const count = removeBacklog(workspace.db, id);
+  writeLedger(workspace.paths, workspace.db);
+  return count;
+}
+
+/** Puts a requirement into a plan on an open workspace, or out of every plan with `null`, and exports the ledger. */
+export function assignRequirement(workspace, { itemId, backlogId = null }) {
+  const plan = assignBacklog(workspace.db, { itemId, backlogId });
+  writeLedger(workspace.paths, workspace.db);
+  return plan;
+}
+
+/** Sets the order of the requirements of an open workspace and exports the ledger; returns their codes in that order. */
+export function orderRequirementsOn(workspace, codes) {
+  const order = orderRequirements(workspace.db, codes);
+  writeLedger(workspace.paths, workspace.db);
+  return order;
 }

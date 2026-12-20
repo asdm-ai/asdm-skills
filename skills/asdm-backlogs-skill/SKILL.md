@@ -53,6 +53,12 @@ asdm-backlogs dep list [<code>]                                # the dependencie
 asdm-backlogs dep import [--req REQnnn]                        # the codes the lines of dependencies name become dependencies
 asdm-backlogs remove <code> --yes                              # take an entry out of its documents and mark it as deleted
 asdm-backlogs restore <code>                                    # take the mark of deletion away from an entry
+asdm-backlogs plan create --name <name> [--start <day>] [--end <day>] [--status <status>]   # create a plan
+asdm-backlogs plan update <plan> [--name <name>] [--start <day>] [--end <day>] [--status <status>]   # change a plan
+asdm-backlogs plan remove <plan>                                # remove a plan
+asdm-backlogs assign REQnnn [--to <plan>] [--none]              # put a requirement into a plan, or out of every plan
+asdm-backlogs order REQnnn REQnnn …                             # the order of the requirements
+asdm-backlogs workspace set --name <name> [--description <text>]   # the name and the description of the workspace
 asdm-backlogs hotfix create --req REQnnn [--title <title>]   # the Hotfix record of a requirement, and an entry with the next number
 asdm-backlogs board                                           # the local board of the personal mode, on http://localhost:5279
 asdm-backlogs --version

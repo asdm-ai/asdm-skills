@@ -75,6 +75,12 @@ const COMMANDS = [
   { words: ['detach'], usage: 'detach <code> <path>', description: 'Take the link away that a command made', load: () => import('./lib/cli-files.mjs').then((module) => module.detach) },
   { words: ['remove'], usage: 'remove <code> --yes', description: 'Take an entry out of its documents and mark it as deleted', load: () => import('./lib/cli-remove.mjs').then((module) => module.remove) },
   { words: ['restore'], usage: 'restore <code>', description: 'Take the mark of deletion away from an entry', load: () => import('./lib/cli-remove.mjs').then((module) => module.restore) },
+  { words: ['plan', 'create'], usage: 'plan create --name <name> [--start <day>] [--end <day>]', description: 'Create a plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.planCreate) },
+  { words: ['plan', 'update'], usage: 'plan update <plan> [--name <name>] [--description <text>]', description: 'Change a plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.planUpdate) },
+  { words: ['plan', 'remove'], usage: 'plan remove <plan>', description: 'Remove a plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.planRemove) },
+  { words: ['assign'], usage: 'assign REQnnn [--to <plan>] [--none]', description: 'Put a requirement into a plan, or out of every plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.assign) },
+  { words: ['order'], usage: 'order REQnnn REQnnn …', description: 'Set the order of the requirements', load: () => import('./lib/cli-plan.mjs').then((module) => module.order) },
+  { words: ['workspace', 'set'], usage: 'workspace set --name <name> [--description <text>]', description: 'Change the name and the description of the workspace', load: () => import('./lib/cli-plan.mjs').then((module) => module.workspaceSet) },
   { words: ['board'], usage: 'board', description: 'Start the local board of the personal mode and print its address', load: () => import('./lib/board/server.mjs').then((module) => module.board) },
 ];
 

@@ -310,7 +310,13 @@ test('一致：after the changes of the board the documents, the store and the l
   const total = Number(/共 (\d+) 个条目/.exec((await call(root, ['list'])).stdout)[1]);
   const records = ledger.trim().split('\n').map((line) => JSON.parse(line));
   assert.equal(records.filter((record) => record.table === 'item').length, total);
-  assert.deepEqual(records.filter((record) => record.table === 'event').map((record) => record.data.kind), records.filter((record) => record.table === 'item').map(() => 'created'));
+  assert.deepEqual(records.filter((record) => record.table === 'event' && record.data.kind === 'created').map((record) => record.data.kind), records.filter((record) => record.table === 'item').map(() => 'created'));
+  // The three statuses the board changed are events of their own, from the board.
+  assert.deepEqual(records.filter((record) => record.table === 'event' && record.data.kind === 'status').map((record) => [record.data.from_status, record.data.to_status, record.data.actor, record.data.source]), [
+    ['todo', 'done', 'human', 'board'],
+    ['todo', 'done', 'human', 'board'],
+    ['todo', 'done', 'human', 'board'],
+  ]);
   assert.equal(records.filter((record) => record.table === 'backlog' || record.table === 'backlog_item').length, 2);
 });
 

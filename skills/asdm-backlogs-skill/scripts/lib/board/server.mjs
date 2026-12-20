@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, join, sep } from 'node:path';
-import { assignBacklog, backlogOf, checkedName, createBacklog, listBacklogs, orderRequirements, removeBacklog, updateBacklog } from '../backlogs.mjs';
+import { assignRequirement, backlogOf, checkedName, createPlanOn, listBacklogs, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
 import { suitesOf, titlesOf } from '../cli-inspect.mjs';
 import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
@@ -17,6 +17,7 @@ import { CommandError, parseOptions } from '../options.mjs';
 import { storePath } from '../paths.mjs';
 import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
 import { decideSync, STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
+import { changeStatus } from '../tracking.mjs';
 import { openWorkspace, updateWorkspace, workspaceOf } from '../workspace.mjs';
 import { watchWorkspace } from './watch.mjs';
 
@@ -289,12 +290,12 @@ function setStatus(ctx, body) {
   if (decideSync(entry.status, item.doc_status, item.status) === 'conflict') {
     throw new HttpError(409, `${code}: the document says ${labelOf(entry.status, lang, kind)}, the store says ${labelOf(item.status, lang, kind)}; neither side is changed until the user decides`);
   }
-  transaction(db, () => changeRow(db, 'item', item.id, { status }));
+  changeStatus(db, item, status, { actor: 'human', source: 'board', docStatus: item.doc_status });
   const report = syncWorkspace(ctx.workspace);
   const notWritten = report.issues.find((issue) => issue.type === 'cannot-write' && issue.code === code);
   if (notWritten) {
     // The document could not be written: the store goes back to the status the document has.
-    transaction(db, () => changeRow(db, 'item', item.id, { status: item.status }));
+    changeStatus(db, getRow(db, 'item', item.id), item.status, { actor: 'human', source: 'board' });
     syncWorkspace(ctx.workspace);
     throw new HttpError(409, notWritten.message);
   }
@@ -325,7 +326,8 @@ function createPlan(ctx, body) {
   const startsOn = textOf(body, 'startsOn', { required: false }) ?? null;
   const endsOn = textOf(body, 'endsOn', { required: false }) ?? null;
   const status = textOf(body, 'status', { required: false }) ?? 'planning';
-  const backlog = createBacklog(db, { name, description, startsOn, endsOn, status });
+  // The same operation the command line `plan create` carries out.
+  const backlog = createPlanOn(ctx.workspace, { name, description, startsOn, endsOn, status });
   const report = syncWorkspace(ctx.workspace);
   return { backlog: planOf(backlog), problems: problemLines(report, lang) };
 }
@@ -336,7 +338,7 @@ function changePlan(ctx, body) {
   const id = textOf(body, 'id');
   const plan = getRow(db, 'backlog', id);
   if (plan === undefined || plan.deleted_at !== null) throw notFound(`there is no plan with the identifier ${id}`);
-  const backlog = updateBacklog(db, id, planChanges(body, plan));
+  const backlog = updatePlanOn(ctx.workspace, id, planChanges(body, plan));
   const report = syncWorkspace(ctx.workspace);
   return { backlog: planOf(backlog), problems: problemLines(report, lang) };
 }
@@ -347,7 +349,7 @@ function deletePlan(ctx, body) {
   const id = textOf(body, 'id');
   const plan = getRow(db, 'backlog', id);
   if (plan === undefined || plan.deleted_at !== null) throw notFound(`there is no plan with the identifier ${id}`);
-  const requirements = removeBacklog(db, id);
+  const requirements = removePlanOn(ctx.workspace, id);
   const report = syncWorkspace(ctx.workspace);
   return { removed: { id: plan.id, name: plan.name }, requirements, problems: problemLines(report, lang) };
 }
@@ -364,7 +366,7 @@ function assign(ctx, body) {
   const backlogId = body.backlog ?? null;
   if (backlogId !== null && typeof backlogId !== 'string') throw badRequest('backlog is the identifier of a plan, or null to leave every plan');
   const requirement = requirementOf(ctx, req);
-  const plan = assignBacklog(db, { itemId: requirement.id, backlogId });
+  const plan = assignRequirement(ctx.workspace, { itemId: requirement.id, backlogId });
   const report = syncWorkspace(ctx.workspace);
   return { req, backlog: plan ? { id: plan.id, name: plan.name } : null, problems: problemLines(report, lang) };
 }
@@ -375,7 +377,7 @@ function order(ctx, body) {
   const reqs = body.reqs;
   if (!Array.isArray(reqs) || !reqs.every((code) => typeof code === 'string')) throw badRequest('reqs must be the codes of the requirements, in their order');
   syncWorkspace(ctx.workspace);
-  const result = orderRequirements(db, reqs);
+  const result = orderRequirementsOn(ctx.workspace, reqs);
   const report = syncWorkspace(ctx.workspace);
   return { order: result, problems: problemLines(report, lang) };
 }
