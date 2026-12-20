@@ -10,6 +10,8 @@ const CONFIG = {
   tokenHeader: 'X-Board-Token',
   tokenKey: 'asdm-backlogs.board.token',
   autoScrollKey: 'asdm-backlogs.board.autoScroll',
+  // The width the user gave the tree at the left of the reading view by dragging its divider.
+  treeWidthKey: 'asdm-backlogs.board.treeWidth',
   // The language the user chose for the board on this browser, and where the texts of the page lie: a file per language and the list of the languages, served with the page.
   langKey: 'asdm-backlogs.board.lang',
   locales: '/locales',
@@ -83,6 +85,8 @@ const state = {
   waitOpen: new Set(),
   // Whether the list of the entries that can be started now hangs open below the button of the toolbar.
   nextOpen: false,
+  // The width of the tree at the left of the reading view, in pixels — the one the user gave it by dragging, else the width it starts with; read when the page starts.
+  treeWidth: null,
   // The file browser: whether it stands at the left of the document, the directories it shows open, and what the directories hold once it was read.
   browser: false,
   browserOpen: new Set(),
@@ -1495,11 +1499,12 @@ function autoScrollSwitch() {
 
 /**
  * The compact tree at the left of the reading view. It shows one of two
- * things, as its foot lets the user choose: the entries of the requirement
+ * things, as the head lets the user choose: the entries of the requirement
  * — each on one line, which opens its document at the entry's place when it
  * is clicked —, or the files of the requirement as a tree of its directory.
  * The way "Browse the files" of the toolbar shows the second; the way back
- * to the list shows the first again.
+ * to the list shows the first again. Its divider at the right is dragged to
+ * change how wide it is.
  */
 function treePane(requirement) {
   const nodes = requirement.features.map((feature) => treeNode(feature, 'ft', feature.tasks.map((task) => treeNode(task, 'task', task.steps.map((step) => treeNode(step, 'step'))))));
@@ -1510,22 +1515,97 @@ function treePane(requirement) {
     h(
       'header',
       { class: 'tree-pane-head' },
-      state.browser ? withIcon('folder', t('treeFiles')) : withIcon('list', t('entries')),
+      // The two ways of the tree stand at the left of the head, where the name of the tree stood: the one that is shown is pressed.
+      h('div', { class: 'tree-pane-modes', role: 'group', 'aria-label': t('treeMode'), 'data-testid': 'tree-mode' }, treeModeButton('entries'), treeModeButton('files')),
       h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: (event) => (isEcho(event) ? undefined : backToList()) }, svgIcon(ICONS.list), t('listView'))),
     ),
     state.browser
       ? h('nav', { class: 'tree-view file-browser', 'data-testid': 'file-browser', 'aria-label': t('browseFiles') }, browserTree())
       : h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: 'tree-group' }, t('hotfix'), h('ol', { class: 'children' }, hotfixes)))),
-    // At the foot of the tree: what it shows — the files of the requirement or its entries.
-    h('div', { class: 'tree-pane-foot', role: 'group', 'aria-label': t('treeMode'), 'data-testid': 'tree-mode' }, treeModeButton('files'), treeModeButton('entries')),
   );
 }
 
-/** One of the two ways of the foot of the tree: the files of the requirement or its entries; the one that is shown is pressed. */
+/** One of the two ways of the head of the tree: the entries of the requirement or its files — an icon and a word; the one that is shown is pressed. */
 function treeModeButton(mode) {
   const files = mode === 'files';
   const pressed = files === state.browser;
-  return h('button', { type: 'button', class: 'tree-mode', 'data-testid': `tree-mode-${mode}`, 'aria-pressed': String(pressed), onclick: () => { if (pressed) return; state.browser = files; state.scrollMode = 'keep'; render(); } }, svgIcon(files ? ICONS.folder : ICONS.list), files ? t('treeFiles') : t('entries'));
+  return h('button', { type: 'button', class: 'btn btn-ghost tree-mode', 'data-testid': `tree-mode-${mode}`, 'aria-pressed': String(pressed), title: files ? t('browseFiles') : t('entries'), onclick: () => { if (pressed) return; state.browser = files; state.scrollMode = 'keep'; render(); } }, svgIcon(files ? ICONS.folder : ICONS.list), files ? t('treeFiles') : t('entries'));
+}
+
+// ---- The width of the tree
+
+// How wide the tree at the left may be, and how wide it is until the user drags its divider.
+const TREE_WIDTH = { min: 200, max: 560, start: 300, step: 16 };
+
+/** The width the user gave the tree on this browser, when it is one the tree can take; else the width it starts with. */
+function readTreeWidth() {
+  try {
+    const width = Number(localStorage.getItem(CONFIG.treeWidthKey));
+    return width >= TREE_WIDTH.min && width <= TREE_WIDTH.max ? width : TREE_WIDTH.start;
+  } catch {
+    return TREE_WIDTH.start;
+  }
+}
+
+/** Keeps the width the user gave the tree on this browser. */
+function storeTreeWidth(width) {
+  try {
+    localStorage.setItem(CONFIG.treeWidthKey, String(width));
+  } catch {
+    // A browser that keeps nothing for the page keeps the width until it is reloaded.
+  }
+}
+
+/** Gives the tree its width, between the least and the most it can take. */
+function setTreeWidth(width) {
+  state.treeWidth = Math.min(TREE_WIDTH.max, Math.max(TREE_WIDTH.min, Math.round(width)));
+  main.style.setProperty('--tree-width', `${state.treeWidth}px`);
+}
+
+/**
+ * The divider between the tree and the document: it is dragged to change
+ * how wide the tree is, and the arrow keys do the same for the keyboard.
+ * The width is kept on this browser.
+ */
+function treeResizer() {
+  let drag = null;
+  return h('div', {
+    class: 'tree-resizer',
+    'data-testid': 'tree-resizer',
+    role: 'separator',
+    'aria-orientation': 'vertical',
+    'aria-label': t('treeResize'),
+    'aria-valuemin': String(TREE_WIDTH.min),
+    'aria-valuemax': String(TREE_WIDTH.max),
+    'aria-valuenow': String(state.treeWidth),
+    tabindex: '0',
+    title: t('treeResize'),
+    onpointerdown: (event) => {
+      // The drag takes the pointer: the page does not select text nor scroll while it lasts.
+      event.preventDefault();
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      drag = { x: event.clientX, width: state.treeWidth };
+    },
+    onpointermove: (event) => {
+      if (drag === null) return;
+      setTreeWidth(drag.width + event.clientX - drag.x);
+    },
+    onpointerup: (event) => {
+      if (drag === null) return;
+      drag = null;
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+      storeTreeWidth(state.treeWidth);
+    },
+    onpointercancel: () => {
+      drag = null;
+    },
+    onkeydown: (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      setTreeWidth(state.treeWidth + (event.key === 'ArrowRight' ? TREE_WIDTH.step : -TREE_WIDTH.step));
+      storeTreeWidth(state.treeWidth);
+    },
+  });
 }
 
 // The icon of every status, as the shapes it is drawn from: a shape of its own and a colour of its own, so that the status can be told apart without relying on the colour. `SURFACE` names the colour of the page, for the bar across the ring of a blocked entry.
@@ -1798,9 +1878,9 @@ async function loadDirectory(path) {
  * The tree of the directory of the requirement, for the tree at the left
  * of the document: the directories that are open, each with its files — a
  * click opens a file in the document, and the file shown is the current
- * line — and its directories; the documents come first, then the artifacts
- * and the assets. What was not read yet is read, and the tree is drawn
- * again once it is.
+ * line — and its directories; the folders come first, each list in the
+ * order of the alphabet. What was not read yet is read, and the tree is
+ * drawn again once it is.
  */
 function browserTree() {
   const root = selected()?.path ?? '';
@@ -1811,7 +1891,9 @@ function browserTree() {
     return list;
   }
   const drawDirectory = (path, into) => {
-    for (const entry of state.browserCache.get(path) ?? []) {
+    // The folders come first, each list in the order of the alphabet.
+    const entries = [...(state.browserCache.get(path) ?? [])].sort((a, b) => Number(Boolean(b.directory)) - Number(Boolean(a.directory)) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    for (const entry of entries) {
       if (!entry.directory) {
         into.append(h('li', { class: 'browser-file' }, h('button', { type: 'button', class: `link browser-open${state.doc?.path === entry.path ? ' is-current' : ''}`, 'data-testid': 'browser-file', 'data-path': entry.path, onclick: () => openFile(entry.path) }, svgIcon(ICONS.file), h('span', { class: 'node-title' }, entry.name))));
         continue;
@@ -1926,7 +2008,7 @@ let outline = [];
 /** The reading view: the tree of the entries at the left, the document, and the outline of the document at the right. */
 function readingView(requirement) {
   const pane = documentPane();
-  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}`, 'data-testid': 'split' }, treePane(requirement), pane, outlinePane(pane.querySelector('[data-testid=doc-body]')));
+  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}`, 'data-testid': 'split' }, treePane(requirement), treeResizer(), pane, outlinePane(pane.querySelector('[data-testid=doc-body]')));
 }
 
 /**
@@ -2819,6 +2901,8 @@ async function start() {
     await switchLang(select.value);
     select.value = state.lang;
   });
+  // The tree at the left of the reading view takes the width the user gave it on this browser.
+  setTreeWidth(readTreeWidth());
   // The page stops moving by itself once the user moves it. The outline follows the page.
   main.addEventListener('scroll', () => {
     pageMovedByUser();

@@ -383,7 +383,7 @@ test('页面：the outline marks the heading the document stands at, and scrolls
 
 test('页面：the outline stands at the right of the document, is shown when a document opens and folds away to the right', () => {
   // The reading view: the tree of the entries, the document and the outline of the document, in this order.
-  assert.match(partOf('function readingView(requirement) {', '}'), /treePane\(requirement\), pane, outlinePane\(/);
+  assert.match(partOf('function readingView(requirement) {', '}'), /treePane\(requirement\), treeResizer\(\), pane, outlinePane\(/);
   assert.match(stated('const state = ', '};'), /outlineFolded: false/);
   for (const part of ['outline-pane', 'outline-view', 'outline-item', 'outline-fold', 'outline-show']) assert.ok(source.includes(`'${part}'`), `the page has no ${part}`);
   // The outline takes a column of its own; folded away, the column is as wide as its button. The page of the plans keeps its two columns.
@@ -394,8 +394,9 @@ test('页面：the outline stands at the right of the document, is shown when a 
     return rule[1];
   };
   assert.equal(columnsOf('.split'), '300px minmax(0, 1fr)');
-  assert.equal(columnsOf('.split.is-reading'), '300px minmax(0, 1fr) 264px');
-  assert.equal(columnsOf('.split.is-reading.is-outline-folded'), '300px minmax(0, 1fr) 40px');
+  // The tree takes the width the user gave it, and the divider between the tree and the document is a column of its own.
+  assert.equal(columnsOf('.split.is-reading'), 'var(--tree-width, 300px) 6px minmax(0, 1fr) 264px');
+  assert.equal(columnsOf('.split.is-reading.is-outline-folded'), 'var(--tree-width, 300px) 6px minmax(0, 1fr) 40px');
   // The service refuses styles written into the page — the browser drops them and reports each one —, so the page writes none: a heading of the outline is indented through the attribute that states its level.
   assert.doesNotMatch(source, /[{,]\s*'?style'?\s*:/);
   assert.match(source, /'data-depth': item\.depth/);
@@ -524,7 +525,7 @@ test('页面：a row is one line — what the tracking holds about the entry and
   assert.equal(step.children[0].children.at(-1).attrs.class, 'title');
 });
 
-test('页面：the tree at the left of the document shows the entries or the files of the requirement, as its foot chooses; the way "Browse the files" shows the files and opens the Plan when no document is shown', () => {
+test('页面：the tree at the left of the document shows the entries or the files of the requirement, as its head chooses; the way "Browse the files" shows the files and opens the Plan when no document is shown', () => {
   const calls = [];
   const state = { browser: false, doc: null, scrollMode: 'auto' };
   const context = {
@@ -533,7 +534,6 @@ test('页面：the tree at the left of the document shows the entries or the fil
     t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
     svgIcon: (icon) => ({ icon }),
     ICONS: new Proxy({}, { get: (_, name) => name }),
-    withIcon: (name, ...children) => ({ tag: 'span', attrs: { class: 'with-icon', icon: name }, children }),
     treeNode: (entry) => ({ tag: 'li', attrs: { 'data-code': entry.code }, children: [] }),
     browserTree: () => ({ tag: 'ul', attrs: { class: 'browser-list' }, children: [] }),
     isEcho: () => false,
@@ -543,29 +543,31 @@ test('页面：the tree at the left of the document shows the entries or the fil
   context.treeModeButton = vm.runInNewContext(`(${partOf('function treeModeButton(mode) {', '}')})`, context);
   const treePane = vm.runInNewContext(`(${partOf('function treePane(requirement) {', '}')})`, context);
   const requirement = { code: 'REQ001', plan: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md', features: [{ code: 'FT01', tasks: [] }], hotfixes: [{ code: 'HOTFIX1', steps: [] }] };
-  // By default the tree shows the entries; the foot names the two ways, the one shown pressed.
+  // By default the tree shows the entries. Its head holds the two ways at the left — where the name of the tree stood — and the way back to the list at the right; the tree has no foot.
   const entries = treePane(requirement);
   assert.equal(entries.attrs['data-mode'], 'entries');
-  const [head, body, foot] = entries.children;
-  assert.equal(textOf(head.children[0]), 'entries:');
+  assert.equal(entries.children.length, 2);
+  const [head, body] = entries.children;
+  const [modes, tools] = head.children;
+  assert.equal(modes.attrs['data-testid'], 'tree-mode');
+  assert.deepEqual(modes.children.map((button) => [button.attrs['data-testid'], button.attrs['aria-pressed'], textOf(button)]), [['tree-mode-entries', 'true', 'entries:'], ['tree-mode-files', 'false', 'treeFiles:']]);
+  assert.equal(tools.children[0].attrs['data-testid'], 'back-to-list');
   assert.equal(body.attrs.class, 'tree-view');
-  assert.equal(foot.attrs['data-testid'], 'tree-mode');
-  assert.deepEqual(foot.children.map((button) => [button.attrs['data-testid'], button.attrs['aria-pressed'], textOf(button)]), [['tree-mode-files', 'false', 'treeFiles:'], ['tree-mode-entries', 'true', 'entries:']]);
   // The way of the files shows the tree of the directory in the place of the entries; the pressed way changes with it.
-  foot.children[0].attrs.onclick();
+  modes.children[1].attrs.onclick();
   assert.deepEqual(calls, ['render']);
   assert.equal(state.browser, true);
   const files = treePane(requirement);
   assert.equal(files.attrs['data-mode'], 'files');
-  assert.equal(files.children[0].children[0].attrs.icon, 'folder');
+  assert.equal(files.children.length, 2);
+  assert.deepEqual(files.children[0].children[0].children.map((button) => button.attrs['aria-pressed']), ['false', 'true']);
   assert.equal(files.children[1].attrs['data-testid'], 'file-browser');
   assert.equal(files.children[1].children[0].attrs.class, 'browser-list');
-  assert.deepEqual(files.children[2].children.map((button) => button.attrs['aria-pressed']), ['true', 'false']);
   // The pressed way does nothing; the other way shows the entries again.
   calls.length = 0;
-  files.children[2].children[0].attrs.onclick();
+  files.children[0].children[0].children[1].attrs.onclick();
   assert.deepEqual(calls, []);
-  files.children[2].children[1].attrs.onclick();
+  files.children[0].children[0].children[0].attrs.onclick();
   assert.equal(state.browser, false);
   // "Browse the files" shows the files and, without a document, the Plan of the requirement beside the tree.
   const opened = [];
@@ -587,8 +589,9 @@ test('页面：the document stands alone — the list of the files beside it is 
   assert.deepEqual(pane.children.map((child) => child.tag), ['header', 'article']);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   assert.doesNotMatch(style, /browser-split|is-browsing|\.file-list/);
-  assert.match(style, /\.tree-pane-foot \{/);
+  assert.match(style, /\.tree-resizer \{/);
   assert.match(style, /\.tree-mode\[aria-pressed='true'\] \{/);
+  assert.doesNotMatch(style, /tree-pane-foot/);
 });
 
 test('页面：the tree at the left of a document is as tall as the room between its top and the foot of the page, so that its foot stays in sight', () => {
@@ -609,6 +612,91 @@ test('页面：the tree at the left of a document is as tall as the room between
   assert.deepEqual(removed, ['--pane-room']);
   // The style of the tree takes its room from that distance, else from the height of the window.
   assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.tree-pane \{[^}]*max-height: var\(--pane-room, calc\(100vh - 62px - var\(--compact-top, 0px\)\)\);/);
+});
+
+test('页面：the divider between the tree and the document gives the tree its width when it is dragged — kept on this browser, between a least and a most — and the arrow keys do the same', () => {
+  const stored = {};
+  const properties = {};
+  const kept = { 'asdm-backlogs.board.treeWidth': '420' };
+  const context = {
+    state: { treeWidth: 300 },
+    main: { style: { setProperty: (name, value) => (properties[name] = value) } },
+    localStorage: { getItem: (key) => kept[key] ?? null, setItem: (key, value) => (stored[key] = value) },
+    CONFIG: { treeWidthKey: 'asdm-backlogs.board.treeWidth' },
+    h: fakeH,
+    t: (key) => key,
+  };
+  context.TREE_WIDTH = vm.runInNewContext(`${source.match(/^const TREE_WIDTH = .*$/m)[0]}\nTREE_WIDTH`, context);
+  context.readTreeWidth = vm.runInNewContext(`(${partOf('function readTreeWidth() {', '}')})`, context);
+  context.storeTreeWidth = vm.runInNewContext(`(${partOf('function storeTreeWidth(width) {', '}')})`, context);
+  context.setTreeWidth = vm.runInNewContext(`(${partOf('function setTreeWidth(width) {', '}')})`, context);
+  const width = { read: context.readTreeWidth, set: context.setTreeWidth, resizer: vm.runInNewContext(`(${partOf('function treeResizer() {', '}')})`, context) };
+  // The width the browser keeps is taken when the tree can take it; otherwise the width it starts with.
+  assert.equal(width.read(), 420);
+  kept['asdm-backlogs.board.treeWidth'] = '9000';
+  assert.equal(width.read(), 300);
+  // The divider states the width and its bounds to the page, and takes the focus.
+  const divider = context.state.treeWidth === 300 ? width.resizer() : null;
+  assert.equal(divider.attrs.role, 'separator');
+  assert.equal(divider.attrs['aria-valuenow'], '300');
+  assert.equal(divider.attrs.tabindex, '0');
+  // The divider is as tall as the reading view: a divider without height cannot be taken.
+  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.tree-resizer \{[^}]*align-self: stretch;/);
+  // A drag: the width follows the pointer, and is kept once the pointer is let go.
+  let captured = null;
+  const target = { setPointerCapture: (id) => (captured = id), releasePointerCapture: () => (captured = null) };
+  divider.attrs.onpointerdown({ clientX: 400, pointerId: 7, currentTarget: target, preventDefault: () => {} });
+  assert.equal(captured, 7);
+  divider.attrs.onpointermove({ clientX: 470 });
+  assert.deepEqual([context.state.treeWidth, properties['--tree-width']], [370, '370px']);
+  divider.attrs.onpointermove({ clientX: 9000 });
+  assert.equal(context.state.treeWidth, 560);
+  divider.attrs.onpointermove({ clientX: -9000 });
+  assert.equal(context.state.treeWidth, 200);
+  divider.attrs.onpointerup({ pointerId: 7, currentTarget: target });
+  assert.deepEqual([stored['asdm-backlogs.board.treeWidth'], captured], ['200', null]);
+  // A move without a drag changes nothing.
+  divider.attrs.onpointermove({ clientX: 500 });
+  assert.equal(context.state.treeWidth, 200);
+  // The arrow keys move the width a step at a time.
+  divider.attrs.onkeydown({ key: 'ArrowRight', preventDefault: () => {} });
+  divider.attrs.onkeydown({ key: 'ArrowRight', preventDefault: () => {} });
+  divider.attrs.onkeydown({ key: 'ArrowDown', preventDefault: () => {} });
+  assert.equal(context.state.treeWidth, 232);
+  assert.equal(stored['asdm-backlogs.board.treeWidth'], '232');
+});
+
+test('页面：the file tree lists the folders first, each list in the order of the alphabet, and draws a line to every child', () => {
+  // A document that keeps what was appended, with the first list inside a node — what the tree needs.
+  const node = (tag, attrs = {}, ...children) => ({ tag, attrs, children: children.filter((child) => child !== null && child !== false), append(...more) { this.children.push(...more); }, querySelector(selector) { return this.children.find((child) => child.tag === selector) ?? null; } });
+  const state = {
+    browserCache: new Map([
+      ['root', [
+        { path: 'root/zeta.md', name: 'zeta.md' },
+        { path: 'root/assets', name: 'assets', directory: true },
+        { path: 'root/Alpha.md', name: 'Alpha.md' },
+        { path: 'root/artifacts', name: 'artifacts', directory: true },
+      ]],
+      ['root/artifacts', [
+        { path: 'root/artifacts/FT10', name: 'FT10', directory: true },
+        { path: 'root/artifacts/FT2', name: 'FT2', directory: true },
+        { path: 'root/artifacts/b.md', name: 'b.md' },
+        { path: 'root/artifacts/a.md', name: 'a.md' },
+      ]],
+    ]),
+    browserOpen: new Set(['root/artifacts']),
+    browserLoading: new Set(),
+    doc: null,
+  };
+  const browserTree = vm.runInNewContext(`(${partOf('function browserTree() {', '}')})`, { state, selected: () => ({ path: 'root' }), h: node, svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), openFile: () => {}, toggleIn: () => {}, render: () => {}, loadDirectory: () => {}, scrollMode: 'auto', t: (key) => key });
+  const names = (list) => list.children.map((item) => item.children[0].children.at(-1).children[0]);
+  const root = browserTree();
+  assert.deepEqual(names(root), ['artifacts', 'assets', 'Alpha.md', 'zeta.md']);
+  const folder = root.children[0];
+  assert.deepEqual(names(folder.querySelector('ul')), ['FT2', 'FT10', 'a.md', 'b.md']);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.match(style, /\.tree-view \.browser-list \.browser-list > li::before \{[^}]*border-top: 1px solid var\(--border\);/);
+  assert.match(style, /\.tree-view \{[^}]*padding: 6px 0 6px 10px;/);
 });
 
 test('页面：the first entry that can be started is the first row that is ready and not folded away', () => {

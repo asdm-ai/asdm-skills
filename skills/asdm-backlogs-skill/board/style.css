@@ -1111,12 +1111,43 @@ select {
 
 /* The outline of the document takes a column of its own at the right of the document */
 .split.is-reading {
-  grid-template-columns: 300px minmax(0, 1fr) 264px;
+  /* The tree takes the width the user gave it by dragging its divider; the divider is a column of its own. */
+  grid-template-columns: var(--tree-width, 300px) 6px minmax(0, 1fr) 264px;
+}
+
+/* The divider between the tree and the document: dragged to change how wide the tree is. It shows a line that darkens under the pointer, over its whole height. */
+.tree-resizer {
+  position: relative;
+  /* As tall as the reading view: the line can be taken anywhere beside the document. */
+  align-self: stretch;
+  z-index: 7;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.tree-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+.tree-resizer:hover::before,
+.tree-resizer:focus-visible::before {
+  background: var(--highlight);
+}
+
+.tree-resizer:focus-visible {
+  outline: none;
 }
 
 /* The outline folded away to the right: only its button remains, as wide as the button */
 .split.is-reading.is-outline-folded {
-  grid-template-columns: 300px minmax(0, 1fr) 40px;
+  grid-template-columns: var(--tree-width, 300px) 6px minmax(0, 1fr) 40px;
 }
 
 /* What sticks below the bar of the requirement while that bar is shown */
@@ -1142,10 +1173,22 @@ select {
   justify-content: space-between;
   gap: 8px;
   min-height: var(--bar-height);
-  padding: 0 6px 0 12px;
+  padding: 0 6px 0 6px;
   border-bottom: 1px solid var(--border);
   color: var(--text-2);
   font-size: 13px;
+}
+
+/* The two ways of the tree at the left of the head, where the name of the tree stood: the one that is shown is pressed. */
+.tree-pane-modes {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tree-mode[aria-pressed='true'] {
+  background: var(--highlight-soft);
+  color: var(--text);
 }
 
 .tree-pane-head .btn {
@@ -1202,7 +1245,8 @@ select {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 6px 0;
+  /* Some room at the left, so that the nodes are not against the edge of the pane. */
+  padding: 6px 0 6px 10px;
 }
 
 .tree-view-list,
@@ -2201,19 +2245,30 @@ input[type='checkbox'] {
 /* ---- The browser of the files and the files that are not Markdown documents */
 
 /* The tree of the files of the requirement, in the place of the tree of the entries: a directory opens on a click, a file opens in the document, and the file shown is the current line. */
-.tree-view.file-browser {
-  padding: 6px 0;
-}
-
 .tree-view .browser-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+/* The lines between the nodes of the file tree: a line down the children of a folder, and a line from it to each child. */
 .tree-view .browser-list .browser-list {
-  margin-left: 14px;
+  margin-left: 10px;
+  padding-left: 10px;
   border-left: 1px solid var(--border);
+}
+
+.tree-view .browser-list .browser-list > li {
+  position: relative;
+}
+
+.tree-view .browser-list .browser-list > li::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -10px;
+  width: 9px;
+  border-top: 1px solid var(--border);
 }
 
 .tree-view .browser-toggle,
@@ -2247,42 +2302,6 @@ input[type='checkbox'] {
   background: var(--highlight-soft);
   box-shadow: inset 3px 0 0 var(--highlight);
   color: var(--text);
-}
-
-/* At the foot of the tree: the choice of what it shows — the files of the requirement or its entries; the one that is shown is pressed. */
-.tree-pane-foot {
-  display: flex;
-  flex: none;
-  gap: 4px;
-  padding: 6px 8px;
-  border-top: 1px solid var(--border);
-}
-
-.tree-mode {
-  display: inline-flex;
-  flex: 1;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text-2);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.tree-mode[aria-pressed='true'] {
-  border-color: var(--highlight);
-  background: var(--highlight-soft);
-  color: var(--text);
-}
-
-.tree-mode svg {
-  width: 13px;
-  height: 13px;
 }
 
 /* A text in the document: a fixed-width font and the number of every line. */
