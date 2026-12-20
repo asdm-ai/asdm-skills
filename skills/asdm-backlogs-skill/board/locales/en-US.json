@@ -124,6 +124,8 @@
   "language": "Language",
   "nextTitle": "What is next",
   "nextEmpty": "Nothing can be started right now",
+  "nextOrder": "In the order of their priority; a click opens the document of the entry",
+  "readyMark": "Ready to start: one of the entries that can be started now",
   "estimate": "estimate {time}",
   "estimateTotal": "estimate {time} in total",
   "worked": "worked {time}",

@@ -12,6 +12,8 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
 
 - The plan page of the board no longer shows the entries that can be started now: that list names the tasks and Hotfix entries of the whole workspace, whatever plan is selected, so it stood on the plan page without a relation to it. It stays on the page of a requirement, above its entries (REQ000 HOTFIX20).
   看板的计划页面不再显示现在可以开始的条目：这份列表列出的是整个工作区的任务与 Hotfix 条目，与选中的计划无关，放在计划页面上没有对应关系；它保留在需求页面上，位于条目之上（REQ000 的 HOTFIX20）。
+- The entries that can be started now are reached from a button of the toolbar of a requirement — in the list and in the reading view alike: it counts them, and unfolds their list below itself in the order of their priority; a click on an entry opens its document beside the tree of the entries, in the requirement the entry belongs to. The list no longer stands above the entries of the page. Every entry that can be started carries a mark — in the second line of a row of the list and at the end of a node of the tree — beside the number of the files linked to it; the two stand together at the right end, on one line (REQ000 HOTFIX22).
+  现在可以开始的条目改从需求工具栏上的一个按钮进入——列表页与阅读视图都有：按钮标出条目的数量，点击后在按钮下方按可以执行的优先级展开列表；点击一个条目，在它所属的需求里打开它的文档与条目树。列表不再放在页面条目的上方。每个可以开始的条目带有标记——在列表一行的第二行、在条目树节点的末端——与它关联文件的数量并排，两者一起靠右对齐、保持一行（REQ000 的 HOTFIX22）。
 
 ### Fixed / 修复
 

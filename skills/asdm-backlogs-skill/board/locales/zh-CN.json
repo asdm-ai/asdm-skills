@@ -124,6 +124,8 @@
   "language": "语言",
   "nextTitle": "下一步",
   "nextEmpty": "现在没有可以开始的条目",
+  "nextOrder": "按可以执行的优先级排序；点击进入该条目的文档",
+  "readyMark": "可以开始：下一步中的一个条目",
   "estimate": "预估 {time}",
   "estimateTotal": "预估合计 {time}",
   "worked": "实际 {time}",

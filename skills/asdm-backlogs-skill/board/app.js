@@ -81,6 +81,8 @@ const state = {
   // The entries whose linked files are shown under their line, and the entries whose chain of upstream entries is shown.
   filesOpen: new Set(),
   waitOpen: new Set(),
+  // Whether the list of the entries that can be started now hangs open below the button of the toolbar.
+  nextOpen: false,
   // The file browser: whether it stands at the left of the document, the directories it shows open, and what the directories hold once it was read.
   browser: false,
   browserOpen: new Set(),
@@ -555,6 +557,9 @@ const ICONS = {
   outline: [{ d: 'M2.5 3.5h11M5.5 8h8M2.5 12.5h11' }],
   'chevrons-right': [{ d: 'M3.5 4l4 4-4 4' }, { d: 'M8.5 4l4 4-4 4' }],
   'chevrons-left': [{ d: 'M12.5 4l-4 4 4 4' }, { d: 'M7.5 4l-4 4 4 4' }],
+  // The mark of an entry that can be started now — a filled triangle —, and the type of a file that is an image.
+  play: [{ d: 'M5.5 3l7 5-7 5z', fill: 'currentColor', stroke: 'none' }],
+  image: [{ d: 'M2.5 2.5h11v11h-11z' }, { d: 'M2.5 10.5l3-3 2.5 2.5 2-2 3.5 3.5' }, { d: 'M10.5 5.5h.01' }],
 };
 
 /** The picture of a level, by the code of an entry: a plan, a requirement, a feature, a task or a Hotfix entry. */
@@ -1165,13 +1170,22 @@ function trackingOf(entry, level) {
     if (shown) parts.push(h('ul', { class: 'wait-chain', 'data-testid': 'wait-chain' }, h('li', {}, [entry.code, ...entry.waiting].join(' ← '))));
   }
   if (entry.ready) parts.push(h('button', { type: 'button', class: 'meta meta-button', 'data-testid': 'copy-command', 'data-command': `asdm-backlogs status ${entry.code} doing`, onclick: (event) => { event.stopPropagation(); copyCommand(event.currentTarget); } }, svgIcon(ICONS.copy), t('copyCommand')));
+  // The mark of an entry that can be started and the files linked to it stand together at the right end of the line, on one line.
+  const end = [];
+  if (entry.ready) end.push(readyMark(entry));
   if (entry.fileCount > 0) {
     // The files linked to the entry are listed under its line on request, by their type.
     const shown = state.filesOpen.has(entry.code);
     // The number of the files is what the button shows; what it means is said to the page.
-    parts.push(h('button', { type: 'button', class: 'meta meta-button', 'data-testid': 'file-count', 'aria-label': t('files', { count: entry.fileCount }), 'aria-expanded': String(shown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.file), String(entry.fileCount)));
+    end.push(h('button', { type: 'button', class: 'meta meta-button', 'data-testid': 'file-count', 'aria-label': t('files', { count: entry.fileCount }), 'aria-expanded': String(shown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.file), String(entry.fileCount)));
   }
+  if (end.length > 0) parts.push(h('span', { class: 'meta-end', 'data-testid': 'meta-end' }, end));
   return parts;
+}
+
+/** The mark of an entry that can be started now — one of the entries of the list "What is next": a small triangle, named for the page. */
+function readyMark(entry) {
+  return h('span', { class: 'ready-mark', 'data-testid': 'ready-mark', role: 'img', 'aria-label': t('readyMark'), title: t('readyMark'), 'data-code': entry.code }, svgIcon(ICONS.play));
 }
 
 /** The types of the files, in the order the page lists them. */
@@ -1188,21 +1202,43 @@ function fileList(entry) {
 }
 
 /**
- * The entries that can be started now — as the `next` command lists them —
- * on the page of a requirement, above its entries: the code and the title
- * of each, the plan its requirement is in, its estimate and what it depends
- * on. The list is that of the whole workspace — it does not follow the
- * requirement of the page nor the entry selected. A click opens the page of
- * the entry. An entry in progress is not listed, so that two agents do not
- * claim the same entry.
+ * The entries that can be started now — as the `next` command lists them,
+ * in the order of their priority — behind a button of the toolbar of the
+ * requirement: the button counts them, and the list hangs open below it
+ * while it is asked for. Each comes with its code and title, the plan its
+ * requirement is in — and that requirement when it is not the one of the
+ * page —, its estimate and what it depends on. The list is that of the whole
+ * workspace; it does not follow the requirement of the page nor the entry
+ * selected. A click opens the page of the entry — its document beside the
+ * tree of the entries — in the requirement it belongs to. An entry in
+ * progress is not listed, so that two agents do not claim the same entry.
  */
-function nextPanel() {
+function nextControl(requirement) {
   const entries = state.tree?.next ?? [];
   return h(
-    'section',
-    { class: 'next-panel', 'data-testid': 'next-panel', 'aria-label': t('nextTitle') },
-    h('h2', { class: 'next-title' }, svgIcon(ICONS.flag), t('nextTitle')),
-    entries.length === 0 ? h('p', { class: 'next-empty' }, t('nextEmpty')) : h('ol', { class: 'next-list' }, entries.map((entry) => h('li', { class: 'next-item', 'data-testid': 'next-item', 'data-code': entry.code }, h('button', { type: 'button', class: 'link next-open', onclick: () => openNext(entry.code) }, h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle'))), h('span', { class: 'next-meta' }, [entry.plan ?? t('unscheduled'), entry.estimate > 0 ? t('estimate', { time: durationText(entry.estimate) }) : null, entry.depends.length > 0 ? t('dependsOn', { codes: entry.depends.join(', ') }) : null].filter(Boolean).map((part) => h('span', {}, part)))))),
+    'div',
+    { class: 'next-wrap', 'data-testid': 'next-wrap' },
+    h('button', { type: 'button', class: 'btn next-button', 'data-testid': 'next-button', 'aria-haspopup': 'true', 'aria-expanded': String(state.nextOpen), title: t('nextTitle'), onclick: (event) => { event.stopPropagation(); state.nextOpen = !state.nextOpen; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.flag), t('nextTitle'), h('span', { class: 'next-count', 'data-testid': 'next-count' }, String(entries.length))),
+    state.nextOpen ? nextMenu(entries, requirement) : null,
+  );
+}
+
+/** The list of the entries that can be started now, as it hangs below the button of the toolbar. */
+function nextMenu(entries, requirement) {
+  if (entries.length === 0) return h('div', { class: 'next-menu', 'data-testid': 'next-menu', role: 'menu', 'aria-label': t('nextTitle') }, h('p', { class: 'next-empty' }, t('nextEmpty')));
+  return h(
+    'div',
+    { class: 'next-menu', 'data-testid': 'next-menu', role: 'menu', 'aria-label': t('nextTitle') },
+    h('p', { class: 'next-order' }, t('nextOrder')),
+    h(
+      'ol',
+      { class: 'next-list' },
+      entries.map((entry) => {
+        const owner = state.tree.requirements.find((candidate) => findEntry(candidate, entry.code));
+        const elsewhere = owner && owner.code !== requirement.code ? owner.code : null;
+        return h('li', { class: 'next-item', 'data-testid': 'next-item', 'data-code': entry.code }, h('button', { type: 'button', class: 'link next-open', role: 'menuitem', onclick: () => { state.nextOpen = false; openNext(entry.code); } }, h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle'))), h('span', { class: 'next-meta' }, [elsewhere, entry.plan ?? t('unscheduled'), entry.estimate > 0 ? t('estimate', { time: durationText(entry.estimate) }) : null, entry.depends.length > 0 ? t('dependsOn', { codes: entry.depends.join(', ') }) : null].filter(Boolean).map((part) => h('span', {}, part))));
+      }),
+    ),
   );
 }
 
@@ -1393,8 +1429,6 @@ function detailView(requirement) {
     ),
     // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
     requirementToolbar(requirement),
-    // What can be started now stands above the entries; the plan page does without it.
-    nextPanel(),
     // By default the entries are the list; once a document was opened, they shrink into a tree at the left and the document stands at the right.
     state.doc === null
       ? h(
@@ -1415,15 +1449,17 @@ function detailView(requirement) {
 
 /**
  * The toolbar below the head of the requirement, in the list and in the
- * reading view alike: the three ways of folding the nodes at the left, and
- * the tools of the requirement at the right — the plan it is in, its
- * document and the way to copy the path of that document.
+ * reading view alike: the three ways of folding the nodes at the left, the
+ * way to the entries that can be started now, and the tools of the
+ * requirement at the right — the plan it is in, its document and the way to
+ * copy the path of that document.
  */
 function requirementToolbar(requirement) {
   return h(
     'div',
     { class: 'req-toolbar', 'data-testid': 'req-toolbar', role: 'toolbar', 'aria-label': t('toolbar') },
     h('div', { class: 'icon-group', role: 'group', 'aria-label': t('folding') }, foldButtonIcon('fold-all', 'foldAll', 'all'), foldButtonIcon('expand-all', 'expandAll', 'none'), foldButtonIcon('fold-done', 'foldDone', 'done')),
+    nextControl(requirement),
     // In the reading view the page stands on the document, so the switch for scrolling by itself is not shown.
     state.doc === null ? autoScrollSwitch() : null,
     h('span', { class: 'spacer' }),
@@ -1503,9 +1539,9 @@ function statusIcon(status, word) {
 
 /**
  * One node of the tree: a fold button for a node with children, the icon of
- * its status, its code, its title and — when files are linked to it — their
- * number, which shows the files on a click. Below a node that is not
- * folded, its children.
+ * its status, its code, its title, the mark of an entry that can be started
+ * now and — when files are linked to it — their number, which shows the
+ * files on a click. Below a node that is not folded, its children.
  */
 function treeNode(entry, level, children = []) {
   const foldable = children.length > 0;
@@ -1536,8 +1572,16 @@ function treeNode(entry, level, children = []) {
       h('span', { class: 'code' }, entry.code),
       h('span', { class: 'node-title' }, entry.title ?? t('noTitle')),
       h('span', { class: 'visually-hidden' }, `${entry.symbol} ${entry.word}`),
-      // The files linked to the entry: their number, which shows and hides them; the click does not open the document.
-      entry.fileCount > 0 ? h('button', { type: 'button', class: 'node-files', 'data-testid': 'file-count', 'aria-label': t('files', { count: entry.fileCount }), 'aria-expanded': String(filesShown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.file), String(entry.fileCount)) : null,
+      // The mark of an entry that can be started and the files linked to it stand together at the right end of the node.
+      entry.ready || entry.fileCount > 0
+        ? h(
+            'span',
+            { class: 'node-end' },
+            entry.ready ? readyMark(entry) : null,
+            // The files linked to the entry: their number, which shows and hides them; the click does not open the document.
+            entry.fileCount > 0 ? h('button', { type: 'button', class: 'node-files', 'data-testid': 'file-count', 'aria-label': t('files', { count: entry.fileCount }), 'aria-expanded': String(filesShown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.file), String(entry.fileCount)) : null,
+          )
+        : null,
     ),
     filesShown ? fileList(entry) : null,
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
@@ -2712,6 +2756,12 @@ async function start() {
     updateOutline();
   });
   main.addEventListener('click', (event) => {
+    // The list of the entries that can be started closes on a click anywhere but on its own button and list; the click goes on to what it hit.
+    if (state.nextOpen && !event.target.closest?.('.next-wrap')) {
+      state.nextOpen = false;
+      state.scrollMode = 'keep';
+      render();
+    }
     const link = event.target.closest?.('a[data-document]');
     if (!link) return;
     event.preventDefault();
@@ -2721,6 +2771,14 @@ async function start() {
   main.addEventListener('touchmove', pageMovedByUser, { passive: true });
   main.addEventListener('keydown', (event) => {
     if (SCROLL_KEYS.has(event.key)) pageMovedByUser();
+  });
+  // The list of the entries that can be started closes on Escape, wherever the page has the focus.
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.nextOpen) {
+      state.nextOpen = false;
+      state.scrollMode = 'keep';
+      render();
+    }
   });
   if (!state.token) {
     // The working language of the workspace comes with the settings, which need the token: the page shows the language this browser remembers, or Chinese.

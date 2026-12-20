@@ -2030,28 +2030,47 @@ input[type='checkbox'] {
 
 /* ---- What the tracking holds about the entries: the entries that can be started, the second line of a row and the files linked to an entry */
 
-/* The panel of the entries that can be started, on the plan page and on the page of a requirement. */
-.next-panel {
-  padding: 8px 16px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+/* The entries that can be started: a button of the toolbar that counts them, and the list that hangs open below the button while it is asked for. */
+.next-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
 }
 
-.next-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.next-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.next-button .next-count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--highlight-soft);
+  color: var(--highlight);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.next-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  width: min(460px, calc(100vw - 32px));
+  max-height: 60vh;
+  overflow: auto;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.next-order {
   margin: 0 0 6px;
   color: var(--text-2);
   font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-}
-
-.next-title svg {
-  width: 14px;
-  height: 14px;
 }
 
 .next-empty {
@@ -2061,24 +2080,32 @@ input[type='checkbox'] {
 }
 
 .next-list {
-  display: flex;
-  flex-wrap: wrap;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .next-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 8px;
   font-size: 13px;
 }
 
 .next-item .next-open {
-  display: inline-flex;
+  display: flex;
+  align-items: baseline;
   gap: 8px;
+  width: 100%;
+  padding: 3px 6px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+.next-item .next-open:hover {
+  background: var(--surface-2);
+}
+
+.next-item .next-open .title {
+  flex: 1;
+  min-width: 0;
 }
 
 .next-item .code {
@@ -2087,8 +2114,9 @@ input[type='checkbox'] {
 }
 
 .next-meta {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
+  padding: 0 6px 2px;
   color: var(--text-2);
   font-size: 12px;
 }
@@ -2096,6 +2124,42 @@ input[type='checkbox'] {
 .next-meta > span + span,
 .next-meta > span + button {
   margin-left: 8px;
+}
+
+/* The mark of an entry that can be started: a small triangle, at the right end of the second line of a row or of a node of the tree. */
+.ready-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--highlight);
+}
+
+.ready-mark svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* The mark of an entry that can be started and the files linked to it stand together at the right end of the second line of a row, on one line. */
+.row-meta .meta-end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 14px 2px auto;
+  white-space: nowrap;
+}
+
+/* The same, at the right end of a node of the tree. */
+.tree-node .node-end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.tree-node .ready-mark svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* The room between the parts of the second line, made with margins for a browser without the gap of a row. */
@@ -2119,8 +2183,7 @@ input[type='checkbox'] {
   gap: 4px;
 }
 
-.row-meta .meta svg,
-.next-title svg {
+.row-meta .meta svg {
   width: 13px;
   height: 13px;
 }
@@ -2428,7 +2491,7 @@ input[type='checkbox'] {
 
 /* The room between the entries that can be started, made with margins for a browser without the gap of a row. */
 .next-list > li + li {
-  margin: 6px 0 0 18px;
+  margin-top: 2px;
 }
 
 .doc-pdf-wrap .doc-note {

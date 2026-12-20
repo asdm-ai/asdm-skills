@@ -447,18 +447,29 @@ test('页面：the second line of a row states the estimate, the time worked, th
     hoursText: (hours) => String(Math.round(hours * 10) / 10),
     durationText: (hours) => (hours >= 1 ? `${Math.round(hours * 10) / 10}h` : `${Math.round(hours * 60)}min`),
     workTimer: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'work-timer', 'data-started': entry.workStartedAt }, children: [] }),
+    readyMark: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'ready-mark', 'data-code': entry.code }, children: [] }),
     toggleIn: (set, key) => (set.has(key) ? set.delete(key) : set.add(key)),
     render: () => {},
   });
-  // What comes out of the other realm is compared as plain data.
-  const of = (entry, level = 'task') => JSON.parse(JSON.stringify(trackingOf(entry, level).map((part) => [part.attrs['data-testid'] ?? part.tag, textOf(part), part.attrs['data-command'] ?? part.attrs['data-started'] ?? part.attrs['aria-expanded']])));
+  // What comes out of the other realm is compared as plain data; the group at the right end of the line is stated by what it holds.
+  const of = (entry, level = 'task') =>
+    JSON.parse(
+      JSON.stringify(
+        trackingOf(entry, level).map((part) =>
+          part.attrs['data-testid'] === 'meta-end'
+            ? [part.attrs.class, part.children.map((child) => `${child.attrs['data-testid']}:${textOf(child)}:${child.attrs['aria-expanded'] ?? ''}`)]
+            : [part.attrs['data-testid'] ?? part.tag, textOf(part), part.attrs['data-command'] ?? part.attrs['data-started'] ?? part.attrs['aria-expanded']],
+        ),
+      ),
+    );
   // An entry nothing is known about has no second line.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, waiting: [], fileCount: 0 }), []);
-  // A task states its estimate and the time worked; an entry that can be started offers the command that claims it.
+  // A task states the estimate and the time worked on it; an entry that can be started offers the command that claims it and carries the mark of an entry that can.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 2, worked: 0.5, ready: true }), [
     ['estimate', 'estimate:2h', null],
     ['worked', 'worked:30min', null],
     ['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'],
+    ['meta-end', ['ready-mark::']],
   ]);
   // A feature states the totals and the difference between the estimate and the time worked; its command is not offered, for a feature is not started.
   assert.deepEqual(of({ code: 'FT01', estimate: 4, worked: 3, ready: false }, 'ft'), [
@@ -478,8 +489,10 @@ test('页面：the second line of a row states the estimate, the time worked, th
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, workStartedAt: '2026-12-20T01:00:00.000Z', fileCount: 2 }), [
     ['work-timer', '', '2026-12-20T01:00:00.000Z'],
     // The button shows the number of the files; what it means is its name for the page.
-    ['file-count', '2', 'false'],
+    ['meta-end', ['file-count:2:false']],
   ]);
+  // The mark and the number of the files stand together in one group at the right end.
+  assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, ready: true, fileCount: 3 }), [['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'], ['meta-end', ['ready-mark::', 'file-count:3:false']]]);
 });
 
 test('页面：the first entry that can be started is the first row that is ready and not folded away', () => {
@@ -492,22 +505,123 @@ test('页面：the first entry that can be started is the first row that is read
   assert.equal(nextRow([row(false, false)]), null);
 });
 
-test('页面：the plan page does not show what can be started now — the list stands on the page of a requirement alone', () => {
+test('页面：the plan page does not show what can be started now — the way to it stands in the toolbar of a requirement alone', () => {
   // The list names the tasks and Hotfix entries of the whole workspace, whatever plan is selected: on the plan page it had no relation to what the page shows.
   const context = {
     state: { workspace: { name: 'ws' }, plan: null, backlogs: [] },
     h: fakeH,
     workspaceHead: () => ({ tag: 'header', attrs: { 'data-testid': 'workspace-head' }, children: [] }),
-    nextPanel: () => ({ tag: 'section', attrs: { 'data-testid': 'next-panel' }, children: [] }),
     planPane: () => ({ tag: 'nav', attrs: {}, children: [] }),
     requirementsPane: () => ({ tag: 'section', attrs: {}, children: [] }),
     selectedPlan: () => null,
   };
   const page = vm.runInNewContext(`(${partOf('function planView() {', '}')})`, context)();
   assert.deepEqual(page.children.map((child) => child.attrs['data-testid'] ?? child.tag), ['workspace-head', 'split']);
-  // The page of a requirement keeps the list: its function is declared once and called once.
-  assert.equal(source.match(/nextPanel\(\)/g).length, 2);
-  assert.match(partOf('function detailView(requirement) {', '}'), /\n\s*nextPanel\(\),/);
+  // The page of a requirement offers the list behind a button of its toolbar: the function is declared once and called there once; the panel that stood above the entries is gone.
+  assert.equal(source.match(/\n\s*nextControl\(requirement\),/g).length, 1);
+  assert.match(partOf('function requirementToolbar(requirement) {', '}'), /\n\s*nextControl\(requirement\),/);
+  assert.doesNotMatch(source, /next-panel|nextPanel/);
+});
+
+test('页面：the button of the toolbar counts the entries that can be started and unfolds their list in the order of their priority; a click on an entry opens its page', () => {
+  const calls = [];
+  const state = {
+    tree: {
+      next: [
+        { code: 'TASK1.1', title: 'First', plan: null, estimate: 2, depends: [] },
+        { code: 'TASK2.1', title: 'Second', plan: 'Iteration 1', estimate: 0, depends: ['TASK1.1'] },
+      ],
+      requirements: [{ code: 'REQ001' }, { code: 'REQ002' }],
+    },
+    nextOpen: false,
+  };
+  const context = {
+    state,
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    durationText: (hours) => `${hours}h`,
+    findEntry: (requirement, code) => ((code === 'TASK1.1' && requirement.code === 'REQ001') || (code === 'TASK2.1' && requirement.code === 'REQ002') ? {} : null),
+    openNext: (code) => calls.push(code),
+    render: () => calls.push('render'),
+  };
+  context.nextMenu = vm.runInNewContext(`(${partOf('function nextMenu(entries, requirement) {', '}')})`, context);
+  const nextControl = vm.runInNewContext(`(${partOf('function nextControl(requirement) {', '}')})`, context);
+  const page = { code: 'REQ001' };
+  // Closed: the button counts the entries; no list is drawn.
+  const [button] = nextControl(page).children;
+  assert.equal(button.attrs['data-testid'], 'next-button');
+  assert.equal(button.attrs['aria-expanded'], 'false');
+  assert.equal(textOf(button), 'nextTitle:2');
+  assert.equal(nextControl(page).children.length, 1);
+  // The button unfolds the list and folds it back.
+  button.attrs.onclick({ stopPropagation: () => calls.push('stop') });
+  assert.equal(state.nextOpen, true);
+  button.attrs.onclick({ stopPropagation: () => calls.push('stop') });
+  assert.equal(state.nextOpen, false);
+  // Open: the entries come in the order of the service — the order of their priority — each with the requirement it lies in when that is not the page's, its plan, its estimate and what it depends on.
+  state.nextOpen = true;
+  const [, menu] = nextControl(page).children;
+  assert.equal(menu.attrs['data-testid'], 'next-menu');
+  const [caption, list] = menu.children;
+  assert.equal(textOf(caption), 'nextOrder:');
+  const items = list.children;
+  assert.deepEqual(
+    items.map((item) => [item.attrs['data-code'], item.attrs['data-testid'], textOf(item.children[0])]),
+    [
+      ['TASK1.1', 'next-item', 'TASK1.1First'],
+      ['TASK2.1', 'next-item', 'TASK2.1Second'],
+    ],
+  );
+  assert.deepEqual(items.map((item) => item.children[1].children.map(textOf)), [['unscheduled:', 'estimate:2h'], ['REQ002', 'Iteration 1', 'dependsOn:TASK1.1']]);
+  // A click on an entry closes the list and opens the page of the entry; the page was drawn again after each click on the button.
+  items[1].children[0].attrs.onclick();
+  assert.deepEqual(calls, ['stop', 'render', 'stop', 'render', 'TASK2.1']);
+  assert.equal(state.nextOpen, false);
+  // When nothing can be started the list says so.
+  const empty = context.nextMenu([], page);
+  assert.equal(textOf(empty), 'nextEmpty:');
+});
+
+test('页面：the list of what can be started closes on a click anywhere else and on Escape, and hangs below its button without a style written into the page', () => {
+  assert.match(source, /main\.addEventListener\('click'[\s\S]{0,200}state\.nextOpen && !event\.target\.closest\?\.\('\.next-wrap'\)[\s\S]{0,200}state\.nextOpen = false;/);
+  assert.match(source, /document\.addEventListener\('keydown'[\s\S]{0,120}event\.key === 'Escape' && state\.nextOpen[\s\S]{0,200}state\.nextOpen = false;/);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  for (const [selector, property] of [
+    ['.next-wrap', 'position: relative'],
+    ['.next-menu', 'position: absolute'],
+    ['.next-menu', 'top: calc(100% + 6px)'],
+  ]) {
+    const rule = new RegExp(`${selector.replaceAll('.', '\\.')} \\{[^}]*${property.replaceAll(/[()+*]/g, '\\$&')};`).exec(style);
+    assert.ok(rule, `${selector} does not state ${property}`);
+  }
+});
+
+test('页面：a node of the tree carries the mark of an entry that can be started at its right end, beside the number of its files', () => {
+  const context = {
+    state: { doc: null, filesOpen: new Set() },
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    isFolded: () => false,
+    foldButton: () => null,
+    statusIcon: () => ({ tag: 'svg', attrs: {}, children: [] }),
+    showDocument: () => {},
+    readyMark: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'ready-mark', 'data-code': entry.code }, children: [] }),
+    toggleIn: () => {},
+    render: () => {},
+  };
+  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = []) {', '}')})`, context);
+  const endOf = (entry) => treeNode(entry, 'task').children[0].children.at(-1);
+  const holds = (entry) => JSON.parse(JSON.stringify(endOf(entry).children.map((child) => child.attrs['data-testid'])));
+  // An entry that can be started and has files: the mark and the number of the files stand together in one group.
+  assert.equal(endOf({ code: 'TASK1.1', ready: true, fileCount: 2 }).attrs.class, 'node-end');
+  assert.deepEqual(holds({ code: 'TASK1.1', ready: true, fileCount: 2 }), ['ready-mark', 'file-count']);
+  // An entry that cannot be started shows its files alone; one with neither has no group at its end.
+  assert.deepEqual(holds({ code: 'TASK1.2', ready: false, fileCount: 1 }), ['file-count']);
+  assert.equal(endOf({ code: 'TASK1.3', ready: false, fileCount: 0 }).attrs.class, 'visually-hidden');
 });
 
 test('页面：a text shows every line with its number, and says so above its lines when it was cut off', () => {
