@@ -1253,13 +1253,10 @@ function readyMark(entry) {
  * The entries that can be started now — as the `next` command lists them,
  * in the order of their priority — behind a button of the toolbar of the
  * requirement: the button counts them, and the list hangs open below it
- * while it is asked for. Each comes with its code and title, the plan its
- * requirement is in — and that requirement when it is not the one of the
- * page —, its estimate and what it depends on. The list is that of the whole
+ * while it is asked for, by feature. The list is that of the whole
  * workspace; it does not follow the requirement of the page nor the entry
- * selected. A click opens the page of the entry — its document beside the
- * tree of the entries — in the requirement it belongs to. An entry in
- * progress is not listed, so that two agents do not claim the same entry.
+ * selected. An entry in progress is not listed, so that two agents do not
+ * claim the same entry.
  */
 function nextControl(requirement) {
   const entries = state.tree?.next ?? [];
@@ -1271,9 +1268,29 @@ function nextControl(requirement) {
   );
 }
 
-/** The list of the entries that can be started now, as it hangs below the button of the toolbar. */
+/**
+ * The list of the entries that can be started now, as it hangs below the
+ * button of the toolbar — by the feature the entries belong to, for the
+ * list goes down to the features only: one line for each feature, with the
+ * number of its tasks that can be started, the plan its requirement is in
+ * — and that requirement when it is not the one of the page —, and what
+ * those tasks depend on; a Hotfix entry, which has no feature above it,
+ * stands for itself. A click opens the page of the feature, where its tasks
+ * that can be started are marked.
+ */
 function nextMenu(entries, requirement) {
   if (entries.length === 0) return h('div', { class: 'next-menu', 'data-testid': 'next-menu', role: 'menu', 'aria-label': t('nextTitle') }, h('p', { class: 'next-empty' }, t('nextEmpty')));
+  const groups = new Map();
+  for (const entry of entries) {
+    const owner = state.tree.requirements.find((candidate) => findEntry(candidate, entry.code)) ?? null;
+    const feature = owner ? parentOf(owner, findEntry(owner, entry.code)) : null;
+    const key = feature?.code ?? entry.code;
+    const group = groups.get(key) ?? { code: key, title: feature?.title ?? entry.title, count: 0, plan: entry.plan, elsewhere: owner && owner.code !== requirement.code ? owner.code : null, estimate: 0, depends: [] };
+    group.count += 1;
+    group.estimate += entry.estimate ?? 0;
+    for (const code of entry.depends ?? []) if (!group.depends.includes(code)) group.depends.push(code);
+    groups.set(key, group);
+  }
   return h(
     'div',
     { class: 'next-menu', 'data-testid': 'next-menu', role: 'menu', 'aria-label': t('nextTitle') },
@@ -1281,11 +1298,9 @@ function nextMenu(entries, requirement) {
     h(
       'ol',
       { class: 'next-list' },
-      entries.map((entry) => {
-        const owner = state.tree.requirements.find((candidate) => findEntry(candidate, entry.code));
-        const elsewhere = owner && owner.code !== requirement.code ? owner.code : null;
-        return h('li', { class: 'next-item', 'data-testid': 'next-item', 'data-code': entry.code }, h('button', { type: 'button', class: 'link next-open', role: 'menuitem', onclick: () => { state.nextOpen = false; openNext(entry.code); } }, h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle'))), h('span', { class: 'next-meta' }, [elsewhere, entry.plan ?? t('unscheduled'), entry.estimate > 0 ? t('estimate', { time: durationText(entry.estimate) }) : null, entry.depends.length > 0 ? t('dependsOn', { codes: entry.depends.join(', ') }) : null].filter(Boolean).map((part) => h('span', {}, part))));
-      }),
+      [...groups.values()].map((group) =>
+        h('li', { class: 'next-item', 'data-testid': 'next-item', 'data-code': group.code }, h('button', { type: 'button', class: 'link next-open', role: 'menuitem', onclick: () => { state.nextOpen = false; openNext(group.code); } }, h('span', { class: 'code' }, group.code), h('span', { class: 'title' }, group.title ?? t('noTitle'))), h('span', { class: 'next-meta' }, [group.count > 1 ? t('readyTasks', { count: group.count }) : null, group.elsewhere, group.plan ?? t('unscheduled'), group.estimate > 0 ? t('estimate', { time: durationText(group.estimate) }) : null, group.depends.length > 0 ? t('dependsOn', { codes: group.depends.join(', ') }) : null].filter(Boolean).map((part) => h('span', {}, part)))),
+      ),
     ),
   );
 }

@@ -26,6 +26,10 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   需求的 Hotfix 条目的标题——在列表里、在阅读视图的条目树里——是可以折叠的节点，与其它节点一样：标题前有折叠按钮，工具栏上的三种折叠方式对它同样起作用，它的条目全部完成时算作已完成（REQ000 的 HOTFIX28）。
 - The statistics at the right of the head of the workspace and of a requirement state the hours the agents worked — the time of the work sessions of the entries —, and the duration: the days since the first task was started. In the list of a plan the progress of a requirement is a bar by steps with the count beside it, followed by the hours and the duration; the column of the menu that moves a requirement to a plan is gone — the toolbar of the requirement still moves it (REQ000 HOTFIX29).
   工作区与需求右上方的统计增加两项：Agent 工时（各条目工作时段的时间之和）与工期（从第一个任务启动到现在的天数）。计划页面的需求列表里，需求的进度改为以步骤为单位的进度条，旁边是步骤数，其后是工时与工期；把需求移到计划的菜单那一列去掉了——需求页面的工具栏仍然可以移动（REQ000 的 HOTFIX29）。
+- The list of what can be started goes down to the features: one line for each feature with the number of its tasks that can be started and what they depend on — a Hotfix entry stands for itself —, and a click opens the page of the feature, where its tasks that can be started are marked (REQ000 HOTFIX32).
+  「下一步」列表只显示到特性：每个特性一行，写明它有几个任务可以开始、依赖什么（Hotfix 条目自成一行的除外）；点击进入该特性的页面，那里标出了它可以开始的任务（REQ000 的 HOTFIX32）。
+- A picture and the text beside it stand on one line in the title of a document — the code of the entry, the name of the file — and in the name of the switch that scrolls by itself; the picture stood higher than the text (REQ000 HOTFIX31).
+  文档标题的两部分（条目的编号、文件的名字）与「自动滚动」开关的名称里，图标和文字在同一条线上；此前图标比文字高（REQ000 的 HOTFIX31）。
 
 ### Fixed / 修复
 

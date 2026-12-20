@@ -885,18 +885,21 @@ test('页面：the plan page does not show what can be started now — the way t
   assert.doesNotMatch(source, /next-panel|nextPanel/);
 });
 
-test('页面：the button of the toolbar counts the entries that can be started and unfolds their list in the order of their priority; a click on an entry opens its page', () => {
+test('页面：the button of the toolbar counts the entries that can be started and unfolds their list in the order of their priority, by feature; a click on a feature opens its page', () => {
   const calls = [];
   const state = {
     tree: {
       next: [
         { code: 'TASK1.1', title: 'First', plan: null, estimate: 2, depends: [] },
-        { code: 'TASK2.1', title: 'Second', plan: 'Iteration 1', estimate: 0, depends: ['TASK1.1'] },
+        { code: 'TASK1.2', title: 'Second', plan: null, estimate: 0, depends: ['FT09'] },
+        { code: 'TASK2.1', title: 'Third', plan: 'Iteration 1', estimate: 0, depends: ['TASK1.1'] },
+        { code: 'HOTFIX1', title: 'Fix', plan: null, estimate: 1, depends: [] },
       ],
       requirements: [{ code: 'REQ001' }, { code: 'REQ002' }],
     },
     nextOpen: false,
   };
+  const inRequirement = (requirement, code) => ((code === 'TASK1.1' || code === 'TASK1.2' || code === 'HOTFIX1') && requirement.code === 'REQ001') || (code === 'TASK2.1' && requirement.code === 'REQ002');
   const context = {
     state,
     h: fakeH,
@@ -904,7 +907,9 @@ test('页面：the button of the toolbar counts the entries that can be started 
     svgIcon: (icon) => ({ icon }),
     ICONS: new Proxy({}, { get: (_, name) => name }),
     durationText: (hours) => `${hours}h`,
-    findEntry: (requirement, code) => ((code === 'TASK1.1' && requirement.code === 'REQ001') || (code === 'TASK2.1' && requirement.code === 'REQ002') ? {} : null),
+    findEntry: (requirement, code) => (inRequirement(requirement, code) ? { code } : null),
+    // The feature above a task; nothing above a Hotfix entry.
+    parentOf: (requirement, entry) => ({ 'TASK1.1': { code: 'FT01', title: 'Feature 1' }, 'TASK1.2': { code: 'FT01', title: 'Feature 1' }, 'TASK2.1': { code: 'FT02', title: 'Feature 2' } })[entry.code] ?? null,
     openNext: (code) => calls.push(code),
     render: () => calls.push('render'),
   };
@@ -915,14 +920,14 @@ test('页面：the button of the toolbar counts the entries that can be started 
   const [button] = nextControl(page).children;
   assert.equal(button.attrs['data-testid'], 'next-button');
   assert.equal(button.attrs['aria-expanded'], 'false');
-  assert.equal(textOf(button), 'nextTitle:2');
+  assert.equal(textOf(button), 'nextTitle:4');
   assert.equal(nextControl(page).children.length, 1);
   // The button unfolds the list and folds it back.
   button.attrs.onclick({ stopPropagation: () => calls.push('stop') });
   assert.equal(state.nextOpen, true);
   button.attrs.onclick({ stopPropagation: () => calls.push('stop') });
   assert.equal(state.nextOpen, false);
-  // Open: the entries come in the order of the service — the order of their priority — each with the requirement it lies in when that is not the page's, its plan, its estimate and what it depends on.
+  // Open: the list goes down to the features — the tasks of a feature on one line, with how many of them can be started —, in the order of the service; a Hotfix entry stands for itself.
   state.nextOpen = true;
   const [, menu] = nextControl(page).children;
   assert.equal(menu.attrs['data-testid'], 'next-menu');
@@ -932,18 +937,28 @@ test('页面：the button of the toolbar counts the entries that can be started 
   assert.deepEqual(
     items.map((item) => [item.attrs['data-code'], item.attrs['data-testid'], textOf(item.children[0])]),
     [
-      ['TASK1.1', 'next-item', 'TASK1.1First'],
-      ['TASK2.1', 'next-item', 'TASK2.1Second'],
+      ['FT01', 'next-item', 'FT01Feature 1'],
+      ['FT02', 'next-item', 'FT02Feature 2'],
+      ['HOTFIX1', 'next-item', 'HOTFIX1Fix'],
     ],
   );
-  assert.deepEqual(items.map((item) => item.children[1].children.map(textOf)), [['unscheduled:', 'estimate:2h'], ['REQ002', 'Iteration 1', 'dependsOn:TASK1.1']]);
-  // A click on an entry closes the list and opens the page of the entry; the page was drawn again after each click on the button.
+  // A feature of the page states how many of its tasks can be started, its plan, the estimate of those tasks and what they depend on; a feature of another requirement names that requirement.
+  assert.deepEqual(items.map((item) => item.children[1].children.map(textOf)), [['readyTasks:2', 'unscheduled:', 'estimate:2h', 'dependsOn:FT09'], ['REQ002', 'Iteration 1', 'dependsOn:TASK1.1'], ['unscheduled:', 'estimate:1h']]);
+  // A click on a feature closes the list and opens the page of the feature.
   items[1].children[0].attrs.onclick();
-  assert.deepEqual(calls, ['stop', 'render', 'stop', 'render', 'TASK2.1']);
+  assert.deepEqual(calls, ['stop', 'render', 'stop', 'render', 'FT02']);
   assert.equal(state.nextOpen, false);
   // When nothing can be started the list says so.
   const empty = context.nextMenu([], page);
   assert.equal(textOf(empty), 'nextEmpty:');
+});
+
+test('页面：a picture and its text stand on one line — the title of a document, the name of the auto-scroll switch — each part a row that centres them', () => {
+  // A picture set inline sits on the baseline of the text beside it and stands higher than the text: the parts that hold a picture and a text centre them instead.
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  // The rules are read as they are written: a part is a row that centres what it holds.
+  assert.ok(style.includes('.doc-title .code,\n.doc-title .doc-name {\n  display: inline-flex;\n  align-items: center;'), 'the code and the name of a document title do not centre their picture and their text');
+  assert.ok(style.includes('.switch-label {\n  display: inline-flex;\n  align-items: center;'), 'the name of the switch does not centre its picture and its text');
 });
 
 test('页面：the list of what can be started closes on a click anywhere else and on Escape, and hangs below its button without a style written into the page', () => {
