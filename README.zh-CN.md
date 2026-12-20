@@ -27,6 +27,22 @@ asdm.ai 官方发布的 agent skill 集合。一个 skill 是一个带 `SKILL.md
 
 两个 skill 互不依赖，可以按任意组合安装。
 
+## 由 agent 引导安装
+
+想让 agent 带着你完成安装、配置与最初的几步，把下面这段提示词复制到你用的 agent 的对话框里——CodeBuddy、Claude Code 或其他 agent 都可以。它对这个集合里的每个 skill 都适用：agent 问你需要哪个 skill，把它装好，引导你完成这个 skill 需要的配置，检查它能不能用，再教你基本的用法。各个 skill 的使用手册里另有针对该 skill、更详细的提示词。
+
+```text
+请帮我安装并配置 asdm-skills 里的 skill，然后教我怎样使用它们。一步一步来，每一步都等我回答，不要猜任何值。
+
+1. 问我需要哪个 skill（除非我的任务已经说明）：操作 Azure DevOps（云端或本地部署的服务器）用 azure-devops-skill，跟踪工作区里的需求套件用 asdm-backlogs-skill，也可以两个都要。检查是否安装了 Node.js（node --version）：azure-devops-skill 需要 20 或更高版本，asdm-backlogs-skill 需要 22.13 或更高版本。
+2. 为你自己安装每个 skill：npx skills add asdm-ai/asdm-skills --skill <skill> -a <你的 agent 名称> -y——然后阅读每个已安装 skill 的 SKILL.md，此后遵守其中的规则。skill 的命令行是它 scripts 目录里的入口脚本（azure-devops-skill 是 asdm-ado.mjs，asdm-backlogs-skill 是 asdm-backlogs.mjs），用 Node.js 运行它，并告诉我它的路径。
+3. 引导我完成每个 skill 的配置；不要在对话里向我要任何密钥。
+   - azure-devops-skill：问我使用哪个目标——云端的 Azure DevOps Services 还是本地部署的 Azure DevOps Server——、组织或服务器的地址，以及项目。让我把变量写进文件 ~/.asdm/azure-devops.env（只有我自己的账号能读，放在所有仓库之外），或在 shell 里导出：云端写 ADO_TARGET、ADO_CLOUD_PAT、ADO_CLOUD_ORG_URL 与 ADO_CLOUD_PROJECT；服务器写 ADO_TARGET、ADO_SERVER_PAT、ADO_SERVER_URL 与 ADO_SERVER_PROJECT。
+   - asdm-backlogs-skill：问我工作区根目录在哪里——含有管理区 .asdm 的目录，.asdm 是一个独立的 Git 仓库；只有在我同意后才建 .asdm 目录——以及文档用哪种工作语言：zh-CN 或 en-US。然后在这个目录里用命令行运行：init --lang <我选的语言>。
+4. 检查一切是否可用，用平实的语言解释结果，帮我解决没通过的地方：azure-devops-skill 运行 asdm-ado env、asdm-ado whoami 与 asdm-ado doctor；asdm-backlogs-skill 给我看 init 建出了什么，并运行 asdm-backlogs check。
+5. 教我基本的用法。azure-devops-skill：先读后写（asdm-ado project list --output table 与 asdm-ado pr list --repo <仓库> --output table），用 --dry-run 预演一次写入，只有在我要求时才真正执行写入或完成拉取请求的合并。asdm-backlogs-skill：用 req create 创建第一个需求，用 sync 登记它，再说明 next、status 与 board 怎样用。最后告诉我各个 skill 的使用手册在仓库的文档里（https://github.com/asdm-ai/asdm-skills，docs/ 目录下）。
+```
+
 ## 安装 skill
 
 skill 用 Agent Skills 规范的安装工具安装：`--skill` 指明 skill，`-a` 指明留给哪个 agent。不带 `-a` 时安装工具会询问 agent；`-g` 表示装到用户目录而不是项目里：
