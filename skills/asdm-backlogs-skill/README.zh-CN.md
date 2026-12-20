@@ -92,6 +92,10 @@ npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 | `scripts/lib/board/watch.mjs` | 看板对工作区文件（需求套件的文档与账本）的监听，文件安静下来后向服务报告一次变化。 |
 | `scripts/lib/cli-*.mjs` | 各命令，每组命令一个模块。 |
 
+## 文档
+
+[使用手册](../../docs/zh-CN/asdm-backlogs/user-guide.md)从安装讲到第一个需求，再走过日常工作里的各个使用场景；agent 要遵守的规则在 [`SKILL.md`](SKILL.md)里，两种语言的全部文档列在[文档索引](../../docs/zh-CN/index.md)里。
+
 ## 开发
 
 测试使用 Node.js 自带的测试运行器、内存数据库与临时目录，不需要网络。在仓库根目录运行本 skill 的测试：

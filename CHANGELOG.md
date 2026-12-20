@@ -15,7 +15,8 @@ Each skill is versioned on its own; a skill's changes are listed in the `CHANGEL
 
 ### Changed
 
-- The README at the root of the repository introduces the collection as a whole — what each skill does, how to choose and install one, and where its documentation lives; the install, the configuration and the quick start of a skill are described in its own README, and the user guide states which of its sections apply to every skill and which to `azure-devops-skill`.
+- The README at the root of the repository introduces the collection as a whole — what each skill does, how to choose and install one, and where its documentation lives; the install, the configuration and the quick start of a skill are described in its own README.
+- The documentation under `docs/` is organized per skill: an index page, a page on installation, versions and updates that applies to every skill, and a user guide of its own for each skill — a quick start, the configuration, the basic commands, usage scenarios and common questions.
 - English documents live under `en-US/` beside their Chinese counterparts under `zh-CN/`, so that documents in the two languages sit at the same depth; the rule is in the contribution guide.
 - Every command a skill provides carries the `asdm-` prefix: `ado` is now `asdm-ado`; the rule is in the contribution guide.
 

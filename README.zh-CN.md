@@ -15,7 +15,7 @@ asdm.ai 官方发布的 agent skill 集合。一个 skill 是一个带 `SKILL.md
 
 | Skill | 功能 | 需要 | 文档 |
 |---|---|---|---|
-| [`azure-devops-skill`](skills/azure-devops-skill/) | 用一套命令行操作云端的 Azure DevOps Services 与本地部署的 Azure DevOps Server：拉取请求与分支策略、流水线及其运行、仓库、分支与文件、工作项、服务连接和代理池。直接调用 REST 接口，在 `az devops` 扩展连不上的地方也能用。 | Node.js 20 或更高版本；组织或服务器的个人访问令牌 | [说明文档](skills/azure-devops-skill/README.zh-CN.md)：安装、配置与快速开始；[使用手册](docs/zh-CN/user-guide.md)：安装渠道与这个 skill 的日常使用 |
+| [`azure-devops-skill`](skills/azure-devops-skill/) | 用一套命令行操作云端的 Azure DevOps Services 与本地部署的 Azure DevOps Server：拉取请求与分支策略、流水线及其运行、仓库、分支与文件、工作项、服务连接和代理池。直接调用 REST 接口，在 `az devops` 扩展连不上的地方也能用。 | Node.js 20 或更高版本；组织或服务器的个人访问令牌 | [说明文档](skills/azure-devops-skill/README.zh-CN.md)：安装、配置与快速开始；[使用手册](docs/zh-CN/azure-devops/user-guide.md)：快速开始与这个 skill 的日常使用 |
 | [`asdm-backlogs-skill`](skills/asdm-backlogs-skill/) | 用 `asdm-backlogs` 命令行跟踪工作区里的需求套件：需求、特性、任务、步骤的编号；它们的状态、花费的时间与相互的依赖，记在作为事实来源的跟踪库里，文档保留可读的投影；计划；以及经 Git 同步跟踪数据的账本。附带一个本地看板，显示现在可以开始什么。 | Node.js 22.13 或更高版本；Git | [说明文档](skills/asdm-backlogs-skill/README.zh-CN.md)：安装、快速开始与全部命令 |
 
 两个 skill 都只依赖 Node.js，不需要安装任何第三方包。
@@ -37,7 +37,7 @@ npx skills add asdm-ai/asdm-skills --skill azure-devops-skill
 npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 ```
 
-npm 包 `@asdm-ai/asdm-skills` 与两个插件市场装的是同样的文件；它们的用法和安装时固定版本的办法写在[使用手册](docs/zh-CN/user-guide.md)里。
+npm 包 `@asdm-ai/asdm-skills` 与两个插件市场装的是同样的文件；它们的用法和安装时固定版本的办法写在[安装、版本与更新](docs/zh-CN/install.md)里。
 
 安装之后的事情各不相同，由每个 skill 的说明文档带过：
 
@@ -56,7 +56,10 @@ npm 包 `@asdm-ai/asdm-skills` 与两个插件市场装的是同样的文件；�
 | [`azure-devops-skill` 的说明文档](skills/azure-devops-skill/README.zh-CN.md) | 这个 skill 的安装、配置与快速开始，并指向每条命令的参考文档。 |
 | [`asdm-backlogs-skill` 的说明文档](skills/asdm-backlogs-skill/README.zh-CN.md) | 这个 skill 的安装、快速开始、全部命令与程序库。 |
 | 各 skill 的 `SKILL.md` | agent 需要的内容：什么时候用这个 skill、命令与要遵守的规则。 |
-| [使用手册](docs/zh-CN/user-guide.md) | 仓库的安装渠道、怎样运行命令行、固定版本与获取帮助；`azure-devops-skill` 的配置、按场景查命令与常见问题。 |
+| [文档索引](docs/zh-CN/index.md) | 仓库全部使用手册的索引。 |
+| [安装、版本与更新](docs/zh-CN/install.md) | 各个 skill 通用：安装渠道、怎样运行命令行、安装时固定版本、升级到新版本与获取帮助。 |
+| [azure-devops-skill 使用手册](docs/zh-CN/azure-devops/user-guide.md) | 这个 skill 的快速开始、配置说明、基本指令、使用场景与常见问题。 |
+| [asdm-backlogs-skill 使用手册](docs/zh-CN/asdm-backlogs/user-guide.md) | 这个 skill 的快速开始、配置说明、基本指令、使用场景与常见问题。 |
 | [贡献指南](CONTRIBUTING.md) | 怎样新增 skill、仓库的约定、各项检查与发布流程。 |
 
 每个 skill 有自己的 `CHANGELOG.md`，单独定版本、单独发布。

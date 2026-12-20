@@ -92,6 +92,10 @@ The personal mode stores its data in SQLite through the shared data model of ASD
 | `scripts/lib/board/watch.mjs` | The watching of the files of the workspace for the board — the documents of the requirement suites and the ledger — which tells the service of a change once the files have stayed quiet. |
 | `scripts/lib/cli-*.mjs` | The commands, one module per group of commands. |
 
+## Documentation
+
+The [user guide](../../docs/en-US/asdm-backlogs/user-guide.md) leads from the installation to the first requirement and through the usage scenarios of everyday work; the rules an agent follows are in the [`SKILL.md`](SKILL.md), and the texts of the page in both languages are listed in the [documentation index](../../docs/en-US/index.md).
+
 ## Development
 
 The tests use Node.js's built-in test runner, an in-memory database and temporary directories; they need no network. Run the tests of this skill from the root of the repository:

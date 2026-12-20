@@ -15,7 +15,7 @@ This README introduces the collection: what each skill does, how to choose and i
 
 | Skill | What it does | Needs | Documentation |
 |---|---|---|---|
-| [`azure-devops-skill`](skills/azure-devops-skill/) | Operates Azure DevOps Services (the cloud) and Azure DevOps Server (on-premises) with one command line: pull requests and branch policies, pipelines and their runs, repositories, branches and files, work items, service connections and agent pools. It calls the REST APIs directly, so it works where the `az devops` extension cannot connect. | Node.js 20 or later; a personal access token for the organization or the server | [README](skills/azure-devops-skill/README.md) with install, configure and quick start; the [user guide](docs/en-US/user-guide.md) for the installation channels and the everyday use of this skill |
+| [`azure-devops-skill`](skills/azure-devops-skill/) | Operates Azure DevOps Services (the cloud) and Azure DevOps Server (on-premises) with one command line: pull requests and branch policies, pipelines and their runs, repositories, branches and files, work items, service connections and agent pools. It calls the REST APIs directly, so it works where the `az devops` extension cannot connect. | Node.js 20 or later; a personal access token for the organization or the server | [README](skills/azure-devops-skill/README.md) with install, configure and quick start; the [user guide](docs/en-US/azure-devops/user-guide.md) for the quick start and the everyday use of this skill |
 | [`asdm-backlogs-skill`](skills/asdm-backlogs-skill/) | Tracks the requirement suites of a workspace with the `asdm-backlogs` command line: the codes of requirements, features, tasks and steps; the status, the time worked and the dependencies between them, kept in a tracking store that is the source of truth, with the documents as their readable projection; plans; and the ledger that carries the tracking data through Git. It comes with a local board that shows what can be started next. | Node.js 22.13 or later; Git | [README](skills/asdm-backlogs-skill/README.md) with install, quick start and every command |
 
 Both skills are written for Node.js alone: no third-party package has to be installed.
@@ -37,7 +37,7 @@ npx skills add asdm-ai/asdm-skills --skill azure-devops-skill
 npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 ```
 
-The npm package `@asdm-ai/asdm-skills` and the plugin marketplaces install the same files; they are described in the [user guide](docs/en-US/user-guide.md), together with pinning a version at install time.
+The npm package `@asdm-ai/asdm-skills` and the plugin marketplaces install the same files; they are described in [Installation, versions and updates](docs/en-US/install.md), together with pinning a version at install time.
 
 What follows the installation is different for each skill, and each skill's README leads through it:
 
@@ -56,7 +56,10 @@ An agent picks a skill up by itself when a task matches the description in its `
 | [The README of `azure-devops-skill`](skills/azure-devops-skill/README.md) | Install, configure and quick start of this skill, with a link to the reference document of every command. |
 | [The README of `asdm-backlogs-skill`](skills/asdm-backlogs-skill/README.md) | Install, quick start, every command and the library of this skill. |
 | [`SKILL.md`](skills/azure-devops-skill/SKILL.md) of each skill | What an agent needs: when to use the skill, the commands and the rules to follow. |
-| [The user guide](docs/en-US/user-guide.md) | The installation channels of the repository, how to run a command line, pin a version and get help; the configuration, the commands by task and the answers to common questions of `azure-devops-skill`. |
+| [The documentation index](docs/en-US/index.md) | Every guide of the repository at a glance. |
+| [Installation, versions and updates](docs/en-US/install.md) | Common to every skill: the installation channels, how to run a command line, pin a version, move to a new version and get help. |
+| [The user guide of `azure-devops-skill`](docs/en-US/azure-devops/user-guide.md) | Quick start, configuration, basic commands, usage scenarios and common questions of this skill. |
+| [The user guide of `asdm-backlogs-skill`](docs/en-US/asdm-backlogs/user-guide.md) | Quick start, configuration, basic commands, usage scenarios and common questions of this skill. |
 | [The contribution guide](CONTRIBUTING.md) | How to add a skill, the conventions of the repository, the checks and the release process. |
 
 Each skill keeps its own `CHANGELOG.md`; it is versioned and released on its own.
