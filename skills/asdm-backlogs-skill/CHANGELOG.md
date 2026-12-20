@@ -6,6 +6,13 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Added / 新增
+
+- The menu of the languages at the top right of the board: a globe and the drop-down of the browser with the names of the languages in their own words. Choosing one shows the page in that language at once — the page is not loaded anew, so its address and the place being read stay — and the browser remembers the choice. Without a choice the page takes the working language of the workspace, else Chinese. The texts of the page lie in a file per language under `board/locales/` — `zh-CN.json` and `en-US.json` — with the list of the languages, `languages.json`; a language is added by adding its file and one entry to the list. The words of the statuses of the entries, the names of the requirements and the plans, and the content of the documents do not change with the language of the page. On a window narrower than 900 pixels the links at the top right show their icon alone (REQ000 FT04B).
+  看板顶栏右侧的语言菜单：地球图标加浏览器自带的下拉框，选项是各语言用自己文字书写的名称。选择之后页面立即换成那种语言——不重新加载，地址与阅读位置保持——浏览器记住这个选择；没有选择时取工作区的工作语言，工作语言不在提供的语言里时取中文。页面的文案放在 `board/locales/` 下按语言分开的文件里——`zh-CN.json` 与 `en-US.json`——另有一个语言清单 `languages.json`；增加一种语言只需增加一个文件并在清单里登记一条。条目的状态文字、需求与计划的名称、文档的内容不随页面语言变化。窗口宽度不到 900 像素时，顶栏右侧的链接只显示图标（REQ000 的特性 4B）。
+
 ## [0.1.20261219-3] - 2026-12-19
 
 ### Added / 新增

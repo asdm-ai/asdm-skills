@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) 2026 asdm.ai -->
-<html lang="zh-CN">
+<!-- The page has no language of its own. Before its script runs it shows a name, a mark or a blank; the script draws the words in the language of the page — the one the browser remembers, else the working language of the workspace, else Chinese — from the files under /locales/. -->
+<html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -15,25 +16,28 @@
       <img class="brand-logo" src="/asdm-logo.svg" alt="" width="24" height="24">
       <span class="brand-name">ASDM backlogs</span>
     </div>
-    <nav class="views" aria-label="所在位置" data-testid="views">
-      <span class="tab is-active" data-testid="crumb" data-code="" aria-current="page">计划</span>
+    <nav class="views" data-testid="views">
+      <span class="tab is-active" data-testid="crumb" data-code="" aria-current="page"></span>
     </nav>
-    <nav class="topbar-links" aria-label="相关链接" data-testid="topbar-links">
-      <a class="topbar-link" href="https://asdm.ai" target="_blank" rel="noopener noreferrer" data-testid="link-site">asdm.ai</a>
-      <a class="topbar-link" href="https://github.com/asdm-ai" target="_blank" rel="noopener noreferrer" data-testid="link-github">GitHub</a>
-      <a class="topbar-link" href="https://github.com/asdm-ai/asdm-skills/issues/new/choose" target="_blank" rel="noopener noreferrer" data-testid="link-feedback">提交反馈</a>
+    <label class="lang-switch" data-testid="lang-switch">
+      <select class="lang-select" data-testid="lang-select"></select>
+    </label>
+    <nav class="topbar-links" data-testid="topbar-links">
+      <a class="topbar-link" href="https://asdm.ai" target="_blank" rel="noopener noreferrer" data-testid="link-site"></a>
+      <a class="topbar-link" href="https://github.com/asdm-ai" target="_blank" rel="noopener noreferrer" data-testid="link-github"></a>
+      <a class="topbar-link" href="https://github.com/asdm-ai/asdm-skills/issues/new/choose" target="_blank" rel="noopener noreferrer" data-testid="link-feedback"></a>
     </nav>
   </header>
 
   <div class="notice" data-testid="notice" role="alert" hidden></div>
 
   <main class="content" id="main" data-testid="main">
-    <p class="loading" data-testid="loading">正在读取…</p>
+    <p class="loading" data-testid="loading">…</p>
   </main>
 
   <footer class="footer" data-testid="footer">
-    <span data-testid="footer-version">版本 —</span>
-    <span data-testid="footer-copyright">© 2026 asdm.ai</span>
+    <span data-testid="footer-version"></span>
+    <span data-testid="footer-copyright"></span>
   </footer>
 
   <div class="toast" data-testid="toast" role="status" aria-live="polite" hidden></div>

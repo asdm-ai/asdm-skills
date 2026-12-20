@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The plan page, the list page of a requirement and the page of an entry of a requirement have routes of their own — `/`, `/requirements/<code>` and `/requirements/<code>/<entry>` — so that a refresh stays on the page. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are.
+// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The plan page, the list page of a requirement and the page of an entry of a requirement have routes of their own — `/`, `/requirements/<code>` and `/requirements/<code>/<entry>` — so that a refresh stays on the page. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are. The texts of the page lie in a file per language under `locales/`; the page shows the language this browser remembers, else the working language of the workspace, else Chinese.
 
 import { renderMarkdown } from './markdown.js';
 
@@ -10,238 +10,25 @@ const CONFIG = {
   tokenHeader: 'X-Board-Token',
   tokenKey: 'asdm-backlogs.board.token',
   autoScrollKey: 'asdm-backlogs.board.autoScroll',
+  // The language the user chose for the board on this browser, and where the texts of the page lie: a file per language and the list of the languages, served with the page.
+  langKey: 'asdm-backlogs.board.lang',
+  locales: '/locales',
   // Where the links at the top right of the page lead: the site of asdm.ai, the organization on GitHub, and the way to report back.
   links: { site: 'https://asdm.ai', github: 'https://github.com/asdm-ai', feedback: 'https://github.com/asdm-ai/asdm-skills/issues/new/choose' },
   ...window.ASDM_BOARD_CONFIG,
 };
 
-// The texts of the page in the working languages of a workspace.
-const TEXT = {
-  'zh-CN': {
-    title: 'ASDM backlogs 看板',
-    trail: '所在位置',
-    planView: '计划',
-    links: '相关链接',
-    github: 'GitHub',
-    feedback: '提交反馈',
-    version: (value) => `版本 ${value}`,
-    copyright: (year) => `© ${year} asdm.ai`,
-    plans: '计划',
-    editWorkspace: '编辑工作区',
-    editPlan: '编辑计划',
-    statPlans: '计划',
-    statRequirements: '需求',
-    statFeatures: '特性',
-    statTasks: '任务',
-    statSteps: '步骤',
-    close: '关闭',
-    dragHint: '拖到左侧的计划上，即可放进那个计划；拖到另一行的上方或下方，即可调整顺序',
-    workspaceName: '工作区名称',
-    workspaceDescription: '工作区说明',
-    workspaceDescriptionPlaceholder: '这个工作区是做什么的（可选）',
-    workspaceSaved: '工作区已保存',
-    unscheduled: '未排期',
-    newPlan: '新建计划',
-    newReq: '新建需求',
-    planName: '计划名称',
-    planNamePlaceholder: '例如：迭代 1',
-    planDescription: '说明',
-    planDescriptionPlaceholder: '这个计划是做什么的（可选）',
-    planStart: '开始时间',
-    planEnd: '结束时间',
-    planStatus: '状态',
-    planStatuses: { planning: '规划中', active: '进行中', closed: '已完成' },
-    noPeriod: '未设置时间',
-    periodFrom: (day) => `${day} 起`,
-    periodUntil: (day) => `截至 ${day}`,
-    groupStats: (plans, requirements) => `${plans} 个计划 · ${requirements} 个需求`,
-    planUpdated: (name) => `已保存计划「${name}」`,
-    planRemoved: (name) => `已删除计划「${name}」，其中的需求变为未排期`,
-    edit: '编辑',
-    remove: '删除',
-    confirmRemove: '确认删除',
-    save: '保存',
-    emptyPlan: (name) => `「${name}」里还没有需求。从别的计划里把需求那一行拖到左侧的这个计划上，或用列表里的菜单移动。`,
-    reqSlug: '简短标识',
-    reqSlugPlaceholder: '小写字母、数字与连字符，例如 login',
-    reqTitle: '标题',
-    reqTitlePlaceholder: '例如：登录页改版',
-    create: '创建',
-    cancel: '取消',
-    moveTo: '移到计划',
-    back: '返回计划',
-    openDoc: '打开文档',
-    copyPath: '复制路径',
-    inPlan: '所在计划',
-    tasks: (done, total) => `任务 ${done}/${total}`,
-    steps: (done, total) => `步骤 ${done}/${total}`,
-    words: { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' },
-    hotfixWords: { todo: '待排查', doing: '修复中', done: '已落位' },
-    hotfix: 'Hotfix',
-    autoScroll: '自动滚动',
-    autoScrollTitle: '打开需求详情时，页面滚动到下一个待处理的条目；手动滚动页面后不再自动滚动',
-    expand: '展开',
-    collapse: '折叠',
-    nextEntry: '下一个待处理的条目',
-    entries: '条目',
-    listView: '列表显示',
-    backToList: '返回列表显示',
-    document: '文档',
-    loadingDoc: '正在读取文档…',
-    openWithSystem: '用系统应用打开',
-    closeDoc: '关闭文档',
-    foldAll: '全部折叠',
-    expandAll: '全部展开',
-    foldDone: '折叠已完成',
-    folding: '折叠方式',
-    toolbar: '需求的工具栏',
-    reserved: (slug) => `预留给 ${slug}`,
-    noTitle: '（无标题）',
-    loading: '正在读取…',
-    noToken: '缺少访问令牌：请用 asdm-backlogs board 打印的地址打开看板。',
-    noRequirement: (code) => `没有打开 ${code} 的需求详情页：这个编号不存在，或者只是预留的编号。`,
-    noEntry: (code, requirement) => `${requirement} 里没有条目 ${code}，显示的是它的列表页。`,
-    loadFailed: (message) => `看板读取失败：${message}`,
-    failed: (message) => `没有完成：${message}`,
-    moved: (code, name) => `${code} 已移到「${name}」`,
-    leftPlan: (code) => `${code} 已移出计划`,
-    planCreated: (name) => `已新建计划「${name}」`,
-    reqCreated: (code) => `已新建需求 ${code}`,
-    opened: (path) => `已打开 ${path}`,
-    notOpened: (path) => `系统没有打开文档，路径是 ${path}`,
-    copied: (path) => `已复制路径：${path}`,
-    problems: (count) => `同步发现 ${count} 个问题，运行 asdm-backlogs check 查看`,
-    emptyDetail: '这个需求还没有特性文档',
-    columnCount: (count) => `${count} 个需求`,
-    columnOrder: '顺序',
-    columnStatus: '状态',
-    columnCode: '编号',
-    columnRequirement: '需求',
-    columnProgress: '进度',
-    columnActions: '操作',
-    priorityHint: '此编号仅代表当前优先级',
-    reordered: '已更新需求的顺序',
-    outline: '目录',
-    outlineTitle: '文档里的标题：点击一个，文档就移到那里',
-    foldOutline: '向右折叠目录',
-    showOutline: '展开目录',
-    outlineEmpty: '文档里没有标题',
-  },
-  'en-US': {
-    title: 'ASDM backlogs board',
-    trail: 'Where you are',
-    planView: 'Plans',
-    links: 'Related links',
-    github: 'GitHub',
-    feedback: 'Report an issue',
-    version: (value) => `Version ${value}`,
-    copyright: (year) => `© ${year} asdm.ai`,
-    plans: 'Plans',
-    editWorkspace: 'Edit the workspace',
-    editPlan: 'Edit the plan',
-    statPlans: 'Plans',
-    statRequirements: 'Requirements',
-    statFeatures: 'Features',
-    statTasks: 'Tasks',
-    statSteps: 'Steps',
-    close: 'Close',
-    dragHint: 'Drag onto a plan at the left to put it into that plan; drop on another row, above or below it, to change the order',
-    workspaceName: 'Name of the workspace',
-    workspaceDescription: 'Description of the workspace',
-    workspaceDescriptionPlaceholder: 'What this workspace is for (optional)',
-    workspaceSaved: 'The workspace is saved',
-    unscheduled: 'Not scheduled',
-    newPlan: 'New plan',
-    newReq: 'New requirement',
-    planName: 'Name of the plan',
-    planNamePlaceholder: 'For example: Iteration 1',
-    planDescription: 'Description',
-    planDescriptionPlaceholder: 'What the plan is for (optional)',
-    planStart: 'Starts on',
-    planEnd: 'Ends on',
-    planStatus: 'Status',
-    planStatuses: { planning: 'Planning', active: 'In progress', closed: 'Completed' },
-    noPeriod: 'No period set',
-    periodFrom: (day) => `From ${day}`,
-    periodUntil: (day) => `Until ${day}`,
-    groupStats: (plans, requirements) => `${plans} plan(s) · ${requirements} requirement(s)`,
-    planUpdated: (name) => `The plan "${name}" is saved`,
-    planRemoved: (name) => `The plan "${name}" was removed; its requirements are not scheduled any more`,
-    edit: 'Edit',
-    remove: 'Remove',
-    confirmRemove: 'Confirm the removal',
-    save: 'Save',
-    emptyPlan: (name) => `"${name}" holds no requirement yet. Drag a requirement card from another plan onto this plan at the left, or move it with the menu on the card.`,
-    reqSlug: 'Slug',
-    reqSlugPlaceholder: 'Lower-case letters, digits and hyphens, for example login',
-    reqTitle: 'Title',
-    reqTitlePlaceholder: 'For example: A new login page',
-    create: 'Create',
-    cancel: 'Cancel',
-    moveTo: 'Move to plan',
-    back: 'Back to the plans',
-    openDoc: 'Open document',
-    copyPath: 'Copy path',
-    inPlan: 'Plan',
-    tasks: (done, total) => `${done}/${total} tasks`,
-    steps: (done, total) => `${done}/${total} steps`,
-    words: { todo: 'not started', doing: 'in progress', done: 'done', blocked: 'blocked', cancelled: 'cancelled' },
-    hotfixWords: { todo: 'to triage', doing: 'being fixed', done: 'landed' },
-    hotfix: 'Hotfix',
-    autoScroll: 'Auto-scroll',
-    autoScrollTitle: 'When a requirement opens, the page scrolls to the next entry to work on; once you scroll yourself it stops',
-    expand: 'Expand',
-    collapse: 'Fold',
-    nextEntry: 'Next entry to work on',
-    entries: 'Entries',
-    listView: 'List view',
-    backToList: 'Back to the list view',
-    document: 'Document',
-    loadingDoc: 'Loading the document…',
-    openWithSystem: 'Open with the system application',
-    closeDoc: 'Close the document',
-    foldAll: 'Fold all',
-    expandAll: 'Expand all',
-    foldDone: 'Fold completed',
-    folding: 'Folding',
-    toolbar: 'Tools of the requirement',
-    reserved: (slug) => `Reserved for ${slug}`,
-    noTitle: '(no title)',
-    loading: 'Loading…',
-    noToken: 'The access token is missing: open the board at the address that asdm-backlogs board prints.',
-    noRequirement: (code) => `The page of ${code} was not opened: there is no such requirement, or its number is only reserved.`,
-    noEntry: (code, requirement) => `${requirement} holds no entry ${code}; its list page is shown instead.`,
-    loadFailed: (message) => `The board could not be read: ${message}`,
-    failed: (message) => `Not carried out: ${message}`,
-    moved: (code, name) => `${code} was moved to "${name}"`,
-    leftPlan: (code) => `${code} left its plan`,
-    planCreated: (name) => `The plan "${name}" was created`,
-    reqCreated: (code) => `The requirement ${code} was created`,
-    opened: (path) => `Opened ${path}`,
-    notOpened: (path) => `The system did not open the document; its path is ${path}`,
-    copied: (path) => `Path copied: ${path}`,
-    problems: (count) => `The last run of sync found ${count} problem(s); run asdm-backlogs check to see them`,
-    emptyDetail: 'This requirement has no feature document yet',
-    columnCount: (count) => `${count} requirement(s)`,
-    columnOrder: 'Order',
-    columnStatus: 'Status',
-    columnCode: 'Code',
-    columnRequirement: 'Requirement',
-    columnProgress: 'Progress',
-    columnActions: 'Actions',
-    priorityHint: 'This number states the current priority only',
-    reordered: 'The order of the requirements is updated',
-    outline: 'Outline',
-    outlineTitle: 'The headings of the document: click one to move the document there',
-    foldOutline: 'Fold the outline away to the right',
-    showOutline: 'Show the outline',
-    outlineEmpty: 'The document has no headings',
-  },
-};
+// The language the page shows when neither the browser nor the workspace names one that is offered.
+const DEFAULT_LANG = 'zh-CN';
+
+// The texts that were read: the list of the languages — each its code and its name in its own words — and, by language, its table of texts. A language is added by adding its file under `locales/` and one entry to the list; the code does not change.
+const texts = { list: [], tables: new Map() };
 
 const state = {
   token: null,
-  lang: 'zh-CN',
+  // The language of the page — by the order of `chooseLang` — and the working language of the workspace, which comes with the settings.
+  lang: null,
+  workspaceLang: null,
   tree: null,
   backlogs: [],
   // The workspace as a whole: its name, its description and the directory the skill was initialized in.
@@ -296,13 +83,112 @@ const state = {
 const main = document.getElementById('main');
 const find = (selector) => document.querySelector(selector);
 
-/** A text of the page in the working language. */
-function t(key, ...args) {
-  const table = TEXT[state.lang] ?? TEXT['zh-CN'];
-  const value = table[key];
-  return typeof value === 'function' ? value(...args) : value;
+/** The value a table of texts holds for a key — `planStatuses.planning` names an entry of a nested table —, or `undefined` when it holds none. */
+function lookup(table, key) {
+  return key.split('.').reduce((value, part) => (value !== null && typeof value === 'object' ? value[part] : undefined), table);
 }
 
+/** A text with its placeholders — `{name}` — filled from `args` by name; a placeholder that was given no argument stays as it is, and an argument the text does not use changes nothing. */
+function fill(text, args = {}) {
+  return text.replace(/\{(\w+)\}/g, (placeholder, name) => (name in args ? String(args[name]) : placeholder));
+}
+
+/**
+ * A text of the page in the language `lang` out of the tables that were
+ * read: the one that language holds, else the one another language holds,
+ * else the key — the page never shows a blank for a text a language lacks.
+ * A text with parameters takes them by name; a nested table — the words of
+ * the statuses — is returned as it is.
+ */
+function message(tables, lang, key, args) {
+  for (const code of [lang, ...tables.keys()]) {
+    const value = lookup(tables.get(code), key);
+    if (typeof value === 'string') return fill(value, args);
+    if (value !== undefined) return value;
+  }
+  return key;
+}
+
+/** A text of the page in its language; see `message`. */
+const t = (key, args) => message(texts.tables, state.lang, key, args);
+
+/** The language the user chose for the board on this browser, as the browser remembers it; `null` when none was chosen or the browser keeps nothing. */
+function rememberedLang() {
+  try {
+    return localStorage.getItem(CONFIG.langKey);
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the language the user chose for the board on this browser; the choice goes with the data of this site, and the page then returns to its default. */
+function storeLang(code) {
+  try {
+    localStorage.setItem(CONFIG.langKey, code);
+  } catch {
+    // A browser that keeps nothing for the page shows the language until it is reloaded.
+  }
+}
+
+/** The language of the page: the one this browser remembers when it is offered, else the working language of the workspace when it is offered, else Chinese. */
+function chooseLang({ remembered, working, offered }) {
+  for (const code of [remembered, working, DEFAULT_LANG]) if (offered.includes(code)) return code;
+  return offered[0];
+}
+
+/** A file of the texts of the page — under `locales/`, served with the page itself — as an object. */
+async function readLocale(name) {
+  const response = await fetch(`${CONFIG.locales}/${name}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+/** Reads the list of the languages and the texts of a language when they were not read yet; what was read stays in the page. */
+async function readTexts(code) {
+  if (texts.list.length === 0) texts.list = await readLocale('languages.json');
+  if (!texts.tables.has(code)) texts.tables.set(code, await readLocale(`${code}.json`));
+}
+
+/** The language the page is to show now, by the order of `chooseLang`. */
+const languageNow = () => chooseLang({ remembered: rememberedLang(), working: state.workspaceLang, offered: texts.list.map(({ code }) => code) });
+
+/**
+ * Reads the texts of the language the page is to show and makes it the
+ * language of the page. Returns whether the language changed or its texts
+ * were not read before — which is when a page that was drawn is to be drawn
+ * again.
+ */
+async function loadTexts() {
+  // The list of the languages comes first: the page chooses among the languages it offers.
+  if (texts.list.length === 0) texts.list = await readLocale('languages.json');
+  const code = languageNow();
+  const changed = code !== state.lang || !texts.tables.has(code);
+  await readTexts(code);
+  state.lang = code;
+  document.documentElement.lang = code;
+  return changed;
+}
+
+/**
+ * Shows the page in another language and keeps the choice on this browser.
+ * The page is drawn again where it stands — it is not loaded anew, so its
+ * address and the place it was read at stay. When the texts of that language
+ * cannot be read, the page says so and stays as it is.
+ */
+async function switchLang(code) {
+  if (code === state.lang) return;
+  try {
+    await readTexts(code);
+  } catch (error) {
+    toast(t('loadFailed', { message: error.message }), { failure: true });
+    return;
+  }
+  storeLang(code);
+  state.lang = code;
+  document.documentElement.lang = code;
+  state.scrollMode = 'keep';
+  render();
+}
 /** An element with its attributes and its children; a child that is not a node becomes a text node, and `null`, `undefined` and `false` are left out. */
 function h(tag, attrs, ...children) {
   const element = document.createElement(tag);
@@ -349,8 +235,7 @@ async function api(path, { method = 'GET', body } = {}) {
 /** Reads the settings — with the workspace —, the tree of the entries and the plans anew. */
 async function load() {
   const [settings, tree, backlogs] = await Promise.all([api('/settings'), api('/tree'), api('/backlogs')]);
-  state.lang = settings.lang ?? 'zh-CN';
-  document.documentElement.lang = state.lang;
+  state.workspaceLang = settings.lang ?? null;
   state.workspace = settings.workspace;
   state.version = settings.version ?? null;
   state.tree = tree;
@@ -397,7 +282,7 @@ async function perform(write, message, { focus, closeForm = false, done } = {}) 
     result = await write();
     await load();
   } catch (error) {
-    toast(t('failed', error.message), { failure: true });
+    toast(t('failed', { message: error.message }), { failure: true });
     return undefined;
   } finally {
     state.writing -= 1;
@@ -416,7 +301,7 @@ const selected = () => state.tree?.requirements.find((requirement) => requiremen
 
 /** Moves a requirement into the plan `id`, or out of every plan with `null`. */
 const moveTo = (code, id) =>
-  perform(() => api('/assign', { method: 'POST', body: { req: code, backlog: id } }), () => (id === null ? t('leftPlan', code) : t('moved', code, planName(id))), { focus: `[data-move="${code}"]` });
+  perform(() => api('/assign', { method: 'POST', body: { req: code, backlog: id } }), () => (id === null ? t('leftPlan', { code }) : t('moved', { code, name: planName(id) })), { focus: `[data-move="${code}"]` });
 
 /** The menu that moves a requirement to a plan, or out of every plan. */
 function moveMenu(requirement) {
@@ -455,7 +340,7 @@ function requirementRow(requirement, index, list) {
       'data-req': requirement.code,
       'data-status': requirement.status,
       tabindex: '0',
-      'aria-label': `${requirement.code} ${requirement.title ?? t('reserved', requirement.slug)}`,
+      'aria-label': `${requirement.code} ${requirement.title ?? t('reserved', { slug: requirement.slug })}`,
       // A row is dragged from anywhere but its menu; the menu is used with the mouse itself.
       onmousedown: (event) => {
         event.currentTarget.draggable = !event.target.closest('select');
@@ -508,8 +393,8 @@ function requirementRow(requirement, index, list) {
       h('span', { class: 'with-icon grip', 'aria-hidden': 'true', title: t('dragHint') }, svgIcon(ICONS.grip)),
       h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word)),
       h('span', { class: 'code' }, requirement.code),
-      h('span', { class: 'title' }, requirement.title ?? (requirement.reserved ? t('reserved', requirement.slug) : t('noTitle'))),
-      h('span', { class: 'progress-text' }, `${t('tasks', progress.tasksDone, progress.tasks)} · ${t('steps', progress.stepsDone, progress.steps)}`),
+      h('span', { class: 'title' }, requirement.title ?? (requirement.reserved ? t('reserved', { slug: requirement.slug }) : t('noTitle'))),
+      h('span', { class: 'progress-text' }, `${t('tasks', { done: progress.tasksDone, total: progress.tasks })} · ${t('steps', { done: progress.stepsDone, total: progress.steps })}`),
       h('label', { class: 'move' }, h('span', { class: 'visually-hidden' }, t('moveTo')), svgIcon(ICONS.move), moveMenu(requirement)),
     ),
   );
@@ -574,8 +459,8 @@ function selectPlan(id) {
 /** How the period of a plan is stated: both days, the one that is set, or that no period is set. */
 function periodText(plan) {
   if (plan.startsOn && plan.endsOn) return `${plan.startsOn} – ${plan.endsOn}`;
-  if (plan.startsOn) return t('periodFrom', plan.startsOn);
-  if (plan.endsOn) return t('periodUntil', plan.endsOn);
+  if (plan.startsOn) return t('periodFrom', { day: plan.startsOn });
+  if (plan.endsOn) return t('periodUntil', { day: plan.endsOn });
   return t('noPeriod');
 }
 
@@ -795,7 +680,7 @@ function planForm(plan) {
       onsubmit: (event) => {
         event.preventDefault();
         const body = { name: name.value, description: description.value, startsOn: startsOn.value || null, endsOn: endsOn.value || null, status: status.value };
-        perform(() => api(plan ? '/backlog' : '/backlogs', { method: 'POST', body: plan ? { id: plan.id, ...body } : body }), (result) => (plan ? t('planUpdated', result.backlog.name) : t('planCreated', result.backlog.name)), {
+        perform(() => api(plan ? '/backlog' : '/backlogs', { method: 'POST', body: plan ? { id: plan.id, ...body } : body }), (result) => (plan ? t('planUpdated', { name: result.backlog.name }) : t('planCreated', { name: result.backlog.name })), {
           focus: plan ? `[data-plan="${plan.id}"]` : '[data-testid="new-plan"]',
           // The form closes when the change was carried out; a plan that was made is selected at once, and the group of the plan is opened, so that it can be seen where it went.
           done: (result) => {
@@ -855,7 +740,7 @@ function requirementForm() {
       'data-title': t('newReq'),
       onsubmit: (event) => {
         event.preventDefault();
-        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', result.code), { focus: '[data-testid="new-req"]', done: () => (state.form = null) });
+        perform(() => api('/requirements', { method: 'POST', body: { slug: slug.value, title: title.value } }), (result) => t('reqCreated', { code: result.code }), { focus: '[data-testid="new-req"]', done: () => (state.form = null) });
       },
     },
     fieldLabel('req-slug', 'tag', t('reqSlug')),
@@ -878,7 +763,7 @@ function planCard({ id = null, name, status, description, requirements }) {
       render();
       return;
     }
-    perform(() => api('/backlog/delete', { method: 'POST', body: { id } }), () => t('planRemoved', name), { done: () => {
+    perform(() => api('/backlog/delete', { method: 'POST', body: { id } }), () => t('planRemoved', { name }), { done: () => {
       state.confirmRemove = null;
       if (state.plan === id) state.plan = null;
     } });
@@ -916,7 +801,7 @@ function planCard({ id = null, name, status, description, requirements }) {
     h(
       'div',
       { class: 'plan-foot' },
-      h('span', { class: 'plan-count' }, svgIcon(ICONS.req), t('columnCount', requirements)),
+      h('span', { class: 'plan-count' }, svgIcon(ICONS.req), t('columnCount', { count: requirements })),
       plan
         ? h(
             'span',
@@ -934,7 +819,7 @@ function planGroup(group) {
   const plans = group === 'unscheduled' ? [] : state.backlogs.filter((plan) => plan.status === group);
   const { requirements } = groupStats(group);
   const label = t('planStatuses')[group];
-  const stats = t('groupStats', plans.length, requirements);
+  const stats = t('groupStats', { plans: plans.length, requirements });
   const head = { class: 'plan-group-head', 'data-testid': 'plan-group-head' };
   return h(
     'section',
@@ -1004,13 +889,13 @@ function requirementsPane(plan) {
         plan ? h('span', { class: `plan-status ${plan.status}` }, statusIcon({ planning: 'todo', active: 'doing', closed: 'done' }[plan.status], t('planStatuses')[plan.status]), t('planStatuses')[plan.status]) : null,
         plan ? h('span', { class: 'plan-period' }, svgIcon(ICONS.plan), periodText(plan)) : null,
       ),
-      h('span', { class: 'doc-tools' }, h('span', { class: 'count head-count', 'data-testid': 'req-count' }, svgIcon(ICONS.req), t('columnCount', requirements.length)), h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, svgIcon(ICONS.plus), t('newReq'))),
+      h('span', { class: 'doc-tools' }, h('span', { class: 'count head-count', 'data-testid': 'req-count' }, svgIcon(ICONS.req), t('columnCount', { count: requirements.length })), h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, svgIcon(ICONS.plus), t('newReq'))),
     ),
     h(
       'div',
       { class: 'plan-requirements-body' },
       requirements.length === 0
-        ? emptyNote(t('emptyPlan', plan?.name ?? t('unscheduled')))
+        ? emptyNote(t('emptyPlan', { name: plan?.name ?? t('unscheduled') }))
         : h('div', { class: 'tree' }, requirementsHead(), h('ol', { class: 'list-rows', 'data-testid': 'plan-req-list' }, requirements.map(requirementRow))),
     ),
   );
@@ -1158,7 +1043,7 @@ function row(entry, level, children = []) {
   const folded = foldable && isFolded(entry);
   const tasks = level === 'ft' ? entry.tasks : children;
   const steps = level === 'ft' ? tasks.flatMap((task) => task.steps) : [];
-  const progress = level === 'step' ? null : h('span', { class: 'progress-text' }, level === 'ft' ? [withIcon('task', t('tasks', doneOf(tasks), tasks.length)), h('span', { 'aria-hidden': 'true' }, '·'), withIcon('list', t('steps', doneOf(steps), steps.length))] : [withIcon('list', t('steps', doneOf(children), children.length))]);
+  const progress = level === 'step' ? null : h('span', { class: 'progress-text' }, level === 'ft' ? [withIcon('task', t('tasks', { done: doneOf(tasks), total: tasks.length })), h('span', { 'aria-hidden': 'true' }, '·'), withIcon('list', t('steps', { done: doneOf(steps), total: steps.length }))] : [withIcon('list', t('steps', { done: doneOf(children), total: children.length }))]);
   const open = entry.path ? h('button', { type: 'button', class: 'link row-open', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc')) : null;
   return h(
     'li',
@@ -1301,9 +1186,9 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 async function openDocument(code) {
   try {
     const result = await api('/open', { method: 'POST', body: { req: state.selected, ...(code === undefined ? {} : { code }) } });
-    toast(result.opened ? t('opened', result.path) : t('notOpened', result.path));
+    toast(result.opened ? t('opened', { path: result.path }) : t('notOpened', { path: result.path }));
   } catch (error) {
-    toast(t('failed', error.message), { failure: true });
+    toast(t('failed', { message: error.message }), { failure: true });
   }
 }
 
@@ -1311,9 +1196,9 @@ async function openDocument(code) {
 async function copyPath(path) {
   try {
     await navigator.clipboard.writeText(path);
-    toast(t('copied', path));
+    toast(t('copied', { path }));
   } catch {
-    toast(t('notOpened', path));
+    toast(t('notOpened', { path }));
   }
 }
 
@@ -1490,7 +1375,7 @@ function treeNode(entry, level, children = []) {
 /** The document at the right of the tree: the name of the file, the ways to open it elsewhere or to copy its path, the way back to the list, and the document itself. */
 function documentPane() {
   const doc = state.doc;
-  const body = doc.text === undefined ? emptyNote( t('loadingDoc')) : doc.text === null ? emptyNote( t('failed', doc.error ?? '')) : renderMarkdown(doc.text);
+  const body = doc.text === undefined ? emptyNote( t('loadingDoc')) : doc.text === null ? emptyNote( t('failed', { message: doc.error ?? '' })) : renderMarkdown(doc.text);
   // The picture of the entry whose document is shown — a feature, a task, a Hotfix entry; a document that is not the page of an entry has the picture of a file.
   const kind = levelIcon(doc.code);
   return h(
@@ -1838,23 +1723,48 @@ function showNotice() {
   const element = find('[data-testid=notice]');
   const lines = state.tree?.problems ?? [];
   element.hidden = lines.length === 0;
-  element.replaceChildren(...(lines.length === 0 ? [] : [withIcon('warning', h('strong', {}, t('problems', lines.length))), h('ul', {}, lines.map((line) => h('li', {}, line)))]));
+  element.replaceChildren(...(lines.length === 0 ? [] : [withIcon('warning', h('strong', {}, t('problems', { count: lines.length }))), h('ul', {}, lines.map((line) => h('li', {}, line)))]));
 }
 
-/** Draws what stands around the pages — the links at the top right and the foot of the page — in the working language; the foot names the version of the skill. */
+/** A page that shows one notice alone — the token is missing, or the service does not answer —: the frame around the pages and the notice, in the language of the page. */
+function showNoticePage(text) {
+  document.title = t('title');
+  drawFrame();
+  main.replaceChildren(emptyNote(text));
+}
+
+/** Draws what stands around the pages — the links at the top right and the foot of the page — in the language of the page; the foot names the version of the skill. */
 function drawFrame() {
   const links = find('[data-testid=topbar-links]');
   links.setAttribute('aria-label', t('links'));
   for (const [testid, key, icon, words] of [['link-site', 'site', 'globe', 'asdm.ai'], ['link-github', 'github', 'code', t('github')], ['link-feedback', 'feedback', 'message', t('feedback')]]) {
     const link = links.querySelector(`[data-testid=${testid}]`);
     link.href = CONFIG.links[key];
-    link.replaceChildren(svgIcon(ICONS[icon]), words);
+    // The words of a link are named to the page as well: on a narrow window the style sheet shows the icon alone.
+    link.setAttribute('aria-label', words);
+    link.title = words;
+    link.replaceChildren(svgIcon(ICONS[icon]), h('span', { class: 'topbar-link-text' }, words));
   }
-  find('[data-testid=footer-version]').replaceChildren(...(state.version === null ? [] : [svgIcon(ICONS.tag), t('version', state.version)]));
-  find('[data-testid=footer-copyright]').textContent = t('copyright', new Date().getFullYear());
+  find('[data-testid=footer-version]').replaceChildren(...(state.version === null ? [] : [svgIcon(ICONS.tag), t('version', { value: state.version })]));
+  find('[data-testid=footer-copyright]').textContent = t('copyright', { year: new Date().getFullYear() });
+  drawLangSwitch();
 }
 
-/** Draws the page from its state: the labels in the working language, the way to the page at the top, the notice and the view that is open. */
+/**
+ * Draws the menu of the languages at the top right — a globe and the names
+ * of the languages in their own words, as the list of the languages states
+ * them —, with the language of the page chosen. Choosing another one shows
+ * the page in that language; see `switchLang`.
+ */
+function drawLangSwitch() {
+  const select = find('[data-testid=lang-select]');
+  if (select.parentElement.querySelector('svg') === null) select.before(svgIcon(ICONS.globe));
+  select.setAttribute('aria-label', t('language'));
+  select.replaceChildren(...texts.list.map(({ code, name }) => h('option', { value: code }, name)));
+  select.value = state.lang;
+}
+
+/** Draws the page from its state: the labels in the language of the page, the way to the page at the top, the notice and the view that is open. */
 function draw() {
   document.title = t('title');
   drawFrame();
@@ -2132,12 +2042,12 @@ function showRoute(line = undefined) {
       state.doc = null;
     }
     showView('detail', { route: 'replace' });
-    if (route.entry !== null) toast(t('noEntry', route.entry, page.code), { failure: true });
+    if (route.entry !== null) toast(t('noEntry', { code: route.entry, requirement: page.code }), { failure: true });
     return;
   }
   state.page = null;
   showView('plan', { route: 'replace' });
-  if (route !== null) toast(t('noRequirement', route.code), { failure: true });
+  if (route !== null) toast(t('noRequirement', { code: route.code }), { failure: true });
 }
 
 /** Opens the form that makes a requirement, or closes it; a change that waited while it was open is drawn when it closes. */
@@ -2203,6 +2113,8 @@ async function refresh() {
   state.refreshing = true;
   try {
     await load();
+    // The language of the page follows the working language of the workspace while the user chose none on this browser; what was drawn is drawn again when the language changed or its texts were not read before.
+    if (await loadTexts()) state.drawn = null;
     // A document that is shown is read anew; one that cannot be read any more stays as it was.
     if (state.doc !== null && state.doc.text !== undefined) {
       const result = await api(`/doc?path=${encodeURIComponent(state.doc.path)}`).catch(() => null);
@@ -2289,7 +2201,7 @@ async function connectEvents() {
     state.live.controller = null;
     if (error.refused) {
       setLive('refused');
-      toast(t('loadFailed', error.message), { failure: true });
+      toast(t('loadFailed', { message: error.message }), { failure: true });
       return;
     }
     setLive('lost');
@@ -2303,9 +2215,15 @@ function checkLive() {
   if (state.live.status === 'on' && Date.now() - state.live.seen > SILENT_MS) connectEvents();
 }
 
-/** Starts the page: takes the token, reads the workspace and draws it; without a token, or when the service does not answer, the page says so. */
+/** Starts the page: takes the token, reads the texts of the page in its language and the workspace, and draws it; without a token, or when the service does not answer, the page says so. */
 async function start() {
   state.token = takeToken();
+  // The menu of the languages: a choice shows the page in that language; the menu names the language of the page again when that language cannot be shown.
+  const select = find('[data-testid=lang-select]');
+  select.addEventListener('change', async () => {
+    await switchLang(select.value);
+    select.value = state.lang;
+  });
   // The page stops moving by itself once the user moves it. The outline follows the page.
   main.addEventListener('scroll', () => {
     pageMovedByUser();
@@ -2324,7 +2242,9 @@ async function start() {
     if (SCROLL_KEYS.has(event.key)) pageMovedByUser();
   });
   if (!state.token) {
-    main.replaceChildren(emptyNote( t('noToken')));
+    // The working language of the workspace comes with the settings, which need the token: the page shows the language this browser remembers, or Chinese.
+    await loadTexts().catch(() => {});
+    showNoticePage(t('noToken'));
     return;
   }
   // A change that was told while a control of a form had the focus is drawn once the focus leaves it.
@@ -2349,9 +2269,12 @@ async function start() {
   try {
     await load();
   } catch (error) {
-    main.replaceChildren(emptyNote( t('loadFailed', error.message)));
+    await loadTexts().catch(() => {});
+    showNoticePage(t('loadFailed', { message: error.message }));
     return;
   }
+  // The language of the page — see `chooseLang` — and its texts are read before the page is drawn the first time.
+  await loadTexts().catch(() => {});
   // The page opens where its address stands: the plan page, or the page of a requirement.
   showRoute();
   applyPending();
