@@ -436,9 +436,9 @@ function fakeH(tag, attrs, ...children) {
 /** What a drawn element holds: its attributes, and the text of its children in their order. */
 const textOf = (node) => (typeof node === 'string' ? node : (node.children ?? []).map(textOf).join(''));
 
-test('页面：the second line of a row states the estimate, the time worked, the work session, what the entry waits for, the command to copy and the files — each when it is known', () => {
+test('页面：the line of a row states, in the style of the statistics of tasks and steps, the estimate, the time worked, the work session, what the entry waits for, the mark of an entry that can be started, the command to copy and the files — each when it is known', () => {
   const state = { waitOpen: new Set(), filesOpen: new Set() };
-  const trackingOf = vm.runInNewContext(`(${partOf('function trackingOf(entry, level) {', '}')})`, {
+  const context = {
     state,
     h: fakeH,
     t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
@@ -450,26 +450,19 @@ test('页面：the second line of a row states the estimate, the time worked, th
     readyMark: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'ready-mark', 'data-code': entry.code }, children: [] }),
     toggleIn: (set, key) => (set.has(key) ? set.delete(key) : set.add(key)),
     render: () => {},
-  });
-  // What comes out of the other realm is compared as plain data; the group at the right end of the line is stated by what it holds.
-  const of = (entry, level = 'task') =>
-    JSON.parse(
-      JSON.stringify(
-        trackingOf(entry, level).map((part) =>
-          part.attrs['data-testid'] === 'meta-end'
-            ? [part.attrs.class, part.children.map((child) => `${child.attrs['data-testid']}:${textOf(child)}:${child.attrs['aria-expanded'] ?? ''}`)]
-            : [part.attrs['data-testid'] ?? part.tag, textOf(part), part.attrs['data-command'] ?? part.attrs['data-started'] ?? part.attrs['aria-expanded']],
-        ),
-      ),
-    );
-  // An entry nothing is known about has no second line.
+  };
+  context.statButton = vm.runInNewContext(`(${partOf('function statButton(attributes, name, ...text) {', '}')})`, context);
+  const trackingOf = vm.runInNewContext(`(${partOf('function trackingOf(entry, level) {', '}')})`, context);
+  // What comes out of the other realm is compared as plain data.
+  const of = (entry, level = 'task') => JSON.parse(JSON.stringify(trackingOf(entry, level).map((part) => [part.attrs['data-testid'], textOf(part), part.attrs['data-command'] ?? part.attrs['data-started'] ?? part.attrs['aria-expanded']])));
+  // An entry nothing is known about states nothing.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, waiting: [], fileCount: 0 }), []);
-  // A task states the estimate and the time worked on it; an entry that can be started offers the command that claims it and carries the mark of an entry that can.
+  // A task states the estimate and the time worked on it; an entry that can be started carries the mark and offers the command that claims it.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 2, worked: 0.5, ready: true }), [
     ['estimate', 'estimate:2h', null],
     ['worked', 'worked:30min', null],
+    ['ready-mark', '', null],
     ['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'],
-    ['meta-end', ['ready-mark::']],
   ]);
   // A feature states the totals and the difference between the estimate and the time worked; its command is not offered, for a feature is not started.
   assert.deepEqual(of({ code: 'FT01', estimate: 4, worked: 3, ready: false }, 'ft'), [
@@ -477,22 +470,52 @@ test('页面：the second line of a row states the estimate, the time worked, th
     ['worked', 'worked:3h', null],
     ['deviation', 'deviation:-1h', null],
   ]);
-  // An entry that waits for another one says which one; the whole chain is shown once it is asked for.
+  // An entry that waits for another one says which one; on request the whole chain takes the place of the first, on the same line.
   const waiting = { code: 'TASK2.1', estimate: 0, worked: 0, waiting: ['TASK1.1', 'STEP1.1.1'], fileCount: 0 };
   assert.deepEqual(of(waiting), [['wait-for', 'waitFor:TASK1.1', 'false']]);
   state.waitOpen.add('TASK2.1');
-  assert.deepEqual(of(waiting), [
-    ['wait-for', 'waitFor:TASK1.1', 'true'],
-    ['wait-chain', 'TASK2.1 ← TASK1.1 ← STEP1.1.1', null],
-  ]);
-  // A work session that is open is stated with the time it began, and the files are counted.
+  assert.deepEqual(of(waiting), [['wait-for', 'waitFor:TASK1.1 ← STEP1.1.1', 'true']]);
+  // A work session that is open is stated with the time it began, and the files are counted in words.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, workStartedAt: '2026-12-20T01:00:00.000Z', fileCount: 2 }), [
     ['work-timer', '', '2026-12-20T01:00:00.000Z'],
-    // The button shows the number of the files; what it means is its name for the page.
-    ['meta-end', ['file-count:2:false']],
+    ['file-count', 'files:2', 'false'],
   ]);
-  // The mark and the number of the files stand together in one group at the right end.
-  assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, ready: true, fileCount: 3 }), [['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'], ['meta-end', ['ready-mark::', 'file-count:3:false']]]);
+  assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, ready: true, fileCount: 3 }), [
+    ['ready-mark', '', null],
+    ['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'],
+    ['file-count', 'files:3', 'false'],
+  ]);
+});
+
+test('页面：a row is one line — what the tracking holds about the entry and the statistics of its tasks and steps stand after its title in one group, parted by dots; a long title is cut off and states its whole text as a tip', () => {
+  const context = {
+    state: { filesOpen: new Set() },
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    withIcon: (name, ...children) => ({ tag: 'span', attrs: { class: 'with-icon', icon: name }, children }),
+    doneOf: (entries) => entries.filter((entry) => entry.status === 'done').length,
+    isFolded: () => false,
+    foldButton: () => null,
+    stepState: () => null,
+    statusLabel: () => ({ tag: 'span', attrs: { class: 'status' }, children: ['status'] }),
+    trackingOf: (entry) => (entry.code.startsWith('STEP') ? [] : [{ tag: 'span', attrs: { 'data-testid': 'wait-for' }, children: ['waitFor:FT05'] }]),
+    fileList: () => null,
+    showDocument: () => {},
+  };
+  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = []) {', '}')})`, context);
+  const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', []);
+  const [foldSpace, status, code, title, stats] = feature.children[0].children;
+  assert.equal(foldSpace.attrs.class, 'fold-space');
+  assert.deepEqual([status.attrs.class, textOf(code), title.attrs.title, textOf(title)], ['status', 'FT06', '中心工作区的工具集、配置脱敏与命令', '中心工作区的工具集、配置脱敏与命令']);
+  assert.equal(stats.attrs['data-testid'], 'row-stats');
+  assert.equal(stats.attrs.class, 'progress-text row-stats');
+  assert.deepEqual(stats.children.map(textOf), ['waitFor:FT05', '·', 'tasks:1,3', '·', 'steps:2,3']);
+  assert.equal(feature.children.some((child) => child.attrs?.class === 'row-meta'), false);
+  // A step has no statistics of its own and states nothing of its own: its line ends with its title.
+  const step = row({ code: 'STEP1.1.1', title: '建分支' }, 'step', []);
+  assert.equal(step.children[0].children.at(-1).attrs.class, 'title');
 });
 
 test('页面：the first entry that can be started is the first row that is ready and not folded away', () => {

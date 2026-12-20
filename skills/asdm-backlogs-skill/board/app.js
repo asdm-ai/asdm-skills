@@ -1070,9 +1070,11 @@ function row(entry, level, children = []) {
   const folded = foldable && isFolded(entry);
   const tasks = level === 'ft' ? entry.tasks : children;
   const steps = level === 'ft' ? tasks.flatMap((task) => task.steps) : [];
-  const progress = level === 'step' ? null : h('span', { class: 'progress-text' }, level === 'ft' ? [withIcon('task', t('tasks', { done: doneOf(tasks), total: tasks.length })), h('span', { 'aria-hidden': 'true' }, '·'), withIcon('list', t('steps', { done: doneOf(steps), total: steps.length }))] : [withIcon('list', t('steps', { done: doneOf(children), total: children.length }))]);
+  // A row is one line: what the tracking holds about the entry and the statistics of its tasks and steps stand after its title, in one style, parted by a dot.
+  const counts = level === 'step' ? [] : level === 'ft' ? [withIcon('task', t('tasks', { done: doneOf(tasks), total: tasks.length })), withIcon('list', t('steps', { done: doneOf(steps), total: steps.length }))] : [withIcon('list', t('steps', { done: doneOf(children), total: children.length }))];
+  const parts = [...trackingOf(entry, level), ...counts];
+  const stats = parts.length === 0 ? null : h('span', { class: 'progress-text row-stats', 'data-testid': 'row-stats' }, parts.flatMap((part, index) => (index === 0 ? [part] : [h('span', { 'aria-hidden': 'true' }, '·'), part])));
   const open = entry.path ? h('button', { type: 'button', class: 'link row-open', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc')) : null;
-  const meta = trackingOf(entry, level);
   const filesShown = state.filesOpen.has(entry.code) && entry.files?.length > 0;
   return h(
     'li',
@@ -1092,8 +1094,8 @@ function row(entry, level, children = []) {
         if (entry.path && String(document.getSelection?.() ?? '') === '') showDocument(entry);
       },
     },
-    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title' }, entry.title ?? t('noTitle')), progress, open),
-    meta.length === 0 ? null : h('div', { class: 'row-meta' }, meta),
+    // A title too long for the line is cut off with an ellipsis; its whole text is the tip of the title.
+    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')), stats, open),
     filesShown ? fileList(entry) : null,
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
@@ -1121,7 +1123,7 @@ function toggleIn(set, key) {
 
 /** The work session of an entry that is open: the time since it began, drawn again now and then; a session open for more than a day is pointed out. */
 function workTimer(entry) {
-  return h('span', { class: 'meta is-working', 'data-testid': 'work-timer', 'data-started': entry.workStartedAt });
+  return h('span', { class: 'with-icon is-working', 'data-testid': 'work-timer', 'data-started': entry.workStartedAt });
 }
 
 /** Draws again the work sessions that are shown: the time since each began. */
@@ -1144,48 +1146,54 @@ async function copyCommand(button) {
   }
 }
 
+/** What the user can ask for on the line of a row, in the style of the statistics of tasks and steps — an icon and a text —, as a button without a border. `name` names the icon. */
+function statButton(attributes, name, ...text) {
+  return h('button', { type: 'button', class: 'with-icon stat-button', ...attributes }, svgIcon(ICONS[name]), ...text);
+}
+
 /**
- * What the tracking holds about an entry, for the second line of its row:
- * the estimate and the time worked on it — a feature or a requirement
- * states the totals and the difference —, the work session that is open,
- * the entries it waits for — with their whole chain on request —, the way
- * to copy the command that claims an entry that can be started, and the
- * files linked to it. Nothing for an entry none of this is known about.
+ * What the tracking holds about an entry, for the line of its row — in the
+ * style of the statistics of tasks and steps, before them: the estimate
+ * and the time worked on it — a feature or a requirement states the totals
+ * and the difference —, the work session that is open, the entries it
+ * waits for — with their whole chain in place on request —, the mark of an
+ * entry that can be started and the way to copy the command that claims
+ * it, and the files linked to it, which are listed under the row on
+ * request. Nothing for an entry none of this is known about.
  */
 function trackingOf(entry, level) {
   const whole = level === 'ft' || level === 'req';
   const parts = [];
-  if (entry.estimate > 0) parts.push(h('span', { class: 'meta', 'data-testid': 'estimate' }, svgIcon(ICONS.clock), whole ? t('estimateTotal', { time: durationText(entry.estimate) }) : t('estimate', { time: durationText(entry.estimate) })));
-  if (entry.worked > 0) parts.push(h('span', { class: 'meta', 'data-testid': 'worked' }, svgIcon(ICONS.clock), t('worked', { time: durationText(entry.worked) })));
+  if (entry.estimate > 0) parts.push(h('span', { class: 'with-icon', 'data-testid': 'estimate' }, svgIcon(ICONS.clock), whole ? t('estimateTotal', { time: durationText(entry.estimate) }) : t('estimate', { time: durationText(entry.estimate) })));
+  if (entry.worked > 0) parts.push(h('span', { class: 'with-icon', 'data-testid': 'worked' }, svgIcon(ICONS.clock), t('worked', { time: durationText(entry.worked) })));
   if (whole && entry.estimate > 0 && entry.worked > 0) {
     const difference = entry.worked - entry.estimate;
-    parts.push(h('span', { class: 'meta', 'data-testid': 'deviation' }, t('deviation', { time: `${difference >= 0 ? '+' : '-'}${durationText(Math.abs(difference))}` })));
+    parts.push(h('span', { class: 'with-icon', 'data-testid': 'deviation' }, t('deviation', { time: `${difference >= 0 ? '+' : '-'}${durationText(Math.abs(difference))}` })));
   }
   if (entry.workStartedAt) parts.push(workTimer(entry));
   // What an entry waits for is stated for a task, a feature or a Hotfix entry; a step takes the state of its task and states nothing of its own.
   if (entry.waiting?.length > 0 && level !== 'step') {
-    // The entry waits for the first of the chain; the whole chain is shown on request.
+    // The entry waits for the first of the chain; the whole chain takes the place of the first on request.
     const shown = state.waitOpen.has(entry.code);
-    parts.push(h('button', { type: 'button', class: 'meta meta-button is-waiting', 'data-testid': 'wait-for', 'aria-expanded': String(shown), onclick: (event) => { event.stopPropagation(); toggleIn(state.waitOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.flag), t('waitFor', { code: entry.waiting[0] })));
-    if (shown) parts.push(h('ul', { class: 'wait-chain', 'data-testid': 'wait-chain' }, h('li', {}, [entry.code, ...entry.waiting].join(' ← '))));
+    parts.push(
+      statButton({ 'data-testid': 'wait-for', 'aria-expanded': String(shown), onclick: (event) => { event.stopPropagation(); toggleIn(state.waitOpen, entry.code); state.scrollMode = 'keep'; render(); } }, 'flag', shown ? h('span', { 'data-testid': 'wait-chain' }, t('waitFor', { code: entry.waiting.join(' ← ') })) : t('waitFor', { code: entry.waiting[0] })),
+    );
   }
-  if (entry.ready) parts.push(h('button', { type: 'button', class: 'meta meta-button', 'data-testid': 'copy-command', 'data-command': `asdm-backlogs status ${entry.code} doing`, onclick: (event) => { event.stopPropagation(); copyCommand(event.currentTarget); } }, svgIcon(ICONS.copy), t('copyCommand')));
-  // The mark of an entry that can be started and the files linked to it stand together at the right end of the line, on one line.
-  const end = [];
-  if (entry.ready) end.push(readyMark(entry));
+  if (entry.ready) {
+    parts.push(readyMark(entry));
+    parts.push(statButton({ 'data-testid': 'copy-command', 'data-command': `asdm-backlogs status ${entry.code} doing`, onclick: (event) => { event.stopPropagation(); copyCommand(event.currentTarget); } }, 'copy', t('copyCommand')));
+  }
   if (entry.fileCount > 0) {
-    // The files linked to the entry are listed under its line on request, by their type.
+    // The files linked to the entry are listed under its row on request, by their type.
     const shown = state.filesOpen.has(entry.code);
-    // The number of the files is what the button shows; what it means is said to the page.
-    end.push(h('button', { type: 'button', class: 'meta meta-button', 'data-testid': 'file-count', 'aria-label': t('files', { count: entry.fileCount }), 'aria-expanded': String(shown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.file), String(entry.fileCount)));
+    parts.push(statButton({ 'data-testid': 'file-count', 'aria-expanded': String(shown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, 'file', t('files', { count: entry.fileCount })));
   }
-  if (end.length > 0) parts.push(h('span', { class: 'meta-end', 'data-testid': 'meta-end' }, end));
   return parts;
 }
 
 /** The mark of an entry that can be started now — one of the entries of the list "What is next": a small triangle, named for the page. */
 function readyMark(entry) {
-  return h('span', { class: 'ready-mark', 'data-testid': 'ready-mark', role: 'img', 'aria-label': t('readyMark'), title: t('readyMark'), 'data-code': entry.code }, svgIcon(ICONS.play));
+  return h('span', { class: 'with-icon ready-mark', 'data-testid': 'ready-mark', role: 'img', 'aria-label': t('readyMark'), title: t('readyMark'), 'data-code': entry.code }, svgIcon(ICONS.play));
 }
 
 /** The types of the files, in the order the page lists them. */

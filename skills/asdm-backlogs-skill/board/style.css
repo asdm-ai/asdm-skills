@@ -2126,7 +2126,7 @@ input[type='checkbox'] {
   margin-left: 8px;
 }
 
-/* The mark of an entry that can be started: a small triangle, at the right end of the second line of a row or of a node of the tree. */
+/* The mark of an entry that can be started: a small triangle, on the line of a row or at the end of a node of the tree. */
 .ready-mark {
   display: inline-flex;
   flex: none;
@@ -2138,17 +2138,7 @@ input[type='checkbox'] {
   height: 13px;
 }
 
-/* The mark of an entry that can be started and the files linked to it stand together at the right end of the second line of a row, on one line. */
-.row-meta .meta-end {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 10px;
-  margin: 2px 14px 2px auto;
-  white-space: nowrap;
-}
-
-/* The same, at the right end of a node of the tree. */
+/* The mark of an entry that can be started and the files linked to it stand together at the right end of a node of the tree. */
 .tree-node .node-end {
   display: inline-flex;
   flex: none;
@@ -2162,57 +2152,37 @@ input[type='checkbox'] {
   height: 12px;
 }
 
-/* The room between the parts of the second line, made with margins for a browser without the gap of a row. */
-.row-meta > * + * {
-  margin: 2px 0 2px 10px;
-}
-
-/* The second line of the row of an entry: the estimate, the time worked, the work session that is open, what the entry waits for, the way to copy the command, and the files. */
-.row-meta {
-  display: flex;
-  flex-wrap: wrap;
+/* What the tracking holds about an entry stands on the line of its row, before the statistics of tasks and steps, in their style; what can be asked for is a button without a border. */
+.item-row .row-stats {
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  margin: -2px 0 6px 34px;
-  color: var(--text-2);
-  font-size: 12px;
+  gap: 6px;
+  white-space: nowrap;
 }
 
-.row-meta .meta {
+.row-stats .stat-button {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-}
-
-.row-meta .meta svg {
-  width: 13px;
-  height: 13px;
-}
-
-.row-meta .meta-button {
-  padding: 1px 7px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
   font: inherit;
   cursor: pointer;
 }
 
-.row-meta .meta-button:hover {
-  border-color: var(--accent);
+.row-stats .stat-button:hover {
+  color: var(--text);
+  text-decoration: underline;
 }
 
-.row-meta .meta-button.is-waiting {
-  border-color: var(--doing);
-  background: var(--doing-soft);
+.row-stats .is-working {
   color: var(--doing);
 }
 
-.row-meta .is-working {
-  color: var(--doing);
-}
-
-.row-meta .is-overdue {
+.row-stats .is-overdue {
   margin-left: 4px;
   padding: 0 5px;
   border-radius: 3px;
@@ -2220,12 +2190,11 @@ input[type='checkbox'] {
   color: var(--blocked);
 }
 
-.row-meta .wait-chain {
-  flex-basis: 100%;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+/* A row is one line: a title too long for it is cut off with an ellipsis, and states its whole text as a tip. */
+.item-row > .row-main > .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The files linked to an entry, under its row, by their type. */
@@ -2452,10 +2421,6 @@ input[type='checkbox'] {
 @media (max-width: 860px) {
   .browser-split {
     grid-template-columns: minmax(140px, 180px) minmax(0, 1fr);
-  }
-
-  .row-meta {
-    margin-left: 26px;
   }
 
   .file-list {
