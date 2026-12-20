@@ -1166,6 +1166,11 @@ select {
   align-items: start;
 }
 
+/* The page of the plans: the list of the plans takes the width the user gave it by dragging its divider; the divider is a column of its own. */
+.split.is-plans {
+  grid-template-columns: var(--plan-width, 300px) 6px minmax(0, 1fr);
+}
+
 /* The outline of the document takes a column of its own at the right of the document */
 .split.is-reading {
   /* The tree takes the width the user gave it by dragging its divider; the divider is a column of its own. */
@@ -1173,7 +1178,7 @@ select {
 }
 
 /* The divider between the tree and the document: dragged to change how wide the tree is. It shows a line that darkens under the pointer, over its whole height. */
-.tree-resizer {
+.pane-resizer {
   position: relative;
   /* As tall as the reading view: the line can be taken anywhere beside the document. */
   align-self: stretch;
@@ -1182,7 +1187,7 @@ select {
   touch-action: none;
 }
 
-.tree-resizer::before {
+.pane-resizer::before {
   content: '';
   position: absolute;
   top: 0;
@@ -1193,12 +1198,12 @@ select {
   transition: background 0.15s;
 }
 
-.tree-resizer:hover::before,
-.tree-resizer:focus-visible::before {
+.pane-resizer:hover::before,
+.pane-resizer:focus-visible::before {
   background: var(--highlight);
 }
 
-.tree-resizer:focus-visible {
+.pane-resizer:focus-visible {
   outline: none;
 }
 

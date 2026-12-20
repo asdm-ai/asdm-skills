@@ -83,6 +83,7 @@
   "treeFiles": "文件",
   "treeMode": "树的显示内容",
   "treeResize": "拖动调整树的宽度",
+  "planResize": "拖动调整计划列表的宽度",
   "backToList": "返回列表显示",
   "document": "文档",
   "loadingDoc": "正在读取文档…",

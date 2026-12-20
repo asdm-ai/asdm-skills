@@ -10,8 +10,8 @@ const CONFIG = {
   tokenHeader: 'X-Board-Token',
   tokenKey: 'asdm-backlogs.board.token',
   autoScrollKey: 'asdm-backlogs.board.autoScroll',
-  // The width the user gave the tree at the left of the reading view by dragging its divider.
-  treeWidthKey: 'asdm-backlogs.board.treeWidth',
+  // The widths the user gave the panes at the left — the tree of the reading view and the list of the plans — by dragging their dividers.
+  paneWidthKeys: { tree: 'asdm-backlogs.board.treeWidth', plan: 'asdm-backlogs.board.planWidth' },
   // The language the user chose for the board on this browser, and where the texts of the page lie: a file per language and the list of the languages, served with the page.
   langKey: 'asdm-backlogs.board.lang',
   locales: '/locales',
@@ -85,8 +85,8 @@ const state = {
   waitOpen: new Set(),
   // Whether the list of the entries that can be started now hangs open below the button of the toolbar.
   nextOpen: false,
-  // The width of the tree at the left of the reading view, in pixels — the one the user gave it by dragging, else the width it starts with; read when the page starts.
-  treeWidth: null,
+  // The widths of the panes at the left — the tree of the reading view and the list of the plans —, in pixels: the one the user gave each by dragging, else the width it starts with; read when the page starts.
+  paneWidths: { tree: null, plan: null },
   // The file browser: whether it stands at the left of the document, the directories it shows open, and what the directories hold once it was read.
   browser: false,
   browserOpen: new Set(),
@@ -1015,7 +1015,7 @@ function planView() {
   const workspace = state.workspace;
   // A plan that is gone — removed while it was selected — is replaced by the requirements that are not scheduled.
   if (state.plan !== null && !state.backlogs.some((plan) => plan.id === state.plan)) state.plan = null;
-  return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), h('div', { class: 'split', 'data-testid': 'split' }, planPane(), requirementsPane(selectedPlan())));
+  return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), h('div', { class: 'split is-plans', 'data-testid': 'split' }, planPane(), paneResizer('plan'), requirementsPane(selectedPlan())));
 }
 
 /**
@@ -1592,69 +1592,71 @@ function treeModeButton(mode) {
   return h('button', { type: 'button', class: 'btn btn-ghost tree-mode', 'data-testid': `tree-mode-${mode}`, 'aria-pressed': String(pressed), title: files ? t('browseFiles') : t('entries'), onclick: () => { if (pressed) return; state.browser = files; state.scrollMode = 'keep'; render(); } }, svgIcon(files ? ICONS.folder : ICONS.list), files ? t('treeFiles') : t('entries'));
 }
 
-// ---- The width of the tree
+// ---- The widths of the panes at the left
 
-// How wide the tree at the left may be, and how wide it is until the user drags its divider.
-const TREE_WIDTH = { min: 200, max: 560, start: 300, step: 16 };
+// The pane of the plans and the tree of the reading view: how wide each may be, and how wide it is until the user drags its divider.
+const PANE_WIDTH = { min: 200, max: 560, start: 300, step: 16 };
+const PANE_LABELS = { tree: 'treeResize', plan: 'planResize' };
 
-/** The width the user gave the tree on this browser, when it is one the tree can take; else the width it starts with. */
-function readTreeWidth() {
+/** The width the user gave a pane on this browser, when it is one the pane can take; else the width it starts with. */
+function readPaneWidth(pane) {
   try {
-    const width = Number(localStorage.getItem(CONFIG.treeWidthKey));
-    return width >= TREE_WIDTH.min && width <= TREE_WIDTH.max ? width : TREE_WIDTH.start;
+    const width = Number(localStorage.getItem(CONFIG.paneWidthKeys[pane]));
+    return width >= PANE_WIDTH.min && width <= PANE_WIDTH.max ? width : PANE_WIDTH.start;
   } catch {
-    return TREE_WIDTH.start;
+    return PANE_WIDTH.start;
   }
 }
 
-/** Keeps the width the user gave the tree on this browser. */
-function storeTreeWidth(width) {
+/** Keeps the width the user gave a pane on this browser. */
+function storePaneWidth(pane, width) {
   try {
-    localStorage.setItem(CONFIG.treeWidthKey, String(width));
+    localStorage.setItem(CONFIG.paneWidthKeys[pane], String(width));
   } catch {
     // A browser that keeps nothing for the page keeps the width until it is reloaded.
   }
 }
 
-/** Gives the tree its width, between the least and the most it can take. */
-function setTreeWidth(width) {
-  state.treeWidth = Math.min(TREE_WIDTH.max, Math.max(TREE_WIDTH.min, Math.round(width)));
-  main.style.setProperty('--tree-width', `${state.treeWidth}px`);
+/** Gives a pane its width, between the least and the most it can take. */
+function setPaneWidth(pane, width) {
+  state.paneWidths[pane] = Math.min(PANE_WIDTH.max, Math.max(PANE_WIDTH.min, Math.round(width)));
+  main.style.setProperty(`--${pane}-width`, `${state.paneWidths[pane]}px`);
 }
 
 /**
- * The divider between the tree and the document: it is dragged to change
- * how wide the tree is, and the arrow keys do the same for the keyboard.
- * The width is kept on this browser.
+ * The divider between a pane at the left and what stands beside it — the
+ * tree of the reading view, or the list of the plans: it is dragged to
+ * change how wide the pane is, and the arrow keys do the same for the
+ * keyboard. The width is kept on this browser.
  */
-function treeResizer() {
+function paneResizer(pane) {
   let drag = null;
   return h('div', {
-    class: 'tree-resizer',
-    'data-testid': 'tree-resizer',
+    class: 'pane-resizer',
+    'data-testid': `${pane}-resizer`,
     role: 'separator',
     'aria-orientation': 'vertical',
-    'aria-label': t('treeResize'),
-    'aria-valuemin': String(TREE_WIDTH.min),
-    'aria-valuemax': String(TREE_WIDTH.max),
-    'aria-valuenow': String(state.treeWidth),
+    'aria-label': t(PANE_LABELS[pane]),
+    'aria-valuemin': String(PANE_WIDTH.min),
+    'aria-valuemax': String(PANE_WIDTH.max),
+    'aria-valuenow': String(state.paneWidths[pane]),
     tabindex: '0',
-    title: t('treeResize'),
+    title: t(PANE_LABELS[pane]),
     onpointerdown: (event) => {
       // The drag takes the pointer: the page does not select text nor scroll while it lasts.
       event.preventDefault();
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      drag = { x: event.clientX, width: state.treeWidth };
+      drag = { x: event.clientX, width: state.paneWidths[pane] };
     },
     onpointermove: (event) => {
       if (drag === null) return;
-      setTreeWidth(drag.width + event.clientX - drag.x);
+      setPaneWidth(pane, drag.width + event.clientX - drag.x);
     },
     onpointerup: (event) => {
       if (drag === null) return;
       drag = null;
       event.currentTarget.releasePointerCapture?.(event.pointerId);
-      storeTreeWidth(state.treeWidth);
+      storePaneWidth(pane, state.paneWidths[pane]);
     },
     onpointercancel: () => {
       drag = null;
@@ -1662,8 +1664,8 @@ function treeResizer() {
     onkeydown: (event) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
-      setTreeWidth(state.treeWidth + (event.key === 'ArrowRight' ? TREE_WIDTH.step : -TREE_WIDTH.step));
-      storeTreeWidth(state.treeWidth);
+      setPaneWidth(pane, state.paneWidths[pane] + (event.key === 'ArrowRight' ? PANE_WIDTH.step : -PANE_WIDTH.step));
+      storePaneWidth(pane, state.paneWidths[pane]);
     },
   });
 }
@@ -2068,7 +2070,7 @@ let outline = [];
 /** The reading view: the tree of the entries at the left, the document, and the outline of the document at the right. */
 function readingView(requirement) {
   const pane = documentPane();
-  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}`, 'data-testid': 'split' }, treePane(requirement), treeResizer(), pane, outlinePane(pane.querySelector('[data-testid=doc-body]')));
+  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}`, 'data-testid': 'split' }, treePane(requirement), paneResizer('tree'), pane, outlinePane(pane.querySelector('[data-testid=doc-body]')));
 }
 
 /**
@@ -2962,7 +2964,8 @@ async function start() {
     select.value = state.lang;
   });
   // The tree at the left of the reading view takes the width the user gave it on this browser.
-  setTreeWidth(readTreeWidth());
+  // The panes at the left take the widths the user gave them on this browser.
+  for (const pane of ['tree', 'plan']) setPaneWidth(pane, readPaneWidth(pane));
   // The page stops moving by itself once the user moves it. The outline follows the page.
   main.addEventListener('scroll', () => {
     pageMovedByUser();

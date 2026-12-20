@@ -427,7 +427,7 @@ test('页面：the outline marks the heading the document stands at, and scrolls
 
 test('页面：the outline stands at the right of the document, is shown when a document opens and folds away to the right', () => {
   // The reading view: the tree of the entries, the document and the outline of the document, in this order.
-  assert.match(partOf('function readingView(requirement) {', '}'), /treePane\(requirement\), treeResizer\(\), pane, outlinePane\(/);
+  assert.match(partOf('function readingView(requirement) {', '}'), /treePane\(requirement\), paneResizer\('tree'\), pane, outlinePane\(/);
   assert.match(stated('const state = ', '};'), /outlineFolded: false/);
   for (const part of ['outline-pane', 'outline-view', 'outline-item', 'outline-fold', 'outline-show']) assert.ok(source.includes(`'${part}'`), `the page has no ${part}`);
   // The outline takes a column of its own; folded away, the column is as wide as its button. The page of the plans keeps its two columns.
@@ -636,7 +636,7 @@ test('页面：the document stands alone — the list of the files beside it is 
   assert.deepEqual(pane.children.map((child) => child.tag), ['header', 'article']);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   assert.doesNotMatch(style, /browser-split|is-browsing|\.file-list/);
-  assert.match(style, /\.tree-resizer \{/);
+  assert.match(style, /\.pane-resizer \{/);
   assert.match(style, /\.tree-mode\[aria-pressed='true'\] \{/);
   assert.doesNotMatch(style, /tree-pane-foot/);
 });
@@ -661,56 +661,67 @@ test('页面：the tree at the left of a document is as tall as the room between
   assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.tree-pane \{[^}]*max-height: var\(--pane-room, calc\(100vh - 62px - var\(--compact-top, 0px\)\)\);/);
 });
 
-test('页面：the divider between the tree and the document gives the tree its width when it is dragged — kept on this browser, between a least and a most — and the arrow keys do the same', () => {
+test('页面：the dividers of the panes at the left — the tree of the reading view and the list of the plans — give each pane its width when they are dragged, each kept apart on this browser between a least and a most; the arrow keys do the same', () => {
   const stored = {};
   const properties = {};
-  const kept = { 'asdm-backlogs.board.treeWidth': '420' };
+  const kept = { 'asdm-backlogs.board.treeWidth': '420', 'asdm-backlogs.board.planWidth': '9000' };
   const context = {
-    state: { treeWidth: 300 },
+    state: { paneWidths: { tree: 300, plan: 300 } },
     main: { style: { setProperty: (name, value) => (properties[name] = value) } },
     localStorage: { getItem: (key) => kept[key] ?? null, setItem: (key, value) => (stored[key] = value) },
-    CONFIG: { treeWidthKey: 'asdm-backlogs.board.treeWidth' },
+    CONFIG: { paneWidthKeys: { tree: 'asdm-backlogs.board.treeWidth', plan: 'asdm-backlogs.board.planWidth' } },
     h: fakeH,
     t: (key) => key,
   };
-  context.TREE_WIDTH = vm.runInNewContext(`${source.match(/^const TREE_WIDTH = .*$/m)[0]}\nTREE_WIDTH`, context);
-  context.readTreeWidth = vm.runInNewContext(`(${partOf('function readTreeWidth() {', '}')})`, context);
-  context.storeTreeWidth = vm.runInNewContext(`(${partOf('function storeTreeWidth(width) {', '}')})`, context);
-  context.setTreeWidth = vm.runInNewContext(`(${partOf('function setTreeWidth(width) {', '}')})`, context);
-  const width = { read: context.readTreeWidth, set: context.setTreeWidth, resizer: vm.runInNewContext(`(${partOf('function treeResizer() {', '}')})`, context) };
-  // The width the browser keeps is taken when the tree can take it; otherwise the width it starts with.
-  assert.equal(width.read(), 420);
+  context.PANE_WIDTH = vm.runInNewContext(`${source.match(/^const PANE_WIDTH = .*$/m)[0]}\nPANE_WIDTH`, context);
+  context.PANE_LABELS = vm.runInNewContext(`${source.match(/^const PANE_LABELS = .*$/m)[0]}\nPANE_LABELS`, context);
+  context.readPaneWidth = vm.runInNewContext(`(${partOf('function readPaneWidth(pane) {', '}')})`, context);
+  context.storePaneWidth = vm.runInNewContext(`(${partOf('function storePaneWidth(pane, width) {', '}')})`, context);
+  context.setPaneWidth = vm.runInNewContext(`(${partOf('function setPaneWidth(pane, width) {', '}')})`, context);
+  context.paneResizer = vm.runInNewContext(`(${partOf('function paneResizer(pane) {', '}')})`, context);
+  const { readPaneWidth: read, setPaneWidth: set, paneResizer: resizer } = context;
+  // The width the browser keeps is taken when the pane can take it; otherwise the width it starts with — each pane on its own.
+  assert.deepEqual([read('tree'), read('plan')], [420, 300]);
   kept['asdm-backlogs.board.treeWidth'] = '9000';
-  assert.equal(width.read(), 300);
-  // The divider states the width and its bounds to the page, and takes the focus.
-  const divider = context.state.treeWidth === 300 ? width.resizer() : null;
-  assert.equal(divider.attrs.role, 'separator');
-  assert.equal(divider.attrs['aria-valuenow'], '300');
-  assert.equal(divider.attrs.tabindex, '0');
-  // The divider is as tall as the reading view: a divider without height cannot be taken.
-  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.tree-resizer \{[^}]*align-self: stretch;/);
+  assert.equal(read('tree'), 300);
+  // The divider states the width and its bounds to the page, and takes the focus; each divider is named for its pane.
+  const divider = resizer('tree');
+  assert.deepEqual([divider.attrs.role, divider.attrs['aria-valuenow'], divider.attrs.tabindex, divider.attrs['data-testid']], ['separator', '300', '0', 'tree-resizer']);
+  assert.equal(resizer('plan').attrs['data-testid'], 'plan-resizer');
   // A drag: the width follows the pointer, and is kept once the pointer is let go.
   let captured = null;
   const target = { setPointerCapture: (id) => (captured = id), releasePointerCapture: () => (captured = null) };
   divider.attrs.onpointerdown({ clientX: 400, pointerId: 7, currentTarget: target, preventDefault: () => {} });
   assert.equal(captured, 7);
   divider.attrs.onpointermove({ clientX: 470 });
-  assert.deepEqual([context.state.treeWidth, properties['--tree-width']], [370, '370px']);
+  assert.deepEqual([context.state.paneWidths.tree, properties['--tree-width']], [370, '370px']);
   divider.attrs.onpointermove({ clientX: 9000 });
-  assert.equal(context.state.treeWidth, 560);
+  assert.equal(context.state.paneWidths.tree, 560);
   divider.attrs.onpointermove({ clientX: -9000 });
-  assert.equal(context.state.treeWidth, 200);
+  assert.equal(context.state.paneWidths.tree, 200);
   divider.attrs.onpointerup({ pointerId: 7, currentTarget: target });
   assert.deepEqual([stored['asdm-backlogs.board.treeWidth'], captured], ['200', null]);
   // A move without a drag changes nothing.
   divider.attrs.onpointermove({ clientX: 500 });
-  assert.equal(context.state.treeWidth, 200);
+  assert.equal(context.state.paneWidths.tree, 200);
   // The arrow keys move the width a step at a time.
   divider.attrs.onkeydown({ key: 'ArrowRight', preventDefault: () => {} });
   divider.attrs.onkeydown({ key: 'ArrowRight', preventDefault: () => {} });
   divider.attrs.onkeydown({ key: 'ArrowDown', preventDefault: () => {} });
-  assert.equal(context.state.treeWidth, 232);
+  assert.equal(context.state.paneWidths.tree, 232);
   assert.equal(stored['asdm-backlogs.board.treeWidth'], '232');
+  // The list of the plans has a divider of its own, kept under a name of its own; the tree keeps its width.
+  const planDivider = resizer('plan');
+  planDivider.attrs.onpointerdown({ clientX: 300, pointerId: 8, currentTarget: target, preventDefault: () => {} });
+  planDivider.attrs.onpointermove({ clientX: 250 });
+  planDivider.attrs.onpointerup({ pointerId: 8, currentTarget: target });
+  assert.deepEqual([context.state.paneWidths, properties['--plan-width'], stored['asdm-backlogs.board.planWidth'], stored['asdm-backlogs.board.treeWidth']], [{ tree: 232, plan: 250 }, '250px', '250', '232']);
+  // The page of the plans puts the divider between the list of the plans and the requirements, and gives the list the width the user chose.
+  assert.match(partOf('function planView() {', '}'), /planPane\(\), paneResizer\('plan'\), requirementsPane\(selectedPlan\(\)\)/);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.match(style, /\.split\.is-plans \{\s*grid-template-columns: var\(--plan-width, 300px\) 6px minmax\(0, 1fr\);/);
+  // The divider is as tall as the page it stands in: a divider without height cannot be taken.
+  assert.match(style, /\.pane-resizer \{[^}]*align-self: stretch;/);
 });
 
 test('页面：the file tree lists the folders first, each list in the order of the alphabet, and draws a line to every child', () => {
@@ -860,11 +871,14 @@ test('页面：the plan page does not show what can be started now — the way t
     h: fakeH,
     workspaceHead: () => ({ tag: 'header', attrs: { 'data-testid': 'workspace-head' }, children: [] }),
     planPane: () => ({ tag: 'nav', attrs: {}, children: [] }),
+    paneResizer: (pane) => ({ tag: 'div', attrs: { 'data-testid': `${pane}-resizer` }, children: [] }),
     requirementsPane: () => ({ tag: 'section', attrs: {}, children: [] }),
     selectedPlan: () => null,
   };
   const page = vm.runInNewContext(`(${partOf('function planView() {', '}')})`, context)();
   assert.deepEqual(page.children.map((child) => child.attrs['data-testid'] ?? child.tag), ['workspace-head', 'split']);
+  // Between the list of the plans and the requirements stands the divider of the list.
+  assert.deepEqual(page.children[1].children.map((child) => child.tag), ['nav', 'div', 'section']);
   // The page of a requirement offers the list behind a button of its toolbar: the function is declared once and called there once; the panel that stood above the entries is gone.
   assert.equal(source.match(/\n\s*nextControl\(requirement\),/g).length, 1);
   assert.match(partOf('function requirementToolbar(requirement) {', '}'), /\n\s*nextControl\(requirement\),/);

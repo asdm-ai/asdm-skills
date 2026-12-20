@@ -83,6 +83,7 @@
   "treeFiles": "Files",
   "treeMode": "What the tree shows",
   "treeResize": "Drag to change the width of the tree",
+  "planResize": "Drag to change the width of the list of the plans",
   "backToList": "Back to the list view",
   "document": "Document",
   "loadingDoc": "Loading the document…",
