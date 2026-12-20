@@ -13,6 +13,7 @@ import { storePath } from './paths.mjs';
 import { planStatus, writeProgress } from './progress.mjs';
 import { parseLedger } from './ledger.mjs';
 import { decideSync, symbolOf, TODO_SYMBOL, wordsOf } from './status.mjs';
+import { displayTime, OPEN_SESSION_LIMIT_MS } from './tracking.mjs';
 import { openWorkspace } from './workspace.mjs';
 
 export const STATUS_KEYS = Object.freeze(['todo', 'doing', 'done', 'blocked', 'cancelled']);
@@ -25,6 +26,8 @@ const TEXT = {
     codes: '编号冲突',
     missing: '文件缺失',
     issues: '文档问题',
+    openSessions: '未关闭的工作时段',
+    openSession: (code, at) => `${code}：开始于 ${at}，已经超过 24 小时没有结束；用 asdm-backlogs work stop ${code} 结束它`,
     clean: '没有发现问题。',
     pending: (status, plans, ledger) => `待同步（运行 sync 处理）：状态 ${status} 处、进度概要 ${plans} 份、账本记录 ${ledger} 条`,
     conflict: (item, document, store) => `${item.code}：文档里是 ${document}，跟踪库里是 ${store}`,
@@ -42,6 +45,8 @@ const TEXT = {
     codes: 'Code conflicts',
     missing: 'Missing files',
     issues: 'Document issues',
+    openSessions: 'Work sessions still open',
+    openSession: (code, at) => `${code}: open since ${at} for more than 24 hours; close it with asdm-backlogs work stop ${code}`,
     clean: 'No problems were found.',
     pending: (status, plans, ledger) => `Waiting for a run of sync: ${status} statuses, ${plans} progress summaries, ${ledger} records of the ledger`,
     conflict: (item, document, store) => `${item.code}: the document says ${document}, the store says ${store}`,
@@ -106,7 +111,7 @@ export function check({ args = [], cwd, stdout }) {
   const workspace = openWorkspace({ cwd, readOnly: true });
   const { db, root, paths, lang } = workspace;
   const text = TEXT[lang];
-  const report = { missing: [], codes: [], conflicts: [], issues: [], stale: 0, pending: 0, ledger: 0 };
+  const report = { missing: [], codes: [], conflicts: [], issues: [], sessions: [], stale: 0, pending: 0, ledger: 0 };
   const seen = new Set();
   try {
     // The ledger against the store.
@@ -180,13 +185,17 @@ export function check({ args = [], cwd, stdout }) {
       }
     }
     report.missing.push(...missingOf({ db, root, seen }));
+    // A work session that has been open for more than a day was left behind — the agent that worked on it may have been interrupted.
+    const now = Date.now();
+    report.sessions.push(...db.prepare('SELECT work_log.started_at, item.code FROM work_log JOIN item ON item.id = work_log.item_id WHERE work_log.ended_at IS NULL AND item.deleted_at IS NULL ORDER BY work_log.started_at').all().filter((session) => now - new Date(session.started_at).getTime() > OPEN_SESSION_LIMIT_MS));
 
-    const problems = report.conflicts.length + report.codes.length + report.missing.length + report.issues.length;
+    const problems = report.conflicts.length + report.codes.length + report.missing.length + report.issues.length + report.sessions.length;
     const lines = [
       ...group(text.conflicts, report.conflicts.map((item) => text.conflict(item, statusLabel(item.document, lang), statusLabel(item.store, lang)))),
       ...group(text.codes, report.codes.map((item) => ISSUE_LINES[lang][item.type](item))),
       ...group(text.missing, report.missing.map((item) => text.missingLine(item))),
       ...group(text.issues, report.issues.map((item) => ISSUE_LINES[lang][item.type](item))),
+      ...group(text.openSessions, report.sessions.map((item) => text.openSession(item.code, displayTime(item.started_at)))),
     ];
     if (lines.length === 0) lines.push(text.clean);
     lines.push(text.pending(report.pending, report.stale, report.ledger));

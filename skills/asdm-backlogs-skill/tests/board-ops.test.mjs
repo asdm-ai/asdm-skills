@@ -306,9 +306,12 @@ test('一致：after the changes of the board the documents, the store and the l
   const ledger = read(join(root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'));
   assert.match(ledger, /"code":"TASK1.1"[^\n]*"status":"done"/);
   assert.match(ledger, /"name":"迭代 1"/);
-  // The ledger holds a record per entry, plus the plan and its membership.
+  // The ledger holds a record per entry with the event of its creation, plus the plan and its membership.
   const total = Number(/共 (\d+) 个条目/.exec((await call(root, ['list'])).stdout)[1]);
-  assert.equal(ledger.trim().split('\n').length, total + 2);
+  const records = ledger.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(records.filter((record) => record.table === 'item').length, total);
+  assert.deepEqual(records.filter((record) => record.table === 'event').map((record) => record.data.kind), records.filter((record) => record.table === 'item').map(() => 'created'));
+  assert.equal(records.filter((record) => record.table === 'backlog' || record.table === 'backlog_item').length, 2);
 });
 
 test('计划：a plan is changed through the board — its name, its description, its period or its status — and a field the call does not name stays', { skip: NEEDS_SQLITE }, async (t) => {

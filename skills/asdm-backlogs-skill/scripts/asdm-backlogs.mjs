@@ -57,6 +57,14 @@ const COMMANDS = [
   { words: ['check'], usage: 'check', description: 'Report the problems of the workspace without changing anything', load: () => import('./lib/cli-inspect.mjs').then((module) => module.check) },
   { words: ['list'], usage: 'list [--req REQnnn] [--status <status>]', description: 'List the entries with their status', load: () => import('./lib/cli-inspect.mjs').then((module) => module.list) },
   { words: ['renumber'], usage: 'renumber REQnnn', description: 'Give a requirement a new number and rename its directory and files', load: () => import('./lib/cli-renumber.mjs').then((module) => module.renumber) },
+  { words: ['status'], usage: 'status <code> <status> [--force --reason "<why>"]', description: 'Change the status of an entry in the tracking store, its document and the ledger together', load: () => import('./lib/cli-status.mjs').then((module) => module.status) },
+  { words: ['work', 'start'], usage: 'work start <code> [--note "<text>"]', description: 'Open a work session of an entry by hand', load: () => import('./lib/cli-status.mjs').then((module) => module.workStart) },
+  { words: ['work', 'stop'], usage: 'work stop <code>', description: 'Close the work session of an entry by hand', load: () => import('./lib/cli-status.mjs').then((module) => module.workStop) },
+  { words: ['work', 'list'], usage: 'work list [--open]', description: 'List the work sessions, or only the open ones', load: () => import('./lib/cli-status.mjs').then((module) => module.workList) },
+  { words: ['estimate'], usage: 'estimate <code> <hours>', description: 'Record the estimate of a task in hours', load: () => import('./lib/cli-track.mjs').then((module) => module.estimate) },
+  { words: ['schedule'], usage: 'schedule <code> [--start <day>] [--end <day>]', description: 'Record the period an entry is planned for', load: () => import('./lib/cli-track.mjs').then((module) => module.schedule) },
+  { words: ['review', 'passed'], usage: 'review passed <code>', description: 'Record that the review of an entry passed', load: () => import('./lib/cli-track.mjs').then((module) => module.reviewPassed) },
+  { words: ['show'], usage: 'show <code>', description: 'Show the status, the times, the hours, the dependencies and the events of an entry', load: () => import('./lib/cli-track.mjs').then((module) => module.show) },
   { words: ['board'], usage: 'board', description: 'Start the local board of the personal mode and print its address', load: () => import('./lib/board/server.mjs').then((module) => module.board) },
 ];
 

@@ -198,8 +198,11 @@ test('列表：the entries are listed by level with their status and the title f
   assert.match(all.stdout, /^REQ002  另一个  ⏳ 待开始$/m);
   assert.match(all.stdout, /^REQ003  （预留给 alink-entry）  ⏳ 待开始$/m);
   assert.match(all.stdout, /共 6 个条目：需求 3、特性 1、任务 1、步骤 1。\n$/);
-  // The listing ends with the total, so that the lines of the ledger and of a listing can be counted against each other.
-  assert.equal(readFileSync(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'), 'utf8').trim().split('\n').length, 6);
+  // The listing ends with the total, so that the item records of the ledger and the lines of a listing can be counted against each other.
+  const records = readFileSync(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(records.filter((record) => record.table === 'item').length, 6);
+  // A reserved number is not created; every other entry carries the event of its creation.
+  assert.equal(records.filter((record) => record.table === 'event').length, 5);
 });
 
 test('列表：the filter by status takes a status or its word in the working language', { skip: NEEDS_SQLITE }, async (t) => {

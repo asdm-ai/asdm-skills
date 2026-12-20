@@ -321,17 +321,20 @@ test('账本：the ledger holds one line per record of the store', { skip: NEEDS
   const ledger = join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl');
   assert.equal((await sync(workspace.root)).code, 0);
   const lines = readFileSync(ledger, 'utf8').split('\n').filter((line) => line !== '');
-  assert.equal(lines.length, workspace.items().length);
-  assert.ok(lines.every((line) => JSON.parse(line).table === 'item'));
-  const sorted = lines.map((line) => JSON.parse(line).id);
+  const records = lines.map((line) => JSON.parse(line));
+  const items = records.filter((record) => record.table === 'item');
+  assert.equal(items.length, workspace.items().length);
+  // Every entry the documents registered carries its first event: it was created.
+  assert.deepEqual(records.filter((record) => record.table === 'event').map((record) => [record.data.item_id, record.data.kind]).sort(), items.filter((record) => !String(record.data.path).startsWith('reserved:')).map((record) => [record.data.id, 'created']).sort());
+  const sorted = items.map((record) => record.id);
   assert.deepEqual(sorted, [...sorted].sort());
   // A ledger of another clone holds a larger revision: its status was changed there and is now written to the document here.
-  const task = lines.map((line) => JSON.parse(line)).find((record) => record.data.code === 'TASK1.2');
+  const task = items.find((record) => record.data.code === 'TASK1.2');
   const other = { ...task, rev: 3, data: { ...task.data, status: 'done', rev: 3 } };
   writeFileSync(ledger, `${lines.map((line) => (JSON.parse(line).data.code === 'TASK1.2' ? JSON.stringify(other) : line)).join('\n')}\n`);
   rmSync(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.db'));
   const fresh = await call(workspace.root, ['init']);
-  assert.match(fresh.stdout, /导入账本：新增 7、更新 0、冲突 0/);
+  assert.match(fresh.stdout, new RegExp(`导入账本：新增 ${lines.length}、更新 0、冲突 0`));
   const result = await sync(workspace.root);
   assert.match(result.stdout, /登记：需求 0、特性 0、任务 0、步骤 0\n/);
   assert.match(result.stdout, /写入文档 1、位置更新 0/);
@@ -416,7 +419,8 @@ test('a reserved number whose documents appeared becomes the requirement', { ski
   const { root } = workspace;
   // Another clone reserved the number for this slug; here only the reservation and the documents are known.
   const ledger = join(root, '.asdm', 'workspace', '.data', 'backlogs.jsonl');
-  const reservation = JSON.parse(readFileSync(ledger, 'utf8').split('\n')[0]);
+  // The record of the requirement, not the event of its creation.
+  const reservation = JSON.parse(readFileSync(ledger, 'utf8').split('\n').find((line) => JSON.parse(line).table === 'item'));
   writeFileSync(ledger, `${JSON.stringify({ ...reservation, data: { ...reservation.data, path: 'reserved:demo' } })}\n`);
   rmSync(join(root, '.asdm', 'workspace', '.data', 'backlogs.db'));
   const init = await call(root, ['init']);
@@ -519,4 +523,37 @@ test('同步 Hotfix：an entry whose status cannot be read is a conflict, and mi
   assert.match(result.stdout, new RegExp(`文档问题（3）\\n- ${path} 第 38 行：HOTFIX2 的状态读不出来\\n- ${path} 第 54 行：HOTFIX2\\.1 不在 Hotfix 条目里（这一行之前没有条目）\\n- ${path} 第 36 行：HOTFIX2 缺少「验证」这一节\\n`));
   assert.equal(workspace.items().filter((item) => item.kind === 'hotfix').length, 2);
   assert.equal(workspace.items().filter((item) => item.code === 'HOTFIX2.1').length, 0);
+});
+
+test('手改：a status that was changed in a document by hand is taken over by sync, recorded as read from the document and pointed out', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  assert.equal((await sync(workspace.root)).code, 0);
+  // A task is set in progress and a step is ticked in the document, by hand.
+  workspace.replace(workspace.feature, '**状态：⬜ 待开始**', '**状态：🔶 进行中**');
+  workspace.replace(workspace.feature, '- [ ] **STEP1.2.1**', '- [x] **STEP1.2.1**');
+  const result = await sync(workspace.root);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /^采用文档 2、写入文档 0、位置更新 0\n手改的状态 2 处已采用；下次请用 asdm-backlogs status 改状态\n/m);
+  const task = workspace.items().find((item) => item.code === 'TASK1.1');
+  const step = workspace.items().find((item) => item.code === 'STEP1.2.1');
+  assert.deepEqual([task.status, task.doc_status, step.status, step.doc_status], ['doing', 'doing', 'done', 'done']);
+  // The events record the changes as read from a document, by nobody known, at the time of the run; the times and the work sessions that follow a status follow here too.
+  const db = openDatabase(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.db'), { readOnly: true });
+  try {
+    const events = db.prepare('SELECT * FROM event WHERE item_id IN (?, ?) ORDER BY rowid').all(task.id, step.id).map((event) => [event.item_id, event.kind, event.from_status, event.to_status, event.actor, event.source]);
+    assert.deepEqual(events, [
+      [task.id, 'created', null, 'todo', 'unknown', 'document'],
+      [step.id, 'created', null, 'todo', 'unknown', 'document'],
+      [task.id, 'status', 'todo', 'doing', 'unknown', 'document'],
+      [step.id, 'status', 'todo', 'done', 'unknown', 'document'],
+    ]);
+    assert.deepEqual(db.prepare('SELECT item_id, ended_at, actor, source FROM work_log').all().map((row) => ({ ...row })), [{ item_id: task.id, ended_at: null, actor: 'unknown', source: 'document' }]);
+    assert.ok(task.started_at !== null);
+  } finally {
+    db.close();
+  }
+  // The next run finds everything in step and does not point anything out.
+  const again = await sync(workspace.root);
+  assert.match(again.stdout, /^采用文档 0、写入文档 0、位置更新 0\n进度概要：无\n/m);
+  assert.doesNotMatch(again.stdout, /手改的状态/);
 });

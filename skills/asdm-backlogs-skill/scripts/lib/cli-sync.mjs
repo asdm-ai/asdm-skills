@@ -13,6 +13,7 @@ import { isDirectory, MEMORY_FILES, storePath } from './paths.mjs';
 import { planStatus, writePlanStatus, writeProgress } from './progress.mjs';
 import { changeRow, getRow, insertRow, listRows, newGuid, transaction } from './schema.mjs';
 import { decideSync, symbolOf, wordsOf, writeStatus } from './status.mjs';
+import { changeStatus, recordEvent } from './tracking.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 
 // How the issues of a document are reported, by their type.
@@ -66,6 +67,7 @@ const TEXT = {
     hotfix: 'Hotfix',
     count: (word, count) => `${word} ${count}`,
     adopted: '采用文档',
+    handEdited: (count) => `手改的状态 ${count} 处已采用；下次请用 asdm-backlogs status 改状态`,
     written: '写入文档',
     moved: '位置更新',
     plans: '进度概要',
@@ -95,6 +97,7 @@ const TEXT = {
     hotfix: 'Hotfix entries',
     count: (word, count) => `${count} ${word}`,
     adopted: 'taken from the documents',
+    handEdited: (count) => `${count} status change(s) were read from the documents; change a status with asdm-backlogs status next time`,
     written: 'written into the documents',
     moved: 'relocated',
     plans: 'Progress summary',
@@ -162,7 +165,8 @@ function align(ctx, item, document, write) {
     return;
   }
   if (decision === 'use-document') {
-    changeRow(db, 'item', item.id, { status: document, doc_status: document });
+    // The status was changed in the document by hand: the store takes it, and the event, the times and the work sessions that follow a status follow here too — read from a document, by nobody known, at the time of this run.
+    changeStatus(db, item, document, { actor: 'unknown', source: 'document', docStatus: document });
     report.adopted += 1;
     return;
   }
@@ -179,9 +183,11 @@ function align(ctx, item, document, write) {
 /** Registers an entry of a requirement that the store does not know yet and returns it. */
 function register(ctx, { parent, kind, code, path, seq, status }) {
   const id = newGuid();
-  insertRow(ctx.db, 'item', { id, kind, parent_id: parent.id, root_id: parent.root_id, code, path: storePath(ctx.root, path), seq, status: status ?? 'todo', doc_status: status ?? null });
+  const item = insertRow(ctx.db, 'item', { id, kind, parent_id: parent.id, root_id: parent.root_id, code, path: storePath(ctx.root, path), seq, status: status ?? 'todo', doc_status: status ?? null });
+  // The entry comes into the store with its first event.
+  recordEvent(ctx.db, { itemId: id, kind: 'created', toStatus: item.status, at: item.created_at, actor: 'unknown', source: 'document' });
   ctx.report.registered[kind] += 1;
-  return getRow(ctx.db, 'item', id);
+  return item;
 }
 
 /**
@@ -201,6 +207,8 @@ function syncSuite(ctx, suite) {
   if (requirement && isReservation(requirement)) {
     changeRow(db, 'item', requirement.id, { path: suitePath, status: planDocument ?? 'todo', doc_status: planDocument ?? null });
     requirement = getRow(db, 'item', requirement.id);
+    // The requirement is there now: it is created, with the status of its Plan.
+    recordEvent(db, { itemId: requirement.id, kind: 'created', toStatus: requirement.status, at: requirement.created_at, actor: 'unknown', source: 'document' });
     report.registered.req += 1;
   } else if (requirement && requirement.path !== suitePath) {
     changeRow(db, 'item', requirement.id, { path: suitePath });
@@ -210,6 +218,8 @@ function syncSuite(ctx, suite) {
     const id = newGuid();
     insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code: suite.code, path: suitePath, seq: parseCode(suite.code).numbers[0], status: planDocument ?? 'todo', doc_status: planDocument ?? null });
     requirement = getRow(db, 'item', id);
+    // The requirement comes into the store with its first event.
+    recordEvent(db, { itemId: id, kind: 'created', toStatus: requirement.status, at: requirement.created_at, actor: 'unknown', source: 'document' });
     report.registered.req += 1;
     fresh = true;
   }
@@ -418,6 +428,8 @@ export function reportLines(report, lang) {
   lines.push(
     `${text.registered}${text.colon}${registered.join(text.list)}`,
     `${text.adopted} ${report.adopted}${text.list}${text.written} ${report.written}${text.list}${text.moved} ${report.moved}`,
+    // A status that was changed in a document by hand is pointed out, so that the command is used the next time.
+    ...(report.adopted > 0 ? [text.handEdited(report.adopted)] : []),
     `${text.plans}${text.colon}${report.plans === 0 ? text.none : text.planUpdated(report.plans)}`,
     `${text.agents}${text.colon}${report.agents ? text.regenerated : text.upToDate}`,
   );

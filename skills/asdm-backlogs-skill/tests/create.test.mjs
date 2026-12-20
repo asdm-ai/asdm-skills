@@ -121,8 +121,10 @@ test('取号：the first requirement gets REQ001 and the second REQ002', { skip:
     ['req', 'REQ002', '.asdm/workspace/backlogs/REQ002', 2, 'todo', 'todo'],
   ]);
   assert.equal(workspace.items().filter((item) => item.id === item.root_id).length, 2);
-  // The ledger holds one line per record.
-  assert.equal(readFileSync(workspace.paths.ledger, 'utf8').trim().split('\n').length, 2);
+  // The ledger holds one line per record, and the event of the creation of each requirement.
+  const records = readFileSync(workspace.paths.ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(records.filter((record) => record.table === 'item').length, 2);
+  assert.deepEqual(records.filter((record) => record.table === 'event').map((record) => [record.data.kind, record.data.actor, record.data.source]), [['created', 'agent', 'cli'], ['created', 'agent', 'cli']]);
 });
 
 test('取号：a reserved number is skipped and used by the requirement whose slug matches', { skip: NEEDS_SQLITE }, async (t) => {
