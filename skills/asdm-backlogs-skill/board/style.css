@@ -1125,7 +1125,8 @@ select {
   top: var(--compact-top, 0px);
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 62px - var(--compact-top, 0px));
+  /* `--pane-room` is the height from the top of the tree to the foot of the page, so that the tree — with its foot — ends there; without it the room is counted from the height of the window. */
+  max-height: var(--pane-room, calc(100vh - 62px - var(--compact-top, 0px)));
   border: 0;
   border-right: 1px solid var(--border);
   border-radius: 0;
@@ -2197,93 +2198,89 @@ input[type='checkbox'] {
   white-space: nowrap;
 }
 
-/* The files linked to an entry, under its row, by their type. */
-.file-list {
-  margin: 0 0 6px 52px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-  list-style: none;
+/* ---- The browser of the files and the files that are not Markdown documents */
+
+/* The tree of the files of the requirement, in the place of the tree of the entries: a directory opens on a click, a file opens in the document, and the file shown is the current line. */
+.tree-view.file-browser {
+  padding: 6px 0;
 }
 
-.file-list .file-group + .file-group {
-  margin-top: 4px;
-}
-
-.file-group-title {
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
-.file-group ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  margin: 2px 0 0;
+.tree-view .browser-list {
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.file-link {
-  display: inline-flex;
+.tree-view .browser-list .browser-list {
+  margin-left: 14px;
+  border-left: 1px solid var(--border);
+}
+
+.tree-view .browser-toggle,
+.tree-view .browser-open {
+  display: flex;
+  width: 100%;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
   font-size: 13px;
-}
-
-/* ---- The browser of the files and the files that are not Markdown documents */
-
-/* The browser of the files at the left of the document. */
-.browser-split {
-  display: grid;
-  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
-  min-height: 0;
-  flex: 1;
-}
-
-.file-browser {
-  overflow: auto;
-  border-right: 1px solid var(--border);
-  background: var(--surface-2);
-  font-size: 13px;
-}
-
-.browser-list {
-  margin: 0;
-  padding: 2px 0 2px 10px;
-  list-style: none;
-}
-
-.file-browser > .browser-list {
-  padding-left: 6px;
-}
-
-.browser-file,
-.browser-dir > .browser-toggle {
-  display: block;
-}
-
-.browser-toggle,
-.browser-open {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 2px 6px;
   text-align: left;
-  overflow-wrap: anywhere;
 }
 
-.browser-dir.is-open > .browser-toggle {
+.tree-view .browser-toggle:hover,
+.tree-view .browser-open:hover {
+  background: var(--surface-2);
+}
+
+.tree-view .browser-dir.is-open > .browser-toggle {
   font-weight: 600;
 }
 
-.browser-toggle svg,
-.browser-open svg {
+.tree-view .browser-toggle svg,
+.tree-view .browser-open svg {
   flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.tree-view .browser-open.is-current {
+  background: var(--highlight-soft);
+  box-shadow: inset 3px 0 0 var(--highlight);
+  color: var(--text);
+}
+
+/* At the foot of the tree: the choice of what it shows — the files of the requirement or its entries; the one that is shown is pressed. */
+.tree-pane-foot {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+}
+
+.tree-mode {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tree-mode[aria-pressed='true'] {
+  border-color: var(--highlight);
+  background: var(--highlight-soft);
+  color: var(--text);
+}
+
+.tree-mode svg {
   width: 13px;
   height: 13px;
 }
@@ -2418,15 +2415,6 @@ input[type='checkbox'] {
   border-top: 1px solid var(--border);
 }
 
-@media (max-width: 860px) {
-  .browser-split {
-    grid-template-columns: minmax(140px, 180px) minmax(0, 1fr);
-  }
-
-  .file-list {
-    margin-left: 26px;
-  }
-}
 
 /* The number of the files linked to an entry, at the end of its node in the tree of the reading view; the files are listed under the node. */
 .node-files {
@@ -2489,13 +2477,4 @@ input[type='checkbox'] {
   height: calc(100vh - 330px);
 }
 
-/* In a narrow window the browser of the files takes the place of the card at the right: the ways to open the file elsewhere or to copy its path stand in the head of the document. */
-@media (max-width: 1100px) {
-  .split.is-browsing .outline-pane {
-    display: none;
-  }
 
-  .split.is-browsing .browser-split {
-    grid-template-columns: minmax(120px, 160px) minmax(0, 1fr);
-  }
-}

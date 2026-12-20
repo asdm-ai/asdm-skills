@@ -415,8 +415,9 @@ test('页面：the elements the interface steps read are named in the page, the 
     ['copy-command', `'data-testid': 'copy-command', 'data-command': \`asdm-backlogs status \${entry.code} doing\``],
     ['work-timer', `'data-testid': 'work-timer', 'data-started': entry.workStartedAt`],
     ['file-count', `'data-testid': 'file-count'`],
-    ['file-item', `'data-testid': 'file-item', 'data-path': file.path`],
+    ['file-node', `'data-testid': 'file-node', 'data-path': file.path`],
     ['file-browser', `'data-testid': 'file-browser'`],
+    ['tree-mode', `'data-testid': 'tree-mode'`],
     ['pdf-viewer', `'data-testid': 'pdf-viewer'`],
     ['file-info', `'data-testid': 'file-info'`],
     ['file-owner', `'data-testid': 'file-owner'`],
@@ -475,16 +476,22 @@ test('页面：the line of a row states, in the style of the statistics of tasks
   assert.deepEqual(of(waiting), [['wait-for', 'waitFor:TASK1.1', 'false']]);
   state.waitOpen.add('TASK2.1');
   assert.deepEqual(of(waiting), [['wait-for', 'waitFor:TASK1.1 ← STEP1.1.1', 'true']]);
-  // A work session that is open is stated with the time it began, and the files are counted in words.
+  // A work session that is open is stated with the time it began, and the files are counted in words; their number leads to the reading view.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, workStartedAt: '2026-12-20T01:00:00.000Z', fileCount: 2 }), [
     ['work-timer', '', '2026-12-20T01:00:00.000Z'],
-    ['file-count', 'files:2', 'false'],
+    ['file-count', 'files:2', null],
   ]);
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, ready: true, fileCount: 3 }), [
     ['ready-mark', '', null],
     ['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'],
-    ['file-count', 'files:3', 'false'],
+    ['file-count', 'files:3', null],
   ]);
+  // A click on the number of the files does not list them under the row: it leads to the reading view with the files of the entry shown.
+  const leads = [];
+  context.openFilesOf = (entry) => leads.push(entry.code);
+  const opened = vm.runInNewContext(`(${partOf('function trackingOf(entry, level) {', '}')})`, context)({ code: 'TASK1.1', estimate: 0, worked: 0, fileCount: 2 }, 'task').at(-1);
+  opened.attrs.onclick({ stopPropagation: () => {} });
+  assert.deepEqual(leads, ['TASK1.1']);
 });
 
 test('页面：a row is one line — what the tracking holds about the entry and the statistics of its tasks and steps stand after its title in one group, parted by dots; a long title is cut off and states its whole text as a tip', () => {
@@ -501,7 +508,6 @@ test('页面：a row is one line — what the tracking holds about the entry and
     stepState: () => null,
     statusLabel: () => ({ tag: 'span', attrs: { class: 'status' }, children: ['status'] }),
     trackingOf: (entry) => (entry.code.startsWith('STEP') ? [] : [{ tag: 'span', attrs: { 'data-testid': 'wait-for' }, children: ['waitFor:FT05'] }]),
-    fileList: () => null,
     showDocument: () => {},
   };
   const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = []) {', '}')})`, context);
@@ -516,6 +522,93 @@ test('页面：a row is one line — what the tracking holds about the entry and
   // A step has no statistics of its own and states nothing of its own: its line ends with its title.
   const step = row({ code: 'STEP1.1.1', title: '建分支' }, 'step', []);
   assert.equal(step.children[0].children.at(-1).attrs.class, 'title');
+});
+
+test('页面：the tree at the left of the document shows the entries or the files of the requirement, as its foot chooses; the way "Browse the files" shows the files and opens the Plan when no document is shown', () => {
+  const calls = [];
+  const state = { browser: false, doc: null, scrollMode: 'auto' };
+  const context = {
+    state,
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (icon) => ({ icon }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    withIcon: (name, ...children) => ({ tag: 'span', attrs: { class: 'with-icon', icon: name }, children }),
+    treeNode: (entry) => ({ tag: 'li', attrs: { 'data-code': entry.code }, children: [] }),
+    browserTree: () => ({ tag: 'ul', attrs: { class: 'browser-list' }, children: [] }),
+    isEcho: () => false,
+    backToList: () => calls.push('list'),
+    render: () => calls.push('render'),
+  };
+  context.treeModeButton = vm.runInNewContext(`(${partOf('function treeModeButton(mode) {', '}')})`, context);
+  const treePane = vm.runInNewContext(`(${partOf('function treePane(requirement) {', '}')})`, context);
+  const requirement = { code: 'REQ001', plan: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md', features: [{ code: 'FT01', tasks: [] }], hotfixes: [{ code: 'HOTFIX1', steps: [] }] };
+  // By default the tree shows the entries; the foot names the two ways, the one shown pressed.
+  const entries = treePane(requirement);
+  assert.equal(entries.attrs['data-mode'], 'entries');
+  const [head, body, foot] = entries.children;
+  assert.equal(textOf(head.children[0]), 'entries:');
+  assert.equal(body.attrs.class, 'tree-view');
+  assert.equal(foot.attrs['data-testid'], 'tree-mode');
+  assert.deepEqual(foot.children.map((button) => [button.attrs['data-testid'], button.attrs['aria-pressed'], textOf(button)]), [['tree-mode-files', 'false', 'treeFiles:'], ['tree-mode-entries', 'true', 'entries:']]);
+  // The way of the files shows the tree of the directory in the place of the entries; the pressed way changes with it.
+  foot.children[0].attrs.onclick();
+  assert.deepEqual(calls, ['render']);
+  assert.equal(state.browser, true);
+  const files = treePane(requirement);
+  assert.equal(files.attrs['data-mode'], 'files');
+  assert.equal(files.children[0].children[0].attrs.icon, 'folder');
+  assert.equal(files.children[1].attrs['data-testid'], 'file-browser');
+  assert.equal(files.children[1].children[0].attrs.class, 'browser-list');
+  assert.deepEqual(files.children[2].children.map((button) => button.attrs['aria-pressed']), ['true', 'false']);
+  // The pressed way does nothing; the other way shows the entries again.
+  calls.length = 0;
+  files.children[2].children[0].attrs.onclick();
+  assert.deepEqual(calls, []);
+  files.children[2].children[1].attrs.onclick();
+  assert.equal(state.browser, false);
+  // "Browse the files" shows the files and, without a document, the Plan of the requirement beside the tree.
+  const opened = [];
+  const toggleBrowser = vm.runInNewContext(`(${partOf('function toggleBrowser(requirement) {', '}')})`, { ...context, state, putDocument: (entry) => (opened.push(`put:${entry.path}`), (state.doc = { path: entry.path }), false), loadDocument: (doc) => opened.push(`load:${doc.path}`) });
+  state.doc = { path: 'x.md' };
+  toggleBrowser(requirement);
+  assert.deepEqual([state.browser, opened], [true, []]);
+  toggleBrowser(requirement);
+  assert.equal(state.browser, false);
+  state.doc = null;
+  calls.length = 0;
+  toggleBrowser(requirement);
+  assert.deepEqual([state.browser, state.doc.path, opened], [true, requirement.plan, [`put:${requirement.plan}`, `load:${requirement.plan}`]]);
+});
+
+test('页面：the document stands alone — the list of the files beside it is gone, and so is the list of the files under a row', () => {
+  assert.doesNotMatch(source, /browser-split|is-browsing|fileList\(|file-list/);
+  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc: { path: 'a.md', kind: 'markdown', text: '' } }, renderMarkdown: () => ({ tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'ft', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, h: fakeH })();
+  assert.deepEqual(pane.children.map((child) => child.tag), ['header', 'article']);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(style, /browser-split|is-browsing|\.file-list/);
+  assert.match(style, /\.tree-pane-foot \{/);
+  assert.match(style, /\.tree-mode\[aria-pressed='true'\] \{/);
+});
+
+test('页面：the tree at the left of a document is as tall as the room between its top and the foot of the page, so that its foot stays in sight', () => {
+  const set = {};
+  const removed = [];
+  const pane = { getBoundingClientRect: () => ({ top: 215 }) };
+  const main = { clientHeight: 707, scrollTop: 0, style: { setProperty: (name, value) => (set[name] = value), removeProperty: (name) => removed.push(name) }, querySelector: (selector) => (selector === '[data-testid=compact-head]' ? { classList: { toggle() {} } } : selector === '.tree-pane:not(.plan-pane)' ? pane : null), getBoundingClientRect: () => ({ top: 60 }) };
+  const updateCompactHead = () => vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, barHeight: () => 0 })();
+  // The page stands at its top: the tree lies 155 pixels below the top of what is visible and may take the room from there to the foot of the page.
+  updateCompactHead();
+  assert.equal(set['--pane-room'], '552px');
+  // Once the head of the requirement has scrolled away, the tree sticks below the bar of one line and takes the room from there.
+  pane.getBoundingClientRect = () => ({ top: 148 });
+  assert.equal(vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, barHeight: () => 88 })() ?? set['--pane-room'], '619px');
+  // A page without the tree — the plan page — leaves its height as it was.
+  main.querySelector = () => null;
+  updateCompactHead();
+  assert.deepEqual(removed, ['--pane-room']);
+  // The style of the tree takes its room from that distance, else from the height of the window.
+  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.tree-pane \{[^}]*max-height: var\(--pane-room, calc\(100vh - 62px - var\(--compact-top, 0px\)\)\);/);
 });
 
 test('页面：the first entry that can be started is the first row that is ready and not folded away', () => {

@@ -80,6 +80,8 @@
   "nextEntry": "Next entry to work on",
   "entries": "Entries",
   "listView": "List view",
+  "treeFiles": "Files",
+  "treeMode": "What the tree shows",
   "backToList": "Back to the list view",
   "document": "Document",
   "loadingDoc": "Loading the document…",

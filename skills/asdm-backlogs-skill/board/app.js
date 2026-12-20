@@ -1075,7 +1075,6 @@ function row(entry, level, children = []) {
   const parts = [...trackingOf(entry, level), ...counts];
   const stats = parts.length === 0 ? null : h('span', { class: 'progress-text row-stats', 'data-testid': 'row-stats' }, parts.flatMap((part, index) => (index === 0 ? [part] : [h('span', { 'aria-hidden': 'true' }, '·'), part])));
   const open = entry.path ? h('button', { type: 'button', class: 'link row-open', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc')) : null;
-  const filesShown = state.filesOpen.has(entry.code) && entry.files?.length > 0;
   return h(
     'li',
     {
@@ -1096,7 +1095,6 @@ function row(entry, level, children = []) {
     },
     // A title too long for the line is cut off with an ellipsis; its whole text is the tip of the title.
     h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')), stats, open),
-    filesShown ? fileList(entry) : null,
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
 }
@@ -1158,8 +1156,8 @@ function statButton(attributes, name, ...text) {
  * and the difference —, the work session that is open, the entries it
  * waits for — with their whole chain in place on request —, the mark of an
  * entry that can be started and the way to copy the command that claims
- * it, and the files linked to it, which are listed under the row on
- * request. Nothing for an entry none of this is known about.
+ * it, and the files linked to it, whose number leads to the reading view
+ * where they are shown. Nothing for an entry none of this is known about.
  */
 function trackingOf(entry, level) {
   const whole = level === 'ft' || level === 'req';
@@ -1183,30 +1181,21 @@ function trackingOf(entry, level) {
     parts.push(readyMark(entry));
     parts.push(statButton({ 'data-testid': 'copy-command', 'data-command': `asdm-backlogs status ${entry.code} doing`, onclick: (event) => { event.stopPropagation(); copyCommand(event.currentTarget); } }, 'copy', t('copyCommand')));
   }
-  if (entry.fileCount > 0) {
-    // The files linked to the entry are listed under its row on request, by their type.
-    const shown = state.filesOpen.has(entry.code);
-    parts.push(statButton({ 'data-testid': 'file-count', 'aria-expanded': String(shown), onclick: (event) => { event.stopPropagation(); toggleIn(state.filesOpen, entry.code); state.scrollMode = 'keep'; render(); } }, 'file', t('files', { count: entry.fileCount })));
-  }
+  // The number of the files leads to the reading view, where the files of the entry are shown as child nodes of its node.
+  if (entry.fileCount > 0) parts.push(statButton({ 'data-testid': 'file-count', onclick: (event) => { event.stopPropagation(); openFilesOf(entry); } }, 'file', t('files', { count: entry.fileCount })));
   return parts;
+}
+
+/** Opens the reading view on an entry with the files linked to it shown as child nodes of its node: the way from the number of the files in the list. */
+function openFilesOf(entry) {
+  state.filesOpen.add(entry.code);
+  state.browser = false;
+  showDocument(entry);
 }
 
 /** The mark of an entry that can be started now — one of the entries of the list "What is next": a small triangle, named for the page. */
 function readyMark(entry) {
   return h('span', { class: 'with-icon ready-mark', 'data-testid': 'ready-mark', role: 'img', 'aria-label': t('readyMark'), title: t('readyMark'), 'data-code': entry.code }, svgIcon(ICONS.play));
-}
-
-/** The types of the files, in the order the page lists them. */
-const FILE_TYPES = ['doc', 'report', 'evidence', 'image', 'other'];
-
-/** The files linked to an entry, by their type; a click opens the file in the reading view — the document of the entry itself at the entry's place. */
-function fileList(entry) {
-  const groups = FILE_TYPES.filter((type) => entry.files.some((file) => file.type === type));
-  return h(
-    'ul',
-    { class: 'file-list', 'data-testid': 'file-list' },
-    groups.map((type) => h('li', { class: 'file-group' }, h('span', { class: 'file-group-title' }, t('fileTypes')[type]), h('ul', {}, entry.files.filter((file) => file.type === type).map((file) => h('li', {}, h('button', { type: 'button', class: 'link file-link', 'data-testid': 'file-item', 'data-path': file.path, onclick: (event) => { event.stopPropagation(); (file.path === entry.path ? showDocument(entry) : openFile(file.path)); } }, svgIcon(ICONS.file), file.path.split('/').pop())))))),
-  );
 }
 
 /**
@@ -1337,11 +1326,17 @@ function updateCompactHead() {
   // The plan page has no bar of one line: what sticks in the page stays at the top of it.
   if (main.querySelector('[data-testid=compact-head]') === null) {
     main.style.setProperty('--compact-top', '0px');
+    main.style.removeProperty('--pane-room');
     return;
   }
   const height = barHeight(main.scrollTop);
   main.querySelector('[data-testid=compact-head]')?.classList.toggle('is-shown', height > 0);
   main.style.setProperty('--compact-top', `${height}px`);
+  // The tree at the left of a document ends above the foot of the page, with its foot in sight: how far its top is below the top of what is visible states how tall it may be.
+  const pane = main.querySelector('.tree-pane:not(.plan-pane)');
+  const top = pane ? Math.max(height, Math.round(pane.getBoundingClientRect().top - main.getBoundingClientRect().top)) : 0;
+  if (pane) main.style.setProperty('--pane-room', `${Math.max(120, main.clientHeight - top)}px`);
+  else main.style.removeProperty('--pane-room');
 }
 
 /** Where the page stands before it is drawn again: the row the user works on, or else the first row in view, with its distance from the top of the page. */
@@ -1498,21 +1493,39 @@ function autoScrollSwitch() {
 
 // ---- The reading view: the tree of the entries and the document
 
-/** The compact tree at the left of the reading view: every entry of the requirement on one line, which opens its document at the entry's place when it is clicked. */
+/**
+ * The compact tree at the left of the reading view. It shows one of two
+ * things, as its foot lets the user choose: the entries of the requirement
+ * — each on one line, which opens its document at the entry's place when it
+ * is clicked —, or the files of the requirement as a tree of its directory.
+ * The way "Browse the files" of the toolbar shows the second; the way back
+ * to the list shows the first again.
+ */
 function treePane(requirement) {
   const nodes = requirement.features.map((feature) => treeNode(feature, 'ft', feature.tasks.map((task) => treeNode(task, 'task', task.steps.map((step) => treeNode(step, 'step'))))));
   const hotfixes = requirement.hotfixes.map((entry) => treeNode(entry, 'hotfix', entry.steps.map((step) => treeNode(step, 'step'))));
   return h(
     'aside',
-    { class: 'tree-pane', 'data-testid': 'tree-pane' },
+    { class: `tree-pane${state.browser ? ' is-files' : ''}`, 'data-testid': 'tree-pane', 'data-mode': state.browser ? 'files' : 'entries' },
     h(
       'header',
       { class: 'tree-pane-head' },
-      withIcon('list', t('entries')),
+      state.browser ? withIcon('folder', t('treeFiles')) : withIcon('list', t('entries')),
       h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: (event) => (isEcho(event) ? undefined : backToList()) }, svgIcon(ICONS.list), t('listView'))),
     ),
-    h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: 'tree-group' }, t('hotfix'), h('ol', { class: 'children' }, hotfixes)))),
+    state.browser
+      ? h('nav', { class: 'tree-view file-browser', 'data-testid': 'file-browser', 'aria-label': t('browseFiles') }, browserTree())
+      : h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: 'tree-group' }, t('hotfix'), h('ol', { class: 'children' }, hotfixes)))),
+    // At the foot of the tree: what it shows — the files of the requirement or its entries.
+    h('div', { class: 'tree-pane-foot', role: 'group', 'aria-label': t('treeMode'), 'data-testid': 'tree-mode' }, treeModeButton('files'), treeModeButton('entries')),
   );
+}
+
+/** One of the two ways of the foot of the tree: the files of the requirement or its entries; the one that is shown is pressed. */
+function treeModeButton(mode) {
+  const files = mode === 'files';
+  const pressed = files === state.browser;
+  return h('button', { type: 'button', class: 'tree-mode', 'data-testid': `tree-mode-${mode}`, 'aria-pressed': String(pressed), onclick: () => { if (pressed) return; state.browser = files; state.scrollMode = 'keep'; render(); } }, svgIcon(files ? ICONS.folder : ICONS.list), files ? t('treeFiles') : t('entries'));
 }
 
 // The icon of every status, as the shapes it is drawn from: a shape of its own and a colour of its own, so that the status can be told apart without relying on the colour. `SURFACE` names the colour of the page, for the bar across the ring of a blocked entry.
@@ -1719,9 +1732,7 @@ async function loadPdf(doc) {
  * open it elsewhere or to copy its path, the way back to the list, and the
  * document itself — a Markdown document as rendered text, a text in a
  * fixed-width font, an image or a PDF; a file of another kind is named and
- * the way to open it with the system application is given. While the
- * browser of the files is open, the tree of the directory of the requirement
- * stands at the left of the document.
+ * the way to open it with the system application is given.
  */
 function documentPane() {
   const doc = state.doc;
@@ -1750,14 +1761,13 @@ function documentPane() {
         h('button', { type: 'button', class: 'link', 'data-testid': 'close-doc', onclick: (event) => (isEcho(event) ? undefined : backToList()) }, svgIcon(ICONS.close), t('closeDoc')),
       ),
     ),
-    // The browser of the files stands at the left of the document while it is open.
-    state.browser ? h('div', { class: 'browser-split' }, h('nav', { class: 'file-browser', 'data-testid': 'file-browser', 'aria-label': t('browseFiles') }, browserTree()), article) : article,
+    article,
   );
 }
 
 // ---- The browser of the files: the tree of the directory of the requirement
 
-/** Shows or hides the browser of the files of the requirement; without a document, the Plan of the requirement stands beside the browser. */
+/** Shows the files of the requirement in the tree at the left of the document, or the entries again; without a document, the Plan of the requirement stands beside the tree. */
 function toggleBrowser(requirement) {
   state.browser = !state.browser;
   if (state.browser && state.doc === null) {
@@ -1785,11 +1795,12 @@ async function loadDirectory(path) {
 }
 
 /**
- * The tree of the directory of the requirement for the browser: the
- * directories that are open, each with its files — a click opens a file in
- * the document — and its directories; the documents come first, then the
- * artifacts and the assets. What was not read yet is read, and the tree is
- * drawn again once it is.
+ * The tree of the directory of the requirement, for the tree at the left
+ * of the document: the directories that are open, each with its files — a
+ * click opens a file in the document, and the file shown is the current
+ * line — and its directories; the documents come first, then the artifacts
+ * and the assets. What was not read yet is read, and the tree is drawn
+ * again once it is.
  */
 function browserTree() {
   const root = selected()?.path ?? '';
@@ -1802,11 +1813,11 @@ function browserTree() {
   const drawDirectory = (path, into) => {
     for (const entry of state.browserCache.get(path) ?? []) {
       if (!entry.directory) {
-        into.append(h('li', { class: 'browser-file' }, h('button', { type: 'button', class: 'link browser-open', 'data-testid': 'browser-file', 'data-path': entry.path, onclick: () => openFile(entry.path) }, svgIcon(ICONS.file), entry.name)));
+        into.append(h('li', { class: 'browser-file' }, h('button', { type: 'button', class: `link browser-open${state.doc?.path === entry.path ? ' is-current' : ''}`, 'data-testid': 'browser-file', 'data-path': entry.path, onclick: () => openFile(entry.path) }, svgIcon(ICONS.file), h('span', { class: 'node-title' }, entry.name))));
         continue;
       }
       const open = state.browserOpen.has(entry.path);
-      const item = h('li', { class: `browser-dir${open ? ' is-open' : ''}` }, h('button', { type: 'button', class: 'link browser-toggle', 'data-testid': 'browser-dir', 'aria-expanded': String(open), onclick: () => { toggleIn(state.browserOpen, entry.path); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.folder), entry.name), open ? h('ul', { class: 'browser-list' }) : null);
+      const item = h('li', { class: `browser-dir${open ? ' is-open' : ''}` }, h('button', { type: 'button', class: 'link browser-toggle', 'data-testid': 'browser-dir', 'aria-expanded': String(open), onclick: () => { toggleIn(state.browserOpen, entry.path); state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.folder), h('span', { class: 'node-title' }, entry.name)), open ? h('ul', { class: 'browser-list' }) : null);
       into.append(item);
       if (open) {
         if (!state.browserCache.has(entry.path)) loadDirectory(entry.path);
@@ -1915,7 +1926,7 @@ let outline = [];
 /** The reading view: the tree of the entries at the left, the document, and the outline of the document at the right. */
 function readingView(requirement) {
   const pane = documentPane();
-  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}${state.browser ? ' is-browsing' : ''}`, 'data-testid': 'split' }, treePane(requirement), pane, outlinePane(pane.querySelector('[data-testid=doc-body]')));
+  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}`, 'data-testid': 'split' }, treePane(requirement), pane, outlinePane(pane.querySelector('[data-testid=doc-body]')));
 }
 
 /**
@@ -2826,6 +2837,8 @@ async function start() {
     event.preventDefault();
     followDocumentLink(link);
   });
+  // The room of the tree at the left of a document follows the size of the window.
+  window.addEventListener('resize', updateCompactHead);
   main.addEventListener('wheel', pageMovedByUser, { passive: true });
   main.addEventListener('touchmove', pageMovedByUser, { passive: true });
   main.addEventListener('keydown', (event) => {

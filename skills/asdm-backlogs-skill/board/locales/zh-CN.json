@@ -80,6 +80,8 @@
   "nextEntry": "下一个待处理的条目",
   "entries": "条目",
   "listView": "列表显示",
+  "treeFiles": "文件",
+  "treeMode": "树的显示内容",
   "backToList": "返回列表显示",
   "document": "文档",
   "loadingDoc": "正在读取文档…",
