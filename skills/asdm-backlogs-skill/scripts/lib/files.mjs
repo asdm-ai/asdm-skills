@@ -3,7 +3,7 @@
 // The files that belong to the entries of a requirement suite — the documents, the reports, the evidence, the screenshots and the assets —: how a file is typed, which entry it belongs to by the convention of the directories, which links the documents hold, and how the store keeps the links between entries and files.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { openSync, readSync, closeSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { isAbsolute, join, posix, relative } from 'node:path';
 import { classifyFile } from './docs.mjs';
 import { kindOfCode } from './codes.mjs';
 import { storePath } from './paths.mjs';
@@ -193,8 +193,9 @@ function targetOf(root, document, target) {
   const resolved = posix.normalize(posix.join(posix.dirname(document), withoutPlace));
   if (resolved.startsWith('..') || posix.isAbsolute(resolved)) return null;
   const file = join(root, resolved);
-  // Only a file inside `backlogs/` is linked.
-  if (!file.startsWith(join(root, '.asdm', 'workspace', 'backlogs') + '/')) return null;
+  // Only a file inside `backlogs/` is linked. What is inside is told by the relative path — it does not climb out —, for the separator of the system is not the same everywhere.
+  const suites = relative(join(root, '.asdm', 'workspace', 'backlogs'), file);
+  if (suites.startsWith('..') || isAbsolute(suites)) return null;
   if (!existsSync(file)) return { missing: true };
   // A directory is listed where it is opened; it is no file to link.
   if (!statSync(file).isFile()) return null;
