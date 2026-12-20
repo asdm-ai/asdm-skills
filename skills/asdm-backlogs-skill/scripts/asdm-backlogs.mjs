@@ -70,6 +70,8 @@ const COMMANDS = [
   { words: ['dep', 'list'], usage: 'dep list [<code>]', description: 'List the dependencies, or those of one entry', load: () => import('./lib/cli-dep.mjs').then((module) => module.depList) },
   { words: ['dep', 'import'], usage: 'dep import [--req REQnnn]', description: 'Turn the codes in the lines of dependencies of the documents into dependencies', load: () => import('./lib/cli-dep.mjs').then((module) => module.depImport) },
   { words: ['next'], usage: 'next [--req REQnnn]', description: 'List the entries that can be started now, in their order', load: () => import('./lib/cli-next.mjs').then((module) => module.next) },
+  { words: ['remove'], usage: 'remove <code> --yes', description: 'Take an entry out of its documents and mark it as deleted', load: () => import('./lib/cli-remove.mjs').then((module) => module.remove) },
+  { words: ['restore'], usage: 'restore <code>', description: 'Take the mark of deletion away from an entry', load: () => import('./lib/cli-remove.mjs').then((module) => module.restore) },
   { words: ['board'], usage: 'board', description: 'Start the local board of the personal mode and print its address', load: () => import('./lib/board/server.mjs').then((module) => module.board) },
 ];
 

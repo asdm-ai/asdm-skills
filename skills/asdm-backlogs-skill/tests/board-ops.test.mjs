@@ -266,7 +266,7 @@ test('打开文档：the document of a requirement, of a feature and of a step i
   rmSync(feature);
   const gone = await api('/api/open', { req: 'REQ001', code: 'FT01' });
   assert.equal(gone.status, 404);
-  assert.match(gone.json.error, /the document is missing/);
+  assert.match(gone.json.error, /there is no entry FT01 in REQ001/);
   assert.equal(opened.length, 3);
 });
 
@@ -297,7 +297,7 @@ test('一致：after the changes of the board the documents, the store and the l
   // Nothing is left for a run of sync, and check finds no problem.
   const check = await call(root, ['check']);
   assert.equal(check.code, 0, check.stderr);
-  assert.equal(check.stdout, '没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、账本记录 0 条\n');
+  assert.equal(check.stdout, '没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、删除标记 0 个、账本记录 0 条\n');
   const sync = await call(root, ['sync']);
   assert.equal(sync.code, 0, sync.stderr);
   assert.match(sync.stdout, /采用文档 0、写入文档 0、位置更新 0\n进度概要：无\n/);

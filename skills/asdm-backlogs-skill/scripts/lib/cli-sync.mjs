@@ -13,7 +13,7 @@ import { isDirectory, MEMORY_FILES, storePath } from './paths.mjs';
 import { planStatus, writePlanStatus, writeProgress } from './progress.mjs';
 import { changeRow, getRow, insertRow, listRows, newGuid, transaction } from './schema.mjs';
 import { decideSync, symbolOf, wordsOf, writeStatus } from './status.mjs';
-import { changeStatus, recordEvent } from './tracking.mjs';
+import { changeStatus, markDeleted, recordEvent } from './tracking.mjs';
 import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 
@@ -84,6 +84,9 @@ const TEXT = {
     inConflict: '冲突',
     codes: '编号冲突',
     missing: '文件缺失',
+    deleted: '标记删除',
+    restored: '恢复',
+    entries: (codes, count) => `${codes}（共 ${count} 个条目）`,
     issues: '文档问题',
     unreadable: '读不出的状态',
     conflict: (item, document, store) => `${item.code}：文档里是 ${document}，跟踪库里是 ${store}；两边都不改，等人工决定`,
@@ -117,6 +120,9 @@ const TEXT = {
     inConflict: 'in conflict',
     codes: 'Code conflicts',
     missing: 'Missing files',
+    deleted: 'Marked as deleted',
+    restored: 'Restored',
+    entries: (codes, count) => `${codes} (${count} entries)`,
     issues: 'Document issues',
     unreadable: 'a status that cannot be read',
     conflict: (item, document, store) => `${item.code}: the document says ${document}, the store says ${store}; neither side is changed until the user decides`,
@@ -142,7 +148,7 @@ export function childItem(db, rootId, code) {
 
 /** The report of one run of the command. */
 function newReport() {
-  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, conflicts: [], missing: [], codes: [], issues: [], warnings: [], plans: 0, agents: false };
+  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, deleted: [], restored: [], conflicts: [], missing: [], codes: [], issues: [], warnings: [], plans: 0, agents: false };
 }
 
 /** The status of an entry as a line of the report states it. */
@@ -190,6 +196,20 @@ function align(ctx, item, document, write) {
   report.written += 1;
 }
 
+/**
+ * The entry of a requirement that holds the code. One that was marked as
+ * deleted comes back when its document holds it again: its record is used
+ * as it was, with its events, and the return is recorded.
+ */
+function entryOf(ctx, rootId, code) {
+  const item = ctx.db.prepare('SELECT * FROM item WHERE root_id = ? AND code = ? ORDER BY deleted_at IS NOT NULL, rowid').get(rootId, code);
+  if (!item || item.deleted_at === null) return item;
+  changeRow(ctx.db, 'item', item.id, { deleted_at: null });
+  recordEvent(ctx.db, { itemId: item.id, kind: 'restored', toStatus: item.status, actor: 'unknown', source: 'document' });
+  ctx.report.restored.push(code);
+  return getRow(ctx.db, 'item', item.id);
+}
+
 /** Registers an entry of a requirement that the store does not know yet and returns it. */
 function register(ctx, { parent, kind, code, path, seq, status }) {
   const id = newGuid();
@@ -211,8 +231,17 @@ function syncSuite(ctx, suite) {
   const planPath = suite.files.plan === null ? null : join(suite.path, suite.files.plan);
   const planDocument = planPath === null ? undefined : planStatus(textOf(planPath)).status;
 
-  // The requirement. A number that was reserved and whose documents appeared becomes the requirement itself.
+  // The requirement. A number that was reserved and whose documents appeared becomes the requirement itself; a requirement whose directory came back is restored.
   let requirement = requirementByCode(db, suite.code);
+  if (!requirement) {
+    const deleted = db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NOT NULL").get(suite.code);
+    if (deleted) {
+      changeRow(db, 'item', deleted.id, { deleted_at: null });
+      recordEvent(db, { itemId: deleted.id, kind: 'restored', toStatus: deleted.status, actor: 'unknown', source: 'document' });
+      report.restored.push(suite.code);
+      requirement = getRow(db, 'item', deleted.id);
+    }
+  }
   let fresh = false;
   if (requirement && isReservation(requirement)) {
     changeRow(db, 'item', requirement.id, { path: suitePath, status: planDocument ?? 'todo', doc_status: planDocument ?? null });
@@ -245,7 +274,7 @@ function syncSuite(ctx, suite) {
   for (const [index, feature] of suite.features.entries()) {
     if (duplicated.has(feature.path)) continue;
     const featurePath = storePath(root, feature.path);
-    let ft = childItem(db, requirement.id, feature.code);
+    let ft = entryOf(ctx, requirement.id, feature.code);
     let registered = false;
     if (!ft) {
       ft = register(ctx, { parent: requirement, kind: 'ft', code: feature.code, path: feature.path, seq: index + 1, status: feature.status });
@@ -261,7 +290,7 @@ function syncSuite(ctx, suite) {
       align(ctx, ft, unreadable.has(feature.code) ? undefined : feature.status, () => write(feature.path, writeStatus(textOf(feature.path), feature.code, ft.status, { lang })));
     }
     for (const task of feature.tasks) {
-      let item = childItem(db, requirement.id, task.code);
+      let item = entryOf(ctx, requirement.id, task.code);
       registered = false;
       if (!item) {
         item = register(ctx, { parent: ft, kind: 'task', code: task.code, path: feature.path, seq: task.seq, status: task.status });
@@ -276,7 +305,7 @@ function syncSuite(ctx, suite) {
         align(ctx, item, unreadable.has(task.code) ? undefined : task.status, () => write(feature.path, writeStatus(textOf(feature.path), task.code, item.status, { lang })));
       }
       for (const step of task.steps) {
-        let entry = childItem(db, requirement.id, step.code);
+        let entry = entryOf(ctx, requirement.id, step.code);
         registered = false;
         if (!entry) {
           entry = register(ctx, { parent: item, kind: 'step', code: step.code, path: feature.path, seq: step.seq, status: step.status });
@@ -299,7 +328,7 @@ function syncSuite(ctx, suite) {
     const hotfixPath = join(suite.path, suite.files.hotfix);
     const hotfixStorePath = storePath(root, hotfixPath);
     for (const [index, entry] of suite.hotfix.entries.entries()) {
-      let item = childItem(db, requirement.id, entry.code);
+      let item = entryOf(ctx, requirement.id, entry.code);
       let registered = false;
       if (!item) {
         item = register(ctx, { parent: requirement, kind: 'hotfix', code: entry.code, path: hotfixPath, seq: index + 1, status: entry.status });
@@ -313,7 +342,7 @@ function syncSuite(ctx, suite) {
       seen.add(item.id);
       if (!registered) align(ctx, item, entry.status, () => write(hotfixPath, writeStatus(textOf(hotfixPath), entry.code, item.status, { lang })));
       for (const step of entry.steps) {
-        let stored = childItem(db, requirement.id, step.code);
+        let stored = entryOf(ctx, requirement.id, step.code);
         registered = false;
         if (!stored) {
           stored = register(ctx, { parent: item, kind: 'step', code: step.code, path: hotfixPath, seq: step.seq, status: step.status });
@@ -381,6 +410,7 @@ export function syncWorkspace(workspace) {
       }
     }
     // 2 and 3. The documents.
+    const suites = [];
     for (const entry of entriesOf(paths.backlogs).sort((a, b) => a.name.localeCompare(b.name))) {
       const path = join(paths.backlogs, entry.name);
       if (entry.isDirectory() && kindOfCode(entry.name) === 'req') {
@@ -390,12 +420,15 @@ export function syncWorkspace(workspace) {
           else report.issues.push({ ...issue, path: storePath(root, issue.path ?? path) });
         }
         syncSuite(ctx, suite);
+        suites.push(suite);
       } else {
         report.issues.push({ type: 'unrecognized', path: storePath(root, path) });
       }
     }
-    // What the store holds and the documents hold no longer.
-    report.missing.push(...missingOf(ctx));
+    // What the store holds and the documents hold no longer: marked as deleted where the documents could be read as a whole, reported where they could not.
+    const gone = missingOf({ ...ctx, suites });
+    report.missing.push(...gone.reported);
+    for (const item of gone.markable) report.deleted.push(...markDeleted(db, item));
   });
 
   // 5. The ledger and AGENTS.md.
@@ -445,6 +478,8 @@ export function reportLines(report, lang) {
   );
   lines.push(...problemLines(report, lang));
   lines.push(...group(TEXT[lang].upstreamOpen, report.warnings.map((item) => TEXT[lang].handEditedInProgress(item.code, item.entries))));
+  if (report.deleted.length > 0) lines.push(`${text.deleted}${text.colon}${text.entries(codesOf(report.deleted), report.deleted.length)}`);
+  if (report.restored.length > 0) lines.push(`${text.restored}${text.colon}${text.entries(codesOf(report.restored), report.restored.length)}`);
   return lines;
 }
 
@@ -474,22 +509,38 @@ function group(title, entries) {
 }
 
 /**
- * The entries of the store that the documents hold no longer, grouped by
- * the file that is missing (`file`) or by the entry that is no longer in its
- * document (`entry`). The children of a requirement whose directory is gone
- * are covered by the line of the requirement.
+ * The entries of the store that the documents hold no longer, in two parts.
+ *
+ * - `markable`: the entries a run of `sync` marks as deleted — those of a
+ *   requirement whose directory is gone, those whose document is gone, and
+ *   those that a document holds no longer while every document of their
+ *   requirement could be read as a whole.
+ * - `reported`: the entries that are only reported, grouped by the document
+ *   they were in — because an issue was found in the documents of their
+ *   requirement, which may be half written or malformed; nothing is marked
+ *   for them until the documents can be read.
+ *
+ * Reservations are left out: they name no documents.
  */
 export function missingOf(ctx) {
-  const { db, root, seen } = ctx;
+  const { db, root, seen, suites = [] } = ctx;
   const items = listRows(db, 'item').filter((item) => item.deleted_at === null && !seen.has(item.id) && !isReservation(item));
   const exists = (item) => existsSync(join(root, item.path));
   const rootsGone = new Set(items.filter((item) => item.kind === 'req' && !exists(item)).map((item) => item.id));
+  const unreadable = new Set(suites.filter((suite) => suite.issues.length > 0).map((suite) => suite.code));
+  const markable = [];
   const gone = new Map();
   for (const item of items) {
-    if (rootsGone.has(item.root_id) && item.kind !== 'req') continue;
     const present = exists(item);
+    const requirement = item.kind === 'req' ? item : getRow(db, 'item', item.root_id);
+    // A requirement whose directory is gone, an entry of such a requirement and an entry whose document is gone are deleted; what a document holds no longer is deleted when the documents could be read.
+    const mark = rootsGone.has(item.root_id) || !present || !unreadable.has(requirement?.code);
+    if (mark) {
+      markable.push(item);
+      continue;
+    }
     if (!gone.has(item.path)) gone.set(item.path, { path: item.path, reason: present ? 'entry' : 'file', codes: [] });
     gone.get(item.path).codes.push(item.code);
   }
-  return [...gone.values()];
+  return { markable, reported: [...gone.values()] };
 }

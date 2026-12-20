@@ -35,7 +35,7 @@ asdm-backlogs ft create --req REQnnn --slug <slug> --title <title> [--after FTnn
 asdm-backlogs req reserve <number> <slug>                     # keep a number for a requirement that is to come
 asdm-backlogs sync                                            # import the ledger, register, align the statuses, export the ledger
 asdm-backlogs check                                           # report the problems; change nothing
-asdm-backlogs list [--req REQnnn] [--status <status>]         # the entries by level with their status; a requirement with its plan
+asdm-backlogs list [--req REQnnn] [--status <status>] [--deleted]  # the entries by level with their status; a requirement with its plan
 asdm-backlogs renumber REQnnn                                 # a new number for a requirement whose number is in conflict
 asdm-backlogs next [--req REQnnn]                              # the entries that can be started now, in their order
 asdm-backlogs status <code> <status> [--force --reason "<why>"]  # the status of an entry: the store, the event, the document and the ledger together
@@ -48,6 +48,8 @@ asdm-backlogs dep add <code> depends_on <other>                # make an entry d
 asdm-backlogs dep remove <code> depends_on <other>             # take a dependency away
 asdm-backlogs dep list [<code>]                                # the dependencies, or those of one entry
 asdm-backlogs dep import [--req REQnnn]                        # the codes the lines of dependencies name become dependencies
+asdm-backlogs remove <code> --yes                              # take an entry out of its documents and mark it as deleted
+asdm-backlogs restore <code>                                    # take the mark of deletion away from an entry
 asdm-backlogs hotfix create --req REQnnn [--title <title>]   # the Hotfix record of a requirement, and an entry with the next number
 asdm-backlogs board                                           # the local board of the personal mode, on http://localhost:5279
 asdm-backlogs --version

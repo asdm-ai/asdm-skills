@@ -21,21 +21,27 @@ export const clock = () => nowIso();
  * two requirements carry the same code; `req` — the code of the requirement
  * the entry belongs to — tells them apart. A code that is not registered, or
  * that is held by several entries while no requirement is named, is an error.
+ * With `deleted` the entry is one that was marked as deleted.
  */
-export function resolveEntry(db, code, { req } = {}) {
+export function resolveEntry(db, code, { req, deleted = false } = {}) {
   let requirement;
   if (req !== undefined) {
     requirement = db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL").get(req);
     if (!requirement) throw new CommandError(`${req} is not registered in the tracking store`);
   }
   const items = db
-    .prepare('SELECT * FROM item WHERE code = ? AND deleted_at IS NULL ORDER BY rowid')
+    .prepare(`SELECT * FROM item WHERE code = ? AND deleted_at IS ${deleted ? 'NOT ' : ''}NULL ORDER BY rowid`)
     .all(code)
     // A reserved number is no entry yet: its record names no documents.
     .filter((item) => !String(item.path).startsWith('reserved:'))
     .filter((item) => (item.kind === 'req' ? requirement === undefined || item.code === req : requirement === undefined || item.root_id === requirement.id));
   if (items.length === 1) return items[0];
-  if (items.length === 0) throw new CommandError(`${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`);
+  if (items.length === 0) {
+    const deleted = db.prepare('SELECT code FROM item WHERE code = ? AND deleted_at IS NOT NULL').get(code);
+    // An entry that was marked as deleted is not changed: it is restored first.
+    if (deleted) throw new CommandError(`${code} is marked as deleted; restore it with \`asdm-backlogs restore ${code}\` first`);
+    throw new CommandError(deleted ? `${code} is not marked as deleted` : `${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`);
+  }
   const owners = [...new Set(items.map((item) => (item.kind === 'req' ? item.code : getRow(db, 'item', item.root_id)?.code ?? item.root_id)))];
   throw new CommandError(`${code} is held by several entries (${owners.join(', ')}); name the requirement with --req`);
 }
@@ -103,6 +109,30 @@ export function changeStatus(db, item, status, { at = clock(), actor = 'agent', 
     const row = changeRow(db, 'item', item.id, changes);
     recordEvent(db, { itemId: item.id, kind: 'status', fromStatus: from, toStatus: status, at, actor, source, sessionId, reason });
     return row;
+  });
+}
+
+/**
+ * Marks an entry as deleted — with every entry under it — at `at`: the
+ * time of deletion is written, the work sessions that are open are closed,
+ * and each entry gets its event. An entry that is deleted already is left
+ * as it is. Returns the codes that were marked, the entry first.
+ */
+export function markDeleted(db, item, { at = clock(), actor = 'unknown', source = 'document' } = {}) {
+  return transaction(db, () => {
+    const codes = [];
+    const visit = (given) => {
+      // What the store holds now decides, not the row the caller read before.
+      const entry = getRow(db, 'item', given.id);
+      if (entry.deleted_at !== null) return;
+      closeWork(db, entry.id, { at });
+      changeRow(db, 'item', entry.id, { deleted_at: at });
+      recordEvent(db, { itemId: entry.id, kind: 'deleted', fromStatus: entry.status, at, actor, source });
+      codes.push(entry.code);
+      for (const child of childrenOf(db, entry.id)) visit(child);
+    };
+    visit(item);
+    return codes;
   });
 }
 

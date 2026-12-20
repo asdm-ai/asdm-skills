@@ -343,21 +343,49 @@ test('账本：the ledger holds one line per record of the store', { skip: NEEDS
   assert.deepEqual([stored.status, stored.doc_status], ['done', 'done']);
 });
 
-test('缺失：a document that is gone and an entry that left its document are reported', { skip: NEEDS_SQLITE }, async (t) => {
+test('删除：a document that is gone and an entry that left its document are marked as deleted, and they come back when the documents hold them again', { skip: NEEDS_SQLITE }, async (t) => {
   const workspace = await setup(t);
   assert.equal((await sync(workspace.root)).code, 0);
+  const before = workspace.items();
   rmSync(workspace.feature);
   const gone = await sync(workspace.root);
-  assert.equal(gone.code, 1);
-  assert.match(gone.stdout, /文件缺失（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-login\.md：FT01、TASK1\.1、STEP1\.1\.1、STEP1\.1\.2、TASK1\.2、STEP1\.2\.1（共 6 个条目）\n/);
-  // The entries stay in the store; nothing is deleted.
-  assert.equal(workspace.items().length, 7);
+  // A deletion is not a problem: the entries are marked, each with its event, and their records stay.
+  assert.equal(gone.code, 0, gone.stdout);
+  assert.match(gone.stdout, /^标记删除：FT01、TASK1.1、STEP1.1.1、STEP1.1.2、TASK1.2、STEP1.2.1（共 6 个条目）\n/m);
+  assert.doesNotMatch(gone.stdout, /文件缺失/);
+  const marked = workspace.items();
+  assert.equal(marked.length, before.length);
+  assert.ok(marked.filter((item) => item.code !== 'REQ001').every((item) => item.deleted_at !== null));
+  // They are not listed and cannot be changed until they are restored.
+  assert.equal((await call(workspace.root, ['list', '--req', 'REQ001'])).stdout, 'REQ001  演示  ⏳ 待开始\n共 1 个条目：需求 1、特性 0、任务 0、步骤 0。\n');
+  assert.match((await call(workspace.root, ['list', '--req', 'REQ001', '--deleted'])).stdout, /^    TASK1\.2  （文档缺失）  ⬜ 待开始（已删除）\n/m);
+  assert.match((await call(workspace.root, ['status', 'TASK1.1', 'doing'])).stderr, /TASK1\.1 is marked as deleted; restore it with `asdm-backlogs restore TASK1\.1` first/);
+  // The document comes back in part: what it holds again is restored — the same records, not new ones — and the rest stays deleted.
   writeFileSync(workspace.feature, FEATURE.split('### TASK1.2')[0]);
-  const left = await sync(workspace.root);
-  assert.equal(left.code, 1);
-  assert.match(left.stdout, /文件缺失（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-login\.md：TASK1\.2、STEP1\.2\.1（共 2 个条目，文档里已经没有）\n/);
-  // The rest is registered as before and the requirement is not reported.
-  assert.match(left.stdout, /登记：需求 0、特性 0、任务 0、步骤 0\n/);
+  const back = await sync(workspace.root);
+  assert.equal(back.code, 0, back.stdout);
+  assert.match(back.stdout, /^恢复：FT01、TASK1\.1、STEP1\.1\.1、STEP1\.1\.2（共 4 个条目）\n/m);
+  const restored = workspace.items();
+  assert.equal(restored.length, before.length);
+  for (const code of ['FT01', 'TASK1.1', 'STEP1.1.1', 'STEP1.1.2']) {
+    assert.equal(restored.find((item) => item.code === code).id, before.find((item) => item.code === code).id);
+    assert.equal(restored.find((item) => item.code === code).deleted_at, null);
+  }
+  assert.equal(restored.find((item) => item.code === 'TASK1.2').deleted_at !== null, true);
+  // In full: the rest comes back too, with a record of each return.
+  writeFileSync(workspace.feature, FEATURE);
+  const all = await sync(workspace.root);
+  assert.equal(all.code, 0, all.stdout);
+  assert.match(all.stdout, /^恢复：TASK1\.2、STEP1\.2\.1（共 2 个条目）\n/m);
+  assert.ok(workspace.items().every((item) => item.deleted_at === null));
+  assert.equal(workspace.items().length, before.length);
+  // A document that cannot be read as a whole is reported, and nothing is marked.
+  writeFileSync(join(workspace.suite, 'REQ001-FT01-second.md'), FEATURE);
+  const twice = await sync(workspace.root);
+  assert.equal(twice.code, 1);
+  assert.match(twice.stdout, /编号冲突（1）\n- \.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-second\.md：特性 FT01 出现两次，只登记了排在前面的那份\n/);
+  assert.doesNotMatch(twice.stdout, /标记删除/);
+  assert.ok(workspace.items().every((item) => item.deleted_at === null));
 });
 
 test('编号冲突：a feature code that appears twice is reported, and the first document alone is registered', { skip: NEEDS_SQLITE }, async (t) => {

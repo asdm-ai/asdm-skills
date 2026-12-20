@@ -13,7 +13,7 @@ import { storePath } from './paths.mjs';
 import { planStatus, writeProgress } from './progress.mjs';
 import { parseLedger } from './ledger.mjs';
 import { decideSync, symbolOf, TODO_SYMBOL, wordsOf } from './status.mjs';
-import { displayTime, OPEN_SESSION_LIMIT_MS } from './tracking.mjs';
+import { displayTime, OPEN_SESSION_LIMIT_MS, parseArguments } from './tracking.mjs';
 import { openWorkspace } from './workspace.mjs';
 
 export const STATUS_KEYS = Object.freeze(['todo', 'doing', 'done', 'blocked', 'cancelled']);
@@ -29,7 +29,8 @@ const TEXT = {
     openSessions: '未关闭的工作时段',
     openSession: (code, at) => `${code}：开始于 ${at}，已经超过 24 小时没有结束；用 asdm-backlogs work stop ${code} 结束它`,
     clean: '没有发现问题。',
-    pending: (status, plans, ledger) => `待同步（运行 sync 处理）：状态 ${status} 处、进度概要 ${plans} 份、账本记录 ${ledger} 条`,
+    pending: (status, plans, deleted, ledger) => `待同步（运行 sync 处理）：状态 ${status} 处、进度概要 ${plans} 份、删除标记 ${deleted} 个、账本记录 ${ledger} 条`,
+    deleted: '（已删除）',
     conflict: (item, document, store) => `${item.code}：文档里是 ${document}，跟踪库里是 ${store}`,
     missingLine: (item) => `${item.path}：${item.codes.join('、')}（共 ${item.codes.length} 个条目${item.reason === 'entry' ? '，文档里已经没有' : ''}）`,
     reserved: (slug) => `（预留给 ${slug}）`,
@@ -48,7 +49,8 @@ const TEXT = {
     openSessions: 'Work sessions still open',
     openSession: (code, at) => `${code}: open since ${at} for more than 24 hours; close it with asdm-backlogs work stop ${code}`,
     clean: 'No problems were found.',
-    pending: (status, plans, ledger) => `Waiting for a run of sync: ${status} statuses, ${plans} progress summaries, ${ledger} records of the ledger`,
+    pending: (status, plans, deleted, ledger) => `Waiting for a run of sync: ${status} statuses, ${plans} progress summaries, ${deleted} entries to be marked as deleted, ${ledger} records of the ledger`,
+    deleted: ' (deleted)',
     conflict: (item, document, store) => `${item.code}: the document says ${document}, the store says ${store}`,
     missingLine: (item) => `${item.path}: ${item.codes.join(', ')} (${item.codes.length} entries${item.reason === 'entry' ? ' that are no longer in the document' : ''})`,
     reserved: (slug) => ` (reserved for ${slug})`,
@@ -101,17 +103,19 @@ function statusOf(value, lang) {
 
 /**
  * `check`: reports, without changing anything, the problems of the
- * workspace — issues of the documents, entries and documents that are gone,
- * codes that appear twice or that the ledger holds for another record, and
- * statuses that changed on both sides. What a run of `sync` would settle is
- * counted apart. Returns the exit code 1 when there is a problem.
+ * workspace — issues of the documents, entries that could not be read in
+ * the documents of their requirement, codes that appear twice or that the
+ * ledger holds for another record, work sessions open for more than a day
+ * and statuses that changed on both sides. What a run of `sync` would settle
+ * — including the entries it would mark as deleted — is counted apart.
+ * Returns the exit code 1 when there is a problem.
  */
 export function check({ args = [], cwd, stdout }) {
   parseOptions(args, [], 'check');
   const workspace = openWorkspace({ cwd, readOnly: true });
   const { db, root, paths, lang } = workspace;
   const text = TEXT[lang];
-  const report = { missing: [], codes: [], conflicts: [], issues: [], sessions: [], stale: 0, pending: 0, ledger: 0 };
+  const report = { missing: [], codes: [], conflicts: [], issues: [], sessions: [], stale: 0, pending: 0, deleted: 0, ledger: 0 };
   const seen = new Set();
   try {
     // The ledger against the store.
@@ -139,7 +143,8 @@ export function check({ args = [], cwd, stdout }) {
       if (decision === 'conflict') report.conflicts.push({ code: item.code, document, store: item.status });
       else if (decision !== 'none') report.pending += 1;
     };
-    for (const suite of suitesOf(paths, root, report.issues)) {
+    const suites = suitesOf(paths, root, report.issues);
+    for (const suite of suites) {
       for (const issue of suite.issues) {
         if (issue.type === 'duplicate-feature') report.codes.push({ type: 'code-duplicate', path: storePath(root, issue.path), code: issue.code });
         else report.issues.push({ ...issue, path: storePath(root, issue.path ?? suite.path) });
@@ -184,7 +189,10 @@ export function check({ args = [], cwd, stdout }) {
         else if (updated !== plan) report.stale += 1;
       }
     }
-    report.missing.push(...missingOf({ db, root, seen }));
+    // What the documents hold no longer is not a problem: a run of sync marks it as deleted. What could not be read is reported.
+    const gone = missingOf({ db, root, seen, suites });
+    report.missing.push(...gone.reported);
+    report.deleted = gone.markable.length;
     // A work session that has been open for more than a day was left behind — the agent that worked on it may have been interrupted.
     const now = Date.now();
     report.sessions.push(...db.prepare('SELECT work_log.started_at, item.code FROM work_log JOIN item ON item.id = work_log.item_id WHERE work_log.ended_at IS NULL AND item.deleted_at IS NULL ORDER BY work_log.started_at').all().filter((session) => now - new Date(session.started_at).getTime() > OPEN_SESSION_LIMIT_MS));
@@ -198,7 +206,7 @@ export function check({ args = [], cwd, stdout }) {
       ...group(text.openSessions, report.sessions.map((item) => text.openSession(item.code, displayTime(item.started_at)))),
     ];
     if (lines.length === 0) lines.push(text.clean);
-    lines.push(text.pending(report.pending, report.stale, report.ledger));
+    lines.push(text.pending(report.pending, report.stale, report.deleted, report.ledger));
     stdout.write(`${lines.join('\n')}\n`);
     return problems > 0 ? 1 : 0;
   } finally {
@@ -235,10 +243,12 @@ export function titlesOf(paths, root) {
  * document; a requirement that is reserved is listed with its slug, and one
  * that is in a plan with the name of the plan in brackets. With `--req` only
  * the entries of that requirement are listed; with `--status` only the
- * entries in that status. The last line states the counts.
+ * entries in that status; with `--deleted` the entries that were marked as
+ * deleted are listed as well, each marked as such. The last line states the
+ * counts.
  */
 export function list({ args = [], cwd, stdout }) {
-  const options = parseOptions(args, ['req', 'status'], 'list');
+  const { options } = parseArguments(args, { count: 0, flags: ['deleted'], values: ['req', 'status'], command: 'list' });
   const workspace = openWorkspace({ cwd, readOnly: true });
   const { db, root, paths, lang } = workspace;
   const text = TEXT[lang];
@@ -257,7 +267,8 @@ export function list({ args = [], cwd, stdout }) {
     const planOf = new Map();
     for (const plan of listBacklogs(db)) for (const code of plan.items) planOf.set(code, plan.name);
 
-    const items = db.prepare('SELECT * FROM item WHERE deleted_at IS NULL').all();
+    // The entries that were marked as deleted are left out unless they are asked for.
+    const items = options.deleted === true ? db.prepare('SELECT * FROM item').all() : db.prepare('SELECT * FROM item WHERE deleted_at IS NULL').all();
     const children = new Map();
     for (const item of items) {
       if (!children.has(item.parent_id)) children.set(item.parent_id, []);
@@ -273,7 +284,7 @@ export function list({ args = [], cwd, stdout }) {
         counts[item.kind] += 1;
         const title = isReservation(item) ? text.reserved(slugOfReservation(item)) : titles.get(`${item.path}|${item.code}`) ?? text.noDocument;
         const plan = item.kind === 'req' && !isReservation(item) ? planOf.get(item.code) : undefined;
-        lines.push(`${'  '.repeat(depth)}${item.code}  ${title}  ${statusLabel(item.status, lang, item.kind)}${plan === undefined ? '' : text.inPlan(plan)}`);
+        lines.push(`${'  '.repeat(depth)}${item.code}  ${title}  ${statusLabel(item.status, lang, item.kind)}${plan === undefined ? '' : text.inPlan(plan)}${item.deleted_at === null ? '' : text.deleted}`);
       }
       for (const child of children.get(item.id) ?? []) walk(child, depth + 1);
     };
