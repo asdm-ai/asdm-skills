@@ -32,7 +32,7 @@ export const TOKEN_HEADER = 'x-board-token';
 /** The name of the file in the data directory that holds the access token while the board runs. */
 export const TOKEN_FILE = 'board-token';
 
-// The page of the board, served as it lies in the directory `board/` of the skill; it is not built.
+// The page of the board, served as it lies in the directory `board/` of the skill; it is not built. The texts of the page lie in a file per language under `board/locales/`, with the list of the languages; the page reads them itself.
 const PAGE_DIR = new URL('../../../board/', import.meta.url);
 const PAGES = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -41,6 +41,9 @@ const PAGES = new Map([
   ['/markdown.js', ['markdown.js', 'text/javascript; charset=utf-8']],
   ['/asdm-logo.svg', ['asdm-logo.svg', 'image/svg+xml']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/locales/languages.json', ['locales/languages.json', 'application/json; charset=utf-8']],
+  ['/locales/zh-CN.json', ['locales/zh-CN.json', 'application/json; charset=utf-8']],
+  ['/locales/en-US.json', ['locales/en-US.json', 'application/json; charset=utf-8']],
 ]);
 
 const MAX_BODY = 64 * 1024;

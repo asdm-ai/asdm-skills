@@ -138,6 +138,27 @@ test('看板：the board listens on this machine only, on the port it was given'
   assert.match(logo.text, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]*viewBox="0 0 128 128"/);
 });
 
+test('文案：the texts of the page are served as they lie, without a token, and nothing else under /locales', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  // The texts of the page lie in a file per language under `board/locales/`, with the list of the languages. The page reads them as it reads itself — without a token, for the token is checked of the interface alone.
+  const locales = new URL('../board/locales/', import.meta.url);
+  assert.deepEqual(
+    JSON.parse(readFileSync(new URL('languages.json', locales), 'utf8')).map(({ code }) => code),
+    ['zh-CN', 'en-US'],
+  );
+  for (const name of ['languages.json', 'zh-CN.json', 'en-US.json']) {
+    const result = await callApi(board, `/locales/${name}`, { token: null });
+    assert.equal(result.status, 200, name);
+    assert.match(result.headers['content-type'], /^application\/json; charset=utf-8/);
+    assert.equal(result.text, readFileSync(new URL(name, locales), 'utf8'));
+    assert.match(result.headers['content-security-policy'], /default-src 'self'/);
+  }
+  // Only the files of the list are served: another file under `/locales`, the directory itself, and a file of the skill that the list does not name lead nowhere.
+  for (const path of ['/locales/', '/locales/other.json', '/locales/zh-CN.json/', '/locales/../SKILL.md', '/README.md']) {
+    assert.equal((await callApi(board, path, { token: null })).status, 404, path);
+  }
+});
+
 test('读取：GET /api/tree returns the requirements with their features, tasks and steps', { skip: NEEDS_SQLITE }, async (t) => {
   const { board } = await setup(t);
   const result = await callApi(board, '/api/tree');

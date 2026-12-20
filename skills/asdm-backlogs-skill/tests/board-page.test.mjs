@@ -29,6 +29,13 @@ function partOf(start, end) {
 /** What a declaration states — the value without `const name = ` and without the semicolon. */
 const stated = (start, end) => partOf(start, end).slice(start.length).replace(/;\s*$/, '');
 
+/** What a declaration that takes one line states, in the same way. */
+const statedLine = (prefix) => {
+  const line = source.split('\n').find((text) => text.startsWith(prefix));
+  assert.ok(line, `the page has no line that starts with ${prefix}`);
+  return line.slice(prefix.length).replace(/;\s*$/, '');
+};
+
 /**
  * A document that follows the rule of attribute names to the letter — as the
  * browser of the desktop application does, while a newer one takes any name:
@@ -132,6 +139,165 @@ test('页面：the words of the two languages name the same things', () => {
       assert.deepEqual(placeholdersOf(text(other)).sort(), placeholdersOf(text(first)).sort(), `${key} does not take the same parameters in every language`);
     }
   }
+});
+
+/** A part of the page as a function, with what it reads given to it. */
+const part = (start, end, given) => vm.runInNewContext(`(${partOf(start, end)})`, given);
+
+/** The value a table of texts holds for a key, as the page looks it up; `undefined` when it holds none. */
+const valueOf = (key, table) => key.split('.').reduce((value, part) => (value !== null && typeof value === 'object' ? value[part] : undefined), table);
+
+test('页面：a text with parameters takes them by name, and a text a language lacks is taken from another language, or is its key', () => {
+  const lookup = part('function lookup(table, key) {', '}', {});
+  const fill = part('function fill(text, args = {}) {', '}', {});
+  const message = part('function message(tables, lang, key, args) {', '}', { lookup, fill });
+  // The placeholders of a text are filled by name, whatever their order in the text.
+  assert.equal(fill('{done}/{total} tasks', { total: 3, done: 1 }), '1/3 tasks');
+  // An argument the text does not use changes nothing, and a placeholder that was given no argument stays as it is.
+  assert.equal(fill('{done}/{total} tasks', { done: 1, total: 3, other: 'x' }), '1/3 tasks');
+  assert.equal(fill('{done}/{total} tasks', { done: 1 }), '1/{total} tasks');
+  // The texts as the page reads them from its files: a text with parameters in the language of the page.
+  const files = Object.fromEntries(['zh-CN', 'en-US'].map((code) => [code, readJson(`${code}.json`)]));
+  const tables = new Map(Object.entries(files));
+  assert.equal(message(tables, 'en-US', 'tasks', { done: 1, total: 3 }), '1/3 tasks');
+  assert.equal(message(tables, 'zh-CN', 'tasks', { done: 1, total: 3 }), '任务 1/3');
+  // The names — not the positions — of the parameters matter: the Chinese text names its requirement before its code.
+  assert.equal(message(tables, 'zh-CN', 'noEntry', { code: 'TASK1.1', requirement: 'REQ001' }), 'REQ001 里没有条目 TASK1.1，显示的是它的列表页。');
+  assert.equal(message(tables, 'en-US', 'noEntry', { code: 'TASK1.1', requirement: 'REQ001' }), 'REQ001 holds no entry TASK1.1; its list page is shown instead.');
+  // A text without parameters, a nested table, and an entry of it.
+  assert.equal(message(tables, 'en-US', 'title'), 'ASDM backlogs board');
+  assert.deepEqual(message(tables, 'en-US', 'planStatuses'), files['en-US'].planStatuses);
+  assert.equal(message(tables, 'en-US', 'planStatuses.active'), 'In progress');
+  // A text the language of the page lacks is taken from another language that was read — the page is never blank for it —, and is its key when no language holds it.
+  const chinese = { ...files['zh-CN'] };
+  delete chinese.title;
+  const partial = new Map([
+    ['zh-CN', chinese],
+    ['en-US', files['en-US']],
+  ]);
+  assert.equal(message(partial, 'zh-CN', 'title'), 'ASDM backlogs board');
+  assert.equal(message(partial, 'zh-CN', 'noSuchText'), 'noSuchText');
+  // A language whose texts were not read falls back as well.
+  assert.equal(message(new Map([['zh-CN', files['zh-CN']]]), 'en-US', 'title'), 'ASDM backlogs 看板');
+  // Before any text was read — or when none could be —, the page names the key and goes on.
+  assert.equal(message(new Map(), 'zh-CN', 'title'), 'title');
+  assert.equal(message(new Map(), null, 'failed', { message: 'HTTP 500' }), 'failed');
+});
+
+test('页面：the language of the page is the one the browser remembers, else the working language of the workspace, else Chinese', () => {
+  const chooseLang = part('function chooseLang({ remembered, working, offered }) {', '}', { DEFAULT_LANG: 'zh-CN' });
+  const offered = ['zh-CN', 'en-US'];
+  // Without a choice and without a working language the page is Chinese; the working language of the workspace comes next.
+  assert.equal(chooseLang({ remembered: null, working: null, offered }), 'zh-CN');
+  assert.equal(chooseLang({ remembered: null, working: 'en-US', offered }), 'en-US');
+  // The choice of the user comes before the working language, whichever of the two it is.
+  assert.equal(chooseLang({ remembered: 'en-US', working: 'zh-CN', offered }), 'en-US');
+  assert.equal(chooseLang({ remembered: 'zh-CN', working: 'en-US', offered }), 'zh-CN');
+  // A choice the page no longer offers, and a working language it does not offer, fall back in order.
+  assert.equal(chooseLang({ remembered: 'fr-FR', working: 'en-US', offered }), 'en-US');
+  assert.equal(chooseLang({ remembered: 'fr-FR', working: 'ja-JP', offered }), 'zh-CN');
+  // The choice is kept by the browser under a name of its own, as the switch of the auto-scroll is, and is read again when the page opens.
+  assert.match(stated('const CONFIG = ', '};'), /langKey: 'asdm-backlogs\.board\.lang'/);
+  assert.match(source, /localStorage\.setItem\(CONFIG\.langKey, code\)/);
+  assert.match(source, /localStorage\.getItem\(CONFIG\.langKey\)/);
+  // The page reads the list of the languages and the texts of its language before it draws the first time — also on a page without a token —, and sets the language of the document.
+  const start = partOf('async function start() {', '}');
+  assert.match(start, /await loadTexts\(\)\.catch\(\(\) => \{\}\);\n\s+showNoticePage\(t\('noToken'\)\)/);
+  assert.match(start, /await loadTexts\(\)\.catch\(\(\) => \{\}\);\n\s+\/\/ The page opens where its address stands/);
+  assert.match(partOf('async function loadTexts() {', '}'), /document\.documentElement\.lang = code/);
+});
+
+test('页面：the page reads the list of the languages first, then the texts of its language — once —, and shows another language on request without loading anew', async () => {
+  const chooseLang = part('function chooseLang({ remembered, working, offered }) {', '}', { DEFAULT_LANG: 'zh-CN' });
+  // The service as the page reads it: the files it asks for, by name; a language it does not offer answers with a failure.
+  const asked = [];
+  const readLocale = async (name) => {
+    asked.push(name);
+    if (name === 'languages.json') return [{ code: 'zh-CN', name: '简体中文' }, { code: 'en-US', name: 'English' }];
+    if (name === 'en-US.json') return { title: 'ASDM backlogs board' };
+    if (name === 'zh-CN.json') return { title: 'ASDM backlogs 看板' };
+    throw new Error('HTTP 404');
+  };
+  const texts = { list: [], tables: new Map() };
+  const state = { lang: null, workspaceLang: 'en-US', scrollMode: 'auto' };
+  const document = { documentElement: {} };
+  let remembered = null;
+  let drawn = 0;
+  const said = [];
+  const given = {
+    DEFAULT_LANG: 'zh-CN',
+    readLocale,
+    texts,
+    state,
+    document,
+    CONFIG: { langKey: 'asdm-backlogs.board.lang' },
+    localStorage: { getItem: () => remembered, setItem: (_, code) => (remembered = code) },
+    render: () => (drawn += 1),
+    toast: (text) => said.push(text),
+    t: (key, args) => `${key}:${args?.message}`,
+  };
+  given.chooseLang = chooseLang;
+  given.rememberedLang = part('function rememberedLang() {', '}', given);
+  given.storeLang = part('function storeLang(code) {', '}', given);
+  given.languageNow = vm.runInNewContext(`(${statedLine('const languageNow = ')})`, given);
+  given.readTexts = part('async function readTexts(code) {', '}', given);
+  const loadTexts = part('async function loadTexts() {', '}', given);
+  const switchLang = part('async function switchLang(code) {', '}', given);
+  // The page opens on a workspace whose working language is English, and the browser remembers no choice: the list of the languages is read first, then the English texts.
+  assert.equal(await loadTexts(), true);
+  assert.deepEqual(asked, ['languages.json', 'en-US.json']);
+  assert.equal(state.lang, 'en-US');
+  assert.equal(document.documentElement.lang, 'en-US');
+  // Reading again changes nothing and asks for nothing.
+  assert.equal(await loadTexts(), false);
+  assert.equal(asked.length, 2);
+  // The user asks for Chinese: its texts are read, the choice is kept, and the page is drawn again where it stands — once —, not loaded anew.
+  await switchLang('zh-CN');
+  assert.deepEqual(asked, ['languages.json', 'en-US.json', 'zh-CN.json']);
+  assert.equal(remembered, 'zh-CN');
+  assert.equal(state.lang, 'zh-CN');
+  assert.equal(document.documentElement.lang, 'zh-CN');
+  assert.equal(drawn, 1);
+  assert.equal(state.scrollMode, 'keep');
+  // The page then keeps Chinese although the workspace works in English; the language asked for again draws nothing.
+  assert.equal(await loadTexts(), false);
+  await switchLang('zh-CN');
+  assert.equal(drawn, 1);
+  // A language whose texts cannot be read is not switched to: the page says so and stays as it is.
+  await switchLang('fr-FR');
+  assert.equal(remembered, 'zh-CN');
+  assert.equal(state.lang, 'zh-CN');
+  assert.equal(drawn, 1);
+  assert.deepEqual(said, ['loadFailed:HTTP 404']);
+});
+
+test('页面：every text the page names is in the files of its languages, and no word of the page is written anywhere else', () => {
+  const files = ['zh-CN', 'en-US'].map((code) => readJson(`${code}.json`));
+  // The keys the page names: every word in single quotes inside a call of t() — a literal key, or one of two keys it chooses between.
+  const named = new Set();
+  for (const call of source.matchAll(/\bt\([^\n]*?\)/g)) for (const key of call[0].matchAll(/'([A-Za-z]+)'/g)) named.add(key[1]);
+  // The three buttons of the tree name their labels to a function that passes them on to t().
+  for (const match of source.matchAll(/foldButtonIcon\('[^']+', '([A-Za-z]+)'/g)) named.add(match[1]);
+  assert.ok(named.size > 100, `the page names ${named.size} texts`);
+  for (const key of named) for (const [code, table] of [
+    ['zh-CN', files[0]],
+    ['en-US', files[1]],
+  ]) {
+    assert.notEqual(valueOf(key, table), undefined, `${code}.json holds no ${key}`);
+  }
+  // No word of the page is written into its script: the script holds no character of the Chinese writing outside its comments — its texts were Chinese and English —, and what it states as a tool tip, a label, a placeholder or the text of an element comes from t(). The node of the Plan in the tree of the entries is the one exception: its title is the same word in every language.
+  const code = source
+    .split('\n')
+    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+    .join('\n');
+  assert.doesNotMatch(code, /\p{Script=Han}/u);
+  const written = [...code.matchAll(/\b(title|'aria-label'|placeholder|text): ('[^']*')/g)].map((match) => match[2]);
+  assert.deepEqual(written.filter((literal) => /[A-Za-z]/.test(literal)), ["'Plan'", "'Plan'"]);
+  // The page as it lies before its script runs has no language of its own: a name, a mark or a blank, nothing else.
+  const html = readFileSync(new URL('../board/index.html', import.meta.url), 'utf8');
+  const shown = [...html.matchAll(/>([^<]*)</g)].map((match) => match[1].trim()).filter((text) => text !== '');
+  assert.deepEqual(shown, ['ASDM backlogs', 'ASDM backlogs', '…']);
+  assert.doesNotMatch(html, /\slang="|aria-label="[^"]+"|title="[^"]+"|placeholder="[^"]+"/);
 });
 
 /** A document as the page draws it, for the outline: its headings by level, by the line they start at and by their text. */
