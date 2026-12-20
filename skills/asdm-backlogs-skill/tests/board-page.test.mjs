@@ -527,7 +527,7 @@ test('页面：a row is one line — what the tracking holds about the entry and
 
 test('页面：the tree at the left of the document shows the entries or the files of the requirement, as its head chooses; the way "Browse the files" shows the files and opens the Plan when no document is shown', () => {
   const calls = [];
-  const state = { browser: false, doc: null, scrollMode: 'auto' };
+  const state = { browser: false, doc: null, scrollMode: 'auto', overrides: new Map(), foldMode: 'none' };
   const context = {
     state,
     h: fakeH,
@@ -535,6 +535,9 @@ test('页面：the tree at the left of the document shows the entries or the fil
     svgIcon: (icon) => ({ icon }),
     ICONS: new Proxy({}, { get: (_, name) => name }),
     treeNode: (entry) => ({ tag: 'li', attrs: { 'data-code': entry.code }, children: [] }),
+    isFolded: () => false,
+    hotfixGroupOf: () => ({ code: 'HOTFIX', status: 'todo', folded: false }),
+    foldButton: () => ({ tag: 'button', attrs: { 'data-testid': 'fold' }, children: [] }),
     browserTree: () => ({ tag: 'ul', attrs: { class: 'browser-list' }, children: [] }),
     isEcho: () => false,
     backToList: () => calls.push('list'),
@@ -697,6 +700,35 @@ test('页面：the file tree lists the folders first, each list in the order of 
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   assert.match(style, /\.tree-view \.browser-list \.browser-list > li::before \{[^}]*border-top: 1px solid var\(--border\);/);
   assert.match(style, /\.tree-view \{[^}]*padding: 6px 0 6px 10px;/);
+});
+
+test('页面：the Hotfix entries of a requirement are one node that folds like the others — by the choice of the user, by the mode of folding, and as done when every entry is done', () => {
+  const state = { overrides: new Map(), foldMode: 'done' };
+  const context = { state };
+  context.isFolded = vm.runInNewContext(`(${partOf('function isFolded(entry) {', '}')})`, context);
+  // What comes out of the other realm is compared as plain data.
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const hotfixGroupOf = (requirement) => plain(vm.runInNewContext(`(${partOf('function hotfixGroupOf(requirement) {', '}')})`, context)(requirement));
+  const requirement = (...statuses) => ({ hotfixes: statuses.map((status) => ({ status })) });
+  // Not every entry done: the group stands open in the mode that folds what is done.
+  assert.deepEqual(hotfixGroupOf(requirement('done', 'doing', 'todo')), { code: 'HOTFIX', status: 'todo', folded: false });
+  // Every entry done: the group counts as done and is folded by that mode; the modes that show or fold everything treat it like any node.
+  assert.deepEqual(hotfixGroupOf(requirement('done', 'done')), { code: 'HOTFIX', status: 'done', folded: true });
+  state.foldMode = 'none';
+  assert.equal(hotfixGroupOf(requirement('done', 'done')).folded, false);
+  state.foldMode = 'all';
+  assert.equal(hotfixGroupOf(requirement('todo')).folded, true);
+  // The choice the user makes for the group comes first, and is kept apart from the entries HOTFIX1 and the like.
+  state.foldMode = 'none';
+  state.overrides.set('HOTFIX', false);
+  assert.equal(hotfixGroupOf(requirement('todo')).folded, true);
+  state.overrides.set('HOTFIX', true);
+  assert.equal(hotfixGroupOf(requirement('done')).folded, false);
+  // The list and the tree give the group the button of a node, and hide its entries while it is folded.
+  const list = partOf('function detailView(requirement) {', '}');
+  assert.match(list, /'data-testid': 'hotfix' \}, h\('h2', \{ class: 'group-title' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), svgIcon\(ICONS\.hotfix\), t\('hotfix'\)\), h\('ol', \{ class: 'tree', hidden: hotfixGroup\.folded \}/);
+  assert.match(partOf('function treePane(requirement) {', '}'), /'data-testid': 'tree-group' \}, h\('div', \{ class: 'tree-group-head' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), t\('hotfix'\)\), h\('ol', \{ class: 'children', hidden: hotfixGroup\.folded \}/);
+  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.group:not\(\.is-folded\) \.group-title \.fold::before/);
 });
 
 test('页面：the first entry that can be started is the first row that is ready and not folded away', () => {

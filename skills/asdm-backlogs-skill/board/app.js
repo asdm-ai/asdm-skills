@@ -1408,6 +1408,7 @@ async function copyPath(path) {
 /** The view of one requirement: its plan, its status, the way to its document and its entries by level. */
 function detailView(requirement) {
   const rows = requirement.features.map((feature) => row(feature, 'ft', feature.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step'))))));
+  const hotfixGroup = hotfixGroupOf(requirement);
   return h(
     'section',
     { class: 'detail', 'data-testid': 'detail', 'data-req': requirement.code },
@@ -1443,13 +1444,24 @@ function detailView(requirement) {
           { class: 'detail-body' },
           rows.length === 0 && requirement.hotfixes.length === 0 ? emptyNote( t('emptyDetail')) : null,
           rows.length === 0 ? null : h('ol', { class: 'tree' }, rows),
-          // The Hotfix entries of the requirement follow its features, each with the verification steps below it.
+          // The Hotfix entries of the requirement follow its features under a heading that folds like a node, each entry with the verification steps below it.
           requirement.hotfixes.length === 0
             ? null
-            : h('section', { class: 'group', 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, svgIcon(ICONS.hotfix), t('hotfix')), h('ol', { class: 'tree' }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
+            : h('section', { class: `group${hotfixGroup.folded ? ' is-folded' : ''}`, 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, foldButton(hotfixGroup, hotfixGroup.folded), svgIcon(ICONS.hotfix), t('hotfix')), h('ol', { class: 'tree', hidden: hotfixGroup.folded }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
         )
       : readingView(requirement),
   );
+}
+
+/**
+ * The Hotfix entries of a requirement as one node that folds like the
+ * others: its name is the key of the choice the user makes for it, and it
+ * counts as done — folded by the mode that folds what is done — when every
+ * entry of it is.
+ */
+function hotfixGroupOf(requirement) {
+  const group = { code: 'HOTFIX', status: requirement.hotfixes.length > 0 && requirement.hotfixes.every((entry) => entry.status === 'done') ? 'done' : 'todo' };
+  return { ...group, folded: isFolded(group) };
 }
 
 // ---- The toolbar of the requirement and the reading view
@@ -1509,6 +1521,7 @@ function autoScrollSwitch() {
 function treePane(requirement) {
   const nodes = requirement.features.map((feature) => treeNode(feature, 'ft', feature.tasks.map((task) => treeNode(task, 'task', task.steps.map((step) => treeNode(step, 'step'))))));
   const hotfixes = requirement.hotfixes.map((entry) => treeNode(entry, 'hotfix', entry.steps.map((step) => treeNode(step, 'step'))));
+  const hotfixGroup = hotfixGroupOf(requirement);
   return h(
     'aside',
     { class: `tree-pane${state.browser ? ' is-files' : ''}`, 'data-testid': 'tree-pane', 'data-mode': state.browser ? 'files' : 'entries' },
@@ -1521,7 +1534,7 @@ function treePane(requirement) {
     ),
     state.browser
       ? h('nav', { class: 'tree-view file-browser', 'data-testid': 'file-browser', 'aria-label': t('browseFiles') }, browserTree())
-      : h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: 'tree-group' }, t('hotfix'), h('ol', { class: 'children' }, hotfixes)))),
+      : h('nav', { class: 'tree-view', 'aria-label': t('entries') }, h('ol', { class: 'tree-view-list' }, requirement.plan ? treeNode({ code: requirement.code, path: requirement.plan, line: 1, title: 'Plan', status: requirement.status, symbol: requirement.symbol, word: requirement.word }, 'req') : null, ...nodes, hotfixes.length === 0 ? null : h('li', { class: `tree-group${hotfixGroup.folded ? ' is-folded' : ''}`, 'data-testid': 'tree-group' }, h('div', { class: 'tree-group-head' }, foldButton(hotfixGroup, hotfixGroup.folded), t('hotfix')), h('ol', { class: 'children', hidden: hotfixGroup.folded }, hotfixes)))),
   );
 }
 

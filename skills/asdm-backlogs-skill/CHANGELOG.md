@@ -22,6 +22,8 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   列表里条目关联文件的数量，点击后在阅读视图里打开这个条目，它的文件作为节点的子节点列出；行下不再列出文件。「浏览文件」把需求的文件以目录树的形式显示在左侧条目树的位置——文档旁的文件列表去掉了。树的高度取它的上沿到页面底栏之间的空间（REQ000 的 HOTFIX26）。
 - The choice between the files and the entries stands in the head of the tree, where the name of the tree stood — two buttons, "Entries" and "Files", the one shown pressed; the foot of the tree is gone. The tree of the files lists the folders first, each list in the order of the alphabet, with a line down the children of a folder and a line to each child; the tree keeps some room from the edge of the pane. The divider between the tree and the document is dragged to change how wide the tree is — the arrow keys do the same — and the width is kept on this browser (REQ000 HOTFIX27).
   文件与条目的选择放在树的顶部，原来写树名的地方——「条目」「文件」两个按钮，显示着的那个为按下状态；树底部的切换去掉了。文件树把文件夹列在前面，每一层按字母顺序排列，文件夹的子项左侧有一条竖线，并有一条短线连到每一项；树与面板左沿之间留出一些空白。树与文档之间的分割线可以拖动来调整树的宽度，方向键也可以，宽度记在浏览器里（REQ000 的 HOTFIX27）。
+- The heading of the Hotfix entries of a requirement — in the list and in the tree of the reading view — is a node that folds like the others: its button comes first, the three ways of folding in the toolbar apply to it, and it counts as done when every entry of it is (REQ000 HOTFIX28).
+  需求的 Hotfix 条目的标题——在列表里、在阅读视图的条目树里——是可以折叠的节点，与其它节点一样：标题前有折叠按钮，工具栏上的三种折叠方式对它同样起作用，它的条目全部完成时算作已完成（REQ000 的 HOTFIX28）。
 
 ### Fixed / 修复
 
