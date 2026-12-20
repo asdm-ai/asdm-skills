@@ -5,7 +5,7 @@
 
 [English](../en-US/user-guide.md) ｜ 中文
 
-本手册从一台空白的机器讲到第一条命令，之后作为日常使用本仓库 skill 的参考。它随每个版本一起提供（在 npm 包的 `docs/` 里），也保存在仓库中。某个 skill 的全部命令与参数在它自己的说明文档里有链接；本手册给出较短的路子和围绕它的说明。
+本手册从一台空白的机器讲到第一条命令，之后作为日常使用 `azure-devops-skill` 的参考。它随每个版本一起提供（在 npm 包的 `docs/` 里），也保存在仓库中。安装渠道（第 2 节）与版本、帮助的说明（第 9 节）对仓库里的每个 skill 都适用；配置、第一次使用、按场景查命令、输出以及云端与服务器的差异（第 3 至 8 节）讲的是 `azure-devops-skill`。某个 skill 的全部命令与参数在它自己的说明文档里有链接；本手册给出较短的路子和围绕它的说明。
 
 ## 1. asdm-skills 是什么，适合谁
 
@@ -15,7 +15,8 @@ asdm-skills 是 asdm.ai 官方发布的 agent skill 集合。一个 skill 是一
 
 | Skill | 功能 |
 |---|---|
-| [`azure-devops-skill`](../../skills/azure-devops-skill/) | 用一套命令行操作云端的 Azure DevOps Services 与本地部署的 Azure DevOps Server：拉取请求与分支策略、流水线及其运行、仓库、分支与文件、工作项、服务连接和代理池。直接调用 REST 接口。 |
+| [`azure-devops-skill`](../../skills/azure-devops-skill/) | 用一套命令行操作云端的 Azure DevOps Services 与本地部署的 Azure DevOps Server：拉取请求与分支策略、流水线及其运行、仓库、分支与文件、工作项、服务连接和代理池。直接调用 REST 接口。本手册讲的就是这个 skill。 |
+| [`asdm-backlogs-skill`](../../skills/asdm-backlogs-skill/) | 用 `asdm-backlogs` 命令行跟踪工作区里的需求套件：需求、特性、任务、步骤的状态、花费的时间与依赖，记在跟踪库里，另有计划、账本与本地看板。安装、快速开始与全部命令在[它自己的说明文档](../../skills/asdm-backlogs-skill/README.zh-CN.md)里；它不需要配置。 |
 
 `azure-devops-skill` 适合在脚本或 agent 里操作 Azure DevOps、却不能或不想用 `az devops` 扩展的人。这个扩展连不上本地部署的服务器；本 skill 用同一套命令与两种产品交互。它只需要 Node.js 20 或更高版本，别的什么都不需要——不需要 `az`、不需要登录 Azure CLI、不需要其他包——每条命令都在一个云端组织与一台本地部署的服务器上各运行过；验证记录是它的参考文档之一。
 

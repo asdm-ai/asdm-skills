@@ -5,7 +5,7 @@
 
 English ｜ [中文](../zh-CN/user-guide.md)
 
-This guide leads from an empty machine to the first command and then serves as the reference for everyday work with the skills of this repository. It ships with every release (in `docs/` of the npm package) and lives in the repository. The reference documents of a skill, with every command and option, are linked from its own README; this guide gives the shorter path and the explanations around it.
+This guide leads from an empty machine to the first command and then serves as the reference for everyday work with `azure-devops-skill`. It ships with every release (in `docs/` of the npm package) and lives in the repository. The installation channels (section 2) and the notes on versions and help (section 9) apply to every skill of the repository; the configuration, the first use, the commands by task, the output and the differences between the cloud and a server (sections 3 to 8) describe `azure-devops-skill`. The reference documents of a skill, with every command and option, are linked from its own README; this guide gives the shorter path and the explanations around it.
 
 ## 1. What asdm-skills is, and who it is for
 
@@ -15,7 +15,8 @@ The skills of this repository:
 
 | Skill | What it does |
 |---|---|
-| [`azure-devops-skill`](../../skills/azure-devops-skill/) | Operates Azure DevOps Services (the cloud) and Azure DevOps Server (on-premises) with one command line: pull requests and branch policies, pipelines and their runs, repositories, branches and files, work items, service connections and agent pools. It calls the REST APIs directly. |
+| [`azure-devops-skill`](../../skills/azure-devops-skill/) | Operates Azure DevOps Services (the cloud) and Azure DevOps Server (on-premises) with one command line: pull requests and branch policies, pipelines and their runs, repositories, branches and files, work items, service connections and agent pools. It calls the REST APIs directly. It is the skill this guide describes. |
+| [`asdm-backlogs-skill`](../../skills/asdm-backlogs-skill/) | Tracks the requirement suites of a workspace with the `asdm-backlogs` command line: the status, the time worked and the dependencies of requirements, features, tasks and steps, kept in a tracking store, with plans, a ledger and a local board. Its install, its quick start and every command are in [its own README](../../skills/asdm-backlogs-skill/README.md); it needs no configuration. |
 
 `azure-devops-skill` is for anyone who works with Azure DevOps from scripts or agents and cannot, or does not want to, use the `az devops` extension. The extension cannot connect to an on-premises server; the skill talks to both products with the same commands. It needs Node.js 20 or later and nothing else — no `az`, no Azure CLI login, no other package — and each of its commands was run against a cloud organization and an on-premises server; the verification record is part of its reference documents.
 

@@ -5,13 +5,33 @@
 
 English ｜ [中文](README.zh-CN.md)
 
-Tracks the requirement suites of a workspace with the `asdm-backlogs` command line: it reads requirements, features, tasks and steps out of the documents, keeps their status in step between the documents and a tracking store, manages plans and carries the tracking data through Git in a ledger.
+Tracks the requirement suites of a workspace with the `asdm-backlogs` command line: it reads requirements, features, tasks and steps out of the documents; keeps their status, the time worked on them and their dependencies in a tracking store that is the source of truth — the documents keep a readable projection of the status; manages plans; tells what can be started next; carries the tracking data through Git in a ledger; and comes with a local board that shows all of it while work goes on. It uses the SQLite that Node.js ships, so it needs Node.js 22.13 or later and no third-party packages.king data through Git in a ledger.
 
 ## Requirements
 
 - Node.js 22.13 or later (the tracking store uses the `node:sqlite` module that Node.js ships from that version on).
 - Git, for the documents and the ledger.
 - No third-party packages; nothing has to be installed.
+
+## Quick start
+
+1. **Install** the skill for your agent (above); the installer's summary names the directory of the command line. With CodeBuddy as the agent it is `.codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs` inside the project.
+2. **Prepare the workspace** once: the command line finds the root of the workspace by its `.asdm` directory and creates the tracking store and the ledger.
+
+   ```bash
+   node .codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs init --lang zh-CN
+   ```
+
+3. **Create the first requirement** and register what its documents hold:
+
+   ```bash
+   node .codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs req create --slug demo --title "A requirement"
+   node .codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs sync
+   ```
+
+4. **Work with the commands an agent uses too:** `next` says what can be started, `status` claims an entry and completes it, `show` states what is known about an entry, and `board` opens the local board on port 5279 that shows the plans and the entries while work goes on.
+
+The rest of this README lists every command and the library; the rules an agent follows are in the [SKILL.md](SKILL.md).
 
 ## Command line
 
@@ -39,8 +59,17 @@ The commands of the personal mode:
 | `hotfix create --req REQnnn [--title <title>]` | Makes the Hotfix record of a requirement from the template; with a title, appends an entry with the next number (`HOTFIX1`) and registers it. |
 | `sync` | Imports the ledger, registers what the documents hold, keeps every status in step between the documents and the store, writes the progress summary of every Plan and exports the ledger. |
 | `check` | Reports the problems of the workspace without changing anything. |
-| `list [--req REQnnn] [--status <status>]` | Lists the entries by level with their status; a requirement that is in a plan is listed with the name of the plan. |
+| `list [--req REQnnn] [--status <status>] [--deleted]` | Lists the entries by level with their status; a requirement that is in a plan is listed with the name of the plan; with `--deleted`, the entries that were marked as deleted are listed as well. |
+| `next [--req REQnnn]` | Lists the entries that can be started now — not started, not blocked, with every entry they depend on completed or cancelled — in the order of the plans: the plan each requirement is in, then the dependency order, then the documents. An entry in progress is not listed, so that two agents do not claim the same entry. |
+| `status <code> <status> [--force --reason "<why>"]` | Changes the status of a feature, a task, a step or a Hotfix entry: the tracking store, the event of the change, the document and the ledger together; steps take `done` and `todo`. An entry is refused while an entry it depends on is not completed, while its own steps are open, or while it is in progress with a work session that is open — `--force --reason` carries it through and records the reason. |
+| `work start <code> [--note "<text>"]`, `work stop <code>`, `work list [--open]` | Opens and closes a work session by hand, and lists the sessions; a session that is open for more than a day is reported by `check`. |
+| `estimate <code> <hours>`, `schedule <code> [--start <day>] [--end <day>]`, `review passed <code>` | Records the estimate of a task in hours, the period an entry is planned for, and that the review of an entry passed. |
+| `show <code>` | States everything the tracking holds about an entry: its status, its times, its estimate and the time worked on it, the entries it depends on, the files linked to it and its events. |
+| `dep add <code> depends_on <other>`, `dep remove <code> depends_on <other>`, `dep list [<code>]`, `dep import` | Keeps the dependencies between entries — a circle is refused, and the line of dependencies of a feature document is written by the command —; `dep import` turns the codes that the existing lines of dependencies name into dependencies. |
+| `remove <code> --yes`, `restore <code>` | Takes an entry out of its documents on purpose — a requirement loses its directory, any other entry its section or its line — and marks it as deleted; nothing changes without `--yes`. `restore` takes the mark of deletion away. |
+| `files <code>`, `attach <code> <path>`, `detach <code> <path>` | Lists the files linked to an entry — by the convention of the directories and by the links in the documents, which the next `sync` registers —, and links or unlinks a file that no convention covers. |
 | `renumber REQnnn` | Gives a requirement whose number is in conflict a new number and renames its directory and files. |
+| `plan create`, `plan update <plan>`, `plan remove <plan>`, `assign REQnnn [--to <plan>] [--none]`, `order REQnnn …`, `workspace set --name <name> [--description <text>]` | The plans and the workspace: what the board does with the same functions — creating, changing and removing a plan, putting a requirement into a plan or out of every plan, setting the order of the requirements, and naming the workspace. |
 | `board` | Starts the local board of the personal mode on port 5279 of this machine and prints its address with the access token of this start; the page shows the plans and the requirement suites, and every change it makes goes through the library into the documents. |
 
 ## Library
@@ -49,7 +78,10 @@ The personal mode stores its data in SQLite through the shared data model of ASD
 
 | Module | Contents |
 |---|---|
-| `scripts/lib/schema.mjs` | The tracking store: the five tables, their indexes and the `meta` table. |
+| `scripts/lib/schema.mjs` | The tracking store: its eight tables — the entries, the plans and their members, the links between entries, the events, the work sessions and the files linked to entries —, their indexes and the `meta` table; a store of an earlier version is brought to the current one when it is opened for writing. |
+| `scripts/lib/tracking.mjs` | The events of an entry, the times and the work sessions that follow its status, the estimate and the planned period, and how a code names an entry. |
+| `scripts/lib/ready.mjs` | What an entry depends on, what it waits for and whether it can be started; the order of the entries that can be started. |
+| `scripts/lib/files.mjs` | The files of a requirement suite: their type, the entry each belongs to by the convention of the directories or by a link in a document, and how the store keeps the links. |
 | `scripts/lib/codes.mjs` | Parsing, formatting and allocating the four kinds of codes (`REQ001`, `FT01`, `TASK1.1`, `STEP1.1.1`). |
 | `scripts/lib/docs.mjs` | Reading a requirement suite out of its documents; locating an entry by document path and code. |
 | `scripts/lib/status.mjs` | The status values, their symbols and lines, and the three-way comparison that keeps documents and the store in step. |

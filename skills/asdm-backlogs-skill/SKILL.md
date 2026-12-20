@@ -72,7 +72,10 @@ asdm-backlogs --version
 
 | Module / 模块 | Contents / 内容 |
 |---|---|
-| `scripts/lib/schema.mjs` | The tracking store: the five tables, their indexes and the `meta` table / 跟踪库：五张表、索引与 `meta` 表 |
+| `scripts/lib/schema.mjs` | The tracking store: its eight tables — the entries, the plans and their members, the links between entries, the events, the work sessions and the files linked to entries —, their indexes and the `meta` table / 跟踪库：八张表（条目、计划及其成员、条目之间的链接、变迁、工作时段、条目关联的文件）、索引与 `meta` 表 |
+| `scripts/lib/tracking.mjs` | The events of an entry, the times and the work sessions that follow its status, the estimate and the planned period, and how a code names an entry / 条目的变迁、随状态变化的时间点与工作时段、预估与计划时间，以及按编号定位条目 |
+| `scripts/lib/ready.mjs` | What an entry depends on, what it waits for and whether it can be started; the order of the entries that can be started / 条目的依赖、它在等待什么、现在能否开始，以及可以开始的条目的顺序 |
+| `scripts/lib/files.mjs` | The files of a requirement suite: their type, the entry each belongs to by the convention of the directories or by a link in a document, and how the store keeps the links / 需求套件的文件：类型，按目录约定或文档链接归属到条目，以及跟踪库对这些关联的维护 |
 | `scripts/lib/codes.mjs` | Parsing, formatting and allocating the four kinds of codes / 四种编号的解析、格式化与取号 |
 | `scripts/lib/docs.mjs` | Reading a requirement suite out of its documents and locating an entry by document path and code / 从文档里读出需求套件，按“文档路径 + 编号”定位条目 |
 | `scripts/lib/status.mjs` | The status values, their symbols and lines, and the three-way comparison that keeps documents and the store in step / 状态值、符号与状态行，以及保持文档与跟踪库一致的三方比较 |
