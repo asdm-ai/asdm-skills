@@ -74,6 +74,9 @@ export function collector() {
   };
 }
 
+/** The check of the agent command line a board of the tests starts with: a command line that is there, without running any command line for it. */
+export const AGENT_OF_TESTS = async () => ({ available: true, version: 'test-agent 0', reason: null, detail: null });
+
 /**
  * Runs the command line in the directory `cwd` and returns its exit code
  * with the output; `stdin` replaces the standard input.

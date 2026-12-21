@@ -8,7 +8,7 @@ import test from 'node:test';
 import { changeRow, openDatabase } from '../scripts/lib/schema.mjs';
 import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
-import { call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
 const TOKEN = 'test-token-of-the-board';
 
@@ -54,7 +54,7 @@ async function setup(t) {
   const record = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Hotfix-demo.md');
   writeFileSync(record, RECORD);
   workspace = openWorkspace({ cwd: made.root });
-  board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async () => true });
+  board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async () => true, agentCheck: AGENT_OF_TESTS });
   return { root: made.root, record, board, workspace, read: () => readFileSync(record, 'utf8') };
 }
 

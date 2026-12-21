@@ -6,10 +6,11 @@ import { request } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
+import { AgentError } from '../scripts/lib/agent.mjs';
 import { changeRow, openDatabase } from '../scripts/lib/schema.mjs';
 import { ensureDataIgnored } from '../scripts/lib/manifest.mjs';
-import { openWorkspace } from '../scripts/lib/workspace.mjs';
-import { call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { AGENT_DEFAULTS, openWorkspace } from '../scripts/lib/workspace.mjs';
+import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
 const FEATURE = `# REQ001 特性 1：登录
 
@@ -43,7 +44,7 @@ function withoutTracking(entry, keys = []) {
  * board, the store and the directory close and go away when the test ends,
  * in that order.
  */
-async function setup(t, { start = true } = {}) {
+async function setup(t, { start = true, agentCheck = AGENT_OF_TESTS } = {}) {
   const made = makeWorkspace();
   let workspace;
   let board;
@@ -61,7 +62,7 @@ async function setup(t, { start = true } = {}) {
   const opened = [];
   workspace = openWorkspace({ cwd: made.root });
   if (start) {
-    board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async (file) => (opened.push(file), true) });
+    board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async (file) => (opened.push(file), true), agentCheck });
   }
   return {
     root: made.root,
@@ -356,7 +357,7 @@ test('任务没有状态行：the board does not write a status it cannot put in
 test('令牌文件：the access token is written for its owner only while the board runs, and stays out of Git', { skip: NEEDS_SQLITE }, async (t) => {
   const { root, workspace, data } = await setup(t, { start: false });
   const tokenFile = join(data, 'board-token');
-  const running = await startBoard(workspace, { port: 0, tokenFile });
+  const running = await startBoard(workspace, { port: 0, tokenFile, agentCheck: AGENT_OF_TESTS });
   try {
     assert.equal(readFileSync(tokenFile, 'utf8'), `${running.token}\n`);
     assert.match(running.token, /^[0-9a-f]{64}$/);
@@ -374,7 +375,7 @@ test('令牌文件：the access token is written for its owner only while the bo
 test('端口：a port that is taken is an error, and nothing is written for it', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, workspace, data } = await setup(t);
   const tokenFile = join(data, 'board-token');
-  await assert.rejects(startBoard(workspace, { port: board.port, tokenFile }), { code: 'EADDRINUSE' });
+  await assert.rejects(startBoard(workspace, { port: board.port, tokenFile, agentCheck: AGENT_OF_TESTS }), { code: 'EADDRINUSE' });
   assert.equal(existsSync(tokenFile), false);
 });
 
@@ -626,4 +627,27 @@ test('读取：GET /api/next lists the entries that can be started as the next c
   assert.deepEqual([task.code, task.status, task.ready, task.workStartedAt !== null, task.startedAt !== null, task.worked > 0 || task.worked === 0], ['TASK1.1', 'doing', false, true, true, true]);
   // What the entry depends on keeps it from being ready, and the entry states what it waits for.
   assert.equal((await callApi(board, '/api/assign', { method: 'POST', body: { req: 'REQ001', backlog: null } })).status, 200);
+});
+
+test('检查：GET /api/settings states whether the agent command line is there, with its settings, as the check at the start found', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  const { status, json } = await callApi(board, '/api/settings');
+  assert.equal(status, 200);
+  // Whether it is there and its version come from the check; the model and the other settings are the defaults of the settings file, which states nothing about the agent.
+  assert.deepEqual(json.agent, { ...AGENT_DEFAULTS, available: true, version: 'test-agent 0', reason: null, detail: null });
+});
+
+test('检查：a command line that is not there is stated with the reason, and a handshake that failed since with the error of the command line', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t, { agentCheck: async () => ({ available: false, version: null, reason: 'command', detail: 'the agent command line "no-such-agent" was not found' }) });
+  await board.agentChecked;
+  const missing = (await callApi(board, '/api/settings')).json.agent;
+  assert.equal(missing.available, false);
+  assert.equal(missing.detail, 'the agent command line "no-such-agent" was not found');
+  // The first handshake that fails states it as the command line did: perhaps nobody is logged in.
+  board.agentUnavailable(new AgentError('the agent command line "codebuddy" ended with 1: Not logged in. Run `codebuddy` to sign in.', { code: 'E_HANDSHAKE' }));
+  const failed = (await callApi(board, '/api/settings')).json.agent;
+  assert.equal(failed.available, false);
+  assert.equal(failed.reason, 'handshake');
+  assert.match(failed.detail, /Not logged in\. Run `codebuddy` to sign in\./);
+  assert.equal(failed.model, 'glm-5.4');
 });

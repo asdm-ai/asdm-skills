@@ -23,7 +23,8 @@ import { filesOf, isLfsPointer, typeOfFile } from '../files.mjs';
 import { readyEntries } from '../ready.mjs';
 import { OPEN_SESSION_LIMIT_MS } from '../tracking.mjs';
 import { titlesOf as titlesOfDocuments } from '../cli-inspect.mjs';
-import { openWorkspace, updateWorkspace, workspaceOf } from '../workspace.mjs';
+import { openWorkspace, agentSettings, updateWorkspace, workspaceOf } from '../workspace.mjs';
+import { checkAgent, unavailableByHandshake } from '../agent.mjs';
 import { watchWorkspace } from './watch.mjs';
 
 /** The port of the board; it is fixed, as the conventions of a workspace name it. */
@@ -94,6 +95,8 @@ const TEXT = {
     token: '访问令牌只出现在这个地址里，不写进文档、日志或产物。',
     ignored: (file, count) => `${file}：补上 ${count} 条忽略规则（看板的访问令牌不入库）。\n`,
     portTaken: (port) => `端口 ${port} 已被占用：这个工作区的看板可能已经在运行，先停掉它再启动。`,
+    agentThere: (agent) => `agent 命令行：可用（${agent.version ?? '版本未知'}）`,
+    agentMissing: (agent) => `agent 命令行：不可用——${agent.detail}`,
   },
   'en-US': {
     board: 'Board',
@@ -102,6 +105,8 @@ const TEXT = {
     token: 'The access token appears in this address only; it does not go into documents, logs or products.',
     ignored: (file, count) => `${file}: ${count} ignore rule(s) added (the access token of the board stays out of Git).\n`,
     portTaken: (port) => `Port ${port} is taken: the board of this workspace may be running already; stop it before starting it again.`,
+    agentThere: (agent) => `Agent command line: there (${agent.version ?? 'version unknown'})`,
+    agentMissing: (agent) => `Agent command line: not there — ${agent.detail}`,
   },
 };
 
@@ -602,7 +607,8 @@ async function route(ctx, req, url) {
   if (key === 'GET /api/tree') return tree(ctx);
   // The plans as the interface states them everywhere, each with the codes of the requirements it holds.
   if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db).map((plan) => ({ ...planOf(plan), items: plan.items })) };
-  if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal', workspace: workspaceOf(ctx.workspace), version: skillVersion() };
+  // The agent command line with its settings and whether it is there — the check made when the board started, or the failure of a handshake since.
+  if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal', workspace: workspaceOf(ctx.workspace), version: skillVersion(), agent: ctx.agent };
   if (key === 'GET /api/doc') return documentOf(ctx, url);
   if (key === 'GET /api/files') return filesIn(ctx, url);
   if (key === 'GET /api/next') return nextEntries(ctx);
@@ -746,10 +752,27 @@ function openWithSystem(file) {
   });
 }
 
-/** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. */
-function createBoard(workspace, { token, openDocument }) {
-  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0 };
+/** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. The agent command line is checked when the service starts — `agentCheck` is the check, the one of the board by default —; `agentChecked` is settled once the check ended. */
+function createBoard(workspace, { token, openDocument, agentCheck = checkAgent }) {
+  const settings = agentSettings(workspace);
+  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0, agent: { ...settings, available: null, version: null, reason: 'checking', detail: null } };
+  // Whether the command line is there is told to the interface once it is known; the board listens meanwhile.
+  const agentChecked = Promise.resolve()
+    .then(() => agentCheck(settings))
+    .then(
+      (result) => {
+        ctx.agent = { ...settings, ...result };
+      },
+      (error) => {
+        ctx.agent = { ...settings, available: false, version: null, reason: 'command', detail: error.message };
+      },
+    );
   return {
+    agentChecked,
+    /** States that the agent command line is not available after its handshake failed: perhaps nobody is logged in — the error is the one the command line gave. */
+    agentUnavailable(error) {
+      ctx.agent = { ...agentSettings(ctx.workspace), ...unavailableByHandshake(error) };
+    },
     /** The host headers and the origins the service answers to: this machine under its three names, at the port it listens on. */
     setPort(port) {
       ctx.hosts = new Set(['localhost', '127.0.0.1', '[::1]'].map((name) => `${name}:${port}`));
@@ -781,10 +804,14 @@ function createBoard(workspace, { token, openDocument }) {
  * removed when it stops. `port` 0 takes a free port; `openDocument` opens a
  * document for `POST /api/open`. While the board runs, the files of the
  * workspace are watched and a change is told to the pages that are open
- * (`GET /api/events`); stopping the board ends those channels.
+ * (`GET /api/events`); stopping the board ends those channels. The agent
+ * command line is checked as the board starts — with `agentCheck`, the check
+ * of the board unless a test puts its own in its place —; `agentChecked` is
+ * settled once the check ended, and `agentUnavailable` states that a
+ * handshake failed since.
  */
-export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, token = newToken(), tokenFile = null, openDocument = openWithSystem } = {}) {
-  const board = createBoard(workspace, { token, openDocument });
+export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, token = newToken(), tokenFile = null, openDocument = openWithSystem, agentCheck = checkAgent } = {}) {
+  const board = createBoard(workspace, { token, openDocument, agentCheck });
   const server = createServer((req, res) => {
     board.handle(req, res).catch(() => sendJson(res, 500, { error: 'the call could not be carried out' }));
   });
@@ -820,6 +847,10 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
     port: address.port,
     host: address.address,
     connections: board.connections,
+    /** Settled once the check of the agent command line ended. */
+    agentChecked: board.agentChecked,
+    /** States that the agent command line is not available after its handshake failed. */
+    agentUnavailable: board.agentUnavailable,
     close() {
       closing ??= (async () => {
         clearInterval(heartbeat);
@@ -863,6 +894,9 @@ export async function board({ args = [], cwd, stdout } = {}) {
     }
     stdout.write(`${text.board}：${running.url}\n${text.workspace}：${root}\n${text.listens(`${BOARD_HOST}:${running.port}`)}\n${text.token}\n`);
     if (ignored.length > 0) stdout.write(text.ignored(storePath(root, paths.gitignore), ignored.length));
+    // Whether the agent command line is there: a word once the check ended.
+    const agent = await running.agentChecked;
+    stdout.write(`${agent.available === true ? text.agentThere(agent) : text.agentMissing(agent)}\n`);
     // The workspace is kept in step before the first read, and what the run found is stated here.
     const lines = problemLines(syncWorkspace(workspace), lang);
     if (lines.length > 0) stdout.write(`${lines.join('\n')}\n`);
