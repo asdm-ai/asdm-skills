@@ -1090,6 +1090,15 @@ test('页面：a text shows every line with its number, and says so above its li
   assert.equal(textOf(cut.children[0]), 'truncated:2000,2101');
 });
 
+test('页面：every line of a text stands on a line of its own — a line is a block, not an inline block that stands beside the next one', () => {
+  // The lines are elements one after the other without a line break between them, inside a pre: as inline blocks they find no place to break and all stand on one line, however wide the text is.
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  const rule = /\.text-line \{([^}]*)\}/.exec(style);
+  assert.ok(rule, 'the style states no rule for a line of a text');
+  assert.match(rule[1], /(^|\n)  display: block;/, 'a line of a text is not a block');
+  assert.doesNotMatch(rule[1], /inline-block/, 'a line of a text is an inline block: the lines stand beside each other');
+});
+
 test('页面：the address names the file that is shown when it is not the document of the page, and leaves the address alone otherwise', () => {
   const written = [];
   const window = { location: { pathname: '/requirements/REQ001', search: '' }, history: { pushState: (_, __, address) => written.push(['push', address]), replaceState: (_, __, address) => written.push(['replace', address]) } };
