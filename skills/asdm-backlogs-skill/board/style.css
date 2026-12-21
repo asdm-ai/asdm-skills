@@ -2420,9 +2420,9 @@ input[type='checkbox'] {
   tab-size: 2;
 }
 
+/* A line is a block of its own: the lines are elements one after the other without a line break between them, and as inline blocks they found no place to break and stood beside each other. */
 .text-line {
-  display: inline-block;
-  min-width: 100%;
+  display: block;
   padding-right: 12px;
 }
 

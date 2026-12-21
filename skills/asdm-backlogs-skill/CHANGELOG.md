@@ -6,6 +6,13 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [0.1.20261221-1] - 2026-12-21
+
+### Fixed / 修复
+
+- In the reading view of the board, a text file — a `.log` or a `.txt` file of evidence, for example — shows every line on a line of its own again: the lines were drawn beside each other on one line, and the document had to be scrolled sideways to read them (REQ000 HOTFIX34).
+  看板的阅读视图里，文本文件（例如 `.log`、`.txt` 格式的证据文件）恢复为每一行各占一行：此前所有行挤在同一行上，要横向滚动文档才能读到后面的行（REQ000 的 HOTFIX34）。
+
 ## [0.1.20261220-3] - 2026-12-20
 
 ### Changed / 变更
