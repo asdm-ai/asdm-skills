@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { assignBacklog, createBacklog } from '../scripts/lib/backlogs.mjs';
 import { changeRow, insertRow, openDatabase } from '../scripts/lib/schema.mjs';
+import { changeStatus } from '../scripts/lib/tracking.mjs';
 import { makeSuite, NEEDS_SQLITE } from './helpers.mjs';
 
 /** Changes the store of the suite through the library, as a command of an earlier version or a test does. */
@@ -157,4 +160,88 @@ test('an English workspace states the sessions and the tracking in English', { s
   assert.match((await suite.run(['work', 'stop', 'TASK1.1'])).stdout, /^TASK1\.1: work session closed \(.+\), 1 min in this session\n$/);
   assert.equal((await suite.run(['estimate', 'TASK1.1', '2'])).stdout, 'TASK1.1: estimate 2 hour(s)\n');
   assert.match((await suite.run(['show', 'TASK1.1'])).stdout, /^TASK1\.1  建页\nStatus: 🔶 In progress\nCreated: .+\nReview passed: —\nPlanned: —\nStarted: .+\nCompleted: —\nEstimate: 2 hour\(s\)\nWorked: 1 min\nDepends on: —\nNeeded by: —\nFiles linked: —\nEvents:\n- .+  created \(unknown, document\)\n- .+  status ⬜ Not started → 🔶 In progress \(agent, command line\)\n- .+  work session \(agent, command line\)\n- .+  estimate \(agent, command line\)\n$/);
+});
+
+test('变迁：the event of a change names the session and the reason the library is given, and has none when they are not given', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const events = (code) => suite.rows('event').filter((event) => event.item_id === suite.item(code).id && event.kind === 'status');
+  edit(suite, (db) => changeStatus(db, suite.item('TASK1.1'), 'blocked', { actor: 'human', source: 'ui-agent', sessionId: 'sess-9', reason: '等待接口就绪' }));
+  assert.deepEqual(events('TASK1.1').map((event) => [event.to_status, event.actor, event.source, event.session_id, event.reason]), [['blocked', 'human', 'ui-agent', 'sess-9', '等待接口就绪']]);
+  edit(suite, (db) => changeStatus(db, suite.item('TASK1.1'), 'todo'));
+  assert.deepEqual(events('TASK1.1').map((event) => [event.session_id, event.reason]), [['sess-9', '等待接口就绪'], [null, null]]);
+});
+
+test('认领的检查：changeStatus reads what the store holds now — a caller that read the entry before it was claimed does not set it in progress again', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const claims = () => suite.rows('event').filter((event) => event.kind === 'status' && event.from_status === 'todo' && event.to_status === 'doing').length;
+  const open = () => suite.rows('work_log').filter((session) => session.ended_at === null).length;
+  // The first caller sets the entry in progress; its work session opens.
+  const stale = suite.item('TASK1.1');
+  assert.notEqual(edit(suite, (db) => changeStatus(db, stale, 'doing')), null);
+  assert.deepEqual([claims(), open()], [1, 1]);
+  // The second caller read the entry while it was not started: the store says otherwise, and nothing is written.
+  assert.equal(edit(suite, (db) => changeStatus(db, stale, 'doing')), null);
+  assert.deepEqual([claims(), open()], [1, 1]);
+  // Once nobody works on the entry it can be claimed again; and a status other than in progress is not a claim.
+  edit(suite, (db) => changeStatus(db, suite.item('TASK1.1'), 'todo'));
+  assert.notEqual(edit(suite, (db) => changeStatus(db, stale, 'doing')), null);
+  assert.notEqual(edit(suite, (db) => changeStatus(db, stale, 'blocked')), null);
+  assert.equal(suite.item('TASK1.1').status, 'blocked');
+});
+
+/** Starts a process that reads the entry, waits until every process has read it and then sets it in progress through the library — without the lock of the workspace; `next()` gives its next line of output. */
+function claimer(store) {
+  const script = `
+    import { openDatabase } from ${JSON.stringify(fileURLToPath(new URL('../scripts/lib/schema.mjs', import.meta.url)))};
+    import { changeStatus, resolveEntry } from ${JSON.stringify(fileURLToPath(new URL('../scripts/lib/tracking.mjs', import.meta.url)))};
+    const db = openDatabase(${JSON.stringify(store)});
+    const item = resolveEntry(db, 'TASK1.1');
+    process.stdout.write('ready\\n');
+    await new Promise((resolve) => process.stdin.once('data', resolve));
+    const changed = changeStatus(db, item, 'doing');
+    process.stdout.write(JSON.stringify({ written: changed !== null }) + '\\n');
+    db.close();
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const waiting = [];
+  const lines = [];
+  let rest = '';
+  child.stdout.setEncoding('utf8').on('data', (text) => {
+    rest += text;
+    for (let cut = rest.indexOf('\n'); cut !== -1; cut = rest.indexOf('\n')) {
+      const line = rest.slice(0, cut);
+      rest = rest.slice(cut + 1);
+      if (waiting.length > 0) waiting.shift()(line);
+      else lines.push(line);
+    }
+  });
+  return {
+    next: () => (lines.length > 0 ? Promise.resolve(lines.shift()) : new Promise((resolve) => waiting.push(resolve))),
+    // The signal is the last input: the process ends once its work is done.
+    go: () => child.stdin.end('go\n'),
+    end: () => new Promise((resolve) => child.on('close', (code) => resolve(code))),
+  };
+}
+
+test('认领的检查：eight processes set the same entry in progress through the library at once, without the lock of the workspace — exactly one is written, five rounds', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const claims = () => suite.rows('event').filter((event) => event.kind === 'status' && event.from_status === 'todo' && event.to_status === 'doing').length;
+  const open = () => suite.rows('work_log').filter((session) => session.ended_at === null).length;
+  for (let round = 1; round <= 5; round += 1) {
+    const processes = Array.from({ length: 8 }, () => claimer(suite.store));
+    // Every process read the entry while it was not started before any of them writes.
+    for (const claiming of processes) assert.equal(await claiming.next(), 'ready');
+    for (const claiming of processes) claiming.go();
+    const results = await Promise.all(
+      processes.map(async (claiming) => ({ written: JSON.parse(await claiming.next()).written, code: await claiming.end() })),
+    );
+    assert.deepEqual(results.map((result) => result.written).sort(), [false, false, false, false, false, false, false, true], `round ${round}`);
+    assert.deepEqual(results.map((result) => result.code), [0, 0, 0, 0, 0, 0, 0, 0], `round ${round}`);
+    assert.equal(suite.item('TASK1.1').status, 'doing');
+    assert.equal(open(), 1, `round ${round}: open work sessions`);
+    assert.equal(claims(), round, `round ${round}: events of the claim`);
+    // The next round starts over.
+    edit(suite, (db) => changeStatus(db, suite.item('TASK1.1'), 'todo'));
+    assert.equal(open(), 0);
+  }
 });

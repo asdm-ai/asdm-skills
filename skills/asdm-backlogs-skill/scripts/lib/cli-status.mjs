@@ -3,12 +3,15 @@
 // The commands that change the status of an entry and that keep the work sessions: `status`, which writes the status into the tracking store, records the event, writes it back into the document and exports the ledger — the command line and the board both call it —, and `work`, which opens and closes a work session by hand and lists the sessions.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { refusalText } from './actions.mjs';
 import { statusFromWords } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { STEP_STATUSES, STATUSES, symbolOf, TODO_SYMBOL, wordsOf, writeStatus } from './status.mjs';
+import { ACTORS, SOURCES } from './schema.mjs';
 import { changeStatus, clock, closeWork, displayTime, durationLabel, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry } from './tracking.mjs';
 import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 // The texts of the commands in the working languages. The messages of the rules are stated in the language of the workspace.
 const TEXT = {
@@ -18,10 +21,10 @@ const TEXT = {
     paren: (text) => `（${text}）`,
     forced: (reason) => `（已放行：${reason}）`,
     already: (code, label) => `${code}已经是 ${label}`,
-    claim: '它已是「进行中」，且有一个没有结束的工作时段——已被认领',
-    incomplete: (codes) => `它下面的条目还没有全部完成：${codes.join('、')}`,
-    upstream: (entries) => `它的上游依赖还没有完成：${entries.join('、')}`,
     carry: '确实需要放行时，用 --force --reason "<原因>"',
+    refused: (code, label, why, carry) => `${code} 不能设为 ${label}：${why}；${carry}`,
+    unknownActor: (value) => `ASDM_ACTOR 的取值是 ${ACTORS.join('、')} 之一：${value}`,
+    unknownSource: (value) => `ASDM_SOURCE 的取值是 ${SOURCES.join('、')} 之一：${value}`,
     forceNeedsReason: 'option --force takes --reason "<why>"',
     requirement: 'a requirement takes the status of its Plan; change the status line of the Plan instead',
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
@@ -41,10 +44,10 @@ const TEXT = {
     paren: (text) => ` (${text})`,
     forced: (reason) => ` (carried through: ${reason})`,
     already: (code, label) => `${code} is ${label} already`,
-    claim: 'it is in progress already and a work session is open — it is claimed',
-    incomplete: (codes) => `its entries are not all completed: ${codes.join(', ')}`,
-    upstream: (entries) => `the entries it depends on are not all completed: ${entries.join(', ')}`,
     carry: 'to carry it through after all, use --force --reason "<why>"',
+    refused: (code, label, why, carry) => `${code} cannot be changed to ${label}: ${why}; ${carry}`,
+    unknownActor: (value) => `ASDM_ACTOR is one of ${ACTORS.join(', ')}: ${value}`,
+    unknownSource: (value) => `ASDM_SOURCE is one of ${SOURCES.join(', ')}: ${value}`,
     forceNeedsReason: 'option --force takes --reason "<why>"',
     requirement: 'a requirement takes the status of its Plan; change the status line of the Plan instead',
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
@@ -76,7 +79,10 @@ export function statusLabel(status, lang, kind = 'task') {
 /**
  * Why an entry cannot be set to `status` by a rule of the command — the
  * rules are hard, an agent does not decide about them — or `null` when it
- * can, in the working language:
+ * can. The result names the kind of the refusal — one of `REFUSAL_KINDS`: an
+ * entry it depends on is not completed, an entry under it is not completed,
+ * the entry is claimed —, states it with `text` in the working language and
+ * lists the entries it is about with `entries`:
  *
  * - an entry is not set in progress while an entry it depends on is neither completed nor cancelled — nor is it when it is in progress with a work session that has not ended, as it is claimed then;
  * - an entry is completed only when every entry under it is completed or cancelled.
@@ -84,31 +90,46 @@ export function statusLabel(status, lang, kind = 'task') {
  * What needs a judgment — an upstream entry that was completed without being marked so — is not decided here: the agent decides, and carries a status through with a reason.
  */
 export function refusalFor(db, item, status, lang) {
-  const text = TEXT[lang];
   if (status === 'doing') {
     const waiting = waitingFor(db, item).filter((other) => other.status !== 'done' && other.status !== 'cancelled');
-    if (waiting.length > 0) return text.upstream(waiting.map((other) => `${other.code}${text.paren(statusLabel(other.status, lang, other.kind))}`));
-    if (item.status === 'doing' && isClaimed(db, item)) return text.claim;
+    if (waiting.length > 0) {
+      return { kind: 'upstream', text: refusalText('upstream', lang, waiting.map((other) => `${other.code}${TEXT[lang].paren(statusLabel(other.status, lang, other.kind))}`)), entries: waiting.map(named) };
+    }
+    if (item.status === 'doing' && isClaimed(db, item)) return { kind: 'claimed', text: refusalText('claimed', lang), entries: [] };
   }
   if (status === 'done') {
     const open = openChildren(db, item);
-    if (open.length > 0) return text.incomplete(open.map((child) => child.code));
+    if (open.length > 0) return { kind: 'incomplete', text: refusalText('incomplete', lang, open.map((child) => child.code)), entries: open.map(named) };
   }
   return null;
 }
 
+/** An entry a refusal is about: its code, its status and its kind. */
+const named = (entry) => ({ code: entry.code, status: entry.status, kind: entry.kind });
+
 /**
  * Sets the status of an entry of an open workspace as every caller does —
  * the command line and the page of the board. The rules of the command are
- * checked first: what they refuse is refused unless `force` comes with a
- * `reason`, which is recorded with the event. Then the status is written
- * into the document of the entry — its status line or its checkbox —, into
- * the tracking store — with the event and the times and the work sessions
- * that follow the status —, and the ledger is exported. Nothing changes when
- * the document cannot take the status. Returns the line of the result and
+ * checked first: what they refuse is refused — the message is stated in the
+ * working language and ends with the way to carry it through — unless `force`
+ * comes with a `reason`. Then the status is written into the document of the
+ * entry — its status line or its checkbox —, into the tracking store — with
+ * the event and the times and the work sessions that follow the status —,
+ * and the ledger is exported. The event names `actor` and `source`, the
+ * session with `sessionId` when there is one, and `reason`: the reason a
+ * rule was carried through, and the reason a person states when an entry is
+ * blocked or cancelled — blocking may go without one. Nothing changes when
+ * the document cannot take the status. The whole of it — reading the
+ * document, changing it, writing it back and exporting the ledger — runs
+ * inside the lock of the workspace. Returns the line of the result and
  * whether anything changed.
  */
-export function setStatusOf(workspace, { code, word, req, force = false, reason, actor = 'agent', source = 'cli', at = clock(), exportLedger = true }) {
+export function setStatusOf(workspace, options) {
+  return withWorkspaceLock(workspace.paths, () => setStatusLocked(workspace, options), { lang: workspace.lang });
+}
+
+/** What `setStatusOf` does while it holds the lock of the workspace. */
+function setStatusLocked(workspace, { code, word, req, force = false, reason, actor = 'agent', source = 'cli', sessionId = null, at = clock(), exportLedger = true }) {
   const { db, root, paths, lang } = workspace;
   const text = TEXT[lang];
   const item = resolveEntry(db, code, { req });
@@ -116,7 +137,9 @@ export function setStatusOf(workspace, { code, word, req, force = false, reason,
   const status = statusNamed(word, lang, item.kind);
   if (force && (reason === undefined || reason.trim() === '')) throw new CommandError(text.forceNeedsReason, 2);
   const refusal = refusalFor(db, item, status, lang);
-  if (refusal !== null && !force) throw new CommandError(`${item.code} cannot be set to ${statusLabel(status, lang, item.kind)}${text.colon}${refusal}${text.separator}${text.carry}`);
+  if (refusal !== null && !force) throw new CommandError(text.refused(item.code, statusLabel(status, lang, item.kind), refusal.text, text.carry));
+  // A reason goes with the event when a rule was carried through, and when a person states why the entry is blocked or cancelled; other statuses take none.
+  const stated = (refusal !== null || status === 'blocked' || status === 'cancelled') && reason !== undefined && reason.trim() !== '' ? reason : null;
   const label = statusLabel(status, lang, item.kind);
   // The document of the entry has to be able to take the status before anything is changed.
   const file = join(root, item.path);
@@ -132,23 +155,51 @@ export function setStatusOf(workspace, { code, word, req, force = false, reason,
   // An entry that has the status already is left as it is — except one in progress, which is claimed again when nobody works on it.
   if (item.status === status && written === document && status !== 'doing') return { line: text.already(item.code, label), changed: false, item };
   if (written !== document) writeFileSync(file, written);
+  let carried = refusal !== null;
   if (item.status === status) {
     // In progress once more while nobody works on the entry: a work session opens for the one who claims it.
     openWork(db, item.id, { at, actor, source });
-    recordEvent(db, { itemId: item.id, kind: 'work', at, actor, source });
+    recordEvent(db, { itemId: item.id, kind: 'work', at, actor, source, sessionId });
   } else {
-    changeStatus(db, item, status, { at, actor, source, reason: refusal !== null ? reason : null, docStatus: status });
+    // The check of the claim is made inside the transaction of the store: an entry claimed while this command was on its way is not set in progress again.
+    const changed = changeStatus(db, item, status, { at, actor, source, sessionId, reason: stated, docStatus: status });
+    if (changed === null) {
+      // Only a caller that does not hold the lock of the workspace gets here: the rule is refused unless the status is carried through.
+      if (!force) throw new CommandError(text.refused(item.code, label, refusalText('claimed', lang), text.carry));
+      openWork(db, item.id, { at, actor, source });
+      recordEvent(db, { itemId: item.id, kind: 'work', at, actor, source, sessionId });
+      carried = true;
+    }
   }
   if (exportLedger) writeLedger(paths, db);
-  return { line: `${item.code}${text.colon}${from} → ${label}${refusal !== null ? text.forced(reason) : ''}`, changed: true, status };
+  return { line: `${item.code}${text.colon}${from} → ${label}${carried ? text.forced(reason) : ''}`, changed: true, status };
 }
 
-/** `status <code> <status> [--force --reason "<why>"] [--req REQnnn]`: changes the status of a feature, a task, a step or a Hotfix entry — the tracking store, the event, the document and the ledger together; steps take `done` and `todo`. */
-export function status({ args = [], cwd, stdout }) {
+/**
+ * Who brings a change about, where it comes from and which session it
+ * belongs to, as the environment of the command line states them: an agent
+ * that runs the command — an IDE, for example — sets them. `ASDM_ACTOR` and
+ * `ASDM_SOURCE` override the agent and the command line; `CODEBUDDY_SESSION_ID`
+ * — a variable of CodeBuddy that is not public — names the session and is
+ * recorded when it is set. A value that is not known is a usage error.
+ */
+export function identityFrom(env, lang) {
+  const text = TEXT[lang];
+  const given = (name) => (env[name] ?? '').trim();
+  const actor = given('ASDM_ACTOR');
+  const source = given('ASDM_SOURCE');
+  if (actor !== '' && !ACTORS.includes(actor)) throw new CommandError(text.unknownActor(actor), 2);
+  if (source !== '' && !SOURCES.includes(source)) throw new CommandError(text.unknownSource(source), 2);
+  return { actor: actor === '' ? 'agent' : actor, source: source === '' ? 'cli' : source, sessionId: given('CODEBUDDY_SESSION_ID') || null };
+}
+
+/** `status <code> <status> [--force --reason "<why>"] [--req REQnnn]`: changes the status of a feature, a task, a step or a Hotfix entry — the tracking store, the event, the document and the ledger together; steps take `done` and `todo`. Who brings the change about, where it comes from and the session are taken from the environment (`identityFrom`). */
+export function status({ args = [], cwd, stdout, env = process.env }) {
   const { words, options } = parseArguments(args, { count: 2, flags: ['force'], values: ['reason', 'req'], command: 'status' });
   const workspace = openWorkspace({ cwd });
   try {
-    const result = setStatusOf(workspace, { code: words[0], word: words[1], req: options.req, force: options.force === true, reason: options.reason });
+    const { sessionId, actor, source } = identityFrom(env, workspace.lang);
+    const result = setStatusOf(workspace, { code: words[0], word: words[1], req: options.req, force: options.force === true, reason: options.reason, sessionId, actor, source });
     stdout.write(`${result.line}\n`);
     return 0;
   } finally {

@@ -9,6 +9,7 @@ import { CommandError } from './options.mjs';
 import { findWorkspaceRoot, MANAGER, workspacePaths } from './paths.mjs';
 import { exportLedger } from './ledger.mjs';
 import { getMeta, openDatabase } from './schema.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 /** The working languages of a workspace: the language of the documents the skill generates and of the words it writes into them. */
 export const LANGS = Object.freeze(['zh-CN', 'en-US']);
@@ -75,14 +76,23 @@ export function openWorkspace({ cwd, readOnly = false } = {}) {
 }
 
 /**
- * Writes the ledger of the workspace out of the store. A file that already
- * holds the ledger is left as it is; returns whether the file was written.
+ * Writes the ledger of the workspace out of the store, inside the lock of the
+ * workspace: every command that writes a document holds the same lock while it
+ * does, so that two processes never write the ledger at once. A file that
+ * already holds the ledger is left as it is; returns whether the file was
+ * written.
  */
-export function writeLedger(paths, db) {
-  const text = exportLedger(db);
-  if (existsSync(paths.ledger) && readFileSync(paths.ledger, 'utf8') === text) return false;
-  writeFileSync(paths.ledger, text);
-  return true;
+export function writeLedger(paths, db, { lang = 'zh-CN' } = {}) {
+  return withWorkspaceLock(
+    paths,
+    () => {
+      const text = exportLedger(db);
+      if (existsSync(paths.ledger) && readFileSync(paths.ledger, 'utf8') === text) return false;
+      writeFileSync(paths.ledger, text);
+      return true;
+    },
+    { lang },
+  );
 }
 
 /** The name a workspace starts with: the name of the directory it lives in. */

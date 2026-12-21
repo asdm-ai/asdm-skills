@@ -89,16 +89,25 @@ export function workedMs(db, itemId, { at = clock() } = {}) {
  * again, as the event keeps the history —, and a work session opens when
  * the item comes into progress and closes when it leaves it. `docStatus`
  * is written along when the document of the item states the status already.
- * Returns the item as it is stored afterwards.
+ * The check and the write are one transaction and read what the store holds
+ * now, not the row the caller read before: an entry that is in progress with
+ * a work session that has not ended is claimed and is not set in progress
+ * again — nothing changes and `null` is returned —, so that two processes
+ * never claim the same entry, even when a caller does not hold the lock of the
+ * workspace. Returns the item as it is stored afterwards.
  */
 export function changeStatus(db, item, status, { at = clock(), actor = 'agent', source = 'cli', sessionId = null, reason = null, docStatus } = {}) {
   return transaction(db, () => {
-    const from = item.status;
+    // What the store holds now decides, not the row the caller read before.
+    const current = getRow(db, 'item', item.id) ?? item;
+    // An entry in progress with a work session that has not ended is claimed: it is not set in progress again, and nothing changes.
+    if (status === 'doing' && current.status === 'doing' && openSessions(db, item.id).length > 0) return null;
+    const from = current.status;
     const changes = { status };
     if (docStatus !== undefined) changes.doc_status = docStatus;
     if (status !== from) {
       if (status === 'doing') {
-        if (item.started_at === null) changes.started_at = at;
+        if (current.started_at === null) changes.started_at = at;
         if (openSessions(db, item.id).length === 0) openWork(db, item.id, { at, actor, source });
       } else if (from === 'doing') {
         closeWork(db, item.id, { at });

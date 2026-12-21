@@ -11,6 +11,7 @@ import { downstreamOf, upstreamOf } from './ready.mjs';
 import { deleteRow, getRow, insertRow, listRows } from './schema.mjs';
 import { parseArguments, resolveEntry } from './tracking.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 // The texts of the command in the working languages.
 const TEXT = {
@@ -258,17 +259,19 @@ function importDependencies(workspace, options) {
 export function dep({ action, args = [], cwd, stdout }) {
   const workspace = openWorkspace({ cwd, readOnly: action === 'list' });
   try {
+    // What writes — the line of dependencies of a document, the store and the ledger — does so inside the lock of the workspace.
+    const locked = (fn) => withWorkspaceLock(workspace.paths, fn, { lang: workspace.lang });
     let lines;
     if (action === 'add' || action === 'remove') {
       const { words, options } = parseArguments(args, { count: 3, values: ['req'], command: `dep ${action}` });
-      lines = [action === 'add' ? add(workspace, words, options) : remove(workspace, words, options)];
+      lines = [locked(() => (action === 'add' ? add(workspace, words, options) : remove(workspace, words, options)))];
     } else if (action === 'list') {
       const code = args[0] !== undefined && !args[0].startsWith('--') ? args[0] : undefined;
       const { options } = parseArguments(code === undefined ? args : args.slice(1), { count: 0, values: ['req'], command: 'dep list' });
       lines = list(workspace, code === undefined ? [] : [code], options);
     } else {
       const { options } = parseArguments(args, { count: 0, values: ['req'], command: 'dep import' });
-      lines = importDependencies(workspace, options);
+      lines = locked(() => importDependencies(workspace, options));
     }
     stdout.write(`${lines.join('\n')}\n`);
     return 0;

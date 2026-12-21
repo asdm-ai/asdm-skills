@@ -17,6 +17,7 @@ import { changeStatus, markDeleted, recordEvent } from './tracking.mjs';
 import { expectedFiles, syncFiles } from './files.mjs';
 import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 // How the issues of a document are reported, by their type.
 export const ISSUE_LINES = {
@@ -390,10 +391,16 @@ function syncSuite(ctx, suite) {
  * registers the requirements, the features, the tasks and the steps the
  * documents hold, keeps every status in step between the documents and the
  * store, writes the progress summary of every Plan, exports the ledger and
- * compiles `AGENTS.md` when the shared memory is newer. Returns the report;
- * the command line and the board are both built on it.
+ * compiles `AGENTS.md` when the shared memory is newer. The whole of it runs
+ * inside the lock of the workspace. Returns the report; the command line and
+ * the board are both built on it.
  */
 export function syncWorkspace(workspace) {
+  return withWorkspaceLock(workspace.paths, () => syncLocked(workspace), { lang: workspace.lang });
+}
+
+/** What `syncWorkspace` does while it holds the lock of the workspace. */
+function syncLocked(workspace) {
   const { root, paths, db, lang } = workspace;
   const report = newReport();
   // Every document is read once per run and written back as it stands now.

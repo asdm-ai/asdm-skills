@@ -10,6 +10,7 @@ import { CommandError, usage } from './options.mjs';
 import { isDirectory, storePath } from './paths.mjs';
 import { changeRow, listRows, transaction } from './schema.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 // The texts of the report in the working languages.
 const TEXT = {
@@ -46,9 +47,17 @@ export function renumber({ args = [], cwd, stdout }) {
   if (!code || code.kind !== 'req') throw usage(`renumber takes the code of a requirement, for example REQ003: ${given}`);
   const oldCode = formatCode('req', code.numbers);
   const workspace = openWorkspace({ cwd });
-  const { db, root, paths, lang } = workspace;
   try {
-    const result = transaction(db, () => {
+    return withWorkspaceLock(workspace.paths, () => renumberLocked(workspace, oldCode, stdout), { lang: workspace.lang });
+  } finally {
+    workspace.close();
+  }
+}
+
+/** What `renumber` does while it holds the lock of the workspace. */
+function renumberLocked(workspace, oldCode, stdout) {
+  const { db, root, paths, lang } = workspace;
+  const result = transaction(db, () => {
       const requirement = requirementByCode(db, oldCode);
       if (!requirement) throw new CommandError(`${oldCode} is not registered in the tracking store; run \`asdm-backlogs sync\` first`);
       if (isReservation(requirement)) throw new CommandError(`${oldCode} is a reserved number without documents; there is nothing to renumber`);
@@ -96,9 +105,6 @@ export function renumber({ args = [], cwd, stdout }) {
     stdout.write(`${text.renamed(oldCode, result.newCode, result.renamed)}\n`);
     stdout.write(`${references === 0 ? text.noReferences(oldCode) : text.references(oldCode, references)}\n`);
     return 0;
-  } finally {
-    workspace.close();
-  }
 }
 
 /** The number inside the code of a requirement. */
