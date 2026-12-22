@@ -13,6 +13,8 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
 - The board of the personal mode has no access token any more: `asdm-backlogs board` prints `http://localhost:5279/`, and opening it in a browser shows the board. The address no longer carries a token that changed at every start — which made every page that was open fail after a restart —, and the file `board-token` is not written any more. What keeps a page of another site out of the interface stays as it was: the service listens on this machine only, it answers a request only under a name of this machine, and it takes a write only from the page of the board (REQ000 HOTFIX35).
   个人版看板不再使用访问令牌：`asdm-backlogs board` 打印 `http://localhost:5279/`，在浏览器里打开它就是看板。地址里不再带着每次启动都会变的令牌——它让每次重启之后开着的页面全部失效——也不再写 `board-token` 文件。防止其他网站的页面访问接口的措施不变：服务只监听本机，只应答以本机地址为主机的请求，写入只接受来自看板页面的请求（REQ000 的 HOTFIX35）。
 
+## [0.1.20261223-2] - 2026-12-23
+
 ### Fixed / 修复
 
 - In the reading view of the board, the three tools at the right end of the head of a document — to open it with the system application, to copy its path and to close it — stay within the head when the window is narrow: when the document is narrower than 640 pixels each tool shows its icon alone, named by its tip; before, the tools ran over the head and covered the head of the outline at the right. The title leaves out the name of the file when it has no room for it, so that the code of the entry is never squeezed, and cuts the name off with an ellipsis in between — an ellipsis that had not been shown since the picture and the words of the title were centred on one line. In a window of 1280 pixels the head is as it was (REQ000 HOTFIX19).
