@@ -2,7 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 // The fake agent of the tests: a process that speaks ACP over its standard input and output as the real command line does, and answers every turn as its script says. The scripts are in the environment variable FAKE_TURNS — a JSON array with one object per turn: the text of the answer, tool calls, a request of permission, a delay, whether nothing is answered. A tool call may carry `write` — a file and a text, appended with `append` —, which is really written when the call runs, as an agent that executes writes documents. What the process was started with — its arguments, its working directory and a few variables of its environment — is written to the file FAKE_REPORT names, together with what happened afterwards: the permission responses it received and the process numbers of the children it started.
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -20,7 +20,12 @@ const report = {
 };
 
 function save() {
-  if (process.env.FAKE_REPORT) writeFileSync(process.env.FAKE_REPORT, JSON.stringify(report, null, 2));
+  const file = process.env.FAKE_REPORT;
+  if (!file) return;
+  // The report is replaced as a whole: a test that reads the file while it is being written would see it empty otherwise, which is what the Linux runners of the continuous integration met.
+  const partial = `${file}.partial`;
+  writeFileSync(partial, JSON.stringify(report, null, 2));
+  renameSync(partial, file);
 }
 
 save();

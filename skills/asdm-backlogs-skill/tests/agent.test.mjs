@@ -2,7 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -48,7 +48,8 @@ function fake(t, { turns = [], env = {}, ...settings } = {}) {
     async report(until = () => true) {
       let parsed;
       for (let tried = 0; tried < 200; tried += 1) {
-        if (exists(report)) {
+        // A file that is there but empty — caught before its first complete write — counts as not there yet.
+        if (exists(report) && statSync(report).size > 0) {
           parsed = JSON.parse(readFileSync(report, 'utf8'));
           if (until(parsed)) return parsed;
         }
