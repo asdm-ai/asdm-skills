@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { request } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
-import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
+import { board, startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
 import { AgentError } from '../scripts/lib/agent.mjs';
 import { setStatusOf } from '../scripts/lib/cli-status.mjs';
 import { changeRow, nowIso, openDatabase } from '../scripts/lib/schema.mjs';
@@ -14,7 +14,7 @@ import { ensureDataIgnored } from '../scripts/lib/manifest.mjs';
 import { recordSession, verifyWrite } from '../scripts/lib/sessions.mjs';
 import { noteFailure, writeTurn } from '../scripts/lib/usage.mjs';
 import { AGENT_DEFAULTS, openWorkspace } from '../scripts/lib/workspace.mjs';
-import { AGENT_OF_TESTS, call, HOTFIX_RECORD, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { AGENT_OF_TESTS, call, collector, HOTFIX_RECORD, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
 const FEATURE = `# REQ001 特性 1：登录
 
@@ -748,11 +748,15 @@ test('检查：GET /api/settings states whether the agent command line is there,
   assert.equal(status, 200);
   // Whether it is there and its version come from the check; the model and the other settings are the defaults of the settings file, which states nothing about the agent.
   assert.deepEqual(json.agent, { ...AGENT_DEFAULTS, available: true, version: 'test-agent 0', reason: null, detail: null });
+  // The promise of the check settles with that state: the command `board` states it.
+  assert.deepEqual(await board.agentChecked, json.agent);
 });
 
 test('检查：a command line that is not there is stated with the reason, and a handshake that failed since with the error of the command line', { skip: NEEDS_SQLITE }, async (t) => {
   const { board } = await setup(t, { agentCheck: async () => ({ available: false, version: null, reason: 'command', detail: 'the agent command line "no-such-agent" was not found' }) });
-  await board.agentChecked;
+  const settled = await board.agentChecked;
+  assert.equal(settled.available, false);
+  assert.equal(settled.detail, 'the agent command line "no-such-agent" was not found');
   const missing = (await callApi(board, '/api/settings')).json.agent;
   assert.equal(missing.available, false);
   assert.equal(missing.detail, 'the agent command line "no-such-agent" was not found');
@@ -763,6 +767,36 @@ test('检查：a command line that is not there is stated with the reason, and a
   assert.equal(failed.reason, 'handshake');
   assert.match(failed.detail, /Not logged in\. Run `codebuddy` to sign in\./);
   assert.equal(failed.model, 'glm-5.4');
+});
+
+test('board 命令：the command prints the address with the token, states whether the agent command line is there, runs until a stop signal and ends with 0; a start that fails after the board began to listen ends the board and leaves no token file behind', { skip: NEEDS_SQLITE }, async (t) => {
+  const made = makeWorkspace();
+  // A stop signal ends the command when a check before it failed; without a listener it does nothing.
+  t.after(() => {
+    process.emit('SIGTERM');
+    made.remove();
+  });
+  assert.equal((await call(made.root, ['init', '--lang', 'zh-CN'])).code, 0);
+  const tokenFile = join(made.root, '.asdm', 'workspace', '.data', 'board-token');
+  const out = collector();
+  const running = board({ cwd: made.root, stdout: out, port: 0, agentCheck: async () => ({ available: false, version: null, reason: 'command', detail: 'the agent command line "no-such-agent" was not found' }) });
+  // The command runs until a stop signal comes; the address and the word about the agent command line come first.
+  await until(() => out.text.includes('agent 命令行：不可用——the agent command line "no-such-agent" was not found'), 'the command to state the agent command line');
+  assert.match(out.text, /^看板：http:\/\/localhost:\d+\/\?token=\S+\n工作区：/);
+  assert.equal(existsSync(tokenFile), true);
+  process.emit('SIGTERM');
+  assert.equal(await running, 0);
+  assert.equal(existsSync(tokenFile), false);
+  assert.deepEqual([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGHUP')], [0, 0, 0]);
+  // A start that fails after the board began to listen — here on its second line of output: the board ends, the token file goes, and the failure is the one that happened.
+  const failing = { writes: 0, write: () => {
+    failing.writes += 1;
+    if (failing.writes === 2) throw new Error('the output could not be written');
+    return true;
+  } };
+  await assert.rejects(board({ cwd: made.root, stdout: failing, port: 0, agentCheck: AGENT_OF_TESTS }), /the output could not be written/);
+  assert.equal(failing.writes, 2);
+  assert.equal(existsSync(tokenFile), false);
 });
 
 // ---- The activity center: the sessions of the board and the entries in progress from outside the board

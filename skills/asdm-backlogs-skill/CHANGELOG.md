@@ -34,6 +34,8 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
 
 - The request the board makes of an agent that executes or drafts names the script of the skill where it lies (`scripts/asdm-backlogs.mjs`); the path was one directory too high, which had the real command line look for the script itself (REQ000 TASK4D.9).
   看板发给执行与起草动作的 agent 的请求，写明 skill 入口脚本的实际位置（`scripts/asdm-backlogs.mjs`）；此前路径多了一级，真实的命令行因此要自己去找脚本（REQ000 的 TASK4D.9）。
+- `board` states whether the agent command line is there after the address, as it means to: the command failed on that line right after the board began to listen, and a board that answered every call with `database is not open` was left behind. A start that fails after the board began to listen now ends the board (REQ000 TASK4D.9).
+  `board` 在打印地址之后说明 agent 命令行是否可用：此前命令在看板开始监听之后就倒在这一行上，留下一个对每个请求都回答 `database is not open` 的看板。现在开始监听之后的启动失败会把看板结束掉（REQ000 的 TASK4D.9）。
 
 ## [0.1.20261221-1] - 2026-12-21
 

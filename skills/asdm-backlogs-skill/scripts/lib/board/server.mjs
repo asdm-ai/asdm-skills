@@ -989,16 +989,12 @@ function createBoard(workspace, { token, openDocument, agentCheck = checkAgent, 
   // The usage of every turn is read from the record of the conversation and written to the usage table; a turn whose usage cannot be read is skipped and noted.
   const usage = usageReader(workspace);
   ctx.sessions = createSessions(workspace, { ...statusWork(workspace, { usage }), ...executionWork(workspace, { usage }), ...sessionHooks, onChange: (session) => notifySession(ctx, session), onProgress: (session) => notifySession(ctx, session) });
-  // Whether the command line is there is told to the interface once it is known; the board listens meanwhile.
+  // Whether the command line is there is told to the interface once it is known; the board listens meanwhile. The promise settles with that state, so that the command `board` can state it too.
   const agentChecked = Promise.resolve()
     .then(() => agentCheck(settings))
     .then(
-      (result) => {
-        ctx.agent = { ...settings, ...result };
-      },
-      (error) => {
-        ctx.agent = { ...settings, available: false, version: null, reason: 'command', detail: error.message };
-      },
+      (result) => (ctx.agent = { ...settings, ...result }),
+      (error) => (ctx.agent = { ...settings, available: false, version: null, reason: 'command', detail: error.message }),
     );
   return {
     agentChecked,
@@ -1071,16 +1067,28 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
     server.listen(port, host);
   });
   const address = server.address();
-  board.setPort(address.port);
   const base = `http://${BOARD_HOST}:${address.port}`;
-  if (tokenFile !== null) {
-    writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
-    chmodSync(tokenFile, 0o600);
+  let stopWatching;
+  let heartbeat;
+  let tokenWritten = false;
+  try {
+    board.setPort(address.port);
+    if (tokenFile !== null) {
+      writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
+      chmodSync(tokenFile, 0o600);
+      tokenWritten = true;
+    }
+    // The files of the workspace are watched once the board listens, so that a board that could not start watches nothing.
+    stopWatching = watchWorkspace({ backlogs: workspace.paths.backlogs, data: workspace.paths.data }, board.notify);
+    // A word now and then on every open channel, so that one that died is noticed and dropped.
+    heartbeat = setInterval(board.ping, HEARTBEAT_MS);
+  } catch (error) {
+    // What was set up after the board began to listen is taken down again: a start that failed leaves no board behind.
+    if (tokenWritten && existsSync(tokenFile)) rmSync(tokenFile);
+    server.close();
+    server.closeAllConnections();
+    throw error;
   }
-  // The files of the workspace are watched once the board listens, so that a board that could not start watches nothing.
-  const stopWatching = watchWorkspace({ backlogs: workspace.paths.backlogs, data: workspace.paths.data }, board.notify);
-  // A word now and then on every open channel, so that one that died is noticed and dropped.
-  const heartbeat = setInterval(board.ping, HEARTBEAT_MS);
   let closing;
   return {
     url: `http://localhost:${address.port}/?token=${token}`,
@@ -1120,22 +1128,23 @@ const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
  * `board`: starts the board of the workspace on the fixed port, prints its
  * address with the access token and runs until it is stopped. The token file
  * stays out of Git, as the store does. Returns 0 after a clean stop, and 1
- * when the port is taken.
+ * when the port is taken. `port` and `agentCheck` are the ones of the board
+ * unless a test puts its own in their place.
  */
-export async function board({ args = [], cwd, stdout } = {}) {
+export async function board({ args = [], cwd, stdout, port = BOARD_PORT, agentCheck = checkAgent } = {}) {
   parseOptions(args, [], 'board');
   const workspace = openWorkspace({ cwd });
+  let running;
   try {
     const { root, paths, db, lang } = workspace;
     const text = TEXT[lang];
     // Another process — a command of the skill — may write to the store while the board runs.
     db.exec('PRAGMA busy_timeout = 5000');
     const ignored = ensureDataIgnored(paths.gitignore, lang);
-    let running;
     try {
-      running = await startBoard(workspace, { tokenFile: paths.boardToken });
+      running = await startBoard(workspace, { port, tokenFile: paths.boardToken, agentCheck });
     } catch (error) {
-      if (error?.code === 'EADDRINUSE') throw new CommandError(text.portTaken(BOARD_PORT));
+      if (error?.code === 'EADDRINUSE') throw new CommandError(text.portTaken(port));
       throw error;
     }
     stdout.write(`${text.board}：${running.url}\n${text.workspace}：${root}\n${text.listens(`${BOARD_HOST}:${running.port}`)}\n${text.token}\n`);
@@ -1155,6 +1164,10 @@ export async function board({ args = [], cwd, stdout } = {}) {
     });
     await running.close();
     return 0;
+  } catch (error) {
+    // A start that failed after the board began to listen ends the board before the workspace closes below: a board that keeps answering over a closed store is worse than none.
+    if (running !== undefined) await running.close().catch(() => {});
+    throw error;
   } finally {
     workspace.close();
   }
