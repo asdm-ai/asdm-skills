@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires Node.js 22.13 or later for the built-in node:sqlite, and Git for the documents and the ledger. The skill has no third-party packages. Its tests use in-memory databases and temporary directories only.
 metadata:
   author: asdm-ai
-  version: "0.1.20261223-2"
+  version: "0.1.20261223-3"
 allowed-tools: Bash(node:*), Bash(git:*), Read, Edit
 ---
 
