@@ -25,7 +25,11 @@ try {
  * makes the store hold the sessions the board starts for an agent: a session
  * is recorded in the table `session` — without a revision number, so it
  * stays in the local store and does not travel with the ledger —, and a
- * work session names the session it belongs to.
+ * work session names the session it belongs to. Version 5 holds the usage
+ * of every turn of a conversation as well — the table `usage`, with a
+ * revision number, so that it travels with the ledger — and, without one,
+ * how far the records of a conversation were read for their usage
+ * (`usage_progress`).
  */
 export const SCHEMA_VERSION = 5;
 
@@ -62,11 +66,14 @@ export const FILE_ROLES = ['solution', 'plan', 'feature', 'hotfix', 'review-log'
 /** How a file came to be linked to an item: by the convention of the directories, by a link in a document, or by a command that named it. */
 export const FILE_SOURCES = ['convention', 'link', 'explicit'];
 
-/** The tables that hold records with a revision number, sorted by name; the ledger exports them in this order. */
-export const RECORD_TABLES = ['backlog', 'backlog_item', 'event', 'item', 'item_file', 'link', 'work_log'];
+/** The sources of a usage record of a turn: an agent the page set to work, or the command line — a conversation nobody started from the page. */
+export const USAGE_SOURCES = ['ui-agent', 'cli'];
 
-/** The tables whose records carry no revision number: they stay in the local store of the personal mode and do not travel with the ledger. The sessions the board starts are among them. */
-export const LOCAL_TABLES = ['session'];
+/** The tables that hold records with a revision number, sorted by name; the ledger exports them in this order. The usage of the turns of a conversation is among them: it is the base data for judging how work is done, and everyone who shares a workspace is to see it. */
+export const RECORD_TABLES = ['backlog', 'backlog_item', 'event', 'item', 'item_file', 'link', 'usage', 'work_log'];
+
+/** The tables whose records carry no revision number: they stay in the local store of the personal mode and do not travel with the ledger. The sessions the board starts are among them, and so is how far the records of a conversation were read for their usage. */
+export const LOCAL_TABLES = ['session', 'usage_progress'];
 
 /** Every table of the store. */
 export const TABLES = ['meta', ...RECORD_TABLES, ...LOCAL_TABLES];
@@ -236,6 +243,47 @@ CREATE TABLE IF NOT EXISTS session (
 CREATE INDEX IF NOT EXISTS session_item ON session (item_id);
 CREATE INDEX IF NOT EXISTS session_open ON session (item_id) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS session_batch ON session (batch_id);
+
+-- The usage of one turn of a conversation, one row per turn: the entry it is attributed to — the entry of the session for a session the board starts, the entry whose work session was open at the time otherwise; empty when it cannot be told —, the requirement whose statistics count it (empty when even that cannot be told), the session of the board and the conversation of the agent it belongs to, the number the command line gave the turn and its number in the conversation, when the turn began and ended, the model and how many calls the turn made, the tokens — input, of which cache hits and misses; output, of which reasoning —, the credit the command line converted it to (empty when it states none; it is not converted into money), the time the model calls took altogether, where it comes from, and whether every call of the turn was read. A turn of a conversation is in the store once: the records travel with the ledger.
+CREATE TABLE IF NOT EXISTS usage (
+  id                TEXT PRIMARY KEY,
+  item_id           TEXT REFERENCES item (id),
+  root_id           TEXT REFERENCES item (id),
+  session_id        TEXT,
+  agent_session_id  TEXT,
+  request_id        TEXT,
+  turn              INTEGER NOT NULL CHECK (turn >= 1),
+  started_at        TEXT NOT NULL,
+  ended_at          TEXT NOT NULL,
+  model             TEXT,
+  model_calls       INTEGER NOT NULL DEFAULT 0 CHECK (model_calls >= 0),
+  input_tokens      INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+  cache_hit_tokens  INTEGER NOT NULL DEFAULT 0 CHECK (cache_hit_tokens >= 0),
+  cache_miss_tokens INTEGER NOT NULL DEFAULT 0 CHECK (cache_miss_tokens >= 0),
+  output_tokens     INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+  thinking_tokens   INTEGER NOT NULL DEFAULT 0 CHECK (thinking_tokens >= 0),
+  credit            REAL,
+  model_ms          INTEGER NOT NULL DEFAULT 0 CHECK (model_ms >= 0),
+  source            TEXT NOT NULL CHECK (source IN ('ui-agent', 'cli')),
+  complete          INTEGER NOT NULL DEFAULT 1 CHECK (complete IN (0, 1)),
+  rev               INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
+  created_at        TEXT NOT NULL,
+  updated_at        TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS usage_turn ON usage (agent_session_id, request_id) WHERE agent_session_id IS NOT NULL AND request_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS usage_item ON usage (item_id);
+CREATE INDEX IF NOT EXISTS usage_root ON usage (root_id);
+
+-- How far the record file of a conversation was read for its usage — the bytes the next run starts at, the size of the file when it was read, and why reading it failed when it did —, one row per conversation: a run of sync goes on from there, so that nothing is counted twice, and the check reports the failures. The records carry no revision number: they stay in the local store.
+CREATE TABLE IF NOT EXISTS usage_progress (
+  agent_session_id TEXT PRIMARY KEY,
+  file             TEXT,
+  offset           INTEGER NOT NULL DEFAULT 0,
+  size             INTEGER NOT NULL DEFAULT 0,
+  failed           TEXT,
+  read_at          TEXT NOT NULL
+);
 `;
 
 /** A new GUID, the identifier of a record. */
@@ -260,7 +308,10 @@ export function primaryKeyOf(table) {
     case 'work_log':
     case 'item_file':
     case 'session':
+    case 'usage':
       return ['id'];
+    case 'usage_progress':
+      return ['agent_session_id'];
     case 'link':
       return ['from_id', 'to_id', 'type'];
     default:
@@ -392,7 +443,8 @@ function migrateToVersion4(db) {
  * Brings a store of version 4 to version 5: the table of the work sessions
  * gains the column of the session a work session belongs to — SQLite adds a
  * column in place, so every record stays as it is and the column starts out
- * empty —, and the table of the sessions the board starts is created. The
+ * empty —, and the tables of the sessions the board starts, of the usage of
+ * the turns of a conversation and of the reading progress are created. The
  * column is left out in a store that gained it on its way here.
  */
 function migrateToVersion5(db) {

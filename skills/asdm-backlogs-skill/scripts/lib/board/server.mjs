@@ -27,6 +27,7 @@ import { titlesOf as titlesOfDocuments } from '../cli-inspect.mjs';
 import { commitStatus, createSessions, executionWork, interruptSessions, SessionError, sessionView, sessionsOf, statusWork } from '../sessions.mjs';
 import { openWorkspace, agentSettings, updateWorkspace, workspaceOf } from '../workspace.mjs';
 import { checkAgent, unavailableByHandshake } from '../agent.mjs';
+import { addTotals, sessionUsage, usageReader, usageTotals } from '../usage.mjs';
 import { watchWorkspace } from './watch.mjs';
 
 /** The port of the board; it is fixed, as the conventions of a workspace name it. */
@@ -254,7 +255,16 @@ function tree(ctx) {
   const kids = (id) => children.get(id) ?? [];
   // The files linked to an entry, with their type and their size.
   const filesView = (item) => filesOf(db, root, item.id).map((file) => ({ path: file.path, type: typeOfFile(file.path), size: file.size }));
-  // What the tracking holds about an entry: its estimate and the time worked on it, the times that follow its status, the entries it waits for, whether it can be started, and the files linked to it.
+  // What the tracking holds about an entry: its estimate and the time worked on it, the times that follow its status, the entries it waits for, whether it can be started, the files linked to it, and the usage — the tokens and the time the model calls took — of the entry and of the entries under it, as the time worked is stated for them.
+  const usage = usageTotals(db);
+  const usageMemo = new Map();
+  const usageOf = (item) => {
+    if (usageMemo.has(item.id)) return usageMemo.get(item.id);
+    // A requirement counts the usage that was attributed to no entry of it as well: it counts for the requirement alone.
+    const sum = addTotals(usage.byItem.get(item.id), ...(item.kind === 'req' ? [usage.byRoot.get(item.id)] : []), ...kids(item.id).map(usageOf));
+    usageMemo.set(item.id, sum);
+    return sum;
+  };
   const tracking = (item) => {
     const waiting = waitingFor(db, item).filter((other) => other.status !== 'done' && other.status !== 'cancelled');
     const open = openSessions(db, item.id);
@@ -262,6 +272,8 @@ function tree(ctx) {
     return {
       estimate: estimateOf(db, item),
       worked: workedTotalMs(db, item) / HOUR_MS,
+      // The usage of the entry and of the entries under it: the turns, the model calls, the tokens and the time the calls took; the time worked is the other way of counting the hours of an agent.
+      usage: usageOf(item),
       startedAt: item.started_at,
       doneAt: item.done_at,
       reviewedAt: item.reviewed_at,
@@ -321,7 +333,8 @@ function tree(ctx) {
           .map((entry) => ({ ...view(entry), steps: kids(entry.id).filter((child) => child.kind === 'step').map(view) })),
       };
     });
-  return { lang, mode: getMeta(db, 'mode') ?? 'personal', requirements, ...nextOf(ctx.workspace), problems: problemLines(report, lang), inConflict: hasProblems(report) };
+  // The usage of the whole workspace counts what was attributed to no requirement as well.
+  return { lang, mode: getMeta(db, 'mode') ?? 'personal', requirements, usage: addTotals(usage.loose, ...requirements.filter((item) => !isReservation(item)).map(usageOf)), ...nextOf(ctx.workspace), problems: problemLines(report, lang), inConflict: hasProblems(report) };
 }
 
 /** The entries that can be started now — as the `next` command lists them — and the work sessions that are open, for the page. */
@@ -379,11 +392,14 @@ function sessionsList(ctx, url) {
   const day = given ?? dayOf(Date.now());
   const { all, queued, running, ended } = groupsOf(db, day);
   const at = (stage) => running.filter((session) => session.stage === stage).length;
-  // What the work of a session noted since its last change of stage — the commands an agent that executes ran, the step it is at — stands in memory alone; the page reads it with the sessions.
+  // What the work of a session noted since its last change of stage — the commands an agent that executes ran, the step it is at — stands in memory alone; the page reads it with the sessions. The usage of every turn of a session is read from the store with them.
   const live = ctx.sessions.live?.() ?? new Map();
-  const withProgress = (session) => (live.has(session.id) ? { ...session, detail: { ...session.detail, ...live.get(session.id) } } : session);
+  const withProgress = (session) => {
+    const usage = sessionUsage(db, session.id, session.agentSessionId);
+    return { ...session, usage, ...(live.has(session.id) ? { detail: { ...session.detail, ...live.get(session.id) } } : {}) };
+  };
   return {
-    groups: { queued: queued.map(withProgress), running: running.map(withProgress), ended },
+    groups: { queued: queued.map(withProgress), running: running.map(withProgress), ended: ended.map(withProgress) },
     counts: { queued: queued.length, running: running.length, ended: ended.length },
     // What needs a person, whatever the day shown: a session that waits for a confirmation, one that was refused, one whose verification did not pass.
     attention: all.filter((session) => session.attention).length,
@@ -970,7 +986,9 @@ function createBoard(workspace, { token, openDocument, agentCheck = checkAgent, 
   const settings = agentSettings(workspace);
   const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0, sessionChanges: 0, agent: { ...settings, available: null, version: null, reason: 'checking', detail: null } };
   // The sessions of the board: their work is that of the status actions — an agent assesses, the command layer writes, the validation layer verifies — unless a test puts its own in its place; every change of one is told to the pages that are open.
-  ctx.sessions = createSessions(workspace, { ...statusWork(workspace), ...executionWork(workspace), ...sessionHooks, onChange: (session) => notifySession(ctx, session), onProgress: (session) => notifySession(ctx, session) });
+  // The usage of every turn is read from the record of the conversation and written to the usage table; a turn whose usage cannot be read is skipped and noted.
+  const usage = usageReader(workspace);
+  ctx.sessions = createSessions(workspace, { ...statusWork(workspace, { usage }), ...executionWork(workspace, { usage }), ...sessionHooks, onChange: (session) => notifySession(ctx, session), onProgress: (session) => notifySession(ctx, session) });
   // Whether the command line is there is told to the interface once it is known; the board listens meanwhile.
   const agentChecked = Promise.resolve()
     .then(() => agentCheck(settings))

@@ -184,9 +184,9 @@ test('评估：an agent process that only reads assesses the action with the fac
   const ended = await run(made, { action: 'analyze', code: 'TASK1.2', note: '上游其实已经完成' });
   // The session ended as a success after its stages; its record holds what the agent concluded, what was written and the verification.
   assert.deepEqual([ended.outcome, ended.attention, ended.detail.stages.map((stage) => stage.stage), ended.detail.request.via, ended.detail.conclusion.conclusion, ended.detail.commit.written, ended.detail.checks.ok, ended.detail.checks.checks.status.actual, ended.detail.checks.checks.files.outside], ['success', false, ['waiting', 'evaluating', 'committing', 'verifying'], 'analyze', 'execute', [{ code: 'TASK1.2', status: 'doing', changed: true, line: 'TASK1.2：⛔ 阻塞 → 🔶 进行中' }], true, 'doing', []]);
-  // The agent process was started with the tools that read and find alone and was asked once, with the facts of the entry in the working language.
+  // The agent process was started with the tools that read and find alone and was asked once, with the facts of the entry in the working language; it keeps its conversation for as long as the usage of the turn is read from its record.
   const report = made.report();
-  assert.deepEqual(report.argv, ['--acp', '--permission-mode', 'bypassPermissions', '--model', AGENT_DEFAULTS.model, '--tools', 'Read,Glob,Grep', '--no-session-persistence']);
+  assert.deepEqual(report.argv, ['--acp', '--permission-mode', 'bypassPermissions', '--model', AGENT_DEFAULTS.model, '--tools', 'Read,Glob,Grep']);
   assert.equal(report.turns.length, 1);
   const asked = report.turns[0].text;
   for (const part of ['动作：开始', '条目：TASK1.2 联调（任务）', '当前状态：阻塞 (blocked)', '说明：上游其实已经完成', '上游依赖：（无）', '被阻塞（自身或上级条目阻塞）：是 / yes', '进行中的工作时段：（无）', '"conclusion"']) assert.ok(asked.includes(part), `the agent was not told ${part}`);

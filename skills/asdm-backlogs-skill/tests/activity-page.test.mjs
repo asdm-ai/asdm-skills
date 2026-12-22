@@ -107,6 +107,8 @@ const SESSIONS = {
       session('s-ok', 'i-task-2-1', 'complete', 'status', 'ended', null, 'success', {
         batchId: 'b-1',
         agentSessionId: 'agent-2',
+        // The usage of its turns as the service reads it from the store: the turn that was read, and the one whose calls were not all read.
+        usage: { turns: [{ turn: 1, startedAt: at(NOW - 29 * minute), endedAt: at(NOW - 27 * minute), model: 'glm-5.4', calls: 2, inputTokens: 1200, cacheHitTokens: 300, cacheMissTokens: 900, outputTokens: 240, thinkingTokens: 40, credit: 1.5, modelMs: 21000, complete: true }, { turn: 2, startedAt: at(NOW - 27 * minute), endedAt: at(NOW - 26 * minute), model: 'glm-5.4', calls: 1, inputTokens: 500, cacheHitTokens: 500, cacheMissTokens: 0, outputTokens: 10, thinkingTokens: 0, credit: null, modelMs: 2000, complete: false }], failure: null },
         detail: {
           request: { action: 'complete', code: 'TASK2.1', note: '请核对步骤', reason: null, batch: 'b-1' },
           stages: [{ stage: 'waiting', at: at(NOW - 30 * minute) }, { stage: 'evaluating', at: at(NOW - 29 * minute) }, { stage: 'committing', at: at(NOW - 27 * minute) }, { stage: 'verifying', at: at(NOW - 26 * minute) }],
@@ -114,7 +116,6 @@ const SESSIONS = {
           commands: [{ command: 'git status --porcelain', output: '' }],
           diff: { files: ['.asdm/workspace/backlogs/REQ001/REQ001-FT01-alpha.md'] },
           verification: { ok: true, checks: { status: true, store: true, check: true, files: true } },
-          usage: [{ turn: 1, input: 1200, cached: 300, output: 240 }],
           outcome: 'success',
           reevaluations: 0,
         },
@@ -341,7 +342,23 @@ test('活动页：the detail of a session shows its whole record — the request
     .map(textOf);
   assert.deepEqual(headings, ['请求', '各阶段的时间', 'agent 的结论与理由', '执行过的命令与输出', '前后差异', '校验结果', '每一轮的用量', '标识', '结束', '记录的其余部分']);
   const shown = textOf(detail);
-  for (const value of ['完成 · 状态动作', 'TASK2.1 任务乙一', '请核对步骤', 'b-1', '评估中', '写入中', '校验中', '可以执行', 'git status --porcelain', 'REQ001-FT01-alpha.md', '"ok": true', '"cached": 300', 's-ok', 'agent-2', '成功', '结束时间', '"reevaluations": 0']) assert.ok(shown.includes(value), `the detail does not show ${value}`);
+  for (const value of ['完成 · 状态动作', 'TASK2.1 任务乙一', '请核对步骤', 'b-1', '评估中', '写入中', '校验中', '可以执行', 'git status --porcelain', 'REQ001-FT01-alpha.md', '"ok": true', 's-ok', 'agent-2', '成功', '结束时间', '"reevaluations": 0']) assert.ok(shown.includes(value), `the detail does not show ${value}`);
+  // The usage of every turn is a row of its own: the number of the turn, its tokens with the part of the input that came from the cache and the part that did not, its output with the part that was reasoning, how many calls it made and with which model, how long they took and its credit — or that the command line stated none. A turn whose calls were not all read is marked as incomplete.
+  const turns = byTestid(detail, 'usage-turn');
+  assert.deepEqual(turns.map((turn) => [String(turn.attrs['data-turn']), turn.attrs['data-complete'], textOf(turn)]), [
+    ['1', 'true', '第 1 轮输入 1200（缓存命中 300、未命中 900） · 输出 240（思考 40）模型调用 2 次 · glm-5.4 · 耗时 21 秒 · 额度 1.5'],
+    ['2', 'false', '第 2 轮输入 500（缓存命中 500、未命中 0） · 输出 10（思考 0）模型调用 1 次 · glm-5.4 · 耗时 2 秒 · 额度：命令行没有给出不完整：这一轮的模型调用没有全部读到'],
+  ]);
+  assert.equal(byTestid(detail, 'usage-failed').length, 0);
+  // A conversation whose usage could not be read states why under the same heading; a session with no turn read states nothing of the usage.
+  const unread = byTestid(drawn({ filters: { session: 's-ok' }, sessions: { ...SESSIONS, groups: { ...SESSIONS.groups, ended: SESSIONS.groups.ended.map((one) => (one.id === 's-ok' ? { ...one, usage: { turns: [], failure: '/records/agent-2.jsonl: line 3 is not JSON' } } : one)) } } }).view, 'session-detail')[0];
+  assert.equal(textOf(byTestid(unread, 'usage-failed')[0]), '用量没有读到：/records/agent-2.jsonl: line 3 is not JSON');
+  assert.equal(byTestid(unread, 'usage-turn').length, 0);
+  const none = byTestid(drawn({ filters: { session: 's-rejected' }, sessions: { ...SESSIONS, groups: { ...SESSIONS.groups, ended: SESSIONS.groups.ended.map((one) => (one.id === 's-rejected' ? { ...one, usage: { turns: [], failure: null } } : one)) } } }).view, 'session-detail')[0];
+  assert.equal(allOf(none).some((element) => element.tag === 'h3' && textOf(element) === '每一轮的用量'), false);
+  // The words come from the files of both languages.
+  const english = textOf(byTestid(drawn({ filters: { session: 's-ok' }, lang: 'en-US' }).view, 'session-detail')[0]);
+  for (const value of ['Turn 1', 'Input 1200 (cache hits 300, misses 900)', 'Output 240 (reasoning 40)', '2 model call(s)', 'glm-5.4', 'Credit 1.5', 'Credit: none stated by the command line', 'Incomplete: not every model call of the turn was read']) assert.ok(english.includes(value), `the usage in English does not show ${value}`);
   // The stages state when each began, and the identifiers are named.
   const stages = allOf(detail).find((element) => element.attrs.class === 'session-stages');
   assert.deepEqual(stages.children.map((stage) => [textOf(stage.children[0]), stage.children[1].attrs.datetime]), [['等待名额', at(NOW - 30 * minute)], ['评估中', at(NOW - 29 * minute)], ['写入中', at(NOW - 27 * minute)], ['校验中', at(NOW - 26 * minute)]]);

@@ -3,15 +3,16 @@
 // The ledger of the personal mode: the records of the tracking store as JSON Lines that travel through Git.
 import { columnsOf, getRow, insertRow, listRows, primaryKeyOf, RECORD_TABLES, replaceRow, transaction } from './schema.mjs';
 
-/** The tables the ledger holds: the ones whose records carry a revision number. The sessions the board starts (`session`) carry none: they stay in the local store, and a line that names their table is not read. */
+/** The tables the ledger holds: the ones whose records carry a revision number — the usage of the turns of a conversation among them. The sessions the board starts (`session`) and the reading progress of the usage (`usage_progress`) carry none: they stay in the local store, and a line that names their table is not read. */
 export const LEDGER_TABLES = [...RECORD_TABLES];
 
 // Items are applied from the top level down, so that a parent is in the store
 // before a record names it — a step comes last because it belongs to a task or
-// to a Hotfix entry; the other tables follow. An event, a work session and a
-// file linked to an item name the item, so they come after the items as well.
+// to a Hotfix entry; the other tables follow. An event, a work session, a
+// file linked to an item and the usage of a turn name the item, so they come
+// after the items as well.
 const ITEM_LEVEL = ['req', 'ft', 'task', 'hotfix', 'step'];
-const TABLE_LEVEL = { backlog: 10, backlog_item: 11, link: 12, event: 13, work_log: 14, item_file: 15 };
+const TABLE_LEVEL = { backlog: 10, backlog_item: 11, link: 12, event: 13, work_log: 14, item_file: 15, usage: 16 };
 
 function compare(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;

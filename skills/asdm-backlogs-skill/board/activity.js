@@ -428,6 +428,32 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
   }
 
   /**
+   * The usage of every turn of a session, one row for each: the tokens of
+   * the turn — the input, with the part that came from the cache and the
+   * part that did not; the output, with the part that was reasoning —, how
+   * many model calls the turn made and with which model, how long the calls
+   * took, and the credit the command line converted the turn to. A turn
+   * whose calls were not all read is marked as incomplete; a conversation
+   * whose usage could not be read states why.
+   */
+  function usageOf(usage) {
+    if (usage === null || typeof usage !== 'object' || !Array.isArray(usage.turns)) return json(usage);
+    const turn = (entry) =>
+      h(
+        'li',
+        { class: `usage-turn${entry.complete === false ? ' is-incomplete' : ''}`, 'data-testid': 'usage-turn', 'data-turn': entry.turn, 'data-complete': entry.complete === false ? 'false' : 'true' },
+        h('span', { class: 'usage-turn-number' }, t('usageTurn', { turn: entry.turn })),
+        h('span', { class: 'usage-turn-tokens' }, t('usageInput', { input: entry.inputTokens, hit: entry.cacheHitTokens, miss: entry.cacheMissTokens }), ' · ', t('usageOutput', { output: entry.outputTokens, thinking: entry.thinkingTokens })),
+        h('span', { class: 'usage-turn-meta' }, t('usageCalls', { calls: entry.calls }), typeof entry.model === 'string' && entry.model !== '' ? ` · ${entry.model}` : '', ' · ', t('usageTime', { time: entry.modelMs < 60 * 1000 ? t('unitSeconds', { seconds: Math.round(entry.modelMs / 1000) }) : durationText(entry.modelMs / (60 * 60 * 1000)) }), ' · ', entry.credit === null || entry.credit === undefined ? t('usageNoCredit') : t('usageCredit', { credit: entry.credit })),
+        entry.complete === false ? h('span', { class: 'usage-turn-mark' }, t('usageIncomplete')) : null,
+      );
+    return [
+      usage.turns.length === 0 ? h('p', { class: 'session-note', 'data-testid': 'usage-none' }, t('usageNoTurns')) : h('ol', { class: 'usage-turns', 'data-testid': 'usage-turns' }, usage.turns.map(turn)),
+      usage.failure ? h('p', { class: 'session-note is-refused', 'data-testid': 'usage-failed' }, t('usageUnread', { reason: usage.failure })) : null,
+    ];
+  }
+
+  /**
    * The record of one session as the page shows all of it: the request, the
    * time of each stage, the progress of an agent that executes, the
    * conclusion of the agent, the decision of the person, what was run and
@@ -475,7 +501,8 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
       record.commands !== undefined ? section(t('detailCommands'), Array.isArray(record.commands) ? h('ol', { class: 'session-commands' }, record.commands.map(commandOf)) : json(record.commands)) : null,
       record.diff !== undefined ? section(t('detailDiff'), diffOf(record.diff)) : null,
       record.verification !== undefined ? section(t('detailVerification'), json(record.verification)) : null,
-      record.usage !== undefined ? section(t('detailUsage'), json(record.usage)) : null,
+      // The usage of the turns of the session, read from the record of the conversation; a session that made no call and whose record was read states nothing of it.
+      session.usage !== undefined && (session.usage.turns?.length > 0 || session.usage.failure) ? section(t('detailUsage'), usageOf(session.usage)) : null,
       record.failure !== undefined ? section(t('detailFailure'), json(record.failure)) : null,
       record.interrupted !== undefined ? section(t('detailInterrupted'), json(record.interrupted)) : null,
       // An agent that executes: what it left, the check of "complete" that followed, the conversation record it keeps, and what it said.

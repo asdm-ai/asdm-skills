@@ -553,6 +553,31 @@ test('页面：the line of a row states, in the style of the statistics of tasks
     ['work-timer', '', '2026-12-20T01:00:00.000Z'],
     ['file-count', 'files:2', null],
   ]);
+  // An entry with usage states its tokens with the two ways of counting the hours of an agent, each named — the work sessions and the model calls —; the description states how much of the input came from the cache and how much of the output was reasoning. The time worked stands alone only when there is no usage.
+  context.tokensText = (count) => `${count} tokens`;
+  context.HOUR_MS = 60 * 60 * 1000;
+  context.spanOf = vm.runInNewContext(`(${partOf('function spanOf(ms) {', '}')})`, context);
+  context.usageCell = vm.runInNewContext(`(${partOf('function usageCell(entry) {', '}')})`, context);
+  const usageRow = (entry) => {
+    const cell = vm.runInNewContext(`(${partOf('function trackingOf(entry, level) {', '}')})`, context)(entry, 'task').find((part) => part.attrs['data-testid'] === 'usage-cell');
+    return [textOf(cell), cell.attrs.title, cell.children.map((child) => child.attrs?.class).filter(Boolean)];
+  };
+  const usage = { turns: 1, calls: 3, inputTokens: 3000, cacheHitTokens: 2800, cacheMissTokens: 200, outputTokens: 600, thinkingTokens: 120, modelMs: 30 * 60 * 1000 };
+  assert.deepEqual(usageRow({ code: 'TASK1.1', estimate: 0, worked: 0.5, usage }), ['usageTokens:3600 tokensusageWorked:30minusageModel:30min', 'usageDetail:1,3,3000,2800,200,600,120', ['usage-part', 'usage-part']]);
+  // The time of the model calls is stated in seconds while it is under a minute, so that a short turn is not stated as no time at all.
+  assert.equal(usageRow({ code: 'TASK1.1', estimate: 0, worked: 0.5, usage: { ...usage, modelMs: 21000 } })[0], 'usageTokens:3600 tokensusageWorked:30minusageModel:unitSeconds:21');
+  // The tokens are written compactly once there are many: thousands with one decimal, millions likewise.
+  const tokensText = vm.runInNewContext(`(${partOf('function tokensText(count) {', '}')})`, {});
+  assert.deepEqual([999, 1000, 12345, 123456, 1234567, 12000000].map(tokensText), ['999', '1k', '12.3k', '123.5k', '1.2M', '12M']);
+  assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0.5 }), [['worked', 'worked:30min', null]]);
+  // The usage stands on the row without a style written into it, and the words come from the files of both languages.
+  const row = partOf('function trackingOf(entry, level) {', '}');
+  assert.doesNotMatch(row, /style:/);
+  for (const lang of ['zh-CN', 'en-US']) {
+    const words = JSON.parse(readFileSync(new URL(`../board/locales/${lang}.json`, import.meta.url), 'utf8'));
+    for (const key of ['usageTokens', 'usageWorked', 'usageModel', 'usageDetail', 'statTokens', 'statTokensTitle']) assert.equal(typeof words[key], 'string', `${lang} has no ${key}`);
+  }
+  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /^\.usage-cell \{/m);
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, ready: true, fileCount: 3 }), [
     ['ready-mark', '', null],
     ['copy-handover', 'copyHandover:', null],
@@ -1030,6 +1055,7 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   for (const [name, signature] of [
     ['hoursText', 'const hoursText = '],
     ['daysText', 'function daysText(since, { now = Date.now() } = {}) {'],
+    ['tokensText', 'function tokensText(count) {'],
     ['workOf', 'function workOf(requirement) {'],
     ['workOfWorkspace', 'function workOfWorkspace() {'],
     ['workspaceStats', 'function workspaceStats() {'],
@@ -1053,7 +1079,7 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   // The days since a moment: up to one decimal, never below zero.
   assert.equal(context.daysText('2026-12-19T00:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '1.5');
   assert.equal(context.daysText('2026-12-21T00:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '0');
-  // The statistics of a requirement: tasks, steps, the hours of the agents and the duration; without a start the duration is a dash.
+  // The statistics of a requirement: tasks, steps, the hours of the agents, the tokens and the duration; without a start the duration is a dash, and without any usage the tokens are a dash.
   const plain = (value) => JSON.parse(JSON.stringify(value));
   const statsOf = plain(context.requirementStats(requirement));
   assert.deepEqual(statsOf.slice(0, 3), [
@@ -1061,17 +1087,25 @@ test('页面：the work on a requirement and on the workspace is stated as the h
     ['list', 'statSteps:', '4/10'],
     ['clock', 'statHours:', '12.3'],
   ]);
+  // The tokens are the usage of the requirement and of the entries under it — input and output together — in a statistic of their own; without any usage a dash.
+  assert.deepEqual(statsOf[3].slice(0, 3), ['coins', 'statTokens:', '—']);
+  assert.deepEqual(statsOf[3][3], { 'data-testid': 'usage-summary', title: 'statTokensTitle:' });
+  const used = { ...requirement, usage: { turns: 3, inputTokens: 1234567, outputTokens: 23456, modelMs: 3 * 60 * 60 * 1000 } };
+  assert.equal(plain(context.requirementStats(used))[3][2], '1.3M');
   // The duration is counted to the moment of the page, so it is a number of days and grows.
-  assert.equal(statsOf[3].slice(0, 2).join(' '), 'plan statDuration:');
-  assert.match(statsOf[3][2], /^\d+(\.\d)?$/);
-  assert.equal(plain(context.requirementStats({ ...requirement, features: [{ tasks: [task(null)] }], hotfixes: [] }))[3][2], '—');
+  assert.equal(statsOf[4].slice(0, 2).join(' '), 'plan statDuration:');
+  assert.match(statsOf[4][2], /^\d+(\.\d)?$/);
+  assert.equal(plain(context.requirementStats({ ...requirement, features: [{ tasks: [task(null)] }], hotfixes: [] }))[4][2], '—');
   // The statistics of the workspace: the counts, then the hours of every requirement and the duration from the first task started anywhere.
   context.state.tree.requirements = [requirement, { ...requirement, code: 'REQ002', worked: 1, features: [{ tasks: [task('2026-12-10T08:00:00.000Z')] }], hotfixes: [] }, { ...requirement, code: 'REQ003', reserved: true, worked: 100 }];
+  // The usage of the workspace is what the service states for it — every requirement and what counted for no requirement.
+  context.state.tree.usage = { turns: 2, inputTokens: 999, outputTokens: 1 };
   const stats = plain(context.workspaceStats());
   // The requirement whose number is reserved is not counted.
   assert.deepEqual(stats.slice(0, 4), [['plan', 'statPlans:', 0], ['req', 'statRequirements:', 2], ['ft', 'statFeatures:', 3], ['task', 'statTasks:', 4]]);
   assert.deepEqual([stats[4][0], stats[4][1], stats[4][2]], ['clock', 'statHours:', '13.3']);
-  assert.equal(stats[5][1], 'statDuration:');
+  assert.deepEqual([stats[5][0], stats[5][1], stats[5][2], stats[5][3]['data-testid']], ['coins', 'statTokens:', '1k', 'usage-summary']);
+  assert.equal(stats[6][1], 'statDuration:');
   assert.equal(context.daysText('2026-12-10T08:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '10.2');
   // In the list of the plan the progress is a bar by steps — the part that is done out of the whole —, then the hours and the duration; the menu of the plans is gone from the row.
   const row = partOf('function requirementRow(requirement, index, list) {', '}');

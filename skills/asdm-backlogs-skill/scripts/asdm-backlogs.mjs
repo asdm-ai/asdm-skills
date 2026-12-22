@@ -56,6 +56,7 @@ const COMMANDS = [
   { words: ['sync'], usage: 'sync', description: 'Import the ledger, register the documents, align the statuses and export the ledger', load: () => import('./lib/cli-sync.mjs').then((module) => module.sync) },
   { words: ['check'], usage: 'check', description: 'Report the problems of the workspace without changing anything', load: () => import('./lib/cli-inspect.mjs').then((module) => module.check) },
   { words: ['list'], usage: 'list [--req REQnnn] [--status <status>]', description: 'List the entries with their status', load: () => import('./lib/cli-inspect.mjs').then((module) => module.list) },
+  { words: ['usage', 'export'], usage: 'usage export [--req REQnnn]', description: 'Export the token usage and the agent hours of every entry as CSV', load: () => import('./lib/cli-usage.mjs').then((module) => module.usageExport) },
   { words: ['renumber'], usage: 'renumber REQnnn', description: 'Give a requirement a new number and rename its directory and files', load: () => import('./lib/cli-renumber.mjs').then((module) => module.renumber) },
   { words: ['status'], usage: 'status <code> <status> [--force --reason "<why>"]', description: 'Change the status of an entry in the tracking store, its document and the ledger together', load: () => import('./lib/cli-status.mjs').then((module) => module.status) },
   { words: ['work', 'start'], usage: 'work start <code> [--note "<text>"]', description: 'Open a work session of an entry by hand', load: () => import('./lib/cli-status.mjs').then((module) => module.workStart) },

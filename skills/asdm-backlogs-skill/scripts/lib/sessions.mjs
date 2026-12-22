@@ -20,6 +20,7 @@ import { ancestorsOf, dependsOn, isBlocked, isReady, upstreamOf, waitingFor, WOR
 import { SESSION_STAGES, SESSION_STATUSES, changeRow, getRow, insertRow, newGuid, nowIso, transaction } from './schema.mjs';
 import { STEP_STATUSES, decideSync, wordsOf } from './status.mjs';
 import { childrenOf, estimateOf, openChildren, openSessions, openWork, recordEvent, resolveEntry, workedTotalMs, HOUR_MS } from './tracking.mjs';
+import { recordDirOf } from './usage.mjs';
 import { agentSettings } from './workspace.mjs';
 
 /** How a session ended: the action was carried out and verified; there was nothing to do any more; the agent advised against it; the entry changed again while the session ran; something failed — the agent, the commit or the verification —; it ran out of time; it was cancelled, by a person or with the board; or the board stopped while it ran. */
@@ -1255,11 +1256,14 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
 
   /**
    * Has an agent process — started with the settings of the workspace and
-   * reading only — answer one request, and ends it. A turn that did not end
-   * well states how the session ends instead of the turn.
+   * reading only — answer one request, and ends it. The conversation is kept
+   * by the command line for as long as the usage of the turn is read from its
+   * record; a session that keeps no conversation has it removed once it was
+   * read. A turn that did not end well states how the session ends instead
+   * of the turn.
    */
   async function ask(text, { signal, progress, session }) {
-    const agent = await start({ cwd: root, settings, readOnly: true, env });
+    const agent = await start({ cwd: root, settings, readOnly: true, keepSession: true, env });
     try {
       // A session that is cancelled or a board that stops ends the process; a turn that waits on it ends with it.
       signal?.addEventListener('abort', () => agent.end().catch(() => {}), { once: true });
@@ -1268,8 +1272,8 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
       const { sessionId: conversation } = await agent.newSession();
       const turn = await agent.prompt(conversation, text);
       progress({ agentSessionId: conversation, model: turn.model, tools: turn.toolCalls.map(({ title, kind, status }) => ({ title, kind, status })) });
-      // The place the usage of the turn is read from: the record of the conversation, which a status or proposal session keeps no longer once the usage was read.
-      usage?.(session, { agentSessionId: conversation, requestId: turn.requestId, model: turn.model, recordFile: recordFileOf(root, conversation, { home: recordHome }), keep: false, turn: 1 });
+      // The usage of the turn is read from the record of the conversation; the turn made as many model calls as it went through the phase `model_done`, and a status or proposal session keeps the record no longer once the usage was read.
+      await usage?.(session, { agentSessionId: conversation, requestId: turn.requestId, model: turn.model, recordFile: recordFileOf(root, conversation, { home: recordHome }), keep: false, turn: 1, modelCalls: turn.phases.filter(({ phase }) => phase === 'model_done').length });
       if (turn.stopReason !== 'end_turn') {
         const why = turn.timeout === 'no-progress' || turn.timeout === 'turn' ? 'timeout' : turn.stopReason === 'cancelled' ? 'cancelled' : 'other';
         return { outcome: why === 'timeout' ? 'timeout' : 'failed', message: `${ASKED[lang]?.notReached[why] ?? why}${turn.text ? `: ${turn.text.slice(0, 500)}` : ''}` };
@@ -1485,12 +1489,8 @@ const MAX_TURNS = 8;
  */
 export function recordFileOf(cwd, agentSessionId, { home = homedir() } = {}) {
   if (typeof agentSessionId !== 'string' || agentSessionId === '') return null;
-  let dir;
-  try {
-    dir = join(home, '.codebuddy', 'projects', realpathSync(cwd).split(sep).filter((part) => part !== '').join('-'));
-  } catch {
-    return null;
-  }
+  const dir = recordDirOf(cwd, { home });
+  if (dir === null) return null;
   let names;
   try {
     names = readdirSync(dir);
@@ -1758,7 +1758,7 @@ export function executionWork(workspace, { env = process.env, start = startAgent
       /** Asks one turn and tells of it for the usage to be read; the record of the conversation is kept. */
       const ask = async (text) => {
         const turn = await agent.prompt(conversation, text, { turnTimeoutMs });
-        usage?.(sessionView(db, sessionOf(db, session.id)), { agentSessionId: conversation, requestId: turn.requestId, model: turn.model, recordFile: recordFileOf(root, conversation, { home: recordHome }), keep: true, turn: state.turns + 1 });
+        await usage?.(sessionView(db, sessionOf(db, session.id)), { agentSessionId: conversation, requestId: turn.requestId, model: turn.model, recordFile: recordFileOf(root, conversation, { home: recordHome }), keep: true, turn: state.turns + 1, modelCalls: turn.phases.filter(({ phase }) => phase === 'model_done').length });
         return turn;
       };
       let text = executionRequestOf(lang, { action: session.action, facts: targetOf(session, item), note: request.note, answer: forced ? decision.reason : null, command });

@@ -605,6 +605,8 @@ const ICONS = {
   inbox: [{ d: 'M2 9.5l2-7h8l2 7v4H2z' }, { d: 'M2 9.5h4l1 2h2l1-2h4' }],
   // The activity center: a pulse, as a monitor of activity shows it.
   activity: [{ d: 'M1.5 8.5h3l2-5 3 9.5 2-4.5h3' }],
+  // A stack of coins: the tokens a turn of a conversation used.
+  coins: [{ d: 'M14 4.5c0 1.4-2.7 2.5-6 2.5S2 5.9 2 4.5 4.7 2 8 2s6 1.1 6 2.5z' }, { d: 'M2 4.5v3.5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V4.5' }, { d: 'M2 8v3.5C2 12.9 4.7 14 8 14s6-1.1 6-2.5V8' }],
   // The outline of a document — lines of which the one in the middle is indented — and the two ways of its button: folding the outline away to the right, and showing it again.
   outline: [{ d: 'M2.5 3.5h11M5.5 8h8M2.5 12.5h11' }],
   'chevrons-right': [{ d: 'M3.5 4l4 4-4 4' }, { d: 'M8.5 4l4 4-4 4' }],
@@ -975,34 +977,38 @@ function requirementsPane(plan) {
   );
 }
 
-/** One number of the statistics, over its name with the picture of what is counted. */
-function stat(icon, label, value) {
-  return h('li', { class: 'stat', 'data-testid': 'stat', 'data-stat': label }, h('span', { class: 'stat-value' }, String(value)), h('span', { class: 'stat-label' }, svgIcon(ICONS[icon]), label));
+/** One number of the statistics, over its name with the picture of what is counted; `attributes` are set on the element as well — the usage names its element, so that it is told apart. */
+function stat(icon, label, value, attributes = {}) {
+  return h('li', { class: 'stat', 'data-testid': 'stat', 'data-stat': label, ...attributes }, h('span', { class: 'stat-value' }, String(value)), h('span', { class: 'stat-label' }, svgIcon(ICONS[icon]), label));
 }
 
-/** The statistics of the workspace for the head of the plan page: how many plans, requirements, features and tasks it holds; a number that is only reserved is not a requirement. */
+/** The statistics of the workspace for the head of the plan page: how many plans, requirements, features and tasks it holds; a number that is only reserved is not a requirement; the tokens of every usage, with the requirement it counts for or without one. */
 function workspaceStats() {
   const requirements = state.tree.requirements.filter((requirement) => !requirement.reserved);
   const features = requirements.reduce((sum, requirement) => sum + requirement.features.length, 0);
   const tasks = requirements.reduce((sum, requirement) => sum + requirement.features.reduce((count, feature) => count + feature.tasks.length, 0), 0);
   const work = workOfWorkspace();
+  const usage = state.tree.usage ?? { turns: 0, inputTokens: 0, outputTokens: 0 };
   return [
     ['plan', t('statPlans'), state.backlogs.length],
     ['req', t('statRequirements'), requirements.length],
     ['ft', t('statFeatures'), features],
     ['task', t('statTasks'), tasks],
     ['clock', t('statHours'), hoursText(work.hours)],
+    ['coins', t('statTokens'), usage.turns > 0 ? tokensText(usage.inputTokens + usage.outputTokens) : '—', { 'data-testid': 'usage-summary', title: t('statTokensTitle') }],
     ['plan', t('statDuration'), work.firstStartedAt === null ? '—' : daysText(work.firstStartedAt)],
   ];
 }
 
-/** The statistics of a requirement: its tasks and its steps, the hours the agents worked on it, and its duration. */
+/** The statistics of a requirement: its tasks and its steps, the hours the agents worked on it, the tokens of its usage, and its duration. */
 function requirementStats(requirement) {
   const work = workOf(requirement);
+  const usage = requirement.usage ?? { turns: 0, inputTokens: 0, outputTokens: 0 };
   return [
     ['task', t('statTasks'), `${requirement.progress.tasksDone}/${requirement.progress.tasks}`],
     ['list', t('statSteps'), `${requirement.progress.stepsDone}/${requirement.progress.steps}`],
     ['clock', t('statHours'), hoursText(work.hours)],
+    ['coins', t('statTokens'), usage.turns > 0 ? tokensText(usage.inputTokens + usage.outputTokens) : '—', { 'data-testid': 'usage-summary', title: t('statTokensTitle') }],
     ['plan', t('statDuration'), work.firstStartedAt === null ? '—' : daysText(work.firstStartedAt)],
   ];
 }
@@ -1013,7 +1019,7 @@ function workspaceHead(workspace) {
     'header',
     { class: 'detail-head workspace-head' },
     h('div', { class: 'detail-title' }, h('h1', {}, withIcon('workspace', workspace.name)), h('div', { class: 'workspace-path', title: workspace.root }, svgIcon(ICONS.folder), workspace.root), workspace.description ? h('p', { class: 'workspace-note' }, workspace.description) : null),
-    h('ul', { class: 'workspace-stats', 'data-testid': 'workspace-stats' }, workspaceStats().map(([icon, label, value]) => stat(icon, label, value))),
+    h('ul', { class: 'workspace-stats', 'data-testid': 'workspace-stats' }, workspaceStats().map(([icon, label, value, attributes]) => stat(icon, label, value, attributes))),
     h('button', { type: 'button', class: 'icon-button', 'data-testid': 'edit-workspace', title: t('editWorkspace'), 'aria-label': t('editWorkspace'), onclick: (event) => openFormFrom(event.currentTarget, () => { state.workspaceForm = true; state.form = null; state.planForm = null; }) }, svgIcon(ICONS.edit)),
   );
 }
@@ -1246,21 +1252,56 @@ function statButton(attributes, name, ...text) {
   return h('button', { type: 'button', class: 'with-icon stat-button', ...attributes }, svgIcon(ICONS[name]), ...text);
 }
 
+/** A number of tokens as a line states it: whole below a thousand, in thousands up to one decimal below a million, in millions above. */
+function tokensText(count) {
+  if (count >= 1000000) return `${Math.round(count / 100000) / 10}M`;
+  if (count >= 1000) return `${Math.round(count / 100) / 10}k`;
+  return String(count);
+}
+
+/** A length of time in the usage of a row as a line states it: in seconds while it is under a minute — a turn of a few calls is short —, then as every length of time on the page. */
+function spanOf(ms) {
+  return ms < 60 * 1000 ? t('unitSeconds', { seconds: Math.round(ms / 1000) }) : durationText(ms / HOUR_MS);
+}
+
+/**
+ * The usage of an entry for the line of its row — its tokens with the two
+ * ways of counting the hours of an agent, each named: the time of the work
+ * sessions, and the time the model calls took. The tokens are stated as a
+ * total; how much of the input came from the cache, how much of the output
+ * was reasoning, and how many turns and calls there were, stand in the
+ * description of the element.
+ */
+function usageCell(entry) {
+  const usage = entry.usage;
+  return h(
+    'span',
+    { class: 'with-icon usage-cell', 'data-testid': 'usage-cell', title: t('usageDetail', { turns: usage.turns, calls: usage.calls, input: usage.inputTokens, hit: usage.cacheHitTokens, miss: usage.cacheMissTokens, output: usage.outputTokens, thinking: usage.thinkingTokens }) },
+    svgIcon(ICONS.coins),
+    t('usageTokens', { tokens: tokensText(usage.inputTokens + usage.outputTokens) }),
+    h('span', { class: 'usage-part' }, t('usageWorked', { time: spanOf(entry.worked * HOUR_MS) })),
+    h('span', { class: 'usage-part' }, t('usageModel', { time: spanOf(usage.modelMs) })),
+  );
+}
+
 /**
  * What the tracking holds about an entry, for the line of its row — in the
  * style of the statistics of tasks and steps, before them: the estimate
  * and the time worked on it — a feature or a requirement states the totals
- * and the difference —, the work session that is open, the entries it
- * waits for — with their whole chain in place on request —, the mark of an
- * entry that can be started and the way to copy the command that claims
- * it, and the files linked to it, whose number leads to the reading view
- * where they are shown. Nothing for an entry none of this is known about.
+ * and the difference —, the usage of tokens and of the model calls when
+ * there is any, the work session that is open, the entries it waits for —
+ * with their whole chain in place on request —, the mark of an entry that
+ * can be started and the way to copy the command that claims it, and the
+ * files linked to it, whose number leads to the reading view where they are
+ * shown. Nothing for an entry none of this is known about.
  */
 function trackingOf(entry, level) {
   const whole = level === 'ft' || level === 'req';
   const parts = [];
   if (entry.estimate > 0) parts.push(h('span', { class: 'with-icon', 'data-testid': 'estimate' }, svgIcon(ICONS.clock), whole ? t('estimateTotal', { time: durationText(entry.estimate) }) : t('estimate', { time: durationText(entry.estimate) })));
-  if (entry.worked > 0) parts.push(h('span', { class: 'with-icon', 'data-testid': 'worked' }, svgIcon(ICONS.clock), t('worked', { time: durationText(entry.worked) })));
+  // An entry with usage states the time of its work sessions in the usage, named as such; the time worked stands alone only when there is no usage.
+  if (entry.usage?.turns > 0) parts.push(usageCell(entry));
+  else if (entry.worked > 0) parts.push(h('span', { class: 'with-icon', 'data-testid': 'worked' }, svgIcon(ICONS.clock), t('worked', { time: durationText(entry.worked) })));
   if (whole && entry.estimate > 0 && entry.worked > 0) {
     const difference = entry.worked - entry.estimate;
     parts.push(h('span', { class: 'with-icon', 'data-testid': 'deviation' }, t('deviation', { time: `${difference >= 0 ? '+' : '-'}${durationText(Math.abs(difference))}` })));
@@ -1708,7 +1749,7 @@ function detailView(requirement) {
         h('h1', {}, requirement.title ?? t('noTitle')),
         h('div', { class: `req-status status-${requirement.status}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
       ),
-      h('ul', { class: 'workspace-stats', 'data-testid': 'requirement-stats' }, requirementStats(requirement).map(([icon, label, value]) => stat(icon, label, value))),
+      h('ul', { class: 'workspace-stats', 'data-testid': 'requirement-stats' }, requirementStats(requirement).map(([icon, label, value, attributes]) => stat(icon, label, value, attributes))),
     ),
     // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
     requirementToolbar(requirement),

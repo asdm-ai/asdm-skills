@@ -3071,6 +3071,49 @@ input[type='checkbox'] {
   overflow-wrap: anywhere;
 }
 
+/* The usage of every turn of a session: one row for each turn — its number, its tokens, and how many calls it made, how long they took and what credit it was */
+.usage-turns {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+}
+
+.usage-turn {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+
+.usage-turn:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.usage-turn-number {
+  font-weight: 600;
+}
+
+/* A turn whose calls were not all read is marked, and the mark stands out */
+.usage-turn.is-incomplete .usage-turn-mark {
+  color: var(--failure);
+}
+
+/* The usage on the line of a row: the tokens, then the two ways of counting the hours of an agent, each named */
+.usage-cell {
+  gap: 6px;
+}
+
+.usage-part {
+  color: var(--text-2);
+}
+
+.usage-part + .usage-part::before {
+  content: '·';
+  margin-right: 6px;
+}
+
 /* The lines a document gained and lost */
 .diff-lines {
   margin: 2px 0 6px;

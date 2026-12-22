@@ -9,9 +9,10 @@ import test from 'node:test';
 import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
 import { AgentError } from '../scripts/lib/agent.mjs';
 import { setStatusOf } from '../scripts/lib/cli-status.mjs';
-import { changeRow, openDatabase } from '../scripts/lib/schema.mjs';
+import { changeRow, nowIso, openDatabase } from '../scripts/lib/schema.mjs';
 import { ensureDataIgnored } from '../scripts/lib/manifest.mjs';
 import { recordSession, verifyWrite } from '../scripts/lib/sessions.mjs';
+import { noteFailure, writeTurn } from '../scripts/lib/usage.mjs';
 import { AGENT_DEFAULTS, openWorkspace } from '../scripts/lib/workspace.mjs';
 import { AGENT_OF_TESTS, call, HOTFIX_RECORD, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
@@ -37,7 +38,7 @@ const TOKEN = 'test-token-of-the-board';
 
 /** An entry of the tree without what the tracking holds about it — and without the keys named —: what the entry is. */
 function withoutTracking(entry, keys = []) {
-  const { estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, work, files, fileCount, ...rest } = entry;
+  const { estimate, worked, usage, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, work, files, fileCount, ...rest } = entry;
   return Object.fromEntries(Object.entries(rest).filter(([key]) => !keys.includes(key)));
 }
 
@@ -197,7 +198,7 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
   const [requirement] = result.json.requirements;
   assert.equal(result.json.requirements.length, 1);
   assert.match(requirement.id, /^[0-9a-f-]{36}$/);
-  const { id, features, estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, work, files, fileCount, ...head } = requirement;
+  const { id, features, estimate, worked, usage, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, work, files, fileCount, ...head } = requirement;
   assert.deepEqual(head, {
     code: 'REQ001',
     status: 'todo',
@@ -215,6 +216,9 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
   });
   // What the tracking holds about an entry: no estimate and no work yet, no times, no period of its own, nothing it waits for, no work session open, and the files linked to it — the documents of the requirement and the feature document the Plan links to.
   assert.deepEqual([estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, work], [0, 0, null, null, null, { start: null, end: null, from: null }, [], false, null, null]);
+  // The usage of the requirement and of the entries under it: nothing yet — no turn, no tokens, no time of the model.
+  assert.deepEqual(usage, { turns: 0, calls: 0, inputTokens: 0, cacheHitTokens: 0, cacheMissTokens: 0, outputTokens: 0, thinkingTokens: 0, credit: null, modelMs: 0 });
+  assert.deepEqual(result.json.usage, usage);
   assert.deepEqual(files.map((file) => [file.path, file.type]), [
     ['.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', 'doc'],
     ['.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md', 'doc'],
@@ -849,7 +853,9 @@ test('活动中心：GET /api/sessions states the sessions in three groups with 
   assert.deepEqual([byDay.date, byDay.counts, byDay.groups.ended.map((session) => [session.code, session.detail.stages.length])], [earlier, { queued: 0, running: 2, ended: 1 }, [['STEP1.2.1', 0]]]);
   // A session as the page sees it states its entry, its action, how it ended and its details.
   const [success] = groups.ended;
-  assert.deepEqual(Object.keys(success).sort(), ['action', 'agentSessionId', 'attention', 'batchId', 'code', 'detail', 'endedAt', 'group', 'id', 'itemId', 'kind', 'outcome', 'stage', 'startedAt', 'status']);
+  assert.deepEqual(Object.keys(success).sort(), ['action', 'agentSessionId', 'attention', 'batchId', 'code', 'detail', 'endedAt', 'group', 'id', 'itemId', 'kind', 'outcome', 'stage', 'startedAt', 'status', 'usage']);
+  // The usage of a session the fake agent answered: no turn was read, and the record of the conversation was not there to be read.
+  assert.deepEqual([success.usage.turns.length, success.usage.failure !== null], [0, false]);
   assert.deepEqual([success.code, success.kind, success.action, success.group, success.status, success.stage, success.outcome, success.batchId, success.agentSessionId, success.detail.stages[0].stage, typeof success.startedAt, typeof success.endedAt], ['TASK1.1', 'task', 'complete', 'status', 'ended', null, 'success', 'b-1', null, 'waiting', 'string', 'string']);
   // A day that is not a day is not a well formed request.
   assert.equal((await callApi(board, '/api/sessions?date=yesterday')).status, 400);
@@ -1059,4 +1065,45 @@ test('看板重启：the sessions a stopped board left behind are recorded as in
   assert.deepEqual([again.status, again.json.existing, again.json.session.id === assessing.id, again.json.session.status], [200, null, false, 'queued']);
   await until(() => second.sessions.get(again.json.session.id).stage === 'evaluating', 'the assessment of the new session');
   assert.equal(evaluate.calls.length, 2);
+});
+
+test('读取：GET /api/tree states the usage of every entry — its own and that of the entries under it, and for a requirement what counted for it alone — with the usage of the workspace, and GET /api/sessions the usage of every turn of a session or why it could not be read', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, workspace } = await setup(t);
+  const { db } = workspace;
+  // The entries are registered once the board kept the workspace in step.
+  await callApi(board, '/api/tree');
+  const entry = (code) => db.prepare('SELECT * FROM item WHERE code = ? AND deleted_at IS NULL').get(code);
+  const [requirement, task, step] = ['REQ001', 'TASK1.1', 'STEP1.1.1'].map(entry);
+  // A turn of a session the board started about TASK1.1 — not every call of it was read —, a turn of a conversation nobody started from the page that is attributed to a step of it, one counted for the requirement alone, and one counted for the workspace alone.
+  const at = nowIso();
+  const usage = (input, hit, output, ms) => ({ startedAt: at, endedAt: at, model: 'glm-5.4', modelCalls: 1, inputTokens: input, cacheHitTokens: hit, cacheMissTokens: input - hit, outputTokens: output, thinkingTokens: 10, credit: 1, modelMs: ms });
+  recordSession(db, { id: 'sess-usage', itemId: task.id, action: 'execute', status: 'ended', agentSessionId: 'agent-usage', startedAt: at, endedAt: at, detail: { outcome: 'success' } });
+  writeTurn(db, { itemId: task.id, rootId: requirement.id, sessionId: 'sess-usage', agentSessionId: 'agent-usage', requestId: 'turn-1', turn: 1, source: 'ui-agent', complete: false, ...usage(3000, 2000, 300, 180000) });
+  writeTurn(db, { itemId: step.id, rootId: requirement.id, agentSessionId: 'ide-1', requestId: 'turn-1', turn: 1, source: 'cli', ...usage(1000, 800, 100, 60000) });
+  writeTurn(db, { rootId: requirement.id, agentSessionId: 'ide-2', requestId: 'turn-1', turn: 1, source: 'cli', ...usage(500, 0, 50, 30000) });
+  writeTurn(db, { agentSessionId: 'ide-3', requestId: 'turn-1', turn: 1, source: 'cli', ...usage(200, 200, 20, 10000) });
+  const tree = (await callApi(board, '/api/tree')).json;
+  const flat = new Map();
+  for (const requirement of tree.requirements) {
+    flat.set(requirement.code, requirement);
+    for (const feature of requirement.features) for (const entry of [feature, ...feature.tasks.flatMap((task) => [task, ...task.steps])]) flat.set(entry.code, entry);
+    for (const entry of requirement.hotfixes.flatMap((entry) => [entry, ...entry.steps])) flat.set(entry.code, entry);
+  }
+  const of = (code) => flat.get(code).usage;
+  assert.deepEqual(of('STEP1.1.1'), { turns: 1, calls: 1, inputTokens: 1000, cacheHitTokens: 800, cacheMissTokens: 200, outputTokens: 100, thinkingTokens: 10, credit: 1, modelMs: 60000 });
+  // A task states its own usage and that of its steps; a requirement what was attributed to no entry of it as well; the workspace what counted for no requirement as well.
+  assert.deepEqual(of('TASK1.1'), { turns: 2, calls: 2, inputTokens: 4000, cacheHitTokens: 2800, cacheMissTokens: 1200, outputTokens: 400, thinkingTokens: 20, credit: 2, modelMs: 240000 });
+  assert.deepEqual(of('FT01'), { turns: 2, calls: 2, inputTokens: 4000, cacheHitTokens: 2800, cacheMissTokens: 1200, outputTokens: 400, thinkingTokens: 20, credit: 2, modelMs: 240000 });
+  assert.deepEqual(of('REQ001'), { turns: 3, calls: 3, inputTokens: 4500, cacheHitTokens: 2800, cacheMissTokens: 1700, outputTokens: 450, thinkingTokens: 30, credit: 3, modelMs: 270000 });
+  assert.deepEqual(tree.usage, { turns: 4, calls: 4, inputTokens: 4700, cacheHitTokens: 3000, cacheMissTokens: 1700, outputTokens: 470, thinkingTokens: 40, credit: 4, modelMs: 280000 });
+  assert.deepEqual(of('TASK1.2'), { turns: 0, calls: 0, inputTokens: 0, cacheHitTokens: 0, cacheMissTokens: 0, outputTokens: 0, thinkingTokens: 0, credit: null, modelMs: 0 });
+  // A session states the usage of each of its turns — as the board wrote them, with whether every call was read —, or why the usage of its conversation could not be read.
+  const sessions = (await callApi(board, '/api/sessions')).json;
+  const ended = sessions.groups.ended;
+  const read = ended.find((session) => session.id === 'sess-usage');
+  assert.deepEqual(read.usage, { turns: [{ turn: 1, startedAt: at, endedAt: at, model: 'glm-5.4', calls: 1, inputTokens: 3000, cacheHitTokens: 2000, cacheMissTokens: 1000, outputTokens: 300, thinkingTokens: 10, credit: 1, modelMs: 180000, complete: false }], failure: null });
+  recordSession(db, { id: 'sess-unread', itemId: task.id, action: 'start', status: 'ended', agentSessionId: 'agent-unread', startedAt: at, endedAt: at, detail: { outcome: 'success' } });
+  noteFailure(db, 'agent-unread', '/records/agent-unread.jsonl', 'there is no record file for the turn: /records/agent-unread.jsonl');
+  const unread = (await callApi(board, '/api/sessions')).json.groups.ended.find((session) => session.id === 'sess-unread');
+  assert.deepEqual(unread.usage, { turns: [], failure: 'there is no record file for the turn: /records/agent-unread.jsonl' });
 });

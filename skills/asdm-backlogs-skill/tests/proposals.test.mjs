@@ -145,8 +145,9 @@ test('分析依赖：an agent reads the document of the feature and proposes dep
   const again = await post(made, '/api/actions', { action: 'analyze-deps', code: 'FT02' });
   assert.deepEqual([again.json.existing, again.json.session.id], ['same', pending.id]);
   // The agent process was started with the tools that read and find alone and was asked once: with the document, where its two sections lie, the dependencies registered already, and the form of the answer.
+  // The agent process was started with the tools that read and find alone — keeping its conversation for the usage of the turn to be read — and was asked once: with the document, where its two sections lie, the dependencies registered already, and the form of the answer.
   const asked = made.report().turns[0].text;
-  assert.deepEqual(made.report().argv, ['--acp', '--permission-mode', 'bypassPermissions', '--model', AGENT_DEFAULTS.model, '--tools', 'Read,Glob,Grep', '--no-session-persistence']);
+  assert.deepEqual(made.report().argv, ['--acp', '--permission-mode', 'bypassPermissions', '--model', AGENT_DEFAULTS.model, '--tools', 'Read,Glob,Grep']);
   for (const part of ['动作：分析依赖', '条目：FT02 支付（特性）', `所在文档（相对工作区根目录）：.asdm/workspace/backlogs/REQ001/REQ001-FT02-pay.md`, '「前置依赖」所在行：第 5 行：无', '「前置条件」所在行：第 8 行：## 前置条件', '已登记的依赖（这个条目依赖的、以及依赖它的）：（无）', '"dependsOn"', 'FT01']) assert.ok(asked.includes(part), `the agent was not told ${part}`);
   // Nothing is written while the person has not confirmed.
   assert.deepEqual([made.dependencies(), read(files.beta) === BETA, read(files.alpha) === ALPHA], [['共 0 条依赖'], true, true]);
