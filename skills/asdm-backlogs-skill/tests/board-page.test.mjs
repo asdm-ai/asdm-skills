@@ -632,7 +632,7 @@ test('页面：the tree at the left of the document shows the entries or the fil
 
 test('页面：the document stands alone — the list of the files beside it is gone, and so is the list of the files under a row', () => {
   assert.doesNotMatch(source, /browser-split|is-browsing|fileList\(|file-list/);
-  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc: { path: 'a.md', kind: 'markdown', text: '' } }, renderMarkdown: () => ({ tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'ft', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, h: fakeH })();
+  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc: { path: 'a.md', kind: 'markdown', text: '' } }, renderMarkdown: () => ({ tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'ft', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
   assert.deepEqual(pane.children.map((child) => child.tag), ['header', 'article']);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   assert.doesNotMatch(style, /browser-split|is-browsing|\.file-list/);
@@ -959,6 +959,36 @@ test('页面：a picture and its text stand on one line — the title of a docum
   // The rules are read as they are written: a part is a row that centres what it holds.
   assert.ok(style.includes('.doc-title .code,\n.doc-title .doc-name {\n  display: inline-flex;\n  align-items: center;'), 'the code and the name of a document title do not centre their picture and their text');
   assert.ok(style.includes('.switch-label {\n  display: inline-flex;\n  align-items: center;'), 'the name of the switch does not centre its picture and its text');
+});
+
+test('页面：the three tools of the head of a document — to open it with the system application, to copy its path and to close it — keep their words while the document is wide enough and show their icon alone when it is narrow; each names itself to the page. The title keeps the name of the file while it has room for it, leaves it out when it has not, and cuts it off with an ellipsis in between', () => {
+  // Each tool is a button with its icon and its words; the words are the name and the tip of the button as well, so that the button is named when only its icon is shown.
+  const icons = { external: 'the icon of opening', copy: 'the icon of copying', close: 'the icon of closing' };
+  const docTool = vm.runInNewContext(`(${partOf('function docTool(testid, icon, key, onclick) {', '}')})`, { t: (key) => `words of ${key}`, h: fakeH, svgIcon: (icon) => ({ tag: 'svg', attrs: {}, children: [icon] }), ICONS: icons });
+  const drawn = (testid, icon, key) => {
+    const { tag, attrs, children } = docTool(testid, icon, key, () => {});
+    return JSON.parse(JSON.stringify([tag, attrs, children.map((child) => (typeof child === 'string' ? child : [child.tag, child.attrs.class, textOf(child)]))]));
+  };
+  assert.deepEqual(drawn('close-doc', 'close', 'closeDoc'), ['button', { type: 'button', class: 'link', 'data-testid': 'close-doc', title: 'words of closeDoc', 'aria-label': 'words of closeDoc' }, [['svg', null, 'the icon of closing'], ['span', 'doc-tool-text', 'words of closeDoc']]]);
+  // The head of the document holds the three of them, each doing what it names.
+  assert.match(partOf('function documentPane() {', '}'), /class: 'doc-tools' \},\s*docTool\('open-with-system', 'external', 'openWithSystem', \(\) => openPath\(doc\.path\)\),\s*docTool\('copy-path', 'copy', 'copyPath', \(\) => copyPath\(doc\.path\)\),\s*docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : backToList\(\)\)\),/);
+  // Whether the words are shown is decided by the width of the document, not by the width of the window alone — the tree at the left takes the width the user gave it. The document is a container; narrow, it leaves the words out. The pane of the requirements of a plan is a pane of the same class and is left out.
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.ok(style.includes('.doc-pane:not(.plan-requirements) {\n  container: document / inline-size;\n}'), 'the document is not a container of its own width');
+  const narrow = /@container document \(max-width: (\d+)px\) \{\n  \.doc-tools \.doc-tool-text \{\n    display: none;\n  \}\n\}/.exec(style);
+  assert.ok(narrow, 'the words of the tools are not left out when the document is narrow');
+  // A window of 1280 pixels leaves the document 710 pixels — the tree takes 300, the divider 6 and the outline 264 —; there the words are shown, as they were before.
+  assert.ok(Number(narrow[1]) < 1280 - 300 - 6 - 264, `the words are left out at ${narrow[1]} pixels, where a window of 1280 pixels still shows them`);
+  // A document as narrow as 320 pixels keeps less room at the sides of its head and between the title and the tools, so that the code of the entry still fits beside the three icons.
+  assert.ok(style.includes('@container document (max-width: 320px) {\n  .doc-head {\n    gap: 8px;\n    padding: 0 12px;\n  }\n}'), 'the head of a very narrow document does not keep less room at its sides');
+  // The title is a container of the room its tools leave: when that room is too narrow for the name of the file beside the code of the entry, the name is left out — whole, never as a sliver of its picture. A window of 1280 pixels leaves the title 150 pixels in either language, and the name is shown there.
+  assert.ok(style.includes('.doc-pane:not(.plan-requirements) .doc-title {\n  flex: 1 1 0;\n  overflow: hidden;\n  container: title / inline-size;\n}'), 'the title of a document is not a container of the room its tools leave');
+  const cramped = /@container title \(max-width: (\d+)px\) \{\n  \.doc-title \.doc-name \{\n    display: none;\n  \}\n\}/.exec(style);
+  assert.ok(cramped, 'the name of the file is not left out when the title is narrow');
+  assert.ok(Number(cramped[1]) < 150, `the name of the file is left out at ${cramped[1]} pixels, where a window of 1280 pixels still shows it`);
+  // The name of the file is cut off with an ellipsis when it does not fit: its words stand in a part of their own, for the row that centres the picture and the words does not cut its own text off with an ellipsis.
+  assert.match(partOf('function documentPane() {', '}'), /h\('span', \{ class: 'doc-name' \}, svgIcon\(ICONS\.file\), h\('span', \{ class: 'doc-name-text' \}, doc\.path\.split\('\/'\)\.pop\(\)\)\)/);
+  assert.ok(style.includes('.doc-name-text {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}'), 'the name of the file is not cut off with an ellipsis');
 });
 
 test('页面：the list of what can be started closes on a click anywhere else and on Escape, and hangs below its button without a style written into the page', () => {
