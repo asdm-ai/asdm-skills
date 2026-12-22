@@ -1441,6 +1441,11 @@ select {
   box-shadow: none;
 }
 
+/* The document is a container of its own width: whether the three tools of its head show their words is decided by the width of the document — it follows the window, the width of the tree at the left and whether the outline is folded —, not by the width of the window alone. The pane of the requirements of a plan is not a document and is left out. */
+.doc-pane:not(.plan-requirements) {
+  container: document / inline-size;
+}
+
 .doc-head {
   position: sticky;
   top: var(--compact-top, 0px);
@@ -1480,11 +1485,47 @@ select {
   white-space: nowrap;
 }
 
+/* The words of the name of the file stand in a part of their own, which cuts them off with an ellipsis: a row of inline-flex — made to centre the picture and the words — does not cut its own text off with an ellipsis */
+.doc-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The title of a document takes the room its tools leave — and clips what does not fit —, and is a container of that room: when the room is too narrow for the name of the file beside the code of the entry, the name is left out, for the code is what tells the entry apart. In a window of 1280 pixels the title keeps 150 pixels or more in either language, and the name is shown. */
+.doc-pane:not(.plan-requirements) .doc-title {
+  flex: 1 1 0;
+  overflow: hidden;
+  container: title / inline-size;
+}
+
+@container title (max-width: 129px) {
+  .doc-title .doc-name {
+    display: none;
+  }
+}
+
 .doc-tools {
   display: flex;
   flex: none;
   align-items: center;
   gap: 8px;
+}
+
+/* When the document is too narrow for the words of its three tools, each shows its icon alone — its tip names it —, so that the tools stay within the head of the document and do not run over the outline at the right. In a window of 1280 pixels the document keeps 710 pixels and the words are shown. */
+@container document (max-width: 640px) {
+  .doc-tools .doc-tool-text {
+    display: none;
+  }
+}
+
+/* A document as narrow as this has room for the code of its entry beside the three icons only when the head keeps less room at its sides and between the two */
+@container document (max-width: 320px) {
+  .doc-head {
+    gap: 8px;
+    padding: 0 12px;
+  }
 }
 
 /* The outline of the document at the right of the document: it sticks below the bar of the requirement while that bar is shown, as the tree of the entries does at the left */

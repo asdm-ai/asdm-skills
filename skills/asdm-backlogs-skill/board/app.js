@@ -2119,6 +2119,16 @@ async function loadPdf(doc) {
 }
 
 /**
+ * A tool of the head of a document: its icon and its words. The words are
+ * named to the page as well — as the name and the tip of the button —, for
+ * when the document is narrow the style sheet shows the icon alone.
+ */
+function docTool(testid, icon, key, onclick) {
+  const label = t(key);
+  return h('button', { type: 'button', class: 'link', 'data-testid': testid, title: label, 'aria-label': label, onclick }, svgIcon(ICONS[icon]), h('span', { class: 'doc-tool-text' }, label));
+}
+
+/**
  * The document at the right of the tree: the name of the file, the ways to
  * open it elsewhere or to copy its path, the way back to the list, and the
  * document itself — a Markdown document as rendered text, a text in a
@@ -2143,13 +2153,13 @@ function documentPane() {
     h(
       'header',
       { class: 'doc-head' },
-      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, svgIcon(ICONS[icon === 'home' ? 'file' : icon]), doc.code), h('span', { class: 'doc-name' }, svgIcon(ICONS.file), doc.path.split('/').pop()), h('span', { class: 'visually-hidden' }, t('document'))),
+      h('div', { class: 'doc-title' }, h('span', { class: 'code' }, svgIcon(ICONS[icon === 'home' ? 'file' : icon]), doc.code), h('span', { class: 'doc-name' }, svgIcon(ICONS.file), h('span', { class: 'doc-name-text' }, doc.path.split('/').pop())), h('span', { class: 'visually-hidden' }, t('document'))),
       h(
         'div',
         { class: 'doc-tools' },
-        h('button', { type: 'button', class: 'link', onclick: () => openPath(doc.path) }, svgIcon(ICONS.external), t('openWithSystem')),
-        h('button', { type: 'button', class: 'link', onclick: () => copyPath(doc.path) }, svgIcon(ICONS.copy), t('copyPath')),
-        h('button', { type: 'button', class: 'link', 'data-testid': 'close-doc', onclick: (event) => (isEcho(event) ? undefined : backToList()) }, svgIcon(ICONS.close), t('closeDoc')),
+        docTool('open-with-system', 'external', 'openWithSystem', () => openPath(doc.path)),
+        docTool('copy-path', 'copy', 'copyPath', () => copyPath(doc.path)),
+        docTool('close-doc', 'close', 'closeDoc', (event) => (isEcho(event) ? undefined : backToList())),
       ),
     ),
     article,
