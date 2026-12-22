@@ -334,6 +334,17 @@ test('起草文档：the request names what is to be drafted — the Hotfix reco
   for (const value of ['Have the agent execute', 'from the first step that is not completed', 'status <step code> done', 'What a person answered the last question: Use the first layout', 'stop and ask']) assert.ok(execute.includes(value), `the request does not say ${value}`);
 });
 
+test('交给 agent 执行：the request the agent receives names the script of the skill where it lies — a path that does not exist had the real command line look for the script itself (the rehearsal of REQ000 TASK4D.9)', { skip: NEEDS_SQLITE }, async (t) => {
+  const made = await setup(t, { turns: [{ text: '没有未完成的步骤' }] });
+  const session = made.start();
+  await made.ended(session.id);
+  const text = made.report().turns.map((turn) => turn.text).join('\n');
+  const named = /node (\S+asdm-backlogs\.mjs)/.exec(text)?.[1];
+  assert.ok(named !== undefined, 'the request does not name the script of the skill');
+  assert.ok(existsSync(named), `the request names a script that is not there: ${named}`);
+  assert.equal(realpathSync(named), realpathSync(SCRIPT));
+});
+
 test('起草文档：a draft of the Hotfix record has the agent write an entry into the record; once the session ended the entry is registered, and the result states the files that changed with the lines they gained and the entry the document gained', { skip: NEEDS_SQLITE }, async (t) => {
   const made = await setup(t, { turns: [{ toolCalls: [{ toolCallId: 'w-1', title: 'Write', kind: 'edit', input: { file_path: RECORD_PATH }, output: 'ok', write: { file: RECORD_PATH, text: HOTFIX_ENTRY, append: true } }] }] });
   // The record was changed before the session began — Git states it as changed already —; what the agent added is still told apart.

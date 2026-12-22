@@ -6,6 +6,35 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Added / 新增
+
+- The board has actions on the lines of the entries, in four kinds. What needs no agent is carried out at once: an entry of "What is next" is started — one or several at a time —, and an entry is paused, blocked with a reason, cancelled, or completed once everything under it is done. A status action that needs a judgement is assessed by an agent that only reads: to start an entry that is not ready, or to complete one with a step open, the agent states why and what it suggests — or proposes that the steps whose recorded results passed be checked first —, and a person confirms in the activity center or carries the session through with a reason. The proposal actions — "Analyze dependencies" and "Align progress" — have an agent read the documents and propose, and a person confirms before the server writes. With "Have the agent execute" and "Draft documents" the agent writes itself: it goes on from the first step that is not completed and the board checks whether the entry can be completed once it is done, or it drafts a Hotfix entry or the tasks and the steps of a feature (REQ000 FT04D).
+  看板的条目行上有动作，分四类。不经 agent 的立即执行：「下一步」里的条目直接开始（可以多选），暂停、带原因的阻塞、取消，以及下级都已完成时的完成。需要判断的状态动作交给只读的 agent 评估：条目还不可开始时的「开始」、还有步骤未完成时的「完成」，agent 说明原因与建议——或提议先勾选有通过的实测记录的步骤——，由人在活动中心里确认，或填写原因强制放行。提议动作——「分析依赖」与「对齐进度」——由 agent 读文档提出方案，人确认后服务端写入。「交给 agent 执行」与「起草文档」由 agent 自己写：从第一个未完成的步骤继续做，结束后看板核对条目能否完成；或起草 Hotfix 条目、特性的任务与步骤（REQ000 的 FT04D）。
+- The activity center — "Activity" at the top, `/activity` — lists the sessions of the board in three groups, queued, running and ended, with filters and a detail: what the agent concluded and why, the proposal to confirm or drop, the commands it ran with their output, the usage of every turn, the files that changed, the entries that were added and the result of the verification. A session that needs a person carries a mark. The group "Started outside the board" lists the entries that are in progress by a work session the command line started. A click on an action submits it at once; assessments run in parallel, the commits go one at a time, and an entry a session waits or runs on is locked together with the entries above and under it until the session ends or is cancelled (REQ000 FT04D).
+  活动中心——顶栏的「活动」，地址 `/activity`——把看板的会话分成排队中、执行中、已结束三组，可以筛选，点开有详情：agent 的结论与理由、可以确认或放弃的方案、执行过的命令与输出、每一轮的用量、改动的文件、新登记的条目与校验的结果。需要人处理的会话带标记。「看板之外发起的条目」一组列出命令行认领、仍在进行中的条目。点一下动作就立刻提交；评估并行进行，提交逐个进行；有会话在排队或执行的条目连同它的上级与下级被锁住，直到会话结束或被取消（REQ000 的 FT04D）。
+- "Copy the handover" on the line of an entry of "What is next" puts a complete prompt on the clipboard — it is shown on the page as well — that has a person's own agent work on the entry: claim it with `status <code> doing`, carry out the steps and record what they output, end with `status <code> done` and `sync`. The entry it claims appears under "Started outside the board" (REQ000 FT04D).
+  「下一步」里的条目行上有「复制交接指令」，把一段完整的提示词放进剪贴板（页面上也显示出来），交给自己的 agent 去做这个条目：先用 `status <编号> doing` 认领，按步骤执行并记录实测输出，以 `status <编号> done` 与 `sync` 结束。它认领的条目出现在「看板之外发起的条目」里（REQ000 的 FT04D）。
+- The usage of the tokens and the hours of the agents: every turn of an agent is kept in a `usage` table of the tracking store — read after each turn of a session the board started, and collected by `sync` for the conversations the board did not start, attributed by time —; the board shows it on the lines of the entries, in the statistics of a requirement and of a feature, and in the detail of a session; `asdm-backlogs usage export [--req REQnnn]` writes it as CSV (REQ000 FT04D).
+  token 用量与 agent 工时：agent 的每一轮记在跟踪库的 `usage` 表里——看板发起的会话在每一轮结束后读取，不经看板的会话由 `sync` 采集并按时间归属——；看板在条目行上、需求与特性的统计条里、会话的详情里显示它；`asdm-backlogs usage export [--req REQnnn]` 把它导出成 CSV（REQ000 的 FT04D）。
+- The command line records who brought a change about, where it came from and the session it belongs to — an agent in an IDE sets them through `ASDM_ACTOR`, `ASDM_SOURCE` and `CODEBUDDY_SESSION_ID` —, and the events of a block or a cancellation carry the reason a person stated (REQ000 FT04D).
+  命令行记下变迁的操作者、来源与所属的会话——IDE 里的 agent 经 `ASDM_ACTOR`、`ASDM_SOURCE` 与 `CODEBUDDY_SESSION_ID` 给出——；阻塞与取消的变迁带上人填写的原因（REQ000 的 FT04D）。
+
+### Changed / 变更
+
+- The table structure of the tracking store is version 5: the usage table travels with the ledger, and the sessions of the board and the progress of reading the usage stay local. A store of version 4 is brought to version 5 when a newer skill opens it for writing; the upgrade cannot be undone, and a skill of an earlier version cannot read the store from then on — merging, releasing and installing follow one another (REQ000 FT04D).
+  跟踪库的表结构是版本 5：用量表随账本同步，看板的会话与读取用量的进度只留在本地。版本 4 的库在新版本以可写方式打开时升到版本 5；升级不可撤销，此后旧版本的 skill 读不了它——合并、发布与安装要按顺序进行（REQ000 的 FT04D）。
+- Every write of a document or of the ledger takes the lock of the workspace, so that processes that write at once — the command line and the board — write one after the other and no change is lost; the claim of an entry is checked inside a transaction, so that of several processes that claim one entry at once exactly one succeeds (REQ000 FT04D).
+  每次写文档或账本都先取工作区的文件锁，同时写入的进程（命令行与看板）依次写入，改动不再丢失；认领条目的检查放进事务，多个进程同时认领同一个条目时恰好一个成功（REQ000 的 FT04D）。
+- The interface of the board that changed a status goes through the writing function of the command line: the rules of `status` hold on the board, a refusal states its reason, and a validation layer compares the document and the store and runs `check` after every commit (REQ000 FT04D).
+  看板修改状态的接口并入命令层的写入函数：`status` 的规则在看板上同样成立，被拒绝时写明原因，每次提交之后由校验层对照文档与跟踪库并运行 `check`（REQ000 的 FT04D）。
+
+### Fixed / 修复
+
+- The request the board makes of an agent that executes or drafts names the script of the skill where it lies (`scripts/asdm-backlogs.mjs`); the path was one directory too high, which had the real command line look for the script itself (REQ000 TASK4D.9).
+  看板发给执行与起草动作的 agent 的请求，写明 skill 入口脚本的实际位置（`scripts/asdm-backlogs.mjs`）；此前路径多了一级，真实的命令行因此要自己去找脚本（REQ000 的 TASK4D.9）。
+
 ## [0.1.20261221-1] - 2026-12-21
 
 ### Fixed / 修复

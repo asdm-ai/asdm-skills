@@ -1649,8 +1649,8 @@ export function executionWork(workspace, { env = process.env, start = startAgent
   const settings = agentSettings(workspace);
   // An execution takes as long as the agent keeps making progress: a turn of it is not held to the limit of a turn of an assessment.
   const turnTimeoutMs = countOf(settings.runTurnTimeoutMs, 30 * 60 * 1000);
-  // How the commands of the skill are run by the agent: the script of the skill the board itself runs from.
-  const command = `node ${fileURLToPath(new URL('../../asdm-backlogs.mjs', import.meta.url))}`;
+  // How the commands of the skill are run by the agent: the script of the skill the board itself runs from — `scripts/asdm-backlogs.mjs`, the directory above `scripts/lib/`. The rehearsal with the real command line (REQ000 TASK4D.9) found the path one directory too high, which had the agent look for the script itself.
+  const command = `node ${fileURLToPath(new URL('../asdm-backlogs.mjs', import.meta.url))}`;
   const asked = ASKED[lang] ?? ASKED['zh-CN'];
 
   /** What the request of an execution names: the entry with its title, its kind and its document; for the drafting of a Hotfix record the requirement and its record — `null` when there is none yet. */
