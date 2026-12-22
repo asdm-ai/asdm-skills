@@ -3,7 +3,7 @@
 // The ledger of the personal mode: the records of the tracking store as JSON Lines that travel through Git.
 import { columnsOf, getRow, insertRow, listRows, primaryKeyOf, RECORD_TABLES, replaceRow, transaction } from './schema.mjs';
 
-/** The tables the ledger holds: the ones whose records carry a revision number. */
+/** The tables the ledger holds: the ones whose records carry a revision number. The sessions the board starts (`session`) carry none: they stay in the local store, and a line that names their table is not read. */
 export const LEDGER_TABLES = [...RECORD_TABLES];
 
 // Items are applied from the top level down, so that a parent is in the store

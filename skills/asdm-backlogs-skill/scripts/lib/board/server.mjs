@@ -23,6 +23,7 @@ import { filesOf, isLfsPointer, typeOfFile } from '../files.mjs';
 import { readyEntries } from '../ready.mjs';
 import { OPEN_SESSION_LIMIT_MS } from '../tracking.mjs';
 import { titlesOf as titlesOfDocuments } from '../cli-inspect.mjs';
+import { createSessions, interruptSessions, SessionError, sessionView, sessionsOf } from '../sessions.mjs';
 import { openWorkspace, agentSettings, updateWorkspace, workspaceOf } from '../workspace.mjs';
 import { checkAgent, unavailableByHandshake } from '../agent.mjs';
 import { watchWorkspace } from './watch.mjs';
@@ -142,9 +143,10 @@ function sameSecret(given, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** The status and the message a failed call answers with: the error of the interface as it is, a command error as a request that is not well formed (400) or that cannot be carried out (409), anything else as a failure of the service (500). */
+/** The status and the message a failed call answers with: the error of the interface as it is, a request about a session or an entry that is not there (404), a command error as a request that is not well formed (400) or that cannot be carried out (409), anything else as a failure of the service (500). */
 function failure(error) {
   if (error instanceof HttpError) return { status: error.status, message: error.message };
+  if (error instanceof SessionError && ['E_NO_SESSION', 'E_NO_ENTRY'].includes(error.code)) return { status: 404, message: error.message };
   if (error instanceof CommandError) return { status: error.exitCode === 2 ? 400 : 409, message: error.message };
   return { status: 500, message: error?.message ?? String(error) };
 }
@@ -205,6 +207,25 @@ function labelOf(status, lang, kind = 'task') {
   return `${symbolOf(status, { todoSymbol: '⬜' })} ${wordsOf(status, lang, { kind })}`;
 }
 
+/** What happened to an entry last: the kind of the event, the statuses before and after, when, who brought it about, where it came from and the session it belongs to; `null` when nothing was recorded. */
+function lastEventOf(db, itemId) {
+  const event = db.prepare('SELECT kind, from_status, to_status, at, actor, source, session_id FROM event WHERE item_id = ? ORDER BY at DESC, rowid DESC LIMIT 1').get(itemId);
+  return event === undefined ? null : { kind: event.kind, fromStatus: event.from_status, toStatus: event.to_status, at: event.at, actor: event.actor, source: event.source, sessionId: event.session_id };
+}
+
+/** A work session that is open as the interface states it: when it began and how long it has been open, whether it is open for too long, who works, where the session came from, the session of the board or of an agent it belongs to, and what happened to the entry last. */
+function workView(db, session, at = Date.now()) {
+  const ms = at - new Date(session.started_at).getTime();
+  return { startedAt: session.started_at, hours: ms / HOUR_MS, overdue: ms > OPEN_SESSION_LIMIT_MS, actor: session.actor, source: session.source, sessionId: session.session_id, lastEvent: lastEventOf(db, session.item_id) };
+}
+
+/** The day of a time in the timezone of this machine, written `YYYY-MM-DD`. */
+function dayOf(value) {
+  const date = new Date(value);
+  const pad = (number) => String(number).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 /** `GET /api/tree`: the requirements with their features, tasks and steps, their Hotfix entries with the verification steps, the plan each requirement is in and its progress, after the workspace was kept in step; the problems the run found go along. */
 function tree(ctx) {
   const { db, root, paths, lang } = ctx.workspace;
@@ -252,6 +273,8 @@ function tree(ctx) {
       ready: WORK_KINDS.includes(item.kind) ? isReady(db, item) : false,
       // The work session that is open began then; the page counts the time from it.
       workStartedAt: open.length === 0 ? null : open.map((session) => session.started_at).sort()[0],
+      // The work session that is open — the one that began first when there are several —, with who works, where the session came from, the session it belongs to and what happened to the entry last.
+      work: open.length === 0 ? null : workView(db, open[0]),
       files: filesView(item),
       fileCount: filesView(item).length,
     };
@@ -310,11 +333,11 @@ function nextOf(workspace) {
   const plans = listBacklogs(db);
   return {
     next: readyEntries(db, { plans, titles: titlesOf(paths, root) }).map((entry) => ({ code: entry.code, title: entry.title, plan: entry.plan?.name ?? null, estimate: entry.estimate, depends: entry.depends.map((other) => other.code) })),
-    // A session that is open, with the time it began and the hours since then; a session open for more than a day is pointed out.
+    // A session that is open, with the time it began, the hours since then, who works, where it came from, the session it belongs to and what happened to the entry last; a session open for more than a day is pointed out.
     work: db
-      .prepare('SELECT work_log.started_at, item.code FROM work_log JOIN item ON item.id = work_log.item_id WHERE work_log.ended_at IS NULL AND item.deleted_at IS NULL ORDER BY work_log.started_at')
+      .prepare('SELECT work_log.*, item.code FROM work_log JOIN item ON item.id = work_log.item_id WHERE work_log.ended_at IS NULL AND item.deleted_at IS NULL ORDER BY work_log.started_at')
       .all()
-      .map((session) => ({ code: session.code, startedAt: session.started_at, hours: (Date.now() - new Date(session.started_at).getTime()) / HOUR_MS, overdue: Date.now() - new Date(session.started_at).getTime() > OPEN_SESSION_LIMIT_MS })),
+      .map((session) => ({ code: session.code, ...workView(db, session) })),
   };
 }
 
@@ -328,6 +351,101 @@ function nextEntries(ctx) {
 function workSessions(ctx) {
   syncWorkspace(ctx.workspace);
   return { work: nextOf(ctx.workspace).work };
+}
+
+/** The sessions of the activity center in its three groups: those that wait in the queue, those that run, and those that ended on the day `day` names. */
+function groupsOf(db, day) {
+  const all = sessionsOf(db).map((session) => sessionView(db, session));
+  return {
+    all,
+    queued: all.filter((session) => session.status === 'queued'),
+    running: all.filter((session) => session.status === 'running'),
+    ended: all.filter((session) => session.status === 'ended' && dayOf(session.endedAt) === day),
+  };
+}
+
+/**
+ * `GET /api/sessions[?date=YYYY-MM-DD]`: the sessions of the activity center
+ * in three groups — the ones that wait in the queue, the ones that run and
+ * the ones that ended on the day `date` names, today by default —, with the
+ * count of each group, how many sessions need a person whatever the day, how
+ * many sessions run at each stage with the limits they run under, the day
+ * the group of the ended ones states, and the days that hold sessions that
+ * ended, the latest first. The sessions are read from the store alone: the
+ * documents have no part in them.
+ */
+function sessionsList(ctx, url) {
+  const db = ctx.workspace.db;
+  const given = url.searchParams.get('date');
+  // A day is written YYYY-MM-DD and is a day of the calendar.
+  if (given !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(given) || Number.isNaN(new Date(`${given}T00:00:00`).getTime()) || dayOf(new Date(`${given}T00:00:00`)) !== given)) throw badRequest('date is a day, written as YYYY-MM-DD');
+  const day = given ?? dayOf(Date.now());
+  const { all, queued, running, ended } = groupsOf(db, day);
+  const at = (stage) => running.filter((session) => session.stage === stage).length;
+  return {
+    groups: { queued, running, ended },
+    counts: { queued: queued.length, running: running.length, ended: ended.length },
+    // What needs a person, whatever the day shown: a session that waits for a confirmation, one that was refused, one whose verification did not pass.
+    attention: all.filter((session) => session.attention).length,
+    concurrency: { evaluating: at('evaluating'), confirming: at('confirming'), committing: at('committing') + at('verifying'), executing: at('executing') },
+    limits: ctx.sessions.limits,
+    date: day,
+    days: [...new Set(all.filter((session) => session.status === 'ended').map((session) => dayOf(session.endedAt)))].sort().reverse(),
+  };
+}
+
+/**
+ * `POST /api/actions` `{ action, code, note?, reason?, batch?, req? }`: starts
+ * a session for an action on an entry, or leads to the session that is there
+ * for the entry already — the entry is locked while a session about it waits
+ * or runs. A request that is not well formed ends with 400, one that names no
+ * entry with 404, one that finds the queue full with 409. `req` names the
+ * requirement when a code is held by entries of several requirements.
+ */
+function triggerAction(ctx, body) {
+  // The workspace is kept in step first, as before every other write: an entry a document holds since the last read is found.
+  syncWorkspace(ctx.workspace);
+  const optional = (name) => (body[name] === undefined || body[name] === null ? null : textOf(body, name, { required: false }) ?? null);
+  return ctx.sessions.trigger({ action: textOf(body, 'action'), code: textOf(body, 'code'), req: optional('req') ?? undefined, note: optional('note'), reason: optional('reason'), batch: optional('batch') });
+}
+
+/** `POST /api/sessions/cancel` `{ id }` or `{ batch }`: cancels one session, or every session that waits or runs in a batch; one that is being committed is left alone and named in `kept`. */
+function cancelSessions(ctx, body) {
+  const one = body.id !== undefined && body.id !== null;
+  const many = body.batch !== undefined && body.batch !== null;
+  if (one === many) throw badRequest('name one session with id, or a batch with batch');
+  return one ? { session: ctx.sessions.cancel(textOf(body, 'id')) } : ctx.sessions.cancelBatch(textOf(body, 'batch'));
+}
+
+/** `POST /api/sessions/confirm` `{ id, decision, items?, reason? }`: answers a session that waits for a person — `execute` has the server carry it out, `drop` ends it as cancelled; `items` names the parts of a proposal the person selected. */
+function confirmSession(ctx, body) {
+  const items = body.items ?? null;
+  if (items !== null && (!Array.isArray(items) || !items.every((item) => Number.isInteger(item) && item >= 0))) throw badRequest('items names the parts of a proposal by their number');
+  return { session: ctx.sessions.confirm(textOf(body, 'id'), { decision: textOf(body, 'decision'), items, reason: textOf(body, 'reason', { required: false }) ?? null }) };
+}
+
+/**
+ * `GET /api/outside`: the entries that are in progress by a work session
+ * that came from the command line — started outside the board, by a person at
+ * a terminal or by the agent of an IDE —, grouped by the session the work
+ * session names; the work sessions that name none form the last group. Each
+ * entry states when the work began, who works, what happened to it last and
+ * its title. The group is read only and is not counted among the sessions of
+ * the activity center.
+ */
+function outsideEntries(ctx) {
+  const { db, root, paths } = ctx.workspace;
+  const titles = titlesOfDocuments(paths, root);
+  const sessions = db
+    .prepare("SELECT work_log.*, item.code, item.kind, item.path FROM work_log JOIN item ON item.id = work_log.item_id WHERE work_log.ended_at IS NULL AND work_log.source = 'cli' AND item.status = 'doing' AND item.deleted_at IS NULL ORDER BY work_log.started_at, work_log.rowid")
+    .all();
+  const groups = new Map();
+  for (const session of sessions) {
+    if (!groups.has(session.session_id)) groups.set(session.session_id, { sessionId: session.session_id, entries: [] });
+    groups.get(session.session_id).entries.push({ code: session.code, kind: session.kind, title: titles.get(`${session.path}|${session.code}`) ?? null, ...workView(db, session) });
+  }
+  const ordered = [...groups.values()];
+  return { groups: [...ordered.filter((group) => group.sessionId !== null), ...ordered.filter((group) => group.sessionId === null)], count: sessions.length };
 }
 
 /** The requirement a call names, after the workspace was kept in step; one that is not registered cannot be addressed. */
@@ -613,8 +731,14 @@ async function route(ctx, req, url) {
   if (key === 'GET /api/files') return filesIn(ctx, url);
   if (key === 'GET /api/next') return nextEntries(ctx);
   if (key === 'GET /api/work') return workSessions(ctx);
+  // The activity center: the sessions of the board, and the entries that are in progress from outside the board.
+  if (key === 'GET /api/sessions') return sessionsList(ctx, url);
+  if (key === 'GET /api/outside') return outsideEntries(ctx);
   const writes = {
     'POST /api/status': setStatus,
+    'POST /api/actions': triggerAction,
+    'POST /api/sessions/cancel': cancelSessions,
+    'POST /api/sessions/confirm': confirmSession,
     'POST /api/backlogs': createPlan,
     'POST /api/backlog': changePlan,
     'POST /api/backlog/delete': deletePlan,
@@ -638,20 +762,22 @@ function writeEvent(res, name, data) {
 
 /**
  * `GET /api/events`: the channel through which the service tells the page
- * that the files of the workspace changed. It is a connection that stays
- * open and carries messages one way — from the service to the page — in the
- * form of server-sent events; the access token is checked with it as with
- * every call, in the header `X-Board-Token`. The page reads it with `fetch`
- * rather than an `EventSource`, which cannot carry a header: the token never
- * stands in an address. The first message says that the channel is open; a
- * comment follows now and then, so that a connection that died is noticed.
+ * that the files of the workspace changed, or that a session of the board
+ * changed. It is a connection that stays open and carries messages one way —
+ * from the service to the page — in the form of server-sent events; the
+ * access token is checked with it as with every call, in the header
+ * `X-Board-Token`. The page reads it with `fetch` rather than an
+ * `EventSource`, which cannot carry a header: the token never stands in an
+ * address. The first message says that the channel is open, with how many
+ * changes of each kind came so far; a comment follows now and then, so that
+ * a connection that died is noticed.
  */
 function openEvents(ctx, res) {
   const stream = { res };
   ctx.streams.add(stream);
   res.on('close', () => ctx.streams.delete(stream));
   res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': 'text/event-stream; charset=utf-8', 'x-accel-buffering': 'no' });
-  writeEvent(res, 'ready', { changes: ctx.changes });
+  writeEvent(res, 'ready', { changes: ctx.changes, sessions: ctx.sessionChanges });
 }
 
 /** Tells every open channel that the files of the workspace changed; a channel that cannot be written to any more is dropped. */
@@ -659,6 +785,14 @@ function notify(ctx) {
   ctx.changes += 1;
   for (const stream of ctx.streams) {
     if (!writeEvent(stream.res, 'change', { changes: ctx.changes })) ctx.streams.delete(stream);
+  }
+}
+
+/** Tells every open channel that a session of the board changed — its stage or its end —; the page reads the sessions anew. A channel that cannot be written to any more is dropped. */
+function notifySession(ctx, session) {
+  ctx.sessionChanges += 1;
+  for (const stream of ctx.streams) {
+    if (!writeEvent(stream.res, 'session', { sessions: ctx.sessionChanges, id: session.id, status: session.status, stage: session.stage })) ctx.streams.delete(stream);
   }
 }
 
@@ -752,10 +886,12 @@ function openWithSystem(file) {
   });
 }
 
-/** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. The agent command line is checked when the service starts — `agentCheck` is the check, the one of the board by default —; `agentChecked` is settled once the check ended. */
-function createBoard(workspace, { token, openDocument, agentCheck = checkAgent }) {
+/** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. The agent command line is checked when the service starts — `agentCheck` is the check, the one of the board by default —; `agentChecked` is settled once the check ended. The sessions the board starts are made with `sessionHooks` — the work of a session, which the board leaves to what a later step connects unless a test puts its own in its place —, and every change of a session is told to the pages. */
+function createBoard(workspace, { token, openDocument, agentCheck = checkAgent, sessionHooks = {} }) {
   const settings = agentSettings(workspace);
-  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0, agent: { ...settings, available: null, version: null, reason: 'checking', detail: null } };
+  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0, sessionChanges: 0, agent: { ...settings, available: null, version: null, reason: 'checking', detail: null } };
+  // The sessions of the board: every change of one is told to the pages that are open.
+  ctx.sessions = createSessions(workspace, { ...sessionHooks, onChange: (session) => notifySession(ctx, session) });
   // Whether the command line is there is told to the interface once it is known; the board listens meanwhile.
   const agentChecked = Promise.resolve()
     .then(() => agentCheck(settings))
@@ -769,6 +905,8 @@ function createBoard(workspace, { token, openDocument, agentCheck = checkAgent }
     );
   return {
     agentChecked,
+    /** The sessions of the board — what `POST /api/actions` starts and the page reads with `GET /api/sessions`. */
+    sessions: ctx.sessions,
     /** States that the agent command line is not available after its handshake failed: perhaps nobody is logged in — the error is the one the command line gave. */
     agentUnavailable(error) {
       ctx.agent = { ...agentSettings(ctx.workspace), ...unavailableByHandshake(error) };
@@ -808,10 +946,15 @@ function createBoard(workspace, { token, openDocument, agentCheck = checkAgent }
  * command line is checked as the board starts — with `agentCheck`, the check
  * of the board unless a test puts its own in its place —; `agentChecked` is
  * settled once the check ended, and `agentUnavailable` states that a
- * handshake failed since.
+ * handshake failed since. `sessionHooks` is the work of the sessions the
+ * board starts, for a test that puts its own in the place of what the board
+ * connects. Stopping the board stops the work of every session that runs
+ * before anything else; the sessions stay as the store holds them.
  */
-export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, token = newToken(), tokenFile = null, openDocument = openWithSystem, agentCheck = checkAgent } = {}) {
-  const board = createBoard(workspace, { token, openDocument, agentCheck });
+export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, token = newToken(), tokenFile = null, openDocument = openWithSystem, agentCheck = checkAgent, sessionHooks = {} } = {}) {
+  // What a board that stopped left behind ends here: no session is carried on over a start.
+  interruptSessions(workspace);
+  const board = createBoard(workspace, { token, openDocument, agentCheck, sessionHooks });
   const server = createServer((req, res) => {
     board.handle(req, res).catch(() => sendJson(res, 500, { error: 'the call could not be carried out' }));
   });
@@ -851,8 +994,12 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
     agentChecked: board.agentChecked,
     /** States that the agent command line is not available after its handshake failed. */
     agentUnavailable: board.agentUnavailable,
+    /** The sessions of the board. */
+    sessions: board.sessions,
     close() {
       closing ??= (async () => {
+        // The work of the sessions stops first: nothing writes to the store after the board stopped.
+        board.sessions.stop();
         clearInterval(heartbeat);
         stopWatching();
         board.endChannels();

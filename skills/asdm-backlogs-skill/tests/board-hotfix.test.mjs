@@ -80,7 +80,7 @@ test('看板 Hotfix：the tree states the Hotfix entries of a requirement with t
   const [entry] = tree.json.requirements[0].hotfixes;
   assert.match(entry.id, /^[0-9a-f-]{36}$/);
   // What the tracking holds about the entry is stated apart from what the entry is.
-  const { id, steps, estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, files, fileCount, ...head } = entry;
+  const { id, steps, estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, work, files, fileCount, ...head } = entry;
   assert.deepEqual(head, { code: 'HOTFIX1', status: 'doing', symbol: '🔶', word: '修复中', title: '看板的列太窄', path: '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md', line: RECORD.split('\n').findIndex((line) => line.startsWith('## HOTFIX1')) + 1 });
   assert.deepEqual(
     steps.map((step) => [step.code, step.status, step.symbol, step.word, step.title, step.line]),

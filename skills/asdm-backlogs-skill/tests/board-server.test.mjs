@@ -7,10 +7,12 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
 import { AgentError } from '../scripts/lib/agent.mjs';
+import { setStatusOf } from '../scripts/lib/cli-status.mjs';
 import { changeRow, openDatabase } from '../scripts/lib/schema.mjs';
 import { ensureDataIgnored } from '../scripts/lib/manifest.mjs';
+import { recordSession } from '../scripts/lib/sessions.mjs';
 import { AGENT_DEFAULTS, openWorkspace } from '../scripts/lib/workspace.mjs';
-import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { AGENT_OF_TESTS, call, HOTFIX_RECORD, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
 const FEATURE = `# REQ001 特性 1：登录
 
@@ -34,7 +36,7 @@ const TOKEN = 'test-token-of-the-board';
 
 /** An entry of the tree without what the tracking holds about it — and without the keys named —: what the entry is. */
 function withoutTracking(entry, keys = []) {
-  const { estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, files, fileCount, ...rest } = entry;
+  const { estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, work, files, fileCount, ...rest } = entry;
   return Object.fromEntries(Object.entries(rest).filter(([key]) => !keys.includes(key)));
 }
 
@@ -42,9 +44,11 @@ function withoutTracking(entry, keys = []) {
  * A workspace in a temporary directory — initialized, with a requirement and
  * a feature document written by hand — and its board on a free port. The
  * board, the store and the directory close and go away when the test ends,
- * in that order.
+ * in that order. `sessionHooks` is the work of the sessions the board starts,
+ * and `agent` what the settings state in their `agent` group — the limits of
+ * the sessions.
  */
-async function setup(t, { start = true, agentCheck = AGENT_OF_TESTS } = {}) {
+async function setup(t, { start = true, agentCheck = AGENT_OF_TESTS, sessionHooks = {}, agent = {} } = {}) {
   const made = makeWorkspace();
   let workspace;
   let board;
@@ -61,8 +65,9 @@ async function setup(t, { start = true, agentCheck = AGENT_OF_TESTS } = {}) {
   writeFileSync(feature, FEATURE);
   const opened = [];
   workspace = openWorkspace({ cwd: made.root });
+  workspace.settings = { ...workspace.settings, agent };
   if (start) {
-    board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async (file) => (opened.push(file), true), agentCheck });
+    board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async (file) => (opened.push(file), true), agentCheck, sessionHooks });
   }
   return {
     root: made.root,
@@ -173,7 +178,7 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
   const [requirement] = result.json.requirements;
   assert.equal(result.json.requirements.length, 1);
   assert.match(requirement.id, /^[0-9a-f-]{36}$/);
-  const { id, features, estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, files, fileCount, ...head } = requirement;
+  const { id, features, estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, work, files, fileCount, ...head } = requirement;
   assert.deepEqual(head, {
     code: 'REQ001',
     status: 'todo',
@@ -189,8 +194,8 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     plan: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md',
     line: 1,
   });
-  // What the tracking holds about an entry: no estimate and no work yet, no times, no period of its own, nothing it waits for, and the files linked to it — the documents of the requirement and the feature document the Plan links to.
-  assert.deepEqual([estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt], [0, 0, null, null, null, { start: null, end: null, from: null }, [], false, null]);
+  // What the tracking holds about an entry: no estimate and no work yet, no times, no period of its own, nothing it waits for, no work session open, and the files linked to it — the documents of the requirement and the feature document the Plan links to.
+  assert.deepEqual([estimate, worked, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, work], [0, 0, null, null, null, { start: null, end: null, from: null }, [], false, null, null]);
   assert.deepEqual(files.map((file) => [file.path, file.type]), [
     ['.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', 'doc'],
     ['.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md', 'doc'],
@@ -650,4 +655,304 @@ test('检查：a command line that is not there is stated with the reason, and a
   assert.equal(failed.reason, 'handshake');
   assert.match(failed.detail, /Not logged in\. Run `codebuddy` to sign in\./);
   assert.equal(failed.model, 'glm-5.4');
+});
+
+// ---- The activity center: the sessions of the board and the entries in progress from outside the board
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Waits until `predicate` holds, for as long as `limit`; a wait that runs out fails the test. */
+async function until(predicate, what, limit = 5000) {
+  const end = Date.now() + limit;
+  while (!predicate()) {
+    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+    await sleep(10);
+  }
+}
+
+/** A hook of assessment that waits until the test lets it go with `release`; every call is listed with what it was given, and a call whose work is told to stop ends and waits no more. */
+function gate() {
+  const calls = [];
+  const waiting = [];
+  const hook = (session, context) => {
+    calls.push({ session, context });
+    return new Promise((resolve, reject) => {
+      const entry = { session, resolve };
+      context?.signal?.addEventListener('abort', () => {
+        const index = waiting.indexOf(entry);
+        if (index >= 0) waiting.splice(index, 1);
+        reject(context.signal.reason ?? new Error('the work was told to stop'));
+      });
+      waiting.push(entry);
+    });
+  };
+  hook.calls = calls;
+  hook.release = (code, answer = { conclusion: 'execute' }) => {
+    const index = code === undefined ? 0 : waiting.findIndex((entry) => entry.session.code === code);
+    assert.ok(index >= 0, `no call waits for ${code}`);
+    const [entry] = waiting.splice(index, 1);
+    entry.resolve(answer);
+  };
+  return hook;
+}
+
+const post = (board, path, body, options = {}) => callApi(board, path, { method: 'POST', body, ...options });
+const trigger = (board, body, options) => post(board, '/api/actions', body, options);
+
+/** Waits until the channel told `count` changes of sessions, for as long as `limit`. */
+async function sessionsTold(channel, count, limit = 3000) {
+  const end = Date.now() + limit;
+  while (channel.events.filter((event) => event === 'session').length < count) {
+    if (Date.now() > end) return false;
+    await sleep(10);
+  }
+  return true;
+}
+
+/** The day of a time in the timezone of this machine, written `YYYY-MM-DD`. */
+function dayOf(value) {
+  const date = new Date(value);
+  const pad = (number) => String(number).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+test('活动中心：GET /api/sessions states the sessions in three groups with their counts, what needs a person, the concurrency and the days of the history', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, workspace } = await setup(t);
+  const empty = (await callApi(board, '/api/sessions')).json;
+  const today = dayOf(Date.now());
+  assert.deepEqual([empty.groups, empty.counts, empty.attention, empty.concurrency, empty.date, empty.days, empty.limits], [{ queued: [], running: [], ended: [] }, { queued: 0, running: 0, ended: 0 }, 0, { evaluating: 0, confirming: 0, committing: 0, executing: 0 }, today, [], { evaluate: 3, run: 2, queue: 20 }]);
+  // The board has not read the workspace yet: the tree registers the entries the sessions are to be about.
+  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  // Sessions put into the store as a script does it: two that ended today, one that waits for a person, one that is being assessed, and one that ended on an earlier day.
+  const now = Date.now();
+  const minute = 60 * 1000;
+  const at = (ms) => new Date(ms).toISOString();
+  const entry = (code) => workspace.db.prepare('SELECT id FROM item WHERE code = ? AND deleted_at IS NULL').get(code).id;
+  recordSession(workspace.db, { itemId: entry('TASK1.1'), action: 'complete', status: 'ended', startedAt: at(now - 2 * minute), endedAt: at(now - minute), batchId: 'b-1', detail: { outcome: 'success', stages: [{ stage: 'waiting', at: at(now - 2 * minute) }] } });
+  recordSession(workspace.db, { itemId: entry('TASK1.2'), action: 'start', status: 'ended', startedAt: at(now - 2 * minute), endedAt: at(now - 30_000), detail: { outcome: 'rejected', conclusion: { conclusion: 'do_not_execute', reason: '上游未完成', suggestion: '先完成 TASK1.1' } } });
+  recordSession(workspace.db, { itemId: entry('STEP1.1.1'), action: 'review', status: 'running', stage: 'evaluating', startedAt: at(now - 20_000), detail: {} });
+  recordSession(workspace.db, { itemId: entry('STEP1.1.2'), action: 'analyze-dependencies', status: 'running', stage: 'confirming', batchId: 'b-1', startedAt: at(now - 20_000), detail: { conclusion: { proposal: [{ code: 'STEP1.1.1', status: 'done' }] } } });
+  recordSession(workspace.db, { itemId: entry('STEP1.2.1'), action: 'review', status: 'ended', startedAt: at(now - 24 * 60 * minute - 10 * minute), endedAt: at(now - 24 * 60 * minute - 5 * minute), detail: { outcome: 'success' } });
+  const { groups, counts, attention, concurrency, date, days } = (await callApi(board, '/api/sessions')).json;
+  // Two sessions need a person whatever the day shown: the one that waits for a confirmation and the one that was refused.
+  assert.deepEqual([counts, attention, concurrency, date], [{ queued: 0, running: 2, ended: 2 }, 2, { evaluating: 1, confirming: 1, committing: 0, executing: 0 }, today]);
+  // The sessions that ended on an earlier day are not in the group of today; the day they ended is offered for the history, after today.
+  const earlier = dayOf(now - 24 * 60 * minute - 5 * minute);
+  assert.notEqual(earlier, today);
+  assert.deepEqual(days, [today, earlier]);
+  assert.deepEqual([groups.queued.length, groups.running.map((session) => [session.code, session.action, session.stage, session.attention, session.group]), groups.ended.map((session) => [session.code, session.outcome, session.batchId, session.attention])], [0, [['STEP1.1.1', 'review', 'evaluating', false, 'status'], ['STEP1.1.2', 'analyze-dependencies', 'confirming', true, 'proposal']], [['TASK1.1', 'success', 'b-1', false], ['TASK1.2', 'rejected', null, true]]]);
+  const byDay = (await callApi(board, `/api/sessions?date=${earlier}`)).json;
+  assert.deepEqual([byDay.date, byDay.counts, byDay.groups.ended.map((session) => [session.code, session.detail.stages.length])], [earlier, { queued: 0, running: 2, ended: 1 }, [['STEP1.2.1', 0]]]);
+  // A session as the page sees it states its entry, its action, how it ended and its details.
+  const [success] = groups.ended;
+  assert.deepEqual(Object.keys(success).sort(), ['action', 'agentSessionId', 'attention', 'batchId', 'code', 'detail', 'endedAt', 'group', 'id', 'itemId', 'kind', 'outcome', 'stage', 'startedAt', 'status']);
+  assert.deepEqual([success.code, success.kind, success.action, success.group, success.status, success.stage, success.outcome, success.batchId, success.agentSessionId, success.detail.stages[0].stage, typeof success.startedAt, typeof success.endedAt], ['TASK1.1', 'task', 'complete', 'status', 'ended', null, 'success', 'b-1', null, 'waiting', 'string', 'string']);
+  // A day that is not a day is not a well formed request.
+  assert.equal((await callApi(board, '/api/sessions?date=yesterday')).status, 400);
+  assert.equal((await callApi(board, '/api/sessions?date=2026-13-45')).status, 400);
+});
+
+test('动作：POST /api/actions starts a session for an entry, which runs to its end with the work the board was given; the page follows it with GET /api/sessions', { skip: NEEDS_SQLITE }, async (t) => {  const calls = [];
+  const { board } = await setup(t, {
+    sessionHooks: {
+      evaluate: async (session) => (calls.push(['evaluate', session.code]), { conclusion: 'execute' }),
+      commit: async (session) => (calls.push(['commit', session.code]), { written: [session.code] }),
+      verify: async () => ({ ok: true }),
+    },
+  });
+  const started = await trigger(board, { action: 'complete', code: 'TASK1.1', note: '请核对步骤', batch: 'b-1' });
+  assert.equal(started.status, 200, started.text);
+  assert.deepEqual([started.json.existing, started.json.session.status, started.json.session.stage, started.json.session.code, started.json.session.batchId, started.json.session.detail.request], [null, 'queued', 'waiting', 'TASK1.1', 'b-1', { action: 'complete', code: 'TASK1.1', note: '请核对步骤', reason: null, batch: 'b-1' }]);
+  await until(() => calls.length === 2, 'the end of the session');
+  const { counts, groups } = (await callApi(board, '/api/sessions')).json;
+  assert.deepEqual([counts, groups.ended[0].outcome, groups.ended[0].detail.stages.map((stage) => stage.stage)], [{ queued: 0, running: 0, ended: 1 }, 'success', ['waiting', 'evaluating', 'committing', 'verifying']]);
+  assert.deepEqual(calls, [['evaluate', 'TASK1.1'], ['commit', 'TASK1.1']]);
+});
+
+test('动作：a request that is not well formed ends with 400, one that names no entry with 404, one that finds the queue full with 409; a locked entry leads to the session that locks it', { skip: NEEDS_SQLITE }, async (t) => {
+  const evaluate = gate();
+  const { board, suite, read, feature } = await setup(t, { sessionHooks: { evaluate }, agent: { evalConcurrency: 1, queueLimit: 1 } });
+  // A Hotfix record gives an entry that lies neither above nor under the tasks.
+  writeFileSync(join(suite, 'REQ001-Hotfix-demo.md'), HOTFIX_RECORD);
+  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  const first = (await trigger(board, { action: 'review', code: 'TASK1.1' })).json.session;
+  await until(() => board.sessions.get(first.id).stage === 'evaluating', 'the assessment');
+  const second = (await trigger(board, { action: 'review', code: 'TASK1.2' })).json.session;
+  assert.equal(second.status, 'queued');
+  // The queue holds one session, which is the limit: the next request is refused and nothing is recorded for it.
+  const full = await trigger(board, { action: 'review', code: 'HOTFIX1' });
+  assert.deepEqual([full.status, full.json.error], [409, '排队的会话已有 1 个，达到上限；先取消一些再触发']);
+  assert.equal(board.sessions.open().length, 2);
+  // A locked entry leads to the session that locks it: the same action on the same entry, another action, an entry under the session's entry, and the feature above it.
+  for (const [body, existing, id] of [
+    [{ action: 'review', code: 'TASK1.1' }, 'same', first.id],
+    [{ action: 'pause', code: 'TASK1.1' }, 'self', first.id],
+    [{ action: 'review', code: 'STEP1.1.1' }, 'ancestor', first.id],
+    [{ action: 'complete', code: 'FT01' }, 'descendant', first.id],
+    [{ action: 'review', code: 'STEP1.2.1' }, 'ancestor', second.id],
+  ]) {
+    const found = await trigger(board, body);
+    assert.deepEqual([found.status, found.json.existing, found.json.session.id], [200, existing, id], `${body.action} ${body.code}`);
+  }
+  assert.equal(board.sessions.open().length, 2);
+  // Not well formed: a request without an action or without a code, with an action that does not exist, with a field that is not text, or with a body that is not JSON.
+  for (const body of [{}, { code: 'TASK1.1' }, { action: 'review' }, { action: 'fly', code: 'TASK1.1' }, { action: 'review', code: '   ' }, { action: 'review', code: 'REQ001' }, { action: 'review', code: 'TASK1.1', batch: 7 }, { action: 'block', code: 'TASK1.1' }]) {
+    const refused = await trigger(board, body);
+    assert.equal(refused.status, 400, JSON.stringify(body));
+  }
+  assert.equal((await post(board, '/api/actions', 'not json')).status, 400);
+  // An entry that is not there.
+  const missing = await trigger(board, { action: 'review', code: 'TASK9.9' });
+  assert.deepEqual([missing.status, missing.json.error], [404, 'TASK9.9 is not registered in the tracking store; run `asdm-backlogs sync` first']);
+  // The token is checked as everywhere, and a write does not come from another site.
+  assert.equal((await trigger(board, { action: 'review', code: 'HOTFIX1' }, { token: null })).status, 403);
+  assert.equal((await trigger(board, { action: 'review', code: 'HOTFIX1' }, { token: 'another-token' })).status, 403);
+  assert.equal((await trigger(board, { action: 'review', code: 'HOTFIX1' }, { headers: { origin: 'http://evil.example' } })).status, 403);
+  assert.equal(board.sessions.open().length, 2);
+  assert.equal(read(feature), FEATURE);
+  evaluate.release('TASK1.1', { conclusion: 'do_not_execute' });
+  // The waiting session takes the place that came free.
+  await until(() => board.sessions.get(second.id).stage === 'evaluating', 'the second assessment');
+  evaluate.release('TASK1.2', { conclusion: 'do_not_execute' });
+});
+
+test('取消与确认：POST /api/sessions/cancel cancels one session or a batch, and POST /api/sessions/confirm answers a session that waits for a person', { skip: NEEDS_SQLITE }, async (t) => {
+  const evaluate = gate();
+  const committed = [];
+  const { board } = await setup(t, { sessionHooks: { evaluate, commit: async (session) => (committed.push(session.code), { written: [session.code] }), verify: async () => ({ ok: true }) } });
+  const assessing = (await trigger(board, { action: 'review', code: 'TASK1.1' })).json.session;
+  const waiting = (await trigger(board, { action: 'review', code: 'TASK1.2' })).json.session;
+  await until(() => board.sessions.get(assessing.id).stage === 'evaluating' && board.sessions.get(waiting.id).stage === 'evaluating', 'two assessments');
+  // One session is cancelled: it ends at once and its work is told to stop.
+  const cancelled = await post(board, '/api/sessions/cancel', { id: waiting.id });
+  assert.deepEqual([cancelled.status, cancelled.json.session.status, cancelled.json.session.outcome, evaluate.calls.find((call) => call.session.id === waiting.id).context.signal.aborted], [200, 'ended', 'cancelled', true]);
+  // The entry is free again: a session of a batch is started on an entry under it.
+  const batched = (await trigger(board, { action: 'review', code: 'STEP1.2.1', batch: 'b-9' })).json.session;
+  assert.equal(batched.status, 'queued');
+  await until(() => board.sessions.get(batched.id).stage === 'evaluating', 'the assessment of the batched session');
+  const together = await post(board, '/api/sessions/cancel', { batch: 'b-9' });
+  assert.deepEqual([together.status, together.json.cancelled.map((session) => session.id), together.json.kept, board.sessions.get(batched.id).outcome], [200, [batched.id], [], 'cancelled']);
+  // What cannot be cancelled or answered: a session that ended, one that is not there, a request that names neither a session nor a batch, or both.
+  assert.equal((await post(board, '/api/sessions/cancel', { id: waiting.id })).status, 409);
+  assert.equal((await post(board, '/api/sessions/cancel', { id: 'no-such-session' })).status, 404);
+  for (const body of [{}, { id: assessing.id, batch: 'b-9' }]) assert.equal((await post(board, '/api/sessions/cancel', body)).status, 400);
+  // The assessment leaves the decision to a person: dropping ends the session as cancelled.
+  evaluate.release('TASK1.1', { conclusion: 'needs_human', reason: 'STEP1.1.1 未勾选' });
+  await until(() => board.sessions.get(assessing.id).stage === 'confirming', 'the confirmation');
+  assert.equal((await callApi(board, '/api/sessions')).json.attention, 1);
+  assert.equal((await post(board, '/api/sessions/confirm', { id: assessing.id, decision: 'later' })).status, 400);
+  assert.equal((await post(board, '/api/sessions/confirm', { id: 'no-such-session', decision: 'execute' })).status, 404);
+  const dropped = await post(board, '/api/sessions/confirm', { id: assessing.id, decision: 'drop' });
+  assert.deepEqual([dropped.status, dropped.json.session.outcome, dropped.json.session.detail.decision.decision, committed], [200, 'cancelled', 'drop', []]);
+  assert.equal((await post(board, '/api/sessions/confirm', { id: assessing.id, decision: 'execute' })).status, 409);
+  // Confirmed, the session is carried out and verified.
+  const pending = (await trigger(board, { action: 'review', code: 'STEP1.2.1' })).json.session;
+  await until(() => board.sessions.get(pending.id).stage === 'evaluating', 'the assessment');
+  assert.equal((await post(board, '/api/sessions/confirm', { id: pending.id, decision: 'execute' })).status, 409);
+  evaluate.release('STEP1.2.1', { conclusion: 'execute', proposal: [{ code: 'STEP1.2.1', status: 'done' }, { code: 'STEP1.1.1', status: 'done' }] });
+  await until(() => board.sessions.get(pending.id).stage === 'confirming', 'the confirmation of the proposal');
+  assert.equal((await post(board, '/api/sessions/confirm', { id: pending.id, decision: 'execute', items: 'all' })).status, 400);
+  const confirmed = await post(board, '/api/sessions/confirm', { id: pending.id, decision: 'execute', items: [0], reason: '第二项还不成立' });
+  assert.deepEqual([confirmed.status, confirmed.json.session.stage, confirmed.json.session.detail.decision.items, confirmed.json.session.detail.decision.reason], [200, 'committing', [0], '第二项还不成立']);
+  await until(() => board.sessions.get(pending.id).status === 'ended', 'the end of the confirmed session');
+  assert.deepEqual([board.sessions.get(pending.id).outcome, committed], ['success', ['STEP1.2.1']]);
+});
+
+test('看板之外：GET /api/work, the tree and GET /api/outside state of every work session who works, where it came from, the session it belongs to and what happened to the entry last', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, root, suite } = await setup(t);
+  // A Hotfix entry gives a third entry in progress.
+  writeFileSync(join(suite, 'REQ001-Hotfix-demo.md'), HOTFIX_RECORD);
+  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  // From the board: the work session came from the board.
+  assert.equal((await setStatus(board, 'TASK1.1', 'doing')).status, 200);
+  // From the command line, by the agent of an IDE that names its session; and by hand at the terminal, naming none.
+  const outside = openWorkspace({ cwd: root });
+  try {
+    setStatusOf(outside, { code: 'TASK1.2', word: 'doing', sessionId: 'ide-session-1' });
+  } finally {
+    outside.close();
+  }
+  assert.equal((await call(root, ['work', 'start', 'HOTFIX1'])).code, 0);
+  const { work } = (await callApi(board, '/api/work')).json;
+  assert.deepEqual(
+    work.map((session) => [session.code, session.actor, session.source, session.sessionId, session.overdue, typeof session.hours, typeof session.startedAt]),
+    [['TASK1.1', 'human', 'board', null, false, 'number', 'string'], ['TASK1.2', 'agent', 'cli', 'ide-session-1', false, 'number', 'string'], ['HOTFIX1', 'agent', 'cli', null, false, 'number', 'string']],
+  );
+  // What happened to the entry last: the change of status for the tasks, the work session opened by hand for the Hotfix entry.
+  assert.deepEqual(
+    work.map((session) => [session.lastEvent.kind, session.lastEvent.toStatus, session.lastEvent.actor, session.lastEvent.source, session.lastEvent.sessionId, typeof session.lastEvent.at]),
+    [['status', 'doing', 'human', 'board', null, 'string'], ['status', 'doing', 'agent', 'cli', 'ide-session-1', 'string'], ['work', null, 'agent', 'cli', null, 'string']],
+  );
+  // The tree states the same of an entry in progress, and no work session for the others.
+  const tasks = (await callApi(board, '/api/tree')).json.requirements[0].features[0].tasks;
+  assert.deepEqual(
+    tasks.map((task) => [task.work.actor, task.work.source, task.work.sessionId, task.work.lastEvent.kind, task.work.startedAt === task.workStartedAt]),
+    [['human', 'board', null, 'status', true], ['agent', 'cli', 'ide-session-1', 'status', true]],
+  );
+  assert.deepEqual([tasks[0].steps.map((step) => step.work), tasks[0].steps[0].workStartedAt], [[null, null], null]);
+  // Outside the board: the entries in progress whose work session came from the command line, grouped by the session it names — the group that names none comes last.
+  const { groups, count } = (await callApi(board, '/api/outside')).json;
+  assert.deepEqual(
+    [count, groups.map((group) => [group.sessionId, group.entries.map((entry) => [entry.code, entry.kind, entry.title, entry.actor, entry.source, entry.sessionId, entry.startedAt === work.find((session) => session.code === entry.code).startedAt, entry.lastEvent.kind])])],
+    [2, [['ide-session-1', [['TASK1.2', 'task', '联调', 'agent', 'cli', 'ide-session-1', true, 'status']]], [null, [['HOTFIX1', 'hotfix', '看板的列太窄', 'agent', 'cli', null, true, 'work']]]]],
+  );
+  // An entry in progress from the board is not among them.
+  assert.equal(groups.some((group) => group.entries.some((entry) => entry.code === 'TASK1.1')), false);
+});
+
+test('通道：the channel tells the page of every change of a session — when it is requested, when its stage changes and when it ends', { skip: NEEDS_SQLITE }, async (t) => {
+  const evaluate = gate();
+  const { board } = await setup(t, { sessionHooks: { evaluate } });
+  const channel = openEvents(board);
+  t.after(channel.close);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(channel.events[0], 'ready');
+  const told = () => channel.events.filter((event) => event === 'session').length;
+  assert.equal(told(), 0);
+  const { session } = (await trigger(board, { action: 'review', code: 'TASK1.1' })).json;
+  // The request, then the assessment.
+  assert.equal(await sessionsTold(channel, 2), true, 'the channel tells of the session');
+  await post(board, '/api/sessions/cancel', { id: session.id });
+  assert.equal(await sessionsTold(channel, 3), true, 'the channel tells of the end of the session');
+  // The page reads the sessions anew: the one it was told of has ended.
+  assert.deepEqual((await callApi(board, '/api/sessions')).json.counts, { queued: 0, running: 0, ended: 1 });
+  assert.equal(evaluate.calls.length, 1);
+});
+
+test('看板重启：the sessions a stopped board left behind are recorded as interrupted when the board starts again, with the verification of their entries, and the entries can be triggered again', { skip: NEEDS_SQLITE }, async (t) => {
+  const evaluate = gate();
+  const held = await setup(t, { start: false, agent: { evalConcurrency: 1 } });
+  const boards = [];
+  t.after(async () => {
+    for (const running of boards) await running.close();
+  });
+  const start = async () => {
+    const running = await startBoard(held.workspace, { port: 0, token: TOKEN, openDocument: async () => true, agentCheck: AGENT_OF_TESTS, sessionHooks: { evaluate } });
+    boards.push(running);
+    return running;
+  };
+  const first = await start();
+  const assessing = (await trigger(first, { action: 'review', code: 'TASK1.1' })).json.session;
+  const waiting = (await trigger(first, { action: 'review', code: 'TASK1.2' })).json.session;
+  await until(() => first.sessions.get(assessing.id).stage === 'evaluating', 'the assessment');
+  assert.equal(first.sessions.get(waiting.id).status, 'queued');
+  // The board stops while one session waits and one runs: both stay as they are.
+  await first.close();
+  assert.deepEqual(
+    held.workspace.db.prepare('SELECT status, stage FROM session ORDER BY started_at, rowid').all().map((row) => ({ ...row })),
+    [{ status: 'running', stage: 'evaluating' }, { status: 'queued', stage: 'waiting' }],
+  );
+  // The board starts again: both sessions ended as interrupted, with the stage they were in and the verification of their entries.
+  const second = await start();
+  const { counts, groups } = (await callApi(second, '/api/sessions')).json;
+  assert.deepEqual(counts, { queued: 0, running: 0, ended: 2 });
+  assert.deepEqual(
+    groups.ended.map((session) => [session.id, session.outcome, session.attention, session.detail.interrupted.stage, session.detail.interrupted.verification.entry.consistent, session.detail.interrupted.verification.check.ok]),
+    [[assessing.id, 'interrupted', false, 'evaluating', true, true], [waiting.id, 'interrupted', false, 'waiting', true, true]],
+  );
+  // The entries are free: a request starts a new session, which the board that started carries on.
+  const again = await trigger(second, { action: 'review', code: 'TASK1.1' });
+  assert.deepEqual([again.status, again.json.existing, again.json.session.id === assessing.id, again.json.session.status], [200, null, false, 'queued']);
+  await until(() => second.sessions.get(again.json.session.id).stage === 'evaluating', 'the assessment of the new session');
+  assert.equal(evaluate.calls.length, 2);
 });

@@ -5,8 +5,10 @@ import { spawn } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { assignBacklog, createBacklog } from '../scripts/lib/backlogs.mjs';
+import { setStatusOf } from '../scripts/lib/cli-status.mjs';
 import { changeRow, insertRow, openDatabase } from '../scripts/lib/schema.mjs';
 import { changeStatus } from '../scripts/lib/tracking.mjs';
+import { openWorkspace } from '../scripts/lib/workspace.mjs';
 import { makeSuite, NEEDS_SQLITE } from './helpers.mjs';
 
 /** Changes the store of the suite through the library, as a command of an earlier version or a test does. */
@@ -169,6 +171,36 @@ test('变迁：the event of a change names the session and the reason the librar
   assert.deepEqual(events('TASK1.1').map((event) => [event.to_status, event.actor, event.source, event.session_id, event.reason]), [['blocked', 'human', 'ui-agent', 'sess-9', '等待接口就绪']]);
   edit(suite, (db) => changeStatus(db, suite.item('TASK1.1'), 'todo'));
   assert.deepEqual(events('TASK1.1').map((event) => [event.session_id, event.reason]), [['sess-9', '等待接口就绪'], [null, null]]);
+});
+
+test('工作时段：a work session names the session it belongs to — the session of the event it follows, and the one a caller states when it claims an entry nobody works on', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const work = (code) => suite.rows('work_log').filter((session) => session.item_id === suite.item(code).id);
+  // The session that opens with a change of status is the one of the event.
+  edit(suite, (db) => changeStatus(db, suite.item('TASK1.1'), 'doing', { actor: 'human', source: 'ui-agent', sessionId: 'sess-board-1' }));
+  assert.deepEqual(work('TASK1.1').map((session) => [session.actor, session.source, session.session_id, session.ended_at]), [['human', 'ui-agent', 'sess-board-1', null]]);
+  // The same through the function the command line and the board share.
+  const workspace = openWorkspace({ cwd: suite.root });
+  try {
+    setStatusOf(workspace, { code: 'TASK1.2', word: 'doing', actor: 'human', source: 'ui-agent', sessionId: 'sess-board-2' });
+  } finally {
+    workspace.close();
+  }
+  assert.deepEqual(work('TASK1.2').map((session) => [session.actor, session.source, session.session_id]), [['human', 'ui-agent', 'sess-board-2']]);
+  assert.deepEqual(suite.rows('event').filter((event) => event.kind === 'status' && event.to_status === 'doing').map((event) => event.session_id), ['sess-board-1', 'sess-board-2']);
+  // The claim of an entry in progress that nobody works on opens a work session that names the one the caller states; a session opened by hand names none.
+  await suite.run(['work', 'stop', 'TASK1.1']);
+  assert.deepEqual((await suite.run(['work', 'list', '--open'])).stdout.split('\n').map((line) => line.slice(0, 7)), ['TASK1.2', '共 1 个工作', '']);
+  const again = openWorkspace({ cwd: suite.root });
+  try {
+    setStatusOf(again, { code: 'TASK1.1', word: 'doing', sessionId: 'sess-board-3' });
+  } finally {
+    again.close();
+  }
+  assert.deepEqual(work('TASK1.1').map((session) => session.session_id), ['sess-board-1', 'sess-board-3']);
+  await suite.run(['work', 'stop', 'TASK1.1']);
+  assert.equal((await suite.run(['work', 'start', 'TASK1.1'])).code, 0);
+  assert.deepEqual(work('TASK1.1').map((session) => session.session_id), ['sess-board-1', 'sess-board-3', null]);
 });
 
 test('认领的检查：changeStatus reads what the store holds now — a caller that read the entry before it was claimed does not set it in progress again', { skip: NEEDS_SQLITE }, async (t) => {

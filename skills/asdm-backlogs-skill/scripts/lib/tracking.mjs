@@ -61,9 +61,9 @@ export function openSessions(db, itemId) {
   return db.prepare('SELECT * FROM work_log WHERE item_id = ? AND ended_at IS NULL ORDER BY started_at').all(itemId);
 }
 
-/** Opens a work session of an item and returns it. */
-export function openWork(db, itemId, { at = clock(), actor = 'agent', source = 'cli', note = '' } = {}) {
-  return insertRow(db, 'work_log', { id: newGuid(), item_id: itemId, actor, source, started_at: at, note });
+/** Opens a work session of an item and returns it; `sessionId` names the session of the board or of an agent the work session belongs to, when there is one. */
+export function openWork(db, itemId, { at = clock(), actor = 'agent', source = 'cli', note = '', sessionId = null } = {}) {
+  return insertRow(db, 'work_log', { id: newGuid(), item_id: itemId, actor, source, started_at: at, note, session_id: sessionId });
 }
 
 /** Ends every work session of an item that has not ended; a session that began after `at` ends when it began. Returns how many sessions were ended. */
@@ -108,7 +108,7 @@ export function changeStatus(db, item, status, { at = clock(), actor = 'agent', 
     if (status !== from) {
       if (status === 'doing') {
         if (current.started_at === null) changes.started_at = at;
-        if (openSessions(db, item.id).length === 0) openWork(db, item.id, { at, actor, source });
+        if (openSessions(db, item.id).length === 0) openWork(db, item.id, { at, actor, source, sessionId });
       } else if (from === 'doing') {
         closeWork(db, item.id, { at });
       }

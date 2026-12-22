@@ -158,7 +158,7 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
   let carried = refusal !== null;
   if (item.status === status) {
     // In progress once more while nobody works on the entry: a work session opens for the one who claims it.
-    openWork(db, item.id, { at, actor, source });
+    openWork(db, item.id, { at, actor, source, sessionId });
     recordEvent(db, { itemId: item.id, kind: 'work', at, actor, source, sessionId });
   } else {
     // The check of the claim is made inside the transaction of the store: an entry claimed while this command was on its way is not set in progress again.
@@ -166,7 +166,7 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
     if (changed === null) {
       // Only a caller that does not hold the lock of the workspace gets here: the rule is refused unless the status is carried through.
       if (!force) throw new CommandError(text.refused(item.code, label, refusalText('claimed', lang), text.carry));
-      openWork(db, item.id, { at, actor, source });
+      openWork(db, item.id, { at, actor, source, sessionId });
       recordEvent(db, { itemId: item.id, kind: 'work', at, actor, source, sessionId });
       carried = true;
     }

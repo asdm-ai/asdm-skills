@@ -80,7 +80,7 @@ test('语言：the language is written to the store and to the settings', { skip
   assert.equal(meta.lang, 'en-US');
   assert.equal(meta.mode, 'personal');
   assert.match(meta.backlogs_id, /^[0-9a-f-]{36}$/);
-  assert.equal(meta.schema_version, '4');
+  assert.equal(meta.schema_version, '5');
   assert.deepEqual(JSON.parse(readFileSync(join(root, '.asdm', 'workspace', '.data', 'settings.json'), 'utf8')), { lang: 'en-US', workspace: { name: basename(root), description: '' } });
   // The directory the skill is initialized in is recorded in the local store, and the workspace is shown with the name saved for it and that directory.
   assert.equal(meta.workspace_root, resolve(root));
