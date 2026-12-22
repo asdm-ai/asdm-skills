@@ -242,18 +242,25 @@ function objectOf(text) {
   }
 }
 
+/** The fields of a part of a proposal by the action it belongs to: a dependency an entry depends on another one for `analyze-dependencies`; a status for the status actions and for `align-progress`. */
+const PARTS = { 'analyze-dependencies': ['code', 'dependsOn'], 'align-progress': ['code', 'status'] };
+
 /**
  * The proposal an agent returns with its conclusion — what the server is to
- * write once a person confirms it: a list of `{ code, status }` —, or `null`
- * when the output holds no proposal that can be read. A proposal that is not
- * a list, and a part whose code or status is not text, give `null`.
+ * write once a person confirms it —, or `null` when the output holds no
+ * proposal that can be read. A proposal is a list of parts: `{ code, status }`
+ * — an entry and the status it is to take — for the status actions and for
+ * `align-progress`; `{ code, dependsOn }` — an entry and the entry it is to
+ * depend on — for `analyze-dependencies`. A proposal that is not a list, and
+ * a part whose two fields are not text, give `null`.
  */
-export function proposalOf(text) {
+export function proposalOf(text, action = null) {
   const value = objectOf(text);
   const proposal = value?.proposal;
   if (proposal === undefined || proposal === null) return null;
   if (!Array.isArray(proposal)) return null;
-  const parts = proposal.map((part) => (part !== null && typeof part === 'object' && typeof part.code === 'string' && typeof part.status === 'string' ? { code: part.code, status: part.status } : null));
+  const fields = PARTS[action] ?? PARTS['align-progress'];
+  const parts = proposal.map((part) => (part !== null && typeof part === 'object' && fields.every((field) => typeof part[field] === 'string') ? Object.fromEntries(fields.map((field) => [field, part[field]])) : null));
   return parts.includes(null) ? null : parts;
 }
 

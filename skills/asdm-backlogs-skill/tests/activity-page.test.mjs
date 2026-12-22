@@ -165,6 +165,8 @@ function drawn({ filters = {}, lang = 'zh-CN', sessions = SESSIONS, outside = OU
     force: note('force'),
     drop: note('drop'),
     completeUpstream: note('completeUpstream'),
+    confirmProposal: note('confirmProposal'),
+    dropProposal: note('dropProposal'),
     redraw: note('redraw'),
     setFilters: note('setFilters'),
     search: note('search'),
@@ -695,4 +697,92 @@ test('活动页：a session that ended as refused offers its three ways out on i
   // The look of the ways out and of the form is made with classes the style sheet knows.
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   for (const selector of ['.session-ways', '.session-ways .link', '.session-reason', '.session-reason input']) assert.ok(style.includes(`${selector} {`), `the style sheet has no rule for ${selector}`);
+});
+
+test('活动页：a session that waits for a person about a proposal shows it in the detail — every part with a box, ticked until the person unticks it — and the two ways to answer it go through the page', () => {
+  // A proposal of dependencies waits for a person, beside the proposal of statuses of the sessions above.
+  const deps = session('s-deps', 'i-task-2-1', 'analyze-dependencies', 'proposal', 'running', 'confirming', null, {
+    attention: true,
+    detail: { request: { action: 'analyze-dependencies', code: 'TASK2.1', note: null, reason: null, batch: null }, stages: [], conclusion: { conclusion: 'needs_human', reason: '文档写明的依赖', suggestion: '', proposal: [{ code: 'FT02', dependsOn: 'FT01' }, { code: 'TASK1.2', dependsOn: 'TASK1.1' }] }, outcome: null },
+  });
+  const sessions = { ...SESSIONS, groups: { ...SESSIONS.groups, running: [...SESSIONS.groups.running, deps] } };
+  // One activity center draws the detail again as the page does; what a person ticked stays with the center.
+  const { center, state, calls } = drawn({ filters: { session: 's-deps' }, sessions });
+  const detailOfView = (view) => byTestid(view, 'session-detail')[0];
+  const detail = detailOfView(center.view());
+  const shown = allOf(detail)
+    .filter((element) => element.tag === 'h3')
+    .map(textOf);
+  // The proposal stands under its own heading after the conclusion of the agent; a dependency and a status are each stated in words.
+  assert.deepEqual(shown.slice(0, 4), ['请求', '各阶段的时间', 'agent 的结论与理由', '提议的方案']);
+  const items = byTestid(detail, 'proposal-item');
+  assert.deepEqual(items.map((item) => [item.attrs['data-code'], item.attrs['data-index'], textOf(item)]), [['FT02', 0, 'FT02 依赖 FT01'], ['TASK1.2', 1, 'TASK1.2 依赖 TASK1.1']]);
+  assert.deepEqual(byTestid(detail, 'proposal-check').map((box) => box.attrs.checked), [true, true]);
+  const [confirm, drop] = [byTestid(detail, 'confirm-proposal')[0], byTestid(detail, 'drop-proposal')[0]];
+  assert.deepEqual([textOf(confirm), confirm.attrs.disabled === true, textOf(drop)], ['确认执行所选', false, '放弃']);
+  // Unticking a part leaves the way to carry the selected parts out open while another is ticked; the boxes of another session are not touched.
+  const button = { disabled: false };
+  byTestid(detail, 'proposal-check')[0].attrs.onchange({ target: { checked: false, closest: () => ({ querySelector: () => button }) } });
+  assert.equal(button.disabled, false);
+  state.activity.session = 's-confirm';
+  assert.deepEqual(byTestid(center.view(), 'proposal-check').map((box) => box.attrs.checked), [true]);
+  state.activity.session = 's-deps';
+  // Carrying the selected parts out asks the page with the numbers of the parts that are ticked; dropping asks the page to drop the proposal. Neither writes here.
+  confirm.attrs.onclick();
+  drop.attrs.onclick();
+  assert.deepEqual(plain(calls.splice(0).map((call) => (call[0] === 'confirmProposal' ? [call[0], call[1].id, call[2]] : [call[0], call[1].id]))), [['confirmProposal', 's-deps', [1]], ['dropProposal', 's-deps']]);
+  // Every box unticked closes the way until a box is ticked again — across the times the page draws the detail again; the ticks of a session go when it ended.
+  byTestid(detail, 'proposal-check')[1].attrs.onchange({ target: { checked: false, closest: () => ({ querySelector: () => button }) } });
+  assert.equal(button.disabled, true);
+  const again = center.view();
+  assert.equal(byTestid(again, 'confirm-proposal')[0].attrs.disabled, true);
+  byTestid(again, 'proposal-check')[0].attrs.onchange({ target: { checked: true, closest: () => ({ querySelector: () => button }) } });
+  assert.equal(button.disabled, false);
+  const ended = drawn({ filters: { session: 's-deps' }, sessions: { ...sessions, groups: { ...sessions.groups, running: [], ended: [{ ...deps, status: 'ended', outcome: 'success', attention: false, detail: { ...deps.detail, outcome: 'success' } }] } } }).view;
+  assert.equal(byTestid(ended, 'proposal-item').length, 0);
+  // A session that is not waiting for a person shows no form.
+  const open = drawn({ filters: { session: 's-run' } }).view;
+  assert.deepEqual([byTestid(open, 'proposal-item').length, byTestid(open, 'confirm-proposal').length], [0, 0]);
+  // The page answers both through the interface of the board with a message; the activity center calls none of it itself, and opens no dialog.
+  assert.ok(page.includes(`const confirmProposal = (session, items) => perform(() => api('/sessions/confirm', { method: 'POST', body: { id: session.id, decision: 'execute', items } }), () => t('proposalSubmitted', { code: session.code }));`));
+  assert.ok(page.includes(`const dropProposal = (session) => perform(() => api('/sessions/confirm', { method: 'POST', body: { id: session.id, decision: 'drop' } }), () => t('proposalDropped', { code: session.code }));`));
+  assert.ok(page.includes('completeUpstream, confirmProposal, dropProposal, setFilters'));
+  assert.equal(text('zh-CN')('proposalSubmitted', { code: 'TASK1.1' }), '已提交：确认执行 TASK1.1 的方案');
+  assert.equal(text('en-US')('proposalDropped', { code: 'TASK1.1' }), 'Submitted: drop the proposal on TASK1.1');
+  assert.equal(text('en-US')('proposalStatus', { code: 'TASK1.1', status: 'done' }), 'TASK1.1 becomes done');
+  const code = source
+    .split('\n')
+    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+    .join('\n');
+  assert.doesNotMatch(code, /showModal|dialog|modal|api\(|\/sessions\//);
+  // The look of the form is made with classes the style sheet knows.
+  const styleSheet = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  for (const selector of ['.proposal-list', '.proposal-item', '.proposal-part', '.proposal-actions', '.diff-list', '.diff-item', '.diff-item.is-refused']) assert.ok(styleSheet.includes(`${selector} {`), `the style sheet has no rule for ${selector}`);
+});
+
+/** The activity center drawn for the sessions given, with the session `id` selected; the view to look at. */
+function centerView(sessions, id) {
+  return drawn({ filters: { session: id }, sessions }).view;
+}
+
+test('活动页：the difference of a commit is shown line by line — what was written —, and what the rule refused stands under a heading of its own; a record of another shape is shown as it is', () => {
+  const aligned = session('s-aligned', 'i-task-1-1', 'align-progress', 'proposal', 'ended', null, 'success', {
+    detail: { request: { action: 'align-progress', code: 'TASK1.1' }, stages: [], decision: { by: 'human', decision: 'execute', items: [0, 1], reason: null, at: at(NOW - 10 * minute) }, diff: { items: [{ code: 'TASK1.1', status: 'done', before: 'doing', after: 'done', line: 'TASK1.1：🔶 进行中 → ✅ 已完成', changed: true }], refused: [{ code: 'TASK1.2', status: 'done', message: 'TASK1.2 不能设为 ✅ 已完成：它下面的条目还没有全部完成：STEP1.2.1' }] }, commit: { written: [{ code: 'TASK1.1', status: 'done', changed: true }] }, outcome: 'success' },
+  });
+  const sessions = { ...SESSIONS, groups: { ...SESSIONS.groups, ended: [...SESSIONS.groups.ended, aligned] } };
+  const detail = byTestid(centerView(sessions, 's-aligned'), 'session-detail')[0];
+  // The row of the session ended as a success, and its detail states what changed in the words of the command layer, with the part the rule refused apart from what was written.
+  const headings = allOf(detail)
+    .filter((element) => element.tag === 'h3')
+    .map(textOf);
+  assert.ok(headings.includes('前后差异'));
+  assert.deepEqual(byTestid(detail, 'diff-item').map((item) => [item.attrs['data-code'], textOf(item)]), [['TASK1.1', 'TASK1.1：🔶 进行中 → ✅ 已完成']]);
+  assert.deepEqual(byTestid(detail, 'diff-refused').map((item) => [item.attrs['data-code'], textOf(item)]), [['TASK1.2', 'TASK1.2 TASK1.2 不能设为 ✅ 已完成：它下面的条目还没有全部完成：STEP1.2.1']]);
+  assert.equal(textOf(byTestid(detail, 'diff-refused-title')[0]), '被硬规则拒绝的项');
+  // Nothing refused: no heading of what was refused.
+  const clean = { ...sessions, groups: { ...sessions.groups, ended: sessions.groups.ended.map((one) => (one.id === 's-aligned' ? { ...one, detail: { ...one.detail, diff: { ...one.detail.diff, refused: [] } } } : one)) } };
+  assert.equal(byTestid(centerView(clean, 's-aligned'), 'diff-refused-title').length, 0);
+  // A record of another shape — the files a session changed — is shown as it is.
+  assert.ok(textOf(byTestid(centerView(SESSIONS, 's-ok'), 'session-detail')[0]).includes('"diff"') === false);
+  assert.ok(textOf(byTestid(centerView(SESSIONS, 's-ok'), 'session-detail')[0]).includes('"files"'));
 });

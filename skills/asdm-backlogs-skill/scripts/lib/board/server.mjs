@@ -400,27 +400,33 @@ function sessionsList(ctx, url) {
  * that is there for the entry already — the entry is locked while a session
  * about it waits or runs. `analyze` asks an agent to look at an entry that
  * cannot be started: it is the action `start` handed to an agent, never the
- * fast lane. The answer of the fast lane is `{ direct, session: null,
- * existing: null }` with what the command layer wrote and its verification;
- * otherwise it is the session and `existing`. A request that is not well
- * formed ends with 400, one that names no entry with 404, one that finds the
- * queue full with 409, and one the rules of the command refuse with 409 and
- * nothing changed. `req` names the requirement when a code is held by entries
- * of several requirements.
+ * fast lane. `analyze-deps` is the proposal action
+ * `analyze-dependencies` — an agent reads the document of the feature and
+ * proposes dependencies, which a person confirms in the activity center
+ * before the server writes them. The answer of the fast lane is `{ direct,
+ * session: null, existing: null }` with what the command layer wrote and its
+ * verification; otherwise it is the session and `existing`. A request that is
+ * not well formed ends with 400, one that names no entry with 404, one that
+ * finds the queue full with 409, and one the rules of the command refuse
+ * with 409 and nothing changed. `req` names the requirement when a code is
+ * held by entries of several requirements.
  */
+// How the page names an action is not always how the list of actions names it: `analyze` asks an agent to look at an entry that cannot be started — the action `start` handed to an agent —, `analyze-deps` is the proposal action `analyze-dependencies`, and `align` is the proposal action `align-progress`.
+const NAMED_ON_PAGE = { analyze: 'start', 'analyze-deps': 'analyze-dependencies', align: 'align-progress' };
+
 function triggerAction(ctx, body) {
   // The workspace is kept in step first, as before every other write: an entry a document holds since the last read is found.
   syncWorkspace(ctx.workspace);
   const optional = (name) => (body[name] === undefined || body[name] === null ? null : textOf(body, name, { required: false }) ?? null);
-  const action = textOf(body, 'action');
-  const analyze = action === 'analyze';
+  const asked = textOf(body, 'action');
+  const action = NAMED_ON_PAGE[asked] ?? asked;
   // The fast lane: the write of the command layer with who brings a direct change about, and the verification of the validation layer.
   const direct = (item, definition) => {
     const writes = definition.direct.writes;
     const written = commitStatus(ctx.workspace, { code: item.code, req: optional('req') ?? undefined, word: writes.status, reason: writes.reason === 'input' ? (optional('reason') ?? optional('note')) ?? undefined : undefined, actor: writes.actor, source: writes.source });
     return { code: item.code, action, status: writes.status, changed: written.changed, line: written.line, verification: written.verification };
   };
-  const found = ctx.sessions.trigger({ action: analyze ? 'start' : action, code: textOf(body, 'code'), req: optional('req') ?? undefined, note: optional('note'), reason: optional('reason'), batch: optional('batch'), via: analyze ? 'analyze' : null, direct });
+  const found = ctx.sessions.trigger({ action, code: textOf(body, 'code'), req: optional('req') ?? undefined, note: optional('note'), reason: optional('reason'), batch: optional('batch'), via: asked === 'analyze' ? 'analyze' : null, direct });
   return found.direct !== undefined && found.session === null ? { direct: found.direct, session: null, existing: null } : found;
 }
 

@@ -1351,6 +1351,9 @@ function actionsOf(entry, level) {
   // To start is offered for an entry of the list "What is next" alone; any other entry that is not completed can be looked at by an agent.
   if (entry.ready) parts.push(button('start', 'play', t('actions.start')));
   else if (entry.status === 'todo' || entry.status === 'blocked') parts.push(button('analyze', 'code', t('analyze')));
+  // The proposal actions: the analysis of dependencies reads the document of a feature, so it stands on a feature that is not completed; the alignment of progress is for an entry in progress, whose steps may be ahead of its status.
+  if (level === 'ft' && entry.status !== 'done' && entry.status !== 'cancelled') parts.push(button('analyze-deps', 'list', t('actions.analyze-dependencies')));
+  if (entry.status === 'doing') parts.push(button('align', 'tag', t('actions.align-progress')));
   if (entry.status === 'todo' || entry.status === 'doing' || entry.status === 'blocked') parts.push(button('complete', 'check', t('actions.complete')));
   return parts;
 }
@@ -1358,8 +1361,11 @@ function actionsOf(entry, level) {
 /** Asks the board for a status action on an entry: one the board can carry out at once is done when the answer comes, any other starts a session an agent assesses. Either way a message says so, and the page is not covered by a dialog. */
 const triggerAction = (action, entry) => perform(() => api('/actions', { method: 'POST', body: { action, code: entry.code } }), (answer) => (answer.direct ? t('actionDone', { action: actionName(action), code: entry.code }) : t('actionSubmitted', { action: actionName(action), code: entry.code })));
 
+/** How the page names an action in a message: the actions of the list of actions by their name, and the two the page asks for under another name — the analysis an agent is asked for, and the analysis of dependencies. */
+const NAMED = { analyze: 'analyze', 'analyze-deps': 'analyze-dependencies', align: 'align-progress' };
+
 /** The name of an action as the page states it in a message: the analysis an agent is asked for, or the action of the list of actions. */
-const actionName = (action) => (action === 'analyze' ? t('analyze') : t(`actions.${action}`));
+const actionName = (action) => (NAMED[action] === 'analyze' ? t('analyze') : t(`actions.${NAMED[action] ?? action}`));
 
 /**
  * Starts the entries that were ticked in the list "What is next", one after
@@ -3294,6 +3300,12 @@ const dropSession = (session) => perform(() => api('/sessions/drop', { method: '
 /** Has the entries a refused session waits for completed first: a session of the action complete starts for each of them. */
 const completeUpstream = (session) => perform(() => api('/sessions/complete-upstream', { method: 'POST', body: { id: session.id } }), () => t('upstreamSubmitted', { code: session.code }));
 
+/** Carries the ticked parts of a proposal out: the server writes them through the command layer; `items` names the parts by their number. */
+const confirmProposal = (session, items) => perform(() => api('/sessions/confirm', { method: 'POST', body: { id: session.id, decision: 'execute', items } }), () => t('proposalSubmitted', { code: session.code }));
+
+/** Drops the proposal of a session that waits for a person: the session ends as cancelled and nothing is written. */
+const dropProposal = (session) => perform(() => api('/sessions/confirm', { method: 'POST', body: { id: session.id, decision: 'drop' } }), () => t('proposalDropped', { code: session.code }));
+
 /** Draws the part of the activity page that changes with the filters and with the sessions again. */
 function redrawActivityBody() {
   const body = main.querySelector('[data-testid=activity-body]');
@@ -3336,7 +3348,7 @@ async function setActivityFilters(patch, testid) {
 }
 
 /** The activity center, made with what the page gives it; the way to it from another page keeps the filters of the activity page. */
-const activity = createActivity({ state, h, t, svgIcon, ICONS, levelIcon, durationText, entryOf, openEntry: openEntryById, openOutside: openOutsideEntry, cancel: cancelSession, cancelBatch, force: forceSession, drop: dropSession, completeUpstream, setFilters: setActivityFilters, search: searchSessions, select: selectSession, redraw: redrawActivityBody, updateTimers: updateWorkTimers, open: () => navigate(activityAddress()) });
+const activity = createActivity({ state, h, t, svgIcon, ICONS, levelIcon, durationText, entryOf, openEntry: openEntryById, openOutside: openOutsideEntry, cancel: cancelSession, cancelBatch, force: forceSession, drop: dropSession, completeUpstream, confirmProposal, dropProposal, setFilters: setActivityFilters, search: searchSessions, select: selectSession, redraw: redrawActivityBody, updateTimers: updateWorkTimers, open: () => navigate(activityAddress()) });
 
 /** Starts the page: takes the token, reads the texts of the page in its language and the workspace, and draws it; without a token, or when the service does not answer, the page says so. */
 async function start() {

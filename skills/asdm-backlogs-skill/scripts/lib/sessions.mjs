@@ -2,16 +2,19 @@
 // Copyright (c) 2026 asdm.ai
 // The sessions the board starts for an agent. A session is one request a person made on the page — an action on an entry —, from the click to its end: it waits in the queue, an agent assesses it or carries it out, a person confirms what needs confirming, the server commits the change through the command layer, verifies it and ends the session. The sessions are recorded in the table `session` of the tracking store; they lock their entry and the entries above and under it while they wait or run, and the assessments, the executions and the commits each have a limit of how many may run at once. A status action the board can carry out at once takes the fast lane and is no session. The work of the status actions is here too: what an agent is asked with the facts of the entry, how the server writes through the command layer and verifies it — the validation layer —, and the three ways out of a session that ended as refused.
 import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { ACTIONS, CONCLUSIONS, parseConclusion, proposalOf } from './actions.mjs';
 import { startAgent } from './agent.mjs';
 import { check as checkCommand, titlesOf } from './cli-inspect.mjs';
-import { setStatusOf } from './cli-status.mjs';
+import { addDependency, listDependencies, readDependsLine, readPreconditionsHeading, wouldCircle } from './cli-dep.mjs';
+import { setStatusOf, statusNamed } from './cli-status.mjs';
+import { syncWorkspace } from './cli-sync.mjs';
 import { compareCodes } from './codes.mjs';
 import { findSuiteEntry, scanSuite } from './docs.mjs';
 import { CommandError } from './options.mjs';
-import { ancestorsOf, dependsOn, isBlocked, isReady, waitingFor, WORK_KINDS } from './ready.mjs';
+import { storePath } from './paths.mjs';
+import { ancestorsOf, dependsOn, isBlocked, isReady, upstreamOf, waitingFor, WORK_KINDS } from './ready.mjs';
 import { SESSION_STAGES, SESSION_STATUSES, changeRow, getRow, insertRow, newGuid, nowIso, transaction } from './schema.mjs';
 import { STEP_STATUSES, decideSync, wordsOf } from './status.mjs';
 import { childrenOf, estimateOf, openChildren, openSessions, resolveEntry, workedTotalMs, HOUR_MS } from './tracking.mjs';
@@ -263,45 +266,53 @@ export function gitChangesOf(workspace) {
 }
 
 /**
+ * What the validation layer states about the files of a commit: the files
+ * Git sees as changed beyond what it saw before the commit — `before` is what
+ * `gitChangesOf` stated then — lie among `documents` — paths relative to the
+ * root of the workspace — and the ledger; when the management area is not in
+ * a Git repository the check states that it could not be made.
+ */
+function filesBeyond(workspace, { before, documents = [], git = gitChangesOf }) {
+  const { root, paths } = workspace;
+  const after = git(workspace);
+  if (before === null || after === null) return { ok: null, verified: false, changed: [], outside: [], reason: 'not a Git repository' };
+  // Git names the real path of the repository; the files of the workspace are named from it the same way.
+  const real = realpathSync(root);
+  const expected = new Set([paths.ledger, ...documents.map((path) => join(root, path))].map((file) => relative(after.top, join(real, relative(root, file))).split(sep).join('/')));
+  const changed = after.changed.filter((path) => !before.changed.includes(path));
+  return { ok: changed.every((path) => expected.has(path)), verified: true, changed, outside: changed.filter((path) => !expected.has(path)) };
+}
+
+/**
  * The validation layer after a commit through the command layer, in the order
  * of the design. First the document and the tracking store are compared on
  * `item`: when they disagree the status is written once more with `write` —
  * the function of the command layer — and compared again; `sync` is not run,
  * for it would take the old status of the document over. Then the status is
  * the one expected, then `check` reports no problem, and last the files Git
- * sees as changed beyond what it saw before the commit — `before` is what
- * `gitChangesOf` stated then — lie among `documents` and the ledger; when the
- * management area is not in a Git repository the check states that it could
- * not be made. Nothing is undone when a check does not pass: the result is
+ * sees as changed beyond what it saw before the commit lie among `documents`
+ * and the ledger. Nothing is undone when a check does not pass: the result is
  * reported. Returns `ok` — whether every check passed, a check that could not
  * be made aside — and `checks` by name.
  */
 export function verifyWrite(workspace, { item, status, write, before, documents = [], check = checkCommand, git = gitChangesOf }) {
-  const { db, root, paths } = workspace;
+  const { db } = workspace;
   const checks = {};
   // What the document and the store stated when the entry was looked at first is kept; `after` states how they stand once the status was written again.
-  const found = verifiedEntry(db, root, item.id);
+  const found = verifiedEntry(db, workspace.root, item.id);
   let agreement = found;
   let rewritten = false;
   if (found.consistent === false) {
     write();
     rewritten = true;
-    agreement = verifiedEntry(db, root, item.id);
+    agreement = verifiedEntry(db, workspace.root, item.id);
   }
   checks.store = { ok: agreement.consistent === true, rewritten, how: found.how, document: found.document ?? null, store: found.store ?? found.status ?? null, ...(rewritten ? { after: agreement.how } : {}) };
   const now = getRow(db, 'item', item.id);
   checks.status = { ok: now?.status === status, expected: status, actual: now?.status ?? null };
   const report = checkedWorkspace(workspace, check);
   checks.check = { ok: report.ok, lines: report.lines, ...(report.error ? { error: report.error } : {}) };
-  const after = git(workspace);
-  if (before === null || after === null) checks.files = { ok: null, verified: false, changed: [], outside: [], reason: 'not a Git repository' };
-  else {
-    // Git names the real path of the repository; the files of the workspace are named from it the same way.
-    const real = realpathSync(root);
-    const expected = new Set([paths.ledger, ...documents.map((path) => join(root, path))].map((file) => relative(after.top, join(real, relative(root, file))).split(sep).join('/')));
-    const changed = after.changed.filter((path) => !before.changed.includes(path));
-    checks.files = { ok: changed.every((path) => expected.has(path)), verified: true, changed, outside: changed.filter((path) => !expected.has(path)) };
-  }
+  checks.files = filesBeyond(workspace, { before, documents, git });
   const failed = Object.entries(checks).filter(([, result]) => result.ok === false).map(([name]) => name);
   return { ok: failed.length === 0, checks, ...(failed.length > 0 ? { message: `the verification after the commit did not pass: ${failed.join(', ')}` } : {}) };
 }
@@ -658,7 +669,8 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
         const failure = failureOf(error, 'commit');
         return end(id, failure.outcome, { failure: failure.failure });
       }
-      const verifying = move(id, 'verifying', { commit: written ?? null });
+      // What the commit states as `diff` — what changed, before and after — stands at the top of the record, where the page shows it under its own heading.
+      const verifying = move(id, 'verifying', { commit: written ?? null, ...(written?.diff !== undefined ? { diff: written.diff } : {}) });
       const checks = await hooks.verify(sessionView(db, verifying), written);
       // A verification that did not pass ends the session as failed and needs a person: what was written stays, and is reported.
       if (checks?.ok === false) return end(id, 'failed', { checks, failure: { kind: 'verification', message: checks.message ?? 'the verification after the commit did not pass' } });
@@ -1006,20 +1018,29 @@ export function assessmentOf(lang, { action, via = null, note = null, facts }) {
 }
 
 /**
- * The work of the board for the status actions — the hooks the sessions of
- * the board run with unless a test puts its own in their place:
+ * The work of the board for the status actions and for the proposal actions
+ * — the hooks the sessions of the board run with unless a test puts its own
+ * in their place:
  *
  * - `evaluate` has an agent process assess the action: the process is started
  *   with the settings of the workspace, reads only — it gets the tools that
  *   read and find documents —, is asked once with the facts of the entry in
  *   the working language, and is ended once it answered; its conclusion is
- *   parsed, and what cannot be read ends the assessment without a conclusion;
+ *   parsed, and what cannot be read ends the assessment without a conclusion.
+ *   A proposal action is asked with where the two sections of the document
+ *   lie, and what it proposes is read in the shape of its action — a code
+ *   that is no entry, a dependency that would form a circle and a status that
+ *   is not one end the assessment as a failure; nothing to propose ends the
+ *   session as unnecessary;
  * - `commit` writes through the command layer with `setStatusOf` — the person
  *   on the page brings the change about, it comes from the agent set to work
  *   from the page, and the event names the session —, after the steps a person
  *   confirmed are written; a rule of the command that refuses the write ends
  *   the session as rejected with the message of the rule, so that the person
- *   can carry it through with a reason;
+ *   can carry it through with a reason. What a person confirmed of a proposal
+ *   is written part by part — a dependency with `addDependency`, a status
+ *   with `setStatusOf` — and what the rule refuses there is not forced and is
+ *   listed; the difference before and after is kept with the session;
  * - `verify` is the validation layer on what was written; an action that
  *   writes nothing is verified by the files Git sees alone.
  *
@@ -1042,35 +1063,189 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
     }
   }
 
+  /** The parts of the proposal of a session a person confirmed — the ones they ticked, every part when they named none. */
+  const confirmedOf = (session) => {
+    const proposal = session.detail.conclusion?.proposal ?? [];
+    const decision = session.detail.decision ?? null;
+    return (decision?.decision === 'execute' ? (decision.items ?? proposal.map((_, index) => index)) : []).map((index) => proposal[index]).filter((part) => part !== undefined);
+  };
+
+  /** What an entry waits for — the entries it depends on, directly or through others, that are neither completed nor cancelled. */
+  const waitingCodesOf = (entry) => waitingFor(db, entry).filter((other) => other.status !== 'done' && other.status !== 'cancelled').map((other) => other.code);
+
+  /** Whether an entry is one of the next ones; an entry that is not a task or a Hotfix entry never is. */
+  const readinessOf = (entry) => (WORK_KINDS.includes(entry.kind) ? isReady(db, entry) : null);
+
+  /**
+   * Writes the dependencies a person confirmed, one after the other through
+   * `addDependency` — the write of `dep add`, with the lock of the workspace —
+   * and verifies them: each one is in the store and `dep list` states it,
+   * `check` reports no problem, and the files Git sees as changed lie among
+   * the documents of the entries and the ledger. What the rule of the command
+   * refuses — a circle — is not forced and is listed. The difference states,
+   * for each dependency, what the entry waited for and whether it was one of
+   * the next ones before and after.
+   */
+  function commitDependencies(session, parts) {
+    const before = git(workspace);
+    const documents = new Set();
+    const items = [];
+    const refused = [];
+    for (const part of parts) {
+      const entry = resolveEntry(db, part.code);
+      const was = { waiting: waitingCodesOf(entry), ready: readinessOf(entry) };
+      try {
+        const { changed, line } = addDependency(workspace, { code: part.code, dependsOn: part.dependsOn });
+        documents.add(entry.path);
+        const now = getRow(db, 'item', entry.id);
+        items.push({ code: part.code, dependsOn: part.dependsOn, line, changed, waiting: { before: was.waiting, after: waitingCodesOf(now) }, ready: { before: was.ready, after: readinessOf(now) } });
+      } catch (error) {
+        if (!(error instanceof CommandError) || error.exitCode === 2) throw error;
+        refused.push({ code: part.code, dependsOn: part.dependsOn, message: error.message });
+      }
+    }
+    const listed = listDependencies(workspace);
+    const verification = verified([...documents], before, { store: { ok: items.every((item) => upstreamOf(db, resolveEntry(db, item.code).id).some((other) => other.code === item.dependsOn)), lines: listed } });
+    return { written: items.map(({ code, dependsOn, changed }) => ({ code, dependsOn, changed })), diff: { items, refused }, verification };
+  }
+
+  /**
+   * Writes the statuses a person confirmed, one after the other through
+   * `setStatusOf` — the person on the page brings the change about, it comes
+   * from the agent set to work from the page, and the event names the session
+   * —; what the rule of the command refuses is not forced and is listed. Once
+   * every status is written the workspace is synced once, so that the progress
+   * summary of the Plans follows. The verification is the validation layer
+   * on every entry written — its status, the agreement of its document and
+   * the store —, `check`, and the files, the Plans among them.
+   */
+  function commitStatuses(session, parts) {
+    const before = git(workspace);
+    const documents = new Set();
+    const items = [];
+    const refused = [];
+    const written = [];
+    for (const part of parts) {
+      const entry = resolveEntry(db, part.code);
+      try {
+        const result = setStatusOf(workspace, { code: part.code, word: part.status, actor: 'human', source: 'ui-agent', sessionId: session.id });
+        documents.add(entry.path);
+        written.push(entry);
+        items.push({ code: part.code, status: part.status, before: entry.status, after: getRow(db, 'item', entry.id).status, line: result.line, changed: result.changed });
+      } catch (error) {
+        if (!(error instanceof CommandError) || error.exitCode === 2) throw error;
+        refused.push({ code: part.code, status: part.status, message: error.message });
+      }
+    }
+    const report = syncWorkspace(workspace);
+    for (const entry of written) {
+      const requirement = getRow(db, 'item', entry.root_id);
+      try {
+        const suite = scanSuite(join(root, requirement.path));
+        if (suite.files.plan !== null) documents.add(storePath(root, join(suite.path, suite.files.plan)));
+      } catch {
+        // A suite that cannot be read states no Plan; what sync wrote is reported by the check of the files.
+      }
+    }
+    if (report.agents) documents.add(storePath(root, workspace.paths.agents));
+    const ids = items.map((item) => ({ item, id: resolveEntry(db, item.code).id }));
+    const verification = verified([...documents], before, {
+      status: { ok: ids.every(({ item, id }) => getRow(db, 'item', id).status === item.status) },
+      store: { ok: ids.every(({ id }) => verifiedEntry(db, root, id).consistent === true) },
+    });
+    return { written: items.map(({ code, status, changed }) => ({ code, status, changed })), diff: { items, refused }, verification };
+  }
+
+  /** The validation layer on what a proposal wrote: `own` names the checks that are the action's own, then `check`, then the files — which must lie among `documents` and the ledger. */
+  function verified(documents, before, own) {
+    const report = checkedWorkspace(workspace, check);
+    const checks = { ...own, check: { ok: report.ok, lines: report.lines, ...(report.error ? { error: report.error } : {}) }, files: filesBeyond(workspace, { before, documents, git }) };
+    const failed = Object.entries(checks).filter(([, result]) => result.ok === false).map(([name]) => name);
+    return { ok: failed.length === 0, checks, ...(failed.length > 0 ? { message: `the verification after the commit did not pass: ${failed.join(', ')}` } : {}) };
+  }
+
+  /** Why a proposal cannot be written as it stands — a code that is no entry, a dependency that would form a circle, a status that is not one —, or `null` when it can. */
+  function problemOf(action, parts) {
+    const text = PROPOSED[lang] ?? PROPOSED['zh-CN'];
+    const entryOf = (code) => {
+      try {
+        return resolveEntry(db, code);
+      } catch {
+        return undefined;
+      }
+    };
+    for (const part of parts) {
+      const item = entryOf(part.code);
+      if (item === undefined) return text.unknownCode(part.code);
+      if (action === 'analyze-dependencies') {
+        const other = entryOf(part.dependsOn);
+        if (other === undefined) return text.unknownCode(part.dependsOn);
+        if (item.id === other.id || wouldCircle(db, item, other)) return text.circle(item.code, other.code);
+      } else {
+        try {
+          statusNamed(part.status, lang, item.kind);
+        } catch {
+          return text.unknownStatus(part.code, part.status);
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Has an agent process — started with the settings of the workspace and
+   * reading only — answer one request, and ends it. A turn that did not end
+   * well states how the session ends instead of the turn.
+   */
+  async function ask(text, { signal, progress }) {
+    const agent = await start({ cwd: root, settings, readOnly: true, env });
+    try {
+      // A session that is cancelled or a board that stops ends the process; a turn that waits on it ends with it.
+      signal?.addEventListener('abort', () => agent.end().catch(() => {}), { once: true });
+      if (signal?.aborted) throw Object.assign(new Error('the work of the session was told to stop'), { stopped: true });
+      await agent.initialize();
+      const { sessionId: conversation } = await agent.newSession();
+      const turn = await agent.prompt(conversation, text);
+      progress({ agentSessionId: conversation, model: turn.model, tools: turn.toolCalls.map(({ title, kind, status }) => ({ title, kind, status })) });
+      if (turn.stopReason !== 'end_turn') {
+        const why = turn.timeout === 'no-progress' || turn.timeout === 'turn' ? 'timeout' : turn.stopReason === 'cancelled' ? 'cancelled' : 'other';
+        return { outcome: why === 'timeout' ? 'timeout' : 'failed', message: `${ASKED[lang]?.notReached[why] ?? why}${turn.text ? `: ${turn.text.slice(0, 500)}` : ''}` };
+      }
+      return { turn };
+    } finally {
+      await agent.end().catch(() => {});
+    }
+  }
+
   return {
     async evaluate(session, { signal, progress }) {
       const item = getRow(db, 'item', session.itemId);
       const request = session.detail.request ?? {};
       const facts = factsOf(db, root, item, { action: session.action, titles: titlesOf(workspace.paths, root) });
-      const text = assessmentOf(lang, { action: session.action, via: request.via ?? null, note: request.note, facts });
+      const proposal = ACTIONS[session.action]?.group === 'proposal';
+      const text = proposal ? proposalRequestOf(root, lang, { action: session.action, note: request.note, facts, current: listDependencies(workspace, { code: item.code }) }) : assessmentOf(lang, { action: session.action, via: request.via ?? null, note: request.note, facts });
       progress({ facts });
-      const agent = await start({ cwd: root, settings, readOnly: true, env });
-      try {
-        // A session that is cancelled or a board that stops ends the process; a turn that waits on it ends with it.
-        signal?.addEventListener('abort', () => agent.end().catch(() => {}), { once: true });
-        if (signal?.aborted) throw Object.assign(new Error('the work of the session was told to stop'), { stopped: true });
-        await agent.initialize();
-        const { sessionId: conversation } = await agent.newSession();
-        const turn = await agent.prompt(conversation, text);
-        progress({ agentSessionId: conversation, model: turn.model, tools: turn.toolCalls.map(({ title, kind, status }) => ({ title, kind, status })) });
-        if (turn.stopReason !== 'end_turn') {
-          const why = turn.timeout === 'no-progress' || turn.timeout === 'turn' ? 'timeout' : turn.stopReason === 'cancelled' ? 'cancelled' : 'other';
-          return { outcome: why === 'timeout' ? 'timeout' : 'failed', message: `${ASKED[lang]?.notReached[why] ?? why}${turn.text ? `: ${turn.text.slice(0, 500)}` : ''}` };
-        }
-        const conclusion = parseConclusion(turn.text);
-        if (conclusion === null) return { text: turn.text };
-        return { ...conclusion, proposal: proposalOf(turn.text) };
-      } finally {
-        await agent.end().catch(() => {});
-      }
+      const answered = await ask(text, { signal, progress });
+      if (answered.turn === undefined) return answered;
+      const conclusion = parseConclusion(answered.turn.text);
+      if (conclusion === null) return { text: answered.turn.text };
+      if (!proposal) return { ...conclusion, proposal: proposalOf(answered.turn.text) };
+      // A proposal the agent advises against waits for nobody; one it proposes has to be read, and every code it names has to be an entry.
+      if (conclusion.conclusion === 'do_not_execute') return conclusion;
+      const parts = proposalOf(answered.turn.text, session.action);
+      if (parts === null) return { outcome: 'failed', message: `${(PROPOSED[lang] ?? PROPOSED['zh-CN']).unreadable}: ${answered.turn.text.slice(0, 500)}`, text: answered.turn.text };
+      const problem = problemOf(session.action, parts);
+      if (problem !== null) return { outcome: 'failed', message: problem, text: answered.turn.text };
+      // Nothing to propose is nothing to do: the session ends as unnecessary and waits for nobody.
+      if (parts.length === 0) return { outcome: 'unnecessary' };
+      return { ...conclusion, proposal: parts };
     },
 
     async commit(session) {
+      if (ACTIONS[session.action]?.group === 'proposal') {
+        const parts = confirmedOf(session);
+        return session.action === 'analyze-dependencies' ? commitDependencies(session, parts) : commitStatuses(session, parts);
+      }
       const definition = ACTIONS[session.action];
       // What an assessed change writes: the status the action writes — directly or through an agent —, brought about by the person on the page and coming from the agent set to work from the page.
       const target = definition.agent?.writes?.status ?? definition.direct?.writes?.status;
@@ -1103,6 +1278,8 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
 
     async verify(session, committed) {
       const definition = ACTIONS[session.action];
+      // What a proposal wrote was verified as it was written, entry by entry.
+      if (definition.group === 'proposal') return committed?.verification ?? { ok: true };
       if (definition.verify.includes('status')) return committed?.verification ?? { ok: true };
       const after = git(workspace);
       if (committed?.before === null || after === null) return { ok: true, checks: { files: { ok: null, verified: false, reason: 'not a Git repository' } } };
@@ -1110,4 +1287,119 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
       return { ok: fresh.length === 0, checks: { files: { ok: fresh.length === 0, verified: true, changed: fresh, outside: fresh } } };
     },
   };
+}
+
+// ---- The proposal actions: what an agent is asked, and the structure of what it proposes
+
+/**
+ * What the board says to an agent about a proposal action, in the working
+ * languages: the two sections of the document the agent reads, the shape of
+ * the answer and its rules, and why a proposal cannot be written.
+ */
+const PROPOSED = {
+  'zh-CN': {
+    title: '你在处理看板上的一次提议动作。你只读取文档，不写入任何内容：你提出的方案由人确认之后，才由服务端经命令层写入。',
+    dependsLine: '「前置依赖」所在行',
+    preconditionsLine: '「前置条件」所在行',
+    line: (at, content) => `第 ${at} 行：${content}`,
+    noSection: '文档里没有这一节',
+    current: '已登记的依赖（这个条目依赖的、以及依赖它的）',
+    ask: {
+      'analyze-dependencies': '请读取这份文档的「前置依赖」与「前置条件」两节，整理出这个特性及其任务依赖的条目。只回答一个 JSON 对象，不要别的文字：',
+      'align-progress': '请读取这份文档，找出步骤的勾选与任务、特性的状态不一致的地方，给出每个条目应有的状态。只回答一个 JSON 对象，不要别的文字：',
+    },
+    shape: {
+      'analyze-dependencies': '{"conclusion": "needs_human" | "execute" | "do_not_execute", "reason": "原因", "suggestion": "建议", "proposal": [{"code": "FT02", "dependsOn": "FT01"}]}',
+      'align-progress': '{"conclusion": "needs_human" | "execute" | "do_not_execute", "reason": "原因", "suggestion": "建议", "proposal": [{"code": "TASK1.1", "status": "done"}]}',
+    },
+    rules: {
+      'analyze-dependencies': [
+        '方案由人确认后才写入，conclusion 填 needs_human；认为不应登记时填 do_not_execute，用 reason 说明。',
+        'proposal 的每一项是一条依赖：code 是依赖的条目，dependsOn 是它依赖的条目，两者都是跟踪库里登记的编号。',
+        '只提出「前置依赖」与「前置条件」两节里写明的依赖；已经登记的（见「已登记的依赖」）和会成环的不要提。',
+        '没有需要登记的依赖时，proposal 给空列表。',
+      ],
+      'align-progress': [
+        '方案由人确认后才写入，conclusion 填 needs_human；认为不应改动时填 do_not_execute，用 reason 说明。',
+        'proposal 的每一项是一个要改的状态：code 是条目，status 是目标状态（todo、doing、done、blocked、cancelled 之一，步骤只能是 todo 或 done）。',
+        '只提出文档与跟踪库里不一致的地方：步骤都已勾选而任务或特性没有标为完成；任务标了完成却有步骤未勾选。',
+        '没有不一致时，proposal 给空列表。',
+      ],
+    },
+    unreadable: 'agent 没有给出可以读取的方案',
+    unknownCode: (code) => `方案里的 ${code} 不是跟踪库里登记的条目`,
+    circle: (code, other) => `方案里的 ${code} 依赖 ${other} 会成环`,
+    unknownStatus: (code, status) => `方案里 ${code} 的状态「${status}」无法识别`,
+  },
+  'en-US': {
+    title: 'You are handling a proposal action a person triggered on the board. You read documents only and write nothing: what you propose is written by the server through the command layer once a person confirms it.',
+    dependsLine: 'Line "Depends on"',
+    preconditionsLine: 'Line "Preconditions"',
+    line: (at, content) => `line ${at}: ${content}`,
+    noSection: 'the document has no such section',
+    current: 'Registered dependencies (what the entry depends on, and what depends on it)',
+    ask: {
+      'analyze-dependencies': 'Read the sections "Depends on" and "Preconditions" of this document and work out what this feature and its tasks depend on. Answer with one JSON object and nothing else:',
+      'align-progress': 'Read this document, find where the check marks of the steps and the statuses of the tasks and of the feature are out of step, and state the status each entry should have. Answer with one JSON object and nothing else:',
+    },
+    shape: {
+      'analyze-dependencies': '{"conclusion": "needs_human" | "execute" | "do_not_execute", "reason": "why", "suggestion": "what to do instead", "proposal": [{"code": "FT02", "dependsOn": "FT01"}]}',
+      'align-progress': '{"conclusion": "needs_human" | "execute" | "do_not_execute", "reason": "why", "suggestion": "what to do instead", "proposal": [{"code": "TASK1.1", "status": "done"}]}',
+    },
+    rules: {
+      'analyze-dependencies': [
+        'Nothing is written before a person confirms the proposal, so conclusion is needs_human; when nothing is to be registered conclusion is do_not_execute and reason says why.',
+        'each part of proposal is one dependency: code is the entry that depends, dependsOn the entry it depends on; both are codes registered in the tracking store.',
+        'propose the dependencies the sections "Depends on" and "Preconditions" state alone; not those registered already (see the registered dependencies) and none that would form a circle.',
+        'when there is no dependency to register, proposal is an empty list.',
+      ],
+      'align-progress': [
+        'Nothing is written before a person confirms the proposal, so conclusion is needs_human; when nothing is to change conclusion is do_not_execute and reason says why.',
+        'each part of proposal is one status to write: code is the entry, status the status it is to take (one of todo, doing, done, blocked, cancelled; a step takes todo or done alone).',
+        'propose what is out of step between the document and the tracking store alone: steps all checked while their task or feature is not marked completed, and a task marked completed while a step is not checked.',
+        'when nothing is out of step, proposal is an empty list.',
+      ],
+    },
+    unreadable: 'the agent returned no proposal that can be read',
+    unknownCode: (code) => `the proposal names ${code}, which is not an entry of the tracking store`,
+    circle: (code, other) => `the proposal has ${code} depend on ${other}, which would form a circle`,
+    unknownStatus: (code, status) => `the status "${status}" the proposal gives ${code} is not a status`,
+  },
+};
+
+/**
+ * The request the board makes of an agent for a proposal action, in the
+ * working language: the action, the entry and its document, where the two
+ * sections the agent reads lie — by their line numbers, or that the document
+ * has none — with the dependencies registered already for `analyze-dependencies`,
+ * and the facts of the entry for `align-progress`; then the form of the answer
+ * and its rules. `current` is what `dep list` states for the entry.
+ */
+export function proposalRequestOf(root, lang, { action, note = null, facts, current = [] }) {
+  const text = PROPOSED[lang] ?? PROPOSED['zh-CN'];
+  const asked = ASKED[lang] ?? ASKED['zh-CN'];
+  const definition = ACTIONS[action];
+  const line = (label, value) => `${label}：${value}`;
+  let document = '';
+  try {
+    document = readFileSync(join(root, facts.path), 'utf8');
+  } catch {
+    // A document that cannot be read states no section; the agent is told where it lies.
+  }
+  const place = (section) => (section === null ? text.noSection : text.line(section.line, section.text));
+  const children = facts.children.map((child) => `[${child.status === 'done' ? 'x' : ' '}] ${child.code}${child.title ? ` ${child.title}` : ''}（${said(child.status, lang, child.kind)}）`).join('；');
+  return [
+    text.title,
+    '',
+    line(asked.action, definition.title[lang]),
+    line(asked.entry, `${facts.code}${facts.title ? ` ${facts.title}` : ''}（${asked.kinds[facts.kind] ?? facts.kind}）`),
+    line(asked.document, facts.path),
+    ...(action === 'analyze-dependencies'
+      ? [line(text.dependsLine, place(readDependsLine(document))), line(text.preconditionsLine, place(readPreconditionsHeading(document))), line(text.current, current.length === 0 ? asked.none : current.join('；')), ...(note !== null ? [line(asked.note, note)] : [])]
+      : [line(asked.status, said(facts.status, lang, facts.kind)), line(asked.note, note ?? asked.none), '', asked.facts, `- ${asked.children}：${facts.children.length === 0 ? asked.none : children}`, `- ${asked.upstream}：${facts.upstream.length === 0 ? asked.none : facts.upstream.map((entry) => entry.code).join('；')}`, `- ${asked.waiting}：${facts.waiting.length === 0 ? asked.none : facts.waiting.map((entry) => entry.code).join('；')}`]),
+    '',
+    text.ask[action],
+    text.shape[action],
+    ...text.rules[action].map((rule) => `- ${rule}`),
+  ].join('\n');
 }

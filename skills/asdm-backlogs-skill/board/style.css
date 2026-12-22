@@ -3245,3 +3245,44 @@ input[type='checkbox'] {
   color: var(--text);
   font: inherit;
 }
+
+/* The proposal of a session that waits for a person: one line per part with a box, and the two ways to answer it. */
+.proposal-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposal-item {
+  padding: 4px 0;
+}
+
+.proposal-part {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+/* What a commit changed: one line per part written; what the rule refused stands apart. */
+.diff-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diff-item {
+  padding: 2px 0;
+}
+
+.diff-item.is-refused {
+  color: var(--failure);
+}

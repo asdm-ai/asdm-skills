@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The activity center of the board — its third view, beside the plan page and the view of a requirement. It shows the sessions the board starts for an agent in three groups: the ones that wait in the queue, the ones that run and the ones that ended on the day shown. What needs a person is a mark on a session and a number at the top of the page; the filters and the search narrow the list; a click on a row shows the whole record of that session at the right; the days that hold ended sessions are the history; the entries that are in progress from outside the board stand in a group of their own and are not counted. The page is not built: the service hands this file out as it lies, and `app.js` imports it and gives it what it uses — the state of the page, the maker of elements, the texts and the icons. Nothing here writes a status: the one write is the cancellation of a session or of a batch, which goes through the interface of the board. Nothing opens a dialog: a click that writes is answered with a message, and a form that is being filled in is never drawn over.
+// The activity center of the board — its third view, beside the plan page and the view of a requirement. It shows the sessions the board starts for an agent in three groups: the ones that wait in the queue, the ones that run and the ones that ended on the day shown. What needs a person is a mark on a session and a number at the top of the page; the filters and the search narrow the list; a click on a row shows the whole record of that session at the right; the days that hold ended sessions are the history; the entries that are in progress from outside the board stand in a group of their own and are not counted. The page is not built: the service hands this file out as it lies, and `app.js` imports it and gives it what it uses — the state of the page, the maker of elements, the texts and the icons. Nothing here writes a status: the one write is the cancellation of a session or of a batch, which goes through the interface of the board; the answer to a proposal — to carry the ticked parts out, or to drop it — goes through the page as well. Nothing opens a dialog: a click that writes is answered with a message, and a form that is being filled in is never drawn over.
 
 /** The groups of the activity center, in the order they are shown. */
 export const GROUPS = ['queued', 'running', 'ended'];
@@ -106,16 +106,21 @@ const KNOWN = ['request', 'stages', 'conclusion', 'decision', 'failure', 'interr
  * `force(session, reason)` carries a session that was refused through after
  * all with the reason a person states, `drop(session)` leaves it refused and
  * `completeUpstream(session)` has the entries it waits for completed first;
+ * `confirmProposal(session, items)` has the server carry out the parts of a
+ * proposal the person ticked — their numbers — and `dropProposal(session)`
+ * drops the proposal;
  * `setFilters(patch, testid)` changes a filter, `search(text)` the search and
  * `select(id)` the session whose detail is open — `null` for none;
  * `redraw()` draws the part of the page that changes with the sessions again;
  * `updateTimers()` draws the time each running session took so far anew; and
  * `open()` goes to the activity page from another page of the board.
  */
-export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, durationText, entryOf, openEntry, openOutside, cancel, cancelBatch, force, drop, completeUpstream, setFilters, search, select, redraw, updateTimers, open }) {
+export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, durationText, entryOf, openEntry, openOutside, cancel, cancelBatch, force, drop, completeUpstream, confirmProposal, dropProposal, setFilters, search, select, redraw, updateTimers, open }) {
   const data = () => state.sessions ?? emptyData();
   const filters = () => state.activity;
   const every = () => [...data().groups.queued, ...data().groups.running, ...data().groups.ended];
+  /** The parts of a proposal a person ticked, by session: every part until they untick one; a session that ended is forgotten. */
+  const chosen = new Map();
 
   /** A text of the page, or `fallback` when no language holds it — the key comes back then. */
   const word = (key, fallback) => (t(key) === key ? fallback : t(key));
@@ -206,6 +211,8 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
   function row(session, position) {
     const found = entryOf(session.itemId);
     const at = stateOf(session);
+    // A session that ended takes no ticks any more.
+    if (session.status === 'ended') chosen.delete(session.id);
     const stage = session.status === 'ended' ? t('endedAtText', { time: timeText(session.endedAt) }) : session.status === 'queued' ? t('queuePosition', { position }) : word(`stages.${session.stage}`, session.stage ?? '');
     const choose = (event) => {
       event.stopPropagation();
@@ -303,6 +310,53 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
     return [pairs([[t('conclusion'), word(`conclusions.${value.conclusion}`, value.conclusion ?? '')], [t('conclusionReason'), value.reason], [t('conclusionSuggestion'), value.suggestion]]), value.proposal !== undefined && value.proposal !== null ? [h('h4', { class: 'detail-subhead' }, t('conclusionProposal')), json(value.proposal)] : null];
   }
 
+  /**
+   * The difference before and after a commit as the detail shows it: what was
+   * written, line by line — the line the command layer stated —, and what the
+   * rule refused under a heading of its own, with what the rule stated. A
+   * record of another shape is shown as it is.
+   */
+  function diffOf(diff) {
+    if (diff === null || typeof diff !== 'object' || !Array.isArray(diff.items)) return json(diff);
+    const refused = Array.isArray(diff.refused) ? diff.refused : [];
+    return [
+      diff.items.length > 0 ? h('ul', { class: 'diff-list' }, diff.items.map((item) => h('li', { class: 'diff-item', 'data-testid': 'diff-item', 'data-code': item?.code }, typeof item?.line === 'string' ? item.line : json(item)))) : null,
+      refused.length > 0 ? [h('h4', { class: 'detail-subhead', 'data-testid': 'diff-refused-title' }, t('diffRefused')), h('ul', { class: 'diff-list' }, refused.map((item) => h('li', { class: 'diff-item is-refused', 'data-testid': 'diff-refused', 'data-code': item?.code }, h('span', { class: 'code' }, item?.code ?? ''), ' ', item?.message ?? json(item))))] : null,
+    ];
+  }
+
+  /**
+   * The proposal of a session that waits for a person: every part with a box
+   * to tick — a dependency an entry is to depend on another one, or a status
+   * an entry is to take —, and the two ways to answer it. Every part is
+   * ticked until the person unticks it; carrying the selected parts out asks
+   * the page with their numbers, dropping asks the page to drop the session.
+   * Nothing here writes: both go through the page.
+   */
+  function proposalForm(session, proposal) {
+    let ticked = chosen.get(session.id);
+    if (ticked === undefined) {
+      ticked = new Set(proposal.map((_, index) => index));
+      chosen.set(session.id, ticked);
+    }
+    const part = (item) => (typeof item?.dependsOn === 'string' ? t('proposalDepends', { code: item.code, other: item.dependsOn }) : t('proposalStatus', { code: item?.code, status: word(`words.${item?.status}`, item?.status ?? '') }));
+    return [
+      h('ul', { class: 'proposal-list' }, proposal.map((item, index) => h('li', { class: 'proposal-item', 'data-testid': 'proposal-item', 'data-code': item?.code, 'data-index': index }, h('label', { class: 'proposal-part' }, h('input', { type: 'checkbox', 'data-testid': 'proposal-check', 'data-index': index, checked: ticked.has(index), onchange: (event) => {
+        if (event.target.checked) ticked.add(index);
+        else ticked.delete(index);
+        // The way to carry the parts out follows the boxes: it waits until at least one is ticked.
+        const button = event.target.closest('[data-testid=proposal-actions]')?.querySelector('[data-testid=confirm-proposal]');
+        if (button) button.disabled = ticked.size === 0;
+      } }), h('span', {}, part(item)))))),
+      h(
+        'div',
+        { class: 'proposal-actions', 'data-testid': 'proposal-actions' },
+        h('button', { type: 'button', class: 'btn', 'data-testid': 'confirm-proposal', disabled: ticked.size === 0, onclick: () => confirmProposal?.(session, [...ticked].sort((one, other) => one - other)) }, t('confirmProposal')),
+        h('button', { type: 'button', class: 'link', 'data-testid': 'drop-proposal', onclick: () => dropProposal?.(session) }, t('drop')),
+      ),
+    ];
+  }
+
   /** How many lines of the output of a command the detail shows; a longer output is shown by its end. */
   const OUTPUT_LINES = 20;
 
@@ -356,9 +410,11 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
       ),
       section(t('detailStages'), h('ol', { class: 'session-stages' }, (record.stages ?? []).map((stage) => h('li', {}, h('span', {}, word(`stages.${stage.stage}`, stage.stage ?? '')), h('time', { datetime: stage.at }, timeText(stage.at, true)))))),
       record.conclusion !== undefined ? section(t('detailConclusion'), conclusion(record.conclusion)) : null,
+      // A session that waits for a person about a proposal shows it to be ticked and answered.
+      session.status === 'running' && session.stage === 'confirming' && Array.isArray(record.conclusion?.proposal) && record.conclusion.proposal.length > 0 ? section(t('proposalTitle'), proposalForm(session, record.conclusion.proposal)) : null,
       record.decision !== undefined ? section(t('detailDecision'), pairs([[t('decision'), word(`decisions.${record.decision.decision}`, record.decision?.decision ?? '')], [t('decisionItems'), record.decision?.items], [t('decisionReason'), record.decision?.reason]])) : null,
       record.commands !== undefined ? section(t('detailCommands'), Array.isArray(record.commands) ? h('ol', { class: 'session-commands' }, record.commands.map(commandOf)) : json(record.commands)) : null,
-      record.diff !== undefined ? section(t('detailDiff'), json(record.diff)) : null,
+      record.diff !== undefined ? section(t('detailDiff'), diffOf(record.diff)) : null,
       record.verification !== undefined ? section(t('detailVerification'), json(record.verification)) : null,
       record.usage !== undefined ? section(t('detailUsage'), json(record.usage)) : null,
       record.failure !== undefined ? section(t('detailFailure'), json(record.failure)) : null,

@@ -602,9 +602,25 @@ test('页面：the line of a row offers the actions of an entry — to start it 
   assert.deepEqual(of({ code: 'TASK1.1', status: 'done', ready: false }), []);
   assert.deepEqual(of({ code: 'REQ001', status: 'todo' }, 'req'), []);
   assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step'), []);
+  // The proposal actions: the analysis of dependencies stands on a feature that is not completed; the alignment of progress on an entry in progress — a task or a feature —; a completed feature offers neither.
+  assert.deepEqual(of({ code: 'FT02', status: 'todo', ready: false }, 'ft'), [
+    ['action-button', 'analyze', 'FT02', null, null, 'analyze:'],
+    ['action-button', 'analyze-deps', 'FT02', null, null, 'actions.analyze-dependencies:'],
+    ['action-button', 'complete', 'FT02', null, null, 'actions.complete:'],
+  ]);
+  assert.deepEqual(of({ code: 'FT02', status: 'doing', ready: false }, 'ft'), [
+    ['action-button', 'analyze-deps', 'FT02', null, null, 'actions.analyze-dependencies:'],
+    ['action-button', 'align', 'FT02', null, null, 'actions.align-progress:'],
+    ['action-button', 'complete', 'FT02', null, null, 'actions.complete:'],
+  ]);
+  assert.deepEqual(of({ code: 'FT02', status: 'done', ready: false }, 'ft'), []);
+  assert.deepEqual(of({ code: 'TASK1.1', status: 'doing', ready: false }).map((part) => [part[1], part[5]]), [['align', 'actions.align-progress:'], ['complete', 'actions.complete:']]);
   // A click asks the page to trigger the action for the entry, and does not open the document of the entry.
   actionsOf({ code: 'TASK1.1', status: 'todo', ready: true })[0].attrs.onclick({ stopPropagation: () => calls.push('stop') });
   assert.deepEqual(calls.splice(0), ['stop', ['start', 'TASK1.1']]);
+  actionsOf({ code: 'FT02', status: 'todo', ready: false }, 'ft').find((part) => part.attrs['data-action'] === 'analyze-deps').attrs.onclick({ stopPropagation: () => calls.push('stop') });
+  actionsOf({ code: 'TASK1.1', status: 'doing', ready: false })[0].attrs.onclick({ stopPropagation: () => calls.push('stop') });
+  assert.deepEqual(calls.splice(0), ['stop', ['analyze-deps', 'FT02'], 'stop', ['align', 'TASK1.1']]);
   // A session that assesses the completion of TASK1.1 locks the entry, the feature and the requirement above it and the step under it: they state the stage of the session, and the actions are disabled.
   state.sessions = { groups: { queued: [], running: [{ id: 's-1', itemId: 't-1', status: 'running', stage: 'evaluating', attention: false }], ended: [] }, counts: { queued: 0, running: 1, ended: 0 } };
   assert.deepEqual(of({ code: 'TASK1.1', status: 'todo', ready: true }), [
@@ -616,6 +632,7 @@ test('页面：the line of a row offers the actions of an entry — to start it 
   assert.deepEqual(of({ code: 'FT01', status: 'todo' }, 'ft').map((part) => part.slice(0, 5)), [
     ['session-stage', null, null, null, 'evaluating'],
     ['action-button', 'analyze', 'FT01', true, null],
+    ['action-button', 'analyze-deps', 'FT01', true, null],
     ['action-button', 'complete', 'FT01', true, null],
   ]);
   // An entry under another feature is not locked; a session that waits in the queue states that.
@@ -719,6 +736,7 @@ test('页面：starting the ticked entries asks the board for each of them in tu
 test('页面：an action is asked of the board with the action and the entry, and the message says whether it was carried out at once or handed to an agent', async () => {
   const calls = [];
   const context = { perform: (write, message) => [write, message], api: async (path, options) => calls.push([path, options.body]), t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}` };
+  context.NAMED = vm.runInNewContext(`(${statedLine('const NAMED = ')})`, {});
   context.actionName = vm.runInNewContext(`(${statedLine('const actionName = ')})`, context);
   const triggerAction = vm.runInNewContext(`(${statedLine('const triggerAction = ')})`, context);
   const [write, message] = triggerAction('complete', { code: 'TASK1.1' });
@@ -730,6 +748,13 @@ test('页面：an action is asked of the board with the action and the entry, an
   // The analysis an agent is asked for is named as the page names it, not by the action it is handed to the agent as.
   const [, analyse] = triggerAction('analyze', { code: 'TASK1.2' });
   assert.equal(analyse({ session: { id: 's-2' }, existing: null }), 'actionSubmitted:analyze:,TASK1.2');
+  // The two proposal actions are asked for under the names the page uses and named in the message by the names of the list of actions.
+  const [analyseDeps, analysed] = triggerAction('analyze-deps', { code: 'FT02' });
+  await analyseDeps();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))), [['/actions', { action: 'analyze-deps', code: 'FT02' }]]);
+  assert.equal(analysed({ session: { id: 's-3' }, existing: null }), 'actionSubmitted:actions.analyze-dependencies:,FT02');
+  const [, aligned] = triggerAction('align', { code: 'TASK1.1' });
+  assert.equal(aligned({ session: { id: 's-4' }, existing: null }), 'actionSubmitted:actions.align-progress:,TASK1.1');
 });
 
 test('页面：a row is one line — what the tracking holds about the entry and the statistics of its tasks and steps stand after its title in one group, parted by dots; a long title is cut off and states its whole text as a tip', () => {
