@@ -80,7 +80,7 @@ test('语言：the language is written to the store and to the settings', { skip
   assert.equal(meta.lang, 'en-US');
   assert.equal(meta.mode, 'personal');
   assert.match(meta.backlogs_id, /^[0-9a-f-]{36}$/);
-  assert.equal(meta.schema_version, '4');
+  assert.equal(meta.schema_version, '5');
   assert.deepEqual(JSON.parse(readFileSync(join(root, '.asdm', 'workspace', '.data', 'settings.json'), 'utf8')), { lang: 'en-US', workspace: { name: basename(root), description: '' } });
   // The directory the skill is initialized in is recorded in the local store, and the workspace is shown with the name saved for it and that directory.
   assert.equal(meta.workspace_root, resolve(root));
@@ -133,13 +133,13 @@ test('忽略规则：the rules of the data files are added once', (t) => {
   assert.deepEqual(ensureDataIgnored(file), []);
   assert.equal((readFileSync(file, 'utf8').match(/workspace\/\.data\/\*\.db/g) ?? []).length, 1);
   // A file that holds the rules in another wording and order is left as it is.
-  const present = '.DS_Store\n\n# comment\n*.db-wal\nworkspace/.data/*.db\n*.db-shm\n';
+  const present = '.DS_Store\n\n# comment\n*.db-wal\nworkspace/.data/*.db\nworkspace/.data/backlogs.lock\n*.db-shm\n';
   writeFileSync(file, present);
   assert.deepEqual(missingDataRules(present), []);
   assert.deepEqual(ensureDataIgnored(file), []);
   assert.equal(readFileSync(file, 'utf8'), present);
   // The file of a workspace made before REQ000 HOTFIX35 still names the file of the access token the board had: the rule stays and nothing is added.
-  const earlier = '# asdm-backlogs 个人模式的本地数据：SQLite 跟踪库与看板的访问令牌不入库，文本账本入库\nworkspace/.data/*.db\n*.db-wal\n*.db-shm\nworkspace/.data/board-token\n';
+  const earlier = '# asdm-backlogs 个人模式的本地数据：SQLite 跟踪库、写入时的锁文件与看板的访问令牌不入库，文本账本入库\nworkspace/.data/*.db\n*.db-wal\n*.db-shm\nworkspace/.data/board-token\nworkspace/.data/backlogs.lock\n';
   writeFileSync(file, earlier);
   assert.deepEqual(ensureDataIgnored(file), []);
   assert.equal(readFileSync(file, 'utf8'), earlier);

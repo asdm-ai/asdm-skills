@@ -1,0 +1,3 @@
+{"id":"r1","parentId":null,"timestamp":1797800000000,"type":"session-meta","sessionId":"fixture-session-1","cwd":"/workspace","contextWindow":200000}
+{"id":"r2","parentId":"r1","timestamp":1797800000010,"type":"message","role":"user","providerData":{"conversationRequestId":"turn-1"},"status":"completed","content":"","sessionId":"fixture-session-1","message":{"role":"user","content":""},"cwd":"/workspace","_meta":{}}
+{not json

@@ -21,9 +21,17 @@ try {
  * kind. Version 4 makes the store the source of the time and the work of an
  * item: an item gains its estimate, its planned period and the times of its
  * review, its start and its completion, and the store holds the events of an
- * item, its work sessions and the files that are linked to it.
+ * item, its work sessions and the files that are linked to it. Version 5
+ * makes the store hold the sessions the board starts for an agent: a session
+ * is recorded in the table `session` — without a revision number, so it
+ * stays in the local store and does not travel with the ledger —, and a
+ * work session names the session it belongs to. Version 5 holds the usage
+ * of every turn of a conversation as well — the table `usage`, with a
+ * revision number, so that it travels with the ledger — and, without one,
+ * how far the records of a conversation were read for their usage
+ * (`usage_progress`).
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 // How long a call on the store waits for a lock another process holds, in milliseconds — the board keeps the workspace in step while a command writes, and the other way round.
 export const BUSY_TIMEOUT_MS = 5000;
@@ -58,11 +66,23 @@ export const FILE_ROLES = ['solution', 'plan', 'feature', 'hotfix', 'review-log'
 /** How a file came to be linked to an item: by the convention of the directories, by a link in a document, or by a command that named it. */
 export const FILE_SOURCES = ['convention', 'link', 'explicit'];
 
-/** The tables that hold records with a revision number, sorted by name; the ledger exports them in this order. */
-export const RECORD_TABLES = ['backlog', 'backlog_item', 'event', 'item', 'item_file', 'link', 'work_log'];
+/** The sources of a usage record of a turn: an agent the page set to work, or the command line — a conversation nobody started from the page. */
+export const USAGE_SOURCES = ['ui-agent', 'cli'];
+
+/** The tables that hold records with a revision number, sorted by name; the ledger exports them in this order. The usage of the turns of a conversation is among them: it is the base data for judging how work is done, and everyone who shares a workspace is to see it. */
+export const RECORD_TABLES = ['backlog', 'backlog_item', 'event', 'item', 'item_file', 'link', 'usage', 'work_log'];
+
+/** The tables whose records carry no revision number: they stay in the local store of the personal mode and do not travel with the ledger. The sessions the board starts are among them, and so is how far the records of a conversation were read for their usage. */
+export const LOCAL_TABLES = ['session', 'usage_progress'];
 
 /** Every table of the store. */
-export const TABLES = ['meta', ...RECORD_TABLES];
+export const TABLES = ['meta', ...RECORD_TABLES, ...LOCAL_TABLES];
+
+/** The statuses of a session the board starts: it waits in the queue, it runs, or it has ended. */
+export const SESSION_STATUSES = ['queued', 'running', 'ended'];
+
+/** The stages a session goes through: waiting for its turn, the assessment by an agent, waiting for a person to confirm, the commit through the command layer, the verification that follows it, and — for an execution — the agent at work. */
+export const SESSION_STAGES = ['waiting', 'evaluating', 'confirming', 'committing', 'verifying', 'executing'];
 
 // A requirement's code is unique among the records that are not deleted; the codes of the
 // other three levels are unique inside one requirement. A requirement has at most one
@@ -171,7 +191,7 @@ CREATE TABLE IF NOT EXISTS event (
 CREATE INDEX IF NOT EXISTS event_item ON event (item_id);
 CREATE INDEX IF NOT EXISTS event_at ON event (at);
 
--- A work session of an item: when it began and when it ended — the end is empty while it goes on —, who worked, where the session came from, and a note. The sessions of an item add up to the time actually worked on it.
+-- A work session of an item: when it began and when it ended — the end is empty while it goes on —, who worked, where the session came from, a note, and the session of the board or of an agent it belongs to when there is one. The sessions of an item add up to the time actually worked on it. The column of the session is the last one: the migration of version 5 appends it to the stores that exist, and a store that is created now is to hold its columns in the same order.
 CREATE TABLE IF NOT EXISTS work_log (
   id         TEXT PRIMARY KEY,
   item_id    TEXT NOT NULL REFERENCES item (id),
@@ -180,7 +200,8 @@ CREATE TABLE IF NOT EXISTS work_log (
   started_at TEXT NOT NULL,
   ended_at   TEXT,
   note       TEXT NOT NULL DEFAULT '',
-  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1)
+  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
+  session_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS work_log_item ON work_log (item_id);
@@ -204,6 +225,65 @@ CREATE TABLE IF NOT EXISTS item_file (
 CREATE UNIQUE INDEX IF NOT EXISTS item_file_live
   ON item_file (item_id, path, referrer) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS item_file_path ON item_file (path);
+
+-- A session the board starts: a request a person made on the page — an action on an entry —, from the click to its end. The columns are the ones every view groups and sorts by; the request, the times of the stages, the conclusion of the agent, the commands that ran, the difference before and after, the result of the verification and the usage of every turn lie in \`detail\` as one JSON object. The records carry no revision number: they stay in the local store and do not travel with the ledger.
+CREATE TABLE IF NOT EXISTS session (
+  id               TEXT PRIMARY KEY,
+  item_id          TEXT NOT NULL REFERENCES item (id),
+  action           TEXT NOT NULL,
+  status           TEXT NOT NULL CHECK (status IN ('queued', 'running', 'ended')),
+  stage            TEXT CHECK (stage IS NULL OR stage IN ('waiting', 'evaluating', 'confirming', 'committing', 'verifying', 'executing')),
+  batch_id         TEXT,
+  agent_session_id TEXT,
+  started_at       TEXT NOT NULL,
+  ended_at         TEXT,
+  detail           TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS session_item ON session (item_id);
+CREATE INDEX IF NOT EXISTS session_open ON session (item_id) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS session_batch ON session (batch_id);
+
+-- The usage of one turn of a conversation, one row per turn: the entry it is attributed to — the entry of the session for a session the board starts, the entry whose work session was open at the time otherwise; empty when it cannot be told —, the requirement whose statistics count it (empty when even that cannot be told), the session of the board and the conversation of the agent it belongs to, the number the command line gave the turn and its number in the conversation, when the turn began and ended, the model and how many calls the turn made, the tokens — input, of which cache hits and misses; output, of which reasoning —, the credit the command line converted it to (empty when it states none; it is not converted into money), the time the model calls took altogether, where it comes from, and whether every call of the turn was read. A turn of a conversation is in the store once: the records travel with the ledger.
+CREATE TABLE IF NOT EXISTS usage (
+  id                TEXT PRIMARY KEY,
+  item_id           TEXT REFERENCES item (id),
+  root_id           TEXT REFERENCES item (id),
+  session_id        TEXT,
+  agent_session_id  TEXT,
+  request_id        TEXT,
+  turn              INTEGER NOT NULL CHECK (turn >= 1),
+  started_at        TEXT NOT NULL,
+  ended_at          TEXT NOT NULL,
+  model             TEXT,
+  model_calls       INTEGER NOT NULL DEFAULT 0 CHECK (model_calls >= 0),
+  input_tokens      INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+  cache_hit_tokens  INTEGER NOT NULL DEFAULT 0 CHECK (cache_hit_tokens >= 0),
+  cache_miss_tokens INTEGER NOT NULL DEFAULT 0 CHECK (cache_miss_tokens >= 0),
+  output_tokens     INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+  thinking_tokens   INTEGER NOT NULL DEFAULT 0 CHECK (thinking_tokens >= 0),
+  credit            REAL,
+  model_ms          INTEGER NOT NULL DEFAULT 0 CHECK (model_ms >= 0),
+  source            TEXT NOT NULL CHECK (source IN ('ui-agent', 'cli')),
+  complete          INTEGER NOT NULL DEFAULT 1 CHECK (complete IN (0, 1)),
+  rev               INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
+  created_at        TEXT NOT NULL,
+  updated_at        TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS usage_turn ON usage (agent_session_id, request_id) WHERE agent_session_id IS NOT NULL AND request_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS usage_item ON usage (item_id);
+CREATE INDEX IF NOT EXISTS usage_root ON usage (root_id);
+
+-- How far the record file of a conversation was read for its usage — the bytes the next run starts at, the size of the file when it was read, and why reading it failed when it did —, one row per conversation: a run of sync goes on from there, so that nothing is counted twice, and the check reports the failures. The records carry no revision number: they stay in the local store.
+CREATE TABLE IF NOT EXISTS usage_progress (
+  agent_session_id TEXT PRIMARY KEY,
+  file             TEXT,
+  offset           INTEGER NOT NULL DEFAULT 0,
+  size             INTEGER NOT NULL DEFAULT 0,
+  failed           TEXT,
+  read_at          TEXT NOT NULL
+);
 `;
 
 /** A new GUID, the identifier of a record. */
@@ -227,7 +307,11 @@ export function primaryKeyOf(table) {
     case 'event':
     case 'work_log':
     case 'item_file':
+    case 'session':
+    case 'usage':
       return ['id'];
+    case 'usage_progress':
+      return ['agent_session_id'];
     case 'link':
       return ['from_id', 'to_id', 'type'];
     default:
@@ -356,6 +440,26 @@ function migrateToVersion4(db) {
 }
 
 /**
+ * Brings a store of version 4 to version 5: the table of the work sessions
+ * gains the column of the session a work session belongs to — SQLite adds a
+ * column in place, so every record stays as it is and the column starts out
+ * empty —, and the tables of the sessions the board starts, of the usage of
+ * the turns of a conversation and of the reading progress are created. The
+ * column is left out in a store that gained it on its way here.
+ */
+function migrateToVersion5(db) {
+  const present = new Set(db.prepare('PRAGMA table_info(work_log)').all().map((column) => column.name));
+  transaction(db, () => {
+    if (!present.has('session_id')) db.exec('ALTER TABLE work_log ADD COLUMN session_id TEXT');
+  });
+  // What the table holds was read into the cache of the columns before the column was added.
+  columnCache.get(db)?.delete('work_log');
+  db.exec(SCHEMA);
+  const broken = db.prepare('PRAGMA foreign_key_check').all();
+  if (broken.length > 0) throw new Error(`the migration to schema version 5 left ${broken.length} broken reference(s)`);
+}
+
+/**
  * Creates the tables and the indexes of the store and records the schema
  * version; a store of an earlier version is brought to this version step by
  * step.
@@ -372,6 +476,7 @@ export function applySchema(db) {
   if (Number(version) < 2) migrateToVersion2(db);
   if (Number(version) < 3) migrateToVersion3(db);
   if (Number(version) < 4) migrateToVersion4(db);
+  if (Number(version) < 5) migrateToVersion5(db);
   setMeta(db, 'schema_version', SCHEMA_VERSION);
 }
 

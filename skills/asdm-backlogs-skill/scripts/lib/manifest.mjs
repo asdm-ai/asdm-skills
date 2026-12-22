@@ -9,8 +9,8 @@ import { CommandError } from './options.mjs';
 /** The `kind` of the manifest of a workspace built by hand. It differs from the kind aLink writes, so that aLink does not take the workspace for one it manages. */
 export const MANIFEST_KIND = 'asdm-standard-workspace';
 
-/** The rules of the `.gitignore` of the management area that keep the files of the tracking store out of Git. The text ledger is committed. */
-export const DATA_IGNORE_RULES = Object.freeze(['workspace/.data/*.db', '*.db-wal', '*.db-shm']);
+/** The rules of the `.gitignore` of the management area that keep the files of the tracking store and the lock file of a write out of Git. The text ledger is committed. */
+export const DATA_IGNORE_RULES = Object.freeze(['workspace/.data/*.db', '*.db-wal', '*.db-shm', 'workspace/.data/backlogs.lock']);
 
 // The texts of the compiled AGENTS.md and of the comment above the ignore rules.
 const TEXT = {
@@ -18,13 +18,13 @@ const TEXT = {
     intro: '本工作根是标准化工作区：各仓库位于 `repos/` 下，登记在管理区 `.asdm/config.json`；管理区 `.asdm/` 放共享的文档、工具集与记忆，工作区根目录本身不是 git 仓库。',
     list: '仓库清单：',
     memory: '以下是项目共享记忆汇编（源：`.asdm/memory/`）：',
-    ignore: '# asdm-backlogs 个人模式的本地数据：SQLite 跟踪库不入库，文本账本入库',
+    ignore: '# asdm-backlogs 个人模式的本地数据：SQLite 跟踪库与写入时的锁文件不入库，文本账本入库',
   },
   'en-US': {
     intro: 'This working root is a standard workspace: the repositories are under `repos/` and registered in the manifest of the management area, `.asdm/config.json`; the management area `.asdm/` holds the shared documents, toolsets and memory, and the root of the workspace is not a Git repository itself.',
     list: 'Repositories:',
     memory: 'The shared memory of the project follows (source: `.asdm/memory/`):',
-    ignore: '# Local data of the personal mode of asdm-backlogs: the SQLite tracking store stays out of Git, the text ledger is committed',
+    ignore: '# Local data of the personal mode of asdm-backlogs: the SQLite tracking store and the lock file of a write stay out of Git, the text ledger is committed',
   },
 };
 

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import test from 'node:test';
 import { assignBacklog, createBacklog } from '../scripts/lib/backlogs.mjs';
-import { changeRow, listRows, openDatabase } from '../scripts/lib/schema.mjs';
+import { changeRow, insertRow, listRows, nowIso, openDatabase } from '../scripts/lib/schema.mjs';
 import { call, link, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
 const FEATURE = `# REQ001 特性 1：登录
@@ -168,6 +168,30 @@ test('检查：missing documents and codes that appear twice are reported', { sk
   const taken = await call(workspace.root, ['check']);
   assert.equal(taken.code, 1);
   assert.match(taken.stdout, /^编号冲突（1）\n- REQ002 的编号已被另一条记录占用，账本里的这条记录没有导入（标识 33333333-3333-4333-8333-333333333333）\n/);
+});
+
+test('检查：usage that could not be read from a record file is stated as a notice — with where the record lies and why — and is no problem', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await setup(t);
+  // The note the board or a run of sync left: the usage of a conversation could not be read.
+  const db = openDatabase(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.db'));
+  try {
+    insertRow(db, 'usage_progress', { agent_session_id: 'conversation-1', file: '/records/conversation-1.jsonl', offset: 0, failed: '/records/conversation-1.jsonl: line 3 is not JSON', read_at: nowIso() });
+    insertRow(db, 'usage_progress', { agent_session_id: 'conversation-2', file: '/records/conversation-2.jsonl', offset: 120, failed: 'there is no record file for the turn: /records/conversation-2.jsonl', read_at: nowIso() });
+    // A conversation whose records were read states no failure and is not reported.
+    insertRow(db, 'usage_progress', { agent_session_id: 'conversation-3', file: '/records/conversation-3.jsonl', offset: 4096, failed: null, read_at: nowIso() });
+  } finally {
+    db.close();
+  }
+  const before = workspace.snapshot();
+  const result = await call(workspace.root, ['check']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout, '没有发现问题。\n用量读取失败（只是提示，不算问题；记录文件还在的，下次运行 sync 会重试）（2）\n- /records/conversation-1.jsonl：/records/conversation-1.jsonl: line 3 is not JSON\n- /records/conversation-2.jsonl：there is no record file for the turn: /records/conversation-2.jsonl\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、删除标记 0 个、账本记录 0 条\n');
+  assert.deepEqual(workspace.snapshot(), before);
+  // A problem of the workspace is reported as one, and the notice stands apart from it.
+  writeFileSync(workspace.feature, FEATURE.replace('**状态：⬜ 待开始**', '**状态：🔶 进行中**'));
+  const mixed = await call(workspace.root, ['check']);
+  assert.equal(mixed.code, 0, mixed.stderr);
+  assert.match(mixed.stdout, /^没有发现问题。\n用量读取失败（[^\n]*）（2）\n- \/records\/conversation-1\.jsonl：[^\n]*\n- \/records\/conversation-2\.jsonl：[^\n]*\n待同步（运行 sync 处理）：状态 1 处、进度概要 1 份、删除标记 0 个、账本记录 0 条\n$/);
 });
 
 test('检查：a status that changed on both sides is reported as a conflict and nothing changes', { skip: NEEDS_SQLITE }, async (t) => {

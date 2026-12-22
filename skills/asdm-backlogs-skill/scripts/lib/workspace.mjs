@@ -9,12 +9,41 @@ import { CommandError } from './options.mjs';
 import { findWorkspaceRoot, MANAGER, workspacePaths } from './paths.mjs';
 import { exportLedger } from './ledger.mjs';
 import { getMeta, openDatabase } from './schema.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 /** The working languages of a workspace: the language of the documents the skill generates and of the words it writes into them. */
 export const LANGS = Object.freeze(['zh-CN', 'en-US']);
 
 /** The mode of a workspace; in the personal mode the tracking data lives in the local store and in the ledger. */
 export const MODES = Object.freeze(['personal']);
+
+/**
+ * The agent command line as the board starts it, under what the settings of
+ * the data directory state in their `agent` group: the command and the
+ * arguments that come before the ones the board adds; the model; how long a
+ * turn may go on without anything that counts as progress, and how long a turn
+ * may take as a whole; how many evaluations and how many executions may run
+ * at once; how many requests may wait in the queue; how many processes that
+ * are idle are kept for what comes next.
+ */
+export const AGENT_DEFAULTS = Object.freeze({
+  command: 'codebuddy',
+  args: [],
+  model: 'glm-5.4',
+  noProgressTimeoutMs: 120000,
+  turnTimeoutMs: 60000,
+  evalConcurrency: 3,
+  runConcurrency: 2,
+  queueLimit: 20,
+  idleProcesses: 1,
+});
+
+/** The settings of the agent command line: the defaults under what the settings file states in its `agent` group. */
+export function agentSettings(workspace) {
+  const saved = workspace.settings.agent;
+  const stated = saved !== null && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  return { ...AGENT_DEFAULTS, ...stated };
+}
 
 /** Whether a value is a working language. */
 export function isLang(value) {
@@ -75,14 +104,23 @@ export function openWorkspace({ cwd, readOnly = false } = {}) {
 }
 
 /**
- * Writes the ledger of the workspace out of the store. A file that already
- * holds the ledger is left as it is; returns whether the file was written.
+ * Writes the ledger of the workspace out of the store, inside the lock of the
+ * workspace: every command that writes a document holds the same lock while it
+ * does, so that two processes never write the ledger at once. A file that
+ * already holds the ledger is left as it is; returns whether the file was
+ * written.
  */
-export function writeLedger(paths, db) {
-  const text = exportLedger(db);
-  if (existsSync(paths.ledger) && readFileSync(paths.ledger, 'utf8') === text) return false;
-  writeFileSync(paths.ledger, text);
-  return true;
+export function writeLedger(paths, db, { lang = 'zh-CN' } = {}) {
+  return withWorkspaceLock(
+    paths,
+    () => {
+      const text = exportLedger(db);
+      if (existsSync(paths.ledger) && readFileSync(paths.ledger, 'utf8') === text) return false;
+      writeFileSync(paths.ledger, text);
+      return true;
+    },
+    { lang },
+  );
 }
 
 /** The name a workspace starts with: the name of the directory it lives in. */

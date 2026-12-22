@@ -8,8 +8,8 @@ import test from 'node:test';
 import { startBoard } from '../scripts/lib/board/server.mjs';
 import { openDatabase } from '../scripts/lib/schema.mjs';
 import { skillVersion } from '../scripts/asdm-backlogs.mjs';
-import { openWorkspace } from '../scripts/lib/workspace.mjs';
-import { call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { AGENT_DEFAULTS, openWorkspace } from '../scripts/lib/workspace.mjs';
+import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
 const FEATURE = `# REQ001 特性 1：登录
 
@@ -45,7 +45,7 @@ async function setup(t) {
   writeFileSync(feature, FEATURE);
   const opened = [];
   workspace = openWorkspace({ cwd: made.root });
-  board = await startBoard(workspace, { port: 0, openDocument: async (file) => (opened.push(file), true) });
+  board = await startBoard(workspace, { port: 0, openDocument: async (file) => (opened.push(file), true), agentCheck: AGENT_OF_TESTS });
   const data = join(made.root, '.asdm', 'workspace', '.data');
   return {
     root: made.root,
@@ -272,7 +272,8 @@ test('读取：the settings — with the workspace — and the plans are read', 
   const { api, root } = await setup(t);
   const settings = await api('/api/settings');
   // The workspace is shown with the name of the directory of the workspace, as no other name is saved, and with that directory.
-  assert.deepEqual(settings.json, { lang: 'zh-CN', mode: 'personal', workspace: { name: basename(root), description: '', root: root }, version: skillVersion() });
+  // The agent command line comes with its settings — the defaults here — and whether it is there, as the check of the start found.
+  assert.deepEqual(settings.json, { lang: 'zh-CN', mode: 'personal', workspace: { name: basename(root), description: '', root: root }, version: skillVersion(), agent: { ...AGENT_DEFAULTS, available: true, version: 'test-agent 0', reason: null, detail: null } });
   // The version is the one SKILL.md states, for the foot of the page: a placeholder before the first release, then the major and minor parts, the date and a sequence number.
   assert.match(settings.json.version, /^\d+\.\d+\.(?:\d{8}-\d+|\d+)$/);
   const backlogs = await api('/api/backlogs');
@@ -287,11 +288,14 @@ test('一致：after the changes of the board the documents, the store and the l
   const { api, root, feature, read } = await setup(t);
   const plan = (await api('/api/backlogs', { name: '迭代 1' })).json.backlog;
   assert.equal((await api('/api/assign', { req: 'REQ001', backlog: plan.id })).status, 200);
-  assert.equal((await api('/api/status', { req: 'REQ001', code: 'TASK1.1', status: 'done' })).status, 200);
+  // The statuses are written through the command layer, which refuses to complete a task while a step under it is not completed: the step comes first.
   assert.equal((await api('/api/status', { req: 'REQ001', code: 'STEP1.1.1', status: 'done' })).status, 200);
+  assert.equal((await api('/api/status', { req: 'REQ001', code: 'TASK1.1', status: 'done' })).status, 200);
   assert.equal((await api('/api/status', { req: 'REQ001', code: 'FT01', status: 'done' })).status, 200);
-  // The document took the three statuses through the write-back of the status module.
+  // The document took the three statuses through the command layer.
   assert.equal(read(feature), FEATURE.replace('> **状态：⏳ 待开始**', '> **状态：✅ 已完成**').replace('**状态：⬜ 待开始**', '**状态：✅ 已完成**').replace('- [ ] **STEP1.1.1**', '- [x] **STEP1.1.1**'));
+  // The progress summary of the Plan follows at the next read of the board, which keeps the workspace in step first.
+  assert.equal((await api('/api/tree')).status, 200);
   // Nothing is left for a run of sync, and check finds no problem.
   const check = await call(root, ['check']);
   assert.equal(check.code, 0, check.stderr);

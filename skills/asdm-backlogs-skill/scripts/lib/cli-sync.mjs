@@ -16,7 +16,9 @@ import { decideSync, symbolOf, wordsOf, writeStatus } from './status.mjs';
 import { changeStatus, markDeleted, recordEvent } from './tracking.mjs';
 import { expectedFiles, syncFiles } from './files.mjs';
 import { waitingFor } from './ready.mjs';
+import { collectUsage } from './usage.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 // How the issues of a document are reported, by their type.
 export const ISSUE_LINES = {
@@ -101,6 +103,7 @@ const TEXT = {
     conflict: (item, document, store) => `${item.code}：文档里是 ${document}，跟踪库里是 ${store}；两边都不改，等人工决定`,
     missingFile: (path, codes, count) => `${path}：${codes}（共 ${count} 个条目）`,
     missingEntry: (path, codes, count) => `${path}：${codes}（共 ${count} 个条目，文档里已经没有）`,
+    usage: (turns, failed) => `用量${failed > 0 ? `：新增 ${turns} 轮，${failed} 个会话记录读取失败（详见 check）` : `：新增 ${turns} 轮`}`,
   },
   'en-US': {
     colon: ': ',
@@ -139,6 +142,7 @@ const TEXT = {
     conflict: (item, document, store) => `${item.code}: the document says ${document}, the store says ${store}; neither side is changed until the user decides`,
     missingFile: (path, codes, count) => `${path}: ${codes} (${count} entries)`,
     missingEntry: (path, codes, count) => `${path}: ${codes} (${count} entries that are no longer in the document)`,
+    usage: (turns, failed) => `Usage${failed > 0 ? `: ${turns} turn(s) added, ${failed} record file(s) could not be read (see check)` : `: ${turns} turn(s) added`}`,
   },
 };
 
@@ -159,7 +163,7 @@ export function childItem(db, rootId, code) {
 
 /** The report of one run of the command. */
 function newReport() {
-  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, deleted: [], restored: [], conflicts: [], missing: [], codes: [], issues: [], warnings: [], files: { added: 0, restored: 0, changed: 0, deleted: 0 }, plans: 0, agents: false };
+  return { ledger: undefined, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, written: 0, moved: 0, deleted: [], restored: [], conflicts: [], missing: [], codes: [], issues: [], warnings: [], files: { added: 0, restored: 0, changed: 0, deleted: 0 }, plans: 0, agents: false, usage: null };
 }
 
 /** The status of an entry as a line of the report states it. */
@@ -390,10 +394,16 @@ function syncSuite(ctx, suite) {
  * registers the requirements, the features, the tasks and the steps the
  * documents hold, keeps every status in step between the documents and the
  * store, writes the progress summary of every Plan, exports the ledger and
- * compiles `AGENTS.md` when the shared memory is newer. Returns the report;
- * the command line and the board are both built on it.
+ * compiles `AGENTS.md` when the shared memory is newer. The whole of it runs
+ * inside the lock of the workspace. Returns the report; the command line and
+ * the board are both built on it.
  */
 export function syncWorkspace(workspace) {
+  return withWorkspaceLock(workspace.paths, () => syncLocked(workspace), { lang: workspace.lang });
+}
+
+/** What `syncWorkspace` does while it holds the lock of the workspace. */
+function syncLocked(workspace) {
   const { root, paths, db, lang } = workspace;
   const report = newReport();
   // Every document is read once per run and written back as it stands now.
@@ -447,6 +457,8 @@ export function syncWorkspace(workspace) {
     report.missing.push(...gone.reported);
     for (const item of gone.markable) report.deleted.push(...markDeleted(db, item));
   });
+  // 4. The usage of the conversations nobody started from the page, read from their record files — before the ledger is written, so that it travels with it. A record file that cannot be read is skipped and noted; nothing else is held up by it.
+  report.usage = collectUsage(workspace);
 
   // 5. The ledger and AGENTS.md.
   writeLedger(paths, db);
@@ -498,6 +510,8 @@ export function reportLines(report, lang) {
   if (Object.values(report.files).some((count) => count > 0)) lines.push(`${text.files}${text.colon}${text.filesChanged(report.files)}`);
   if (report.deleted.length > 0) lines.push(`${text.deleted}${text.colon}${text.entries(codesOf(report.deleted), report.deleted.length)}`);
   if (report.restored.length > 0) lines.push(`${text.restored}${text.colon}${text.entries(codesOf(report.restored), report.restored.length)}`);
+  // The usage is stated when a run collected any or could not read a record file, so that a workspace without records reads as before.
+  if (report.usage !== null && (report.usage.turns > 0 || report.usage.failed > 0)) lines.push(text.usage(report.usage.turns, report.usage.failed));
   return lines;
 }
 
