@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill, serves the page of the board and tells it when the files of the workspace changed. It listens on this machine only, and every call of its interface carries the access token of this start.
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+// The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill, serves the page of the board and tells it when the files of the workspace changed. It listens on this machine only, and it has no access token: the page opens at the address of this machine, and the interface answers a request only under the name of this machine — a write only from the page of the board.
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, join, sep } from 'node:path';
 import { assignRequirement, backlogOf, checkedName, createPlanOn, listBacklogs, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
@@ -31,12 +30,6 @@ export const BOARD_PORT = 5279;
 
 /** The address the board listens on: this machine only. */
 export const BOARD_HOST = '127.0.0.1';
-
-/** The header that carries the access token in a call of the interface. */
-export const TOKEN_HEADER = 'x-board-token';
-
-/** The name of the file in the data directory that holds the access token while the board runs. */
-export const TOKEN_FILE = 'board-token';
 
 // The page of the board, served as it lies in the directory `board/` of the skill; it is not built. The texts of the page lie in a file per language under `board/locales/`, with the list of the languages; the page reads them itself.
 const PAGE_DIR = new URL('../../../board/', import.meta.url);
@@ -91,16 +84,14 @@ const TEXT = {
     board: '看板',
     workspace: '工作区',
     listens: (address) => `只监听本机（${address}）；按 Ctrl+C 停止。`,
-    token: '访问令牌只出现在这个地址里，不写进文档、日志或产物。',
-    ignored: (file, count) => `${file}：补上 ${count} 条忽略规则（看板的访问令牌不入库）。\n`,
+    ignored: (file, count) => `${file}：补上 ${count} 条忽略规则（跟踪库的本地文件不入库）。\n`,
     portTaken: (port) => `端口 ${port} 已被占用：这个工作区的看板可能已经在运行，先停掉它再启动。`,
   },
   'en-US': {
     board: 'Board',
     workspace: 'Workspace',
     listens: (address) => `It listens on this machine only (${address}); stop it with Ctrl+C.`,
-    token: 'The access token appears in this address only; it does not go into documents, logs or products.',
-    ignored: (file, count) => `${file}: ${count} ignore rule(s) added (the access token of the board stays out of Git).\n`,
+    ignored: (file, count) => `${file}: ${count} ignore rule(s) added (the local files of the tracking store stay out of Git).\n`,
     portTaken: (port) => `Port ${port} is taken: the board of this workspace may be running already; stop it before starting it again.`,
   },
 };
@@ -123,18 +114,6 @@ export function skillVersion() {
   } catch {
     return null;
   }
-}
-
-/** A new access token: 32 bytes as 64 hexadecimal characters, different at every start. */
-export function newToken() {
-  return randomBytes(32).toString('hex');
-}
-
-/** Whether two texts are equal, in an amount of time that does not depend on where they differ. */
-function sameSecret(given, expected) {
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** The status and the message a failed call answers with: the error of the interface as it is, a command error as a request that is not well formed (400) or that cannot be carried out (409), anything else as a failure of the service (500). */
@@ -588,7 +567,7 @@ function sendPdf(ctx, res, url) {
   send(res, 200, readFileSync(file), { 'content-type': 'application/pdf' });
 }
 
-/** `GET /api/doc-image?path=<path>`: an image a document refers to, with its type; the page fetches it with the token and shows it from a local address. */
+/** `GET /api/doc-image?path=<path>`: an image a document refers to, with its type; the page fetches it and shows it from a local address. */
 function sendImage(ctx, res, url) {
   const { file, relative } = documentFile(ctx, url);
   const type = IMAGE_TYPES[extname(relative).toLowerCase()];
@@ -634,11 +613,9 @@ function writeEvent(res, name, data) {
  * `GET /api/events`: the channel through which the service tells the page
  * that the files of the workspace changed. It is a connection that stays
  * open and carries messages one way — from the service to the page — in the
- * form of server-sent events; the access token is checked with it as with
- * every call, in the header `X-Board-Token`. The page reads it with `fetch`
- * rather than an `EventSource`, which cannot carry a header: the token never
- * stands in an address. The first message says that the channel is open; a
- * comment follows now and then, so that a connection that died is noticed.
+ * form of server-sent events. The page reads it with `fetch`. The first
+ * message says that the channel is open; a comment follows now and then, so
+ * that a connection that died is noticed.
  */
 function openEvents(ctx, res) {
   const stream = { res };
@@ -669,7 +646,16 @@ function pageRoute(pathname) {
   return match !== null && kindOfCode(match[1]) === 'req' && (match[2] === undefined || ['ft', 'task', 'hotfix'].includes(kindOfCode(match[2])));
 }
 
-/** Answers one request: the page without a token, the interface with the token of this start, and nothing to any other address than this machine. */
+/**
+ * Answers one request: the page and the interface alike, and nothing to any
+ * address but this machine. The interface has no access token. What keeps a
+ * page of another site out: the service listens on this machine only; it
+ * answers a request only under a name of this machine — a page that reaches
+ * it under the name of another site, as after the rebinding of its address,
+ * is refused —; it takes a write only from the page of the board, as the
+ * `Origin` of the request states; and it names no origin that may read an
+ * answer, so a page of another site cannot read one.
+ */
 async function handle(ctx, req, res) {
   try {
     let url;
@@ -681,29 +667,27 @@ async function handle(ctx, req, res) {
     // The host names this machine: a page that reached the service under another name is refused.
     if (typeof req.headers.host !== 'string' || !ctx.hosts.has(req.headers.host.toLowerCase())) throw new HttpError(403, 'the board is not served at this address');
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-      const given = req.headers[TOKEN_HEADER];
-      if (typeof given !== 'string' || !sameSecret(given, ctx.token)) throw new HttpError(403, 'the access token is missing or wrong');
-      // A write also comes from a page of the board, never from another site.
+      // A write comes from a page of the board, never from another site.
       if (req.method !== 'GET') {
         const origin = req.headers.origin;
         if (origin !== undefined && !ctx.origins.has(origin)) throw new HttpError(403, 'the call does not come from the board');
       }
-    if (req.method === 'GET' && url.pathname === '/api/events') {
-      openEvents(ctx, res);
+      if (req.method === 'GET' && url.pathname === '/api/events') {
+        openEvents(ctx, res);
+        return;
+      }
+      if (url.pathname === '/api/doc-image') {
+        sendImage(ctx, res, url);
+        return;
+      }
+      // A PDF is read as the file itself, for the page to show it.
+      if (url.pathname === '/api/doc' && /\.pdf$/i.test(url.searchParams.get('path') ?? '')) {
+        sendPdf(ctx, res, url);
+        return;
+      }
+      sendJson(res, 200, await route(ctx, req, url));
       return;
     }
-    if (url.pathname === '/api/doc-image') {
-      sendImage(ctx, res, url);
-      return;
-    }
-    // A PDF is read as the file itself; the page fetches it with the token.
-    if (url.pathname === '/api/doc' && /\.pdf$/i.test(url.searchParams.get('path') ?? '')) {
-      sendPdf(ctx, res, url);
-      return;
-    }
-    sendJson(res, 200, await route(ctx, req, url));
-    return;
-  }
     // The board has no icon; an empty answer keeps the browser from reporting a missing file.
     if (url.pathname === '/favicon.ico') {
       send(res, 204, '');
@@ -747,8 +731,8 @@ function openWithSystem(file) {
 }
 
 /** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. */
-function createBoard(workspace, { token, openDocument }) {
-  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0 };
+function createBoard(workspace, { openDocument }) {
+  const ctx = { workspace, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0 };
   return {
     /** The host headers and the origins the service answers to: this machine under its three names, at the port it listens on. */
     setPort(port) {
@@ -775,16 +759,15 @@ function createBoard(workspace, { token, openDocument }) {
 
 /**
  * Starts the board of an open workspace and returns when it listens: its
- * address with the access token, the token, the port, how many channels of
- * the page are open and a function that stops it. The token is written to
- * `tokenFile` — readable by its owner only — while the board runs and
- * removed when it stops. `port` 0 takes a free port; `openDocument` opens a
+ * address — `http://localhost:<port>/`, at which the page opens without an
+ * access token —, the port, how many channels of the page are open and a
+ * function that stops it. `port` 0 takes a free port; `openDocument` opens a
  * document for `POST /api/open`. While the board runs, the files of the
  * workspace are watched and a change is told to the pages that are open
  * (`GET /api/events`); stopping the board ends those channels.
  */
-export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, token = newToken(), tokenFile = null, openDocument = openWithSystem } = {}) {
-  const board = createBoard(workspace, { token, openDocument });
+export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, openDocument = openWithSystem } = {}) {
+  const board = createBoard(workspace, { openDocument });
   const server = createServer((req, res) => {
     board.handle(req, res).catch(() => sendJson(res, 500, { error: 'the call could not be carried out' }));
   });
@@ -804,19 +787,14 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
   const address = server.address();
   board.setPort(address.port);
   const base = `http://${BOARD_HOST}:${address.port}`;
-  if (tokenFile !== null) {
-    writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
-    chmodSync(tokenFile, 0o600);
-  }
   // The files of the workspace are watched once the board listens, so that a board that could not start watches nothing.
   const stopWatching = watchWorkspace({ backlogs: workspace.paths.backlogs, data: workspace.paths.data }, board.notify);
   // A word now and then on every open channel, so that one that died is noticed and dropped.
   const heartbeat = setInterval(board.ping, HEARTBEAT_MS);
   let closing;
   return {
-    url: `http://localhost:${address.port}/?token=${token}`,
+    url: `http://localhost:${address.port}/`,
     base,
-    token,
     port: address.port,
     host: address.address,
     connections: board.connections,
@@ -829,7 +807,6 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
           server.close(() => resolve());
           server.closeAllConnections();
         });
-        if (tokenFile !== null && existsSync(tokenFile) && readFileSync(tokenFile, 'utf8').trim() === token) rmSync(tokenFile);
       })();
       return closing;
     },
@@ -840,12 +817,13 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 /**
- * `board`: starts the board of the workspace on the fixed port, prints its
- * address with the access token and runs until it is stopped. The token file
- * stays out of Git, as the store does. Returns 0 after a clean stop, and 1
+ * `board`: starts the board of the workspace on the fixed port — unless
+ * `port` names another, as a test does —, prints its address —
+ * `http://localhost:5279/`, at which the page opens without an access
+ * token — and runs until it is stopped. Returns 0 after a clean stop, and 1
  * when the port is taken.
  */
-export async function board({ args = [], cwd, stdout } = {}) {
+export async function board({ args = [], cwd, stdout, port = BOARD_PORT } = {}) {
   parseOptions(args, [], 'board');
   const workspace = openWorkspace({ cwd });
   try {
@@ -856,12 +834,12 @@ export async function board({ args = [], cwd, stdout } = {}) {
     const ignored = ensureDataIgnored(paths.gitignore, lang);
     let running;
     try {
-      running = await startBoard(workspace, { tokenFile: paths.boardToken });
+      running = await startBoard(workspace, { port });
     } catch (error) {
-      if (error?.code === 'EADDRINUSE') throw new CommandError(text.portTaken(BOARD_PORT));
+      if (error?.code === 'EADDRINUSE') throw new CommandError(text.portTaken(port));
       throw error;
     }
-    stdout.write(`${text.board}：${running.url}\n${text.workspace}：${root}\n${text.listens(`${BOARD_HOST}:${running.port}`)}\n${text.token}\n`);
+    stdout.write(`${text.board}：${running.url}\n${text.workspace}：${root}\n${text.listens(`${BOARD_HOST}:${running.port}`)}\n`);
     if (ignored.length > 0) stdout.write(text.ignored(storePath(root, paths.gitignore), ignored.length));
     // The workspace is kept in step before the first read, and what the run found is stated here.
     const lines = problemLines(syncWorkspace(workspace), lang);

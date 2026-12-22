@@ -72,7 +72,7 @@ The commands of the personal mode:
 | `files <code>`, `attach <code> <path>`, `detach <code> <path>` | Lists the files linked to an entry — by the convention of the directories and by the links in the documents, which the next `sync` registers —, and links or unlinks a file that no convention covers. |
 | `renumber REQnnn` | Gives a requirement whose number is in conflict a new number and renames its directory and files. |
 | `plan create`, `plan update <plan>`, `plan remove <plan>`, `assign REQnnn [--to <plan>] [--none]`, `order REQnnn …`, `workspace set --name <name> [--description <text>]` | The plans and the workspace: what the board does with the same functions — creating, changing and removing a plan, putting a requirement into a plan or out of every plan, setting the order of the requirements, and naming the workspace. |
-| `board` | Starts the local board of the personal mode on port 5279 of this machine and prints its address with the access token of this start; the page shows the plans and the requirement suites, and every change it makes goes through the library into the documents. |
+| `board` | Starts the local board of the personal mode on port 5279 of this machine and prints its address, `http://localhost:5279/` — the page opens there without an access token; the page shows the plans and the requirement suites, and every change it makes goes through the library into the documents. |
 
 ## Library
 

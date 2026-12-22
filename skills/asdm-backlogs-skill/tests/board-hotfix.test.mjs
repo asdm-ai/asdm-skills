@@ -6,11 +6,9 @@ import { request } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { changeRow, openDatabase } from '../scripts/lib/schema.mjs';
-import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
+import { startBoard } from '../scripts/lib/board/server.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
 import { call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
-
-const TOKEN = 'test-token-of-the-board';
 
 // A Hotfix record whose entry is being fixed and states two verification steps, the first of them done.
 const RECORD = `# REQ001 Hotfix 记录
@@ -54,14 +52,14 @@ async function setup(t) {
   const record = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Hotfix-demo.md');
   writeFileSync(record, RECORD);
   workspace = openWorkspace({ cwd: made.root });
-  board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async () => true });
+  board = await startBoard(workspace, { port: 0, openDocument: async () => true });
   return { root: made.root, record, board, workspace, read: () => readFileSync(record, 'utf8') };
 }
 
 function callApi(board, path, body) {
   const write = body !== undefined;
   return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port: board.port, path, method: write ? 'POST' : 'GET', headers: { [TOKEN_HEADER]: TOKEN, ...(write ? { 'content-type': 'application/json' } : {}) } }, (res) => {
+    const req = request({ host: '127.0.0.1', port: board.port, path, method: write ? 'POST' : 'GET', headers: { ...(write ? { 'content-type': 'application/json' } : {}) } }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));

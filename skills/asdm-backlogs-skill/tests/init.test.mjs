@@ -133,11 +133,16 @@ test('忽略规则：the rules of the data files are added once', (t) => {
   assert.deepEqual(ensureDataIgnored(file), []);
   assert.equal((readFileSync(file, 'utf8').match(/workspace\/\.data\/\*\.db/g) ?? []).length, 1);
   // A file that holds the rules in another wording and order is left as it is.
-  const present = '.DS_Store\n\n# comment\n*.db-wal\nworkspace/.data/*.db\n*.db-shm\nworkspace/.data/board-token\n';
+  const present = '.DS_Store\n\n# comment\n*.db-wal\nworkspace/.data/*.db\n*.db-shm\n';
   writeFileSync(file, present);
   assert.deepEqual(missingDataRules(present), []);
   assert.deepEqual(ensureDataIgnored(file), []);
   assert.equal(readFileSync(file, 'utf8'), present);
+  // The file of a workspace made before REQ000 HOTFIX35 still names the file of the access token the board had: the rule stays and nothing is added.
+  const earlier = '# asdm-backlogs 个人模式的本地数据：SQLite 跟踪库与看板的访问令牌不入库，文本账本入库\nworkspace/.data/*.db\n*.db-wal\n*.db-shm\nworkspace/.data/board-token\n';
+  writeFileSync(file, earlier);
+  assert.deepEqual(ensureDataIgnored(file), []);
+  assert.equal(readFileSync(file, 'utf8'), earlier);
   // A file without a final newline gets one before the block.
   writeFileSync(file, '.DS_Store');
   ensureDataIgnored(file);

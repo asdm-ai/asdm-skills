@@ -28,7 +28,7 @@ You are setting up asdm-backlogs-skill for me, step by step, and then teaching m
 4. In that directory run the command line with: init --lang <the language I chose>. Show me the output and explain what was created: the standard skeleton, the tracking store and the ledger under .asdm/workspace/.data/.
 5. Create the first requirement with me: ask me for a short slug in lower-case letters and a title, then run req create --slug <slug> --title "<title>" and show me the documents it made — the Solution, the Plan and the review log — and explain how a feature is added with ft create --req REQ001 --slug <slug> --title "<title>" and how its tasks and steps are written in the document.
 6. Run sync to register what the documents hold, then show me next and explain how work is done: next lists what can be started, status <code> doing claims an entry, status <step> done ticks a step and status <code> done completes the entry. Change a status only when I ask for it.
-7. Offer to start the local board with board and explain that its address carries an access token that is not to be shared. Finish with a short guide to everyday use: how to ask you to plan a feature, to record the work of a day, to put a requirement into a plan, and where the user guide is.
+7. Offer to start the local board with board and explain that it opens at http://localhost:5279/ on this machine, without an access token, and that it is for this machine alone. Finish with a short guide to everyday use: how to ask you to plan a feature, to record the work of a day, to put a requirement into a plan, and where the user guide is.
 ```
 
 1. **Install the skill** for your agent; the other channels are on the [installation page](../install.md):
@@ -73,7 +73,7 @@ You are setting up asdm-backlogs-skill for me, step by step, and then teaching m
    asdm-backlogs status TASK1.1 done
    ```
 
-6. **Watch while work goes on.** The board listens on port 5279 of this machine and prints its address with the access token of this start:
+6. **Watch while work goes on.** The board listens on port 5279 of this machine and prints its address, http://localhost:5279/ — opening it in a browser shows the board; no access token is needed:
 
    ```bash
    asdm-backlogs board
@@ -91,7 +91,7 @@ The skill has no environment variables and no credentials to set. What can be se
 | The ledger | `.asdm/workspace/.data/backlogs.jsonl` | Written by every command that changes the store and by `sync`; committed with the repository, so the tracking data travels through Git. |
 | The settings | `.asdm/workspace/.data/settings.json` | The name and the description of the workspace, set with `workspace set`; committed with the repository. |
 
-The access token of the board is different at every start and is written to `.asdm/workspace/.data/board-token` only while the board runs; it is ignored by Git and must not be copied into a document or a log.
+The board of the personal mode needs no credential: it listens on this machine only (`127.0.0.1`) and opens at `http://localhost:5279/` in a browser; its interface answers a call only under a name of this machine, and it takes a write only from the page of the board. Every process of this machine can call the interface of the board, so the board is used on this machine alone — do not forward or proxy port 5279 to another machine.
 
 Node.js 22.13 or later is needed — the tracking store uses the SQLite that Node.js ships — and Git for the documents and the ledger; no third-party package is installed.
 
@@ -108,7 +108,7 @@ A command is `asdm-backlogs <command> [arguments]`; `asdm-backlogs --help` lists
 | Removal | `remove <code> --yes`, `restore <code>` | Take an entry out of its documents on purpose and mark it as deleted; take the mark away. |
 | The files | `files <code>`, `attach <code> <path>`, `detach <code> <path>` | List the files linked to an entry; link or unlink a file that no convention covers. |
 | The plans and the workspace | `plan create`, `plan update`, `plan remove`, `assign`, `order`, `workspace set` | Create, change and remove a plan; put a requirement into a plan or out of every plan; set the order of the requirements; name the workspace. |
-| The board | `board` | Start the local board on port 5279 and print its address with the access token. |
+| The board | `board` | Start the local board on port 5279 and print its address, `http://localhost:5279/`. |
 
 The exit code is `0` when a command was carried out, `1` when it was refused or could not be — an unknown code, a rule of `status`, a conflict —, and `2` for a command line that is not well formed; the message says which.
 
@@ -214,7 +214,7 @@ A defect or an adjustment to a feature that was merged and installed does not re
 
 ### The board
 
-`asdm-backlogs board` starts the local board on port 5279 of this machine and prints its address with the access token of this start; stop it with Ctrl+C. The board keeps the workspace in step before every read, so it shows every change while work goes on. It lists the entries that can be started next, what each entry waits for, its estimate and the time worked on it and the work session that is open; it offers the command that claims an entry, to be handed to an agent. A status is not changed on the board — the board is for watching; a status is changed with `status`. The plans are managed there: a requirement is dragged from one plan to another and into order, and a plan is created and changed. In the reading view, a document is shown beside the tree of the entries with its outline, the files of an entry are listed under it, and texts, images and PDFs are shown in the page. The language of the page is chosen in the menu at the top right; the documents and the words of the statuses stay in the working language of the workspace.
+`asdm-backlogs board` starts the local board on port 5279 of this machine and prints its address, `http://localhost:5279/`; opening it in a browser shows the board — no access token is needed; stop it with Ctrl+C. The board keeps the workspace in step before every read, so it shows every change while work goes on. It lists the entries that can be started next, what each entry waits for, its estimate and the time worked on it and the work session that is open; it offers the command that claims an entry, to be handed to an agent. A status is not changed on the board — the board is for watching; a status is changed with `status`. The plans are managed there: a requirement is dragged from one plan to another and into order, and a plan is created and changed. In the reading view, a document is shown beside the tree of the entries with its outline, the files of an entry are listed under it, and texts, images and PDFs are shown in the page. The language of the page is chosen in the menu at the top right; the documents and the words of the statuses stay in the working language of the workspace. The board is for this machine alone: the service listens on `127.0.0.1`, answers a call only under a name of this machine and takes a write only from the page of the board; do not forward its port to another machine.
 
 ## 6. The rules an agent follows
 
@@ -224,7 +224,7 @@ The rules are in the [`SKILL.md`](../../../skills/asdm-backlogs-skill/SKILL.md);
 - A status conflict is reported, not decided.
 - A write to a document changes the target line only.
 - `sync` follows every change made by hand and every pull; `check` tells what `sync` would settle.
-- Evidence is kept as it was produced; the access token of the board never enters a product — only its length or its first six characters are recorded.
+- Evidence is kept as it was produced; the board is for this machine alone, and it is stopped when the work with it is done.
 - A fix to a feature that was merged is a Hotfix; an inserted feature keeps the numbers of the features around it.
 - What is not done any more is cancelled or removed, not left behind.
 
@@ -238,7 +238,8 @@ The rules are in the [`SKILL.md`](../../../skills/asdm-backlogs-skill/SKILL.md);
 - **`sync` ends with the code `1` and reports `Status conflicts` or `Code conflicts`.** A status changed on both sides, or a code is held by two records; decide the status by hand or give the requirement a new number with `renumber`.
 - **`Port 5279 is taken`.** The board of this workspace may be running already; stop it before starting it again.
 - **A work session is reported as open for more than a day.** The agent that worked on the entry may have been interrupted: `work stop <code>` closes the session.
-- **Where is a document opened on the board?** "Open document" hands the document to the application the system opens Markdown files with; the address of the page itself carries the access token and is not to be shared.
+- **Where is a document opened on the board?** "Open document" hands the document to the application the system opens Markdown files with.
 - **Does the skill need a server?** No. The tracking store is a local SQLite file and the ledger is a text file in the repository; nothing is sent over the network.
+- **Does the board need a login or an access token?** No. The board of the personal mode listens on this machine only; open `http://localhost:5279/` in a browser — and do not forward port 5279 to another machine.
 
 Help and contributions: a problem or a question goes to the [issue templates](https://github.com/asdm-ai/asdm-skills/issues/new/choose) of the repository, naming the skill; a security problem to the [security policy](../../../SECURITY.md); a contribution to the [contribution guide](../../../CONTRIBUTING.md).

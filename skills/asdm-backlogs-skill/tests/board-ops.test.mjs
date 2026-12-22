@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { request } from 'node:http';
 import { basename, join } from 'node:path';
 import test from 'node:test';
-import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
+import { startBoard } from '../scripts/lib/board/server.mjs';
 import { openDatabase } from '../scripts/lib/schema.mjs';
 import { skillVersion } from '../scripts/asdm-backlogs.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
@@ -21,8 +21,6 @@ const FEATURE = `# REQ001 特性 1：登录
 
 - [ ] **STEP1.1.1**（静态·准备）：准备。
 `;
-
-const TOKEN = 'test-token-of-the-board';
 
 /**
  * A workspace in a temporary directory — initialized, with two requirements
@@ -47,7 +45,7 @@ async function setup(t) {
   writeFileSync(feature, FEATURE);
   const opened = [];
   workspace = openWorkspace({ cwd: made.root });
-  board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async (file) => (opened.push(file), true) });
+  board = await startBoard(workspace, { port: 0, openDocument: async (file) => (opened.push(file), true) });
   const data = join(made.root, '.asdm', 'workspace', '.data');
   return {
     root: made.root,
@@ -72,11 +70,11 @@ async function setup(t) {
   };
 }
 
-/** A call of the interface of the board with the token; a body makes it a write. */
+/** A call of the interface of the board; a body makes it a write. */
 function callApi(board, path, body) {
   const write = body !== undefined;
   return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port: board.port, path, method: write ? 'POST' : 'GET', headers: { [TOKEN_HEADER]: TOKEN, ...(write ? { 'content-type': 'application/json' } : {}) } }, (res) => {
+    const req = request({ host: '127.0.0.1', port: board.port, path, method: write ? 'POST' : 'GET', headers: { ...(write ? { 'content-type': 'application/json' } : {}) } }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8'), json: res.headers['content-type']?.startsWith('application/json') ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null }));
@@ -270,7 +268,7 @@ test('打开文档：the document of a requirement, of a feature and of a step i
   assert.equal(opened.length, 3);
 });
 
-test('读取：the settings — with the workspace — and the plans are read without a token in the address', { skip: NEEDS_SQLITE }, async (t) => {
+test('读取：the settings — with the workspace — and the plans are read', { skip: NEEDS_SQLITE }, async (t) => {
   const { api, root } = await setup(t);
   const settings = await api('/api/settings');
   // The workspace is shown with the name of the directory of the workspace, as no other name is saved, and with that directory.

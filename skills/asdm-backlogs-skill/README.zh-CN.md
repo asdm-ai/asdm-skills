@@ -72,7 +72,7 @@ npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 | `files <编号>`、`attach <编号> <路径>`、`detach <编号> <路径>` | 列出条目关联的文件（按目录约定与文档里的链接登记，下一次 `sync` 生效），并为约定覆盖不到的文件登记或取消关联。 |
 | `renumber REQnnn` | 为编号冲突的需求取一个新编号，改名目录与文件。 |
 | `plan create`、`plan update <计划>`、`plan remove <计划>`、`assign REQnnn [--to <计划>] [--none]`、`order REQnnn …`、`workspace set --name <名称> [--description <说明>]` | 计划与工作区：与看板共用同一批函数——新建、修改、删除计划，把需求排进计划或移出计划，调整需求的顺序，设置工作区的名称与说明。 |
-| `board` | 在本机 5279 端口启动个人版看板，打印带本次访问令牌的地址；页面展示计划与需求套件，看板上的每项改动都经程序库写进文档。 |
+| `board` | 在本机 5279 端口启动个人版看板，打印它的地址 `http://localhost:5279/`——页面在这个地址直接打开，不需要访问令牌；页面展示计划与需求套件，看板上的每项改动都经程序库写进文档。 |
 
 ## 程序库
 

@@ -97,7 +97,6 @@
   "reserved": "预留给 {slug}",
   "noTitle": "（无标题）",
   "loading": "正在读取…",
-  "noToken": "缺少访问令牌：请用 asdm-backlogs board 打印的地址打开看板。",
   "noRequirement": "没有打开 {code} 的需求详情页：这个编号不存在，或者只是预留的编号。",
   "noEntry": "{requirement} 里没有条目 {code}，显示的是它的列表页。",
   "loadFailed": "看板读取失败：{message}",

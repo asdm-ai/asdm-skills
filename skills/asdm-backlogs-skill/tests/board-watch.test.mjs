@@ -171,8 +171,8 @@ test('监听：only the ledger and the settings count in the data directory', as
   const { dirs } = made(t);
   mkdirSync(dirs.backlogs);
   const { told } = await watch(t, dirs);
-  // The tracking store, its journal and the token of the board are written by the board itself.
-  for (const name of ['backlogs.db', 'backlogs.db-journal', 'board-token']) writeFileSync(join(dirs.data, name), 'x');
+  // The tracking store, its journal and its files of a write-ahead log are written by the board itself.
+  for (const name of ['backlogs.db', 'backlogs.db-journal', 'backlogs.db-wal', 'backlogs.db-shm']) writeFileSync(join(dirs.data, name), 'x');
   await sleep(SETTLED_MS);
   assert.equal(told.length, 0);
   writeFileSync(join(dirs.data, 'backlogs.jsonl'), '{}\n');
