@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
+import { startBoard } from '../scripts/lib/board/server.mjs';
 import { listDependencies } from '../scripts/lib/cli-dep.mjs';
 import { setStatusOf } from '../scripts/lib/cli-status.mjs';
 import { statusWork } from '../scripts/lib/sessions.mjs';
@@ -15,7 +15,6 @@ import { AGENT_DEFAULTS, openWorkspace } from '../scripts/lib/workspace.mjs';
 import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
 const FAKE = fileURLToPath(new URL('./fake-agent.mjs', import.meta.url));
-const TOKEN = 'test-token-of-the-board';
 
 const ALPHA = `# REQ001 特性 1：登录
 
@@ -103,7 +102,7 @@ async function setup(t, { turns = [{ text: '{"conclusion":"execute"}' }], depend
   Object.assign(held, { workspace });
   workspace.settings = { ...workspace.settings, agent: { command: process.execPath, args: [FAKE] } };
   const work = statusWork(workspace, { env: { ...process.env, FAKE_TURNS: JSON.stringify(turns), FAKE_REPORT: report } });
-  const board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async () => true, agentCheck: AGENT_OF_TESTS, sessionHooks: work });
+  const board = await startBoard(workspace, { port: 0, openDocument: async () => true, agentCheck: AGENT_OF_TESTS, sessionHooks: work });
   held.board = board;
   const db = workspace.db;
   const item = (code) => ({ ...db.prepare('SELECT * FROM item WHERE code = ? AND deleted_at IS NULL').get(code) });
@@ -119,7 +118,7 @@ async function setup(t, { turns = [{ text: '{"conclusion":"execute"}' }], depend
     events: (code) => db.prepare('SELECT * FROM event WHERE item_id = ? ORDER BY at, rowid').all(item(code).id).map((row) => ({ ...row })),
     /** A call of the interface of the board. */
     call: (path, { method = 'GET', body } = {}) =>
-      fetch(`http://127.0.0.1:${board.port}${path}`, { method, headers: { [TOKEN_HEADER]: TOKEN, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) }).then(async (response) => ({ status: response.status, json: await response.json() })),
+      fetch(`http://127.0.0.1:${board.port}${path}`, { method, headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) }).then(async (response) => ({ status: response.status, json: await response.json() })),
     session: (id) => board.sessions.get(id),
   };
 }

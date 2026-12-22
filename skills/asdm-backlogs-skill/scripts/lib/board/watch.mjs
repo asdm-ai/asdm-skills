@@ -14,7 +14,7 @@ export const MAX_WAIT_MS = 1000;
 // At most this much time lies between two looks for directories that appeared.
 const SCAN_MS = 100;
 
-// The files of the data directory that the board reads. The other files there — the tracking store, its journal and the token of the board — are written by the board itself and would tell of its own work.
+// The files of the data directory that the board reads. The other files there — the tracking store and its journal — are written by the board itself and would tell of its own work.
 const DATA_FILES = new Set(['backlogs.jsonl', 'settings.json']);
 
 /**

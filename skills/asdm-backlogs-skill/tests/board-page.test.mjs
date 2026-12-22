@@ -249,11 +249,25 @@ test('页面：the language of the page is the one the browser remembers, else t
   assert.match(stated('const CONFIG = ', '};'), /langKey: 'asdm-backlogs\.board\.lang'/);
   assert.match(source, /localStorage\.setItem\(CONFIG\.langKey, code\)/);
   assert.match(source, /localStorage\.getItem\(CONFIG\.langKey\)/);
-  // The page reads the list of the languages and the texts of its language before it draws the first time — also on a page without a token —, and sets the language of the document.
+  // The page reads the list of the languages and the texts of its language before it draws the first time, and sets the language of the document.
   const start = partOf('async function start() {', '}');
-  assert.match(start, /await loadTexts\(\)\.catch\(\(\) => \{\}\);\n\s+showNoticePage\(t\('noToken'\)\)/);
   assert.match(start, /await loadTexts\(\)\.catch\(\(\) => \{\}\);\n\s+\/\/ The page opens where its address stands/);
   assert.match(partOf('async function loadTexts() {', '}'), /document\.documentElement\.lang = code/);
+});
+
+test('页面：the page carries no access token — none is read from its address, none is sent in a call of the interface', () => {
+  // Until REQ000 HOTFIX35 the board had an access token: the page took it from the parameter `token` of its address, kept it for the tab and sent it in the header `X-Board-Token` of every call. The board is opened at the address of this machine alone now: nothing of a token is left in the page.
+  assert.doesNotMatch(source, /X-Board-Token|tokenHeader|tokenKey|noToken|takeToken/);
+  // A call of the interface names a header only when it sends a body.
+  assert.match(partOf('async function api(path', '}'), /headers: body === undefined \? \{\} : \{ 'content-type': 'application\/json' \}/);
+  // Every file the page fetches for itself — the texts of a language, a call of the interface, a document, an image and the channel — goes without a header of a token.
+  const calls = [...source.matchAll(/fetch\((.*)$/gm)].map(([, args]) => args);
+  assert.equal(calls.length, 5);
+  for (const args of calls) assert.doesNotMatch(args, /token/i, args);
+  // The start of the page reads nothing of a token from the address and keeps nothing for the tab — the address is read for the filters of the activity page alone: an address that still names a token, a bookmark of an earlier start, opens the board as any other.
+  const start = partOf('async function start() {', '}');
+  assert.doesNotMatch(start, /token|sessionStorage/);
+  assert.doesNotMatch(source, /['"]token['"]/);
 });
 
 test('页面：the page reads the list of the languages first, then the texts of its language — once —, and shows another language on request without loading anew', async () => {

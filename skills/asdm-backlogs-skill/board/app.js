@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The plan page, the list page of a requirement and the page of an entry of a requirement have routes of their own — `/`, `/requirements/<code>` and `/requirements/<code>/<entry>` — so that a refresh stays on the page. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are. The texts of the page lie in a file per language under `locales/`; the page shows the language this browser remembers, else the working language of the workspace, else Chinese.
+// The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` — the service listens on this machine only and asks for no access token —; the team version serves this page with an interface of the same shape. The plan page, the list page of a requirement and the page of an entry of a requirement have routes of their own — `/`, `/requirements/<code>` and `/requirements/<code>/<entry>` — so that a refresh stays on the page. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are. The texts of the page lie in a file per language under `locales/`; the page shows the language this browser remembers, else the working language of the workspace, else Chinese.
 
 import { renderMarkdown } from './markdown.js';
 import { createActivity, filtersQuery, readFilters } from './activity.js';
@@ -8,8 +8,6 @@ import { createActivity, filtersQuery, readFilters } from './activity.js';
 // How the page reaches its interface; a service that serves the page under other values states them in `window.ASDM_BOARD_CONFIG` before this script loads.
 const CONFIG = {
   api: '/api',
-  tokenHeader: 'X-Board-Token',
-  tokenKey: 'asdm-backlogs.board.token',
   autoScrollKey: 'asdm-backlogs.board.autoScroll',
   // The widths the user gave the panes at the left — the tree of the reading view and the list of the plans — by dragging their dividers.
   paneWidthKeys: { tree: 'asdm-backlogs.board.treeWidth', plan: 'asdm-backlogs.board.planWidth' },
@@ -28,7 +26,6 @@ const DEFAULT_LANG = 'zh-CN';
 const texts = { list: [], tables: new Map() };
 
 const state = {
-  token: null,
   // The language of the page — by the order of `chooseLang` — and the working language of the workspace, which comes with the settings.
   lang: null,
   workspaceLang: null,
@@ -78,7 +75,7 @@ const state = {
   outlineFolded: false,
   outlineScroll: 0,
   outlineAt: undefined,
-  // The channel through which the service tells of a change of the workspace: `off` before it opens, `connecting`, `on`, `lost` while it is opened again, or `refused` when the service did not take the token.
+  // The channel through which the service tells of a change of the workspace: `off` before it opens, `connecting`, `on`, `lost` while it is opened again, or `refused` when the service refused the call.
   live: { status: 'off', controller: null, delay: 0, timer: undefined, seen: 0 },
   // A change that was told while the page could not be drawn again — the user works in a form or drags a card — and waits; `refreshing` while the workspace is being read anew.
   stale: false,
@@ -234,30 +231,11 @@ function h(tag, attrs, ...children) {
   return element;
 }
 
-/** The access token of the start: the one the address carries — kept for this tab and taken out of the address — or the one an earlier page of this tab kept. */
-function takeToken() {
-  const fromAddress = new URLSearchParams(window.location.search).get('token');
-  try {
-    if (fromAddress) sessionStorage.setItem(CONFIG.tokenKey, fromAddress);
-    else return sessionStorage.getItem(CONFIG.tokenKey);
-  } catch {
-    // A tab that keeps nothing for the session works until it is reloaded.
-  }
-  if (fromAddress) {
-    // The other parameters of the address stay: the file the page shows is named in one of them.
-    const kept = new URLSearchParams(window.location.search);
-    kept.delete('token');
-    const query = kept.toString();
-    window.history.replaceState(null, '', `${window.location.pathname}${query === '' ? '' : `?${query}`}`);
-  }
-  return fromAddress;
-}
-
-/** A call of the interface with the token of the start; the answer as an object, or an error that carries the message of the service. */
+/** A call of the interface; the answer as an object, or an error that carries the message of the service. */
 async function api(path, { method = 'GET', body } = {}) {
   const response = await fetch(`${CONFIG.api}${path}`, {
     method,
-    headers: { [CONFIG.tokenHeader]: state.token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
@@ -2104,7 +2082,7 @@ function imageBody(doc) {
 }
 
 /**
- * A PDF in the document, read by the page with the token and shown by the
+ * A PDF in the document, read by the page and shown by the
  * viewer of the browser from an address of the page. Whether a browser can
  * show a PDF is its own: one that states it cannot shows the way to open
  * the file with the system application alone, and every other one shows the
@@ -2122,10 +2100,10 @@ function unsaidBody(doc, text) {
   return h('div', { class: 'doc-unsaid' }, emptyNote(text), h('p', { class: 'doc-note' }, h('button', { type: 'button', class: 'link', onclick: () => openPath(doc.path) }, svgIcon(ICONS.external), t('openWithSystem'))));
 }
 
-/** Reads a PDF for the document with the token and keeps its address among the addresses that are released when the document goes; the page is drawn again once it is read. */
+/** Reads a PDF for the document and keeps its address among the addresses that are released when the document goes; the page is drawn again once it is read. */
 async function loadPdf(doc) {
   try {
-    const response = await fetch(`${CONFIG.api}/doc?path=${encodeURIComponent(doc.path)}`, { headers: { [CONFIG.tokenHeader]: state.token } });
+    const response = await fetch(`${CONFIG.api}/doc?path=${encodeURIComponent(doc.path)}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
     const address = URL.createObjectURL(blob);
@@ -2583,14 +2561,14 @@ function resolveDocumentPath(href) {
   return path.startsWith(`${suitesDirectory()}/`) ? path : null;
 }
 
-/** Fetches the images of the document with the token and shows them from addresses of the page itself; the addresses are released when the document is drawn again. */
+/** Fetches the images of the document and shows them from addresses of the page itself; the addresses are released when the document is drawn again. */
 async function loadImages() {
   for (const image of main.querySelectorAll('img[data-source]')) {
     // An image of a document is named by its address in the document; an image that is the document itself is named by its path.
     const path = image.dataset.path ?? resolveDocumentPath(image.dataset.source);
     if (!path) continue;
     try {
-      const response = await fetch(`${CONFIG.api}/doc-image?path=${encodeURIComponent(path)}`, { headers: { [CONFIG.tokenHeader]: state.token } });
+      const response = await fetch(`${CONFIG.api}/doc-image?path=${encodeURIComponent(path)}`);
       if (!response.ok) continue;
       const address = URL.createObjectURL(await response.blob());
       state.objectUrls.push(address);
@@ -2716,7 +2694,7 @@ function showNotice() {
   element.replaceChildren(...(lines.length === 0 ? [] : [withIcon('warning', h('strong', {}, t('problems', { count: lines.length }))), h('ul', {}, lines.map((line) => h('li', {}, line)))]));
 }
 
-/** A page that shows one notice alone — the token is missing, or the service does not answer —: the frame around the pages and the notice, in the language of the page. */
+/** A page that shows one notice alone — the service does not answer —: the frame around the pages and the notice, in the language of the page. */
 function showNoticePage(text) {
   document.title = t('title');
   drawFrame();
@@ -3233,15 +3211,14 @@ function setLive(status) {
 /**
  * Reads the channel through which the service tells of a change of the
  * workspace, and reads the workspace anew at every message. The channel is
- * read with `fetch`, because an `EventSource` cannot carry the access token
- * in a header; its body is read in the form of server-sent events. A channel
- * that is lost — the service stopped, or the machine slept — is opened
- * again, each time after a longer wait. A service that refuses the token is
- * not tried again: the board was started anew and this page belongs to the
- * earlier start.
+ * read with `fetch`; its body is read in the form of server-sent events. A
+ * channel that is lost — the service stopped, or the machine slept — is
+ * opened again, each time after a longer wait. A service that refuses the
+ * call — the board is not served at the address this page was opened at —
+ * is not tried again: the page does not reach the service as it expects.
  */
 async function connectEvents() {
-  if (!state.token || state.live.status === 'refused') return;
+  if (state.live.status === 'refused') return;
   clearTimeout(state.live.timer);
   const controller = new AbortController();
   // A channel that was open before is left to the newer try, whichever way it ends.
@@ -3249,7 +3226,7 @@ async function connectEvents() {
   state.live.controller = controller;
   setLive('connecting');
   try {
-    const response = await fetch(`${CONFIG.api}/events`, { headers: { [CONFIG.tokenHeader]: state.token }, signal: controller.signal });
+    const response = await fetch(`${CONFIG.api}/events`, { signal: controller.signal });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw Object.assign(new Error(data.error ?? `HTTP ${response.status}`), { refused: response.status === 403 });
@@ -3408,9 +3385,8 @@ async function setActivityFilters(patch, testid) {
 /** The activity center, made with what the page gives it; the way to it from another page keeps the filters of the activity page. */
 const activity = createActivity({ state, h, t, svgIcon, ICONS, levelIcon, durationText, entryOf, openEntry: openEntryById, openOutside: openOutsideEntry, cancel: cancelSession, cancelBatch, force: forceSession, drop: dropSession, completeUpstream, confirmProposal, dropProposal, setFilters: setActivityFilters, search: searchSessions, select: selectSession, redraw: redrawActivityBody, updateTimers: updateWorkTimers, open: () => navigate(activityAddress()) });
 
-/** Starts the page: takes the token, reads the texts of the page in its language and the workspace, and draws it; without a token, or when the service does not answer, the page says so. */
+/** Starts the page: reads the texts of the page in its language and the workspace, and draws it; when the service does not answer, the page says so. */
 async function start() {
-  state.token = takeToken();
   // The menu of the languages: a choice shows the page in that language; the menu names the language of the page again when that language cannot be shown.
   const select = find('[data-testid=lang-select]');
   select.addEventListener('change', async () => {
@@ -3453,12 +3429,6 @@ async function start() {
       render();
     }
   });
-  if (!state.token) {
-    // The working language of the workspace comes with the settings, which need the token: the page shows the language this browser remembers, or Chinese.
-    await loadTexts().catch(() => {});
-    showNoticePage(t('noToken'));
-    return;
-  }
   // A change that was told while a control of a form had the focus is drawn once the focus leaves it.
   main.addEventListener('focusout', () => setTimeout(applyPending, 0));
   // The channel ends with the page, and is opened again when the page comes back or the network does.

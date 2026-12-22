@@ -2,11 +2,11 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
-import { board, startBoard, TOKEN_HEADER } from '../scripts/lib/board/server.mjs';
+import { board, startBoard } from '../scripts/lib/board/server.mjs';
 import { AgentError } from '../scripts/lib/agent.mjs';
 import { setStatusOf } from '../scripts/lib/cli-status.mjs';
 import { changeRow, nowIso, openDatabase } from '../scripts/lib/schema.mjs';
@@ -33,8 +33,6 @@ const FEATURE = `# REQ001 特性 1：登录
 
 - [ ] **STEP1.2.1**（静态·联调）：联调。
 `;
-
-const TOKEN = 'test-token-of-the-board';
 
 /** An entry of the tree without what the tracking holds about it — and without the keys named —: what the entry is. */
 function withoutTracking(entry, keys = []) {
@@ -72,7 +70,7 @@ async function setup(t, { start = true, agentCheck = AGENT_OF_TESTS, sessionHook
   workspace = openWorkspace({ cwd: made.root });
   workspace.settings = { ...workspace.settings, agent };
   if (start) {
-    board = await startBoard(workspace, { port: 0, token: TOKEN, openDocument: async (file) => (opened.push(file), true), agentCheck, sessionHooks });
+    board = await startBoard(workspace, { port: 0, openDocument: async (file) => (opened.push(file), true), agentCheck, sessionHooks });
   }
   return {
     root: made.root,
@@ -110,8 +108,8 @@ function commitBaseline(root) {
   execFileSync('git', ['-C', area, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'baseline']);
 }
 
-/** A call of the interface of the board; `token` `null` leaves the token out, `headers` replace what the request states by default. */
-function callApi(board, path, { method = 'GET', body, token = TOKEN, headers = {} } = {}) {
+/** A call of the interface of the board, as the page sends it — without an access token; `headers` add to what the request states by default. */
+function callApi(board, path, { method = 'GET', body, headers = {} } = {}) {
   const { pathname, search } = new URL(path, board.base);
   return new Promise((resolve, reject) => {
     const req = request(
@@ -121,7 +119,6 @@ function callApi(board, path, { method = 'GET', body, token = TOKEN, headers = {
         path: `${pathname}${search}`,
         method,
         headers: {
-          ...(token === null ? {} : { [TOKEN_HEADER]: token }),
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
           ...headers,
         },
@@ -147,7 +144,7 @@ test('看板：the board listens on this machine only, on the port it was given'
   const { board } = await setup(t);
   assert.equal(board.host, '127.0.0.1');
   assert.notEqual(board.port, 0);
-  assert.equal(board.url, `http://localhost:${board.port}/?token=${TOKEN}`);
+  assert.equal(board.url, `http://localhost:${board.port}/`);
   assert.equal(board.base, `http://127.0.0.1:${board.port}`);
   // The host names of this machine are answered.
   for (const host of [`localhost:${board.port}`, `127.0.0.1:${board.port}`, `[::1]:${board.port}`]) {
@@ -155,31 +152,31 @@ test('看板：the board listens on this machine only, on the port it was given'
     assert.equal(result.status, 200, result.text);
   }
   // The three files of the page are served as they lie in `board/`, without a build.
-  const script = await callApi(board, '/app.js', { token: null });
+  const script = await callApi(board, '/app.js');
   assert.equal(script.status, 200);
   assert.match(script.headers['content-type'], /^text\/javascript/);
   assert.match(script.text, /^\/\/ SPDX-License-Identifier: Apache-2\.0/);
-  const style = await callApi(board, '/style.css', { token: null });
+  const style = await callApi(board, '/style.css');
   assert.equal(style.status, 200);
   assert.match(style.headers['content-type'], /^text\/css/);
   assert.match(style.headers['content-security-policy'], /default-src 'self'/);
   // The official mark of asdm.ai is served for the top left of the page and as the icon of the tab.
-  const logo = await callApi(board, '/asdm-logo.svg', { token: null });
+  const logo = await callApi(board, '/asdm-logo.svg');
   assert.equal(logo.status, 200);
   assert.match(logo.headers['content-type'], /^image\/svg\+xml/);
   assert.match(logo.text, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]*viewBox="0 0 128 128"/);
 });
 
-test('文案：the texts of the page are served as they lie, without a token, and nothing else under /locales', { skip: NEEDS_SQLITE }, async (t) => {
+test('文案：the texts of the page are served as they lie, and nothing else under /locales', { skip: NEEDS_SQLITE }, async (t) => {
   const { board } = await setup(t);
-  // The texts of the page lie in a file per language under `board/locales/`, with the list of the languages. The page reads them as it reads itself — without a token, for the token is checked of the interface alone.
+  // The texts of the page lie in a file per language under `board/locales/`, with the list of the languages. The page reads them as it reads itself.
   const locales = new URL('../board/locales/', import.meta.url);
   assert.deepEqual(
     JSON.parse(readFileSync(new URL('languages.json', locales), 'utf8')).map(({ code }) => code),
     ['zh-CN', 'en-US'],
   );
   for (const name of ['languages.json', 'zh-CN.json', 'en-US.json']) {
-    const result = await callApi(board, `/locales/${name}`, { token: null });
+    const result = await callApi(board, `/locales/${name}`);
     assert.equal(result.status, 200, name);
     assert.match(result.headers['content-type'], /^application\/json; charset=utf-8/);
     assert.equal(result.text, readFileSync(new URL(name, locales), 'utf8'));
@@ -187,7 +184,7 @@ test('文案：the texts of the page are served as they lie, without a token, an
   }
   // Only the files of the list are served: another file under `/locales`, the directory itself, and a file of the skill that the list does not name lead nowhere.
   for (const path of ['/locales/', '/locales/other.json', '/locales/zh-CN.json/', '/locales/../SKILL.md', '/README.md']) {
-    assert.equal((await callApi(board, path, { token: null })).status, 404, path);
+    assert.equal((await callApi(board, path)).status, 404, path);
   }
 });
 
@@ -306,31 +303,41 @@ test('写入：POST /api/status changes the status line of the document through 
   assert.equal((await call(root, ['list', '--status', 'doing'])).stdout.split('\n').filter((line) => line.includes('TASK')).length, 1);
 });
 
-test('令牌：a call without the access token, or with a wrong one, is refused with 403', { skip: NEEDS_SQLITE }, async (t) => {
+test('免令牌：the interface answers a call that carries no access token — a read and a write alike', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, feature, read } = await setup(t);
-  // The page itself is served without a token; the interface never is.
-  const page = await callApi(board, '/', { token: null });
+  // The page and the interface are served alike: the board opens at the address of this machine, and no token is asked for.
+  const page = await callApi(board, '/');
   assert.equal(page.status, 200);
   assert.match(page.headers['content-type'], /^text\/html/);
   assert.match(page.text, /<script type="module" src="\/app.js"><\/script>/);
-  assert.equal((await callApi(board, '/api/tree', { token: null })).status, 403);
-  assert.equal((await callApi(board, '/api/tree', { token: 'another-token' })).status, 403);
-  assert.equal((await callApi(board, '/api/tree', { token: TOKEN.slice(0, -1) })).status, 403);
-  assert.equal((await callApi(board, '/favicon.ico', { token: null })).status, 204);
-  // A write without the token changes nothing.
-  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.2', status: 'done' }, token: null })).status, 403);
-  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.2', status: 'done' }, token: 'another-token' })).status, 403);
-  assert.equal(read(feature), FEATURE);
+  assert.equal((await callApi(board, '/favicon.ico')).status, 204);
+  // A read is answered.
+  const tree = await callApi(board, '/api/tree');
+  assert.equal(tree.status, 200, tree.text);
+  assert.equal(tree.json.requirements[0].code, 'REQ001');
+  // A header of a token — as the page of an earlier version sent it — is neither needed nor looked at.
+  assert.equal((await callApi(board, '/api/tree', { headers: { 'x-board-token': 'a-token-of-an-earlier-start' } })).status, 200);
+  // A write is carried out: the status line of the document states it.
+  const written = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'doing' } });
+  assert.equal(written.status, 200, written.text);
+  assert.equal(written.json.changed, true);
+  assert.equal(read(feature), FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：🔶 进行中**'));
 });
 
-test('地址：a request under another host is refused with 403', { skip: NEEDS_SQLITE }, async (t) => {
-  const { board } = await setup(t);
+test('地址：a request under another host is refused with 403, and so is a write from another site', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature, read } = await setup(t);
   const evil = `evil.example:${board.port}`;
   assert.equal((await callApi(board, '/api/tree', { headers: { host: evil } })).status, 403);
   assert.equal((await callApi(board, '/', { headers: { host: evil } })).status, 403);
-  // A write that a page of another site would send is refused as well, token or not.
-  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'doing' }, headers: { origin: 'http://evil.example' } })).status, 403);
+  // The interface has no access token: these two checks are what keeps a page of another site out of it.
+  // A write that a page of another site would send is refused, whatever origin it names — `null` among them, as a page that states no origin sends — and changes nothing.
+  for (const origin of ['http://evil.example', 'null']) {
+    assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'doing' }, headers: { origin } })).status, 403, origin);
+  }
+  assert.equal(read(feature), FEATURE);
+  // A write from the page of the board is carried out, and one that names no origin at all — a script of this machine sends none.
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'doing' }, headers: { origin: `http://localhost:${board.port}` } })).status, 200);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.2', status: 'doing' } })).status, 200);
 });
 
 test('手改：a status changed by hand in the document is taken over by the sync before the board reads or writes, and the status interface then writes through the command layer', { skip: NEEDS_SQLITE }, async (t) => {
@@ -438,7 +445,7 @@ test('请求：a call that is not well formed ends with 400 and changes nothing'
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ009', code: 'TASK1.1', status: 'done' } })).status, 404);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK9.9', status: 'done' } })).status, 404);
   const raw = await new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port: board.port, path: '/api/status', method: 'POST', headers: { [TOKEN_HEADER]: TOKEN, 'content-type': 'application/json' } }, (res) => {
+    const req = request({ host: '127.0.0.1', port: board.port, path: '/api/status', method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
@@ -461,18 +468,23 @@ test('任务没有状态行：the board does not write a status it cannot put in
   assert.ok(!read(feature).includes('TASK1.2: 联调\n\n**状态'));
 });
 
-test('令牌文件：the access token is written for its owner only while the board runs, and stays out of Git', { skip: NEEDS_SQLITE }, async (t) => {
+test('令牌文件：the board writes no access token — no file in the data directory, nothing in what it returns, no rule for it in .gitignore', { skip: NEEDS_SQLITE }, async (t) => {
   const { root, workspace, data } = await setup(t, { start: false });
   const tokenFile = join(data, 'board-token');
-  const running = await startBoard(workspace, { port: 0, tokenFile, agentCheck: AGENT_OF_TESTS });
+  const running = await startBoard(workspace, { port: 0, agentCheck: AGENT_OF_TESTS });
   try {
-    assert.equal(readFileSync(tokenFile, 'utf8'), `${running.token}\n`);
-    assert.match(running.token, /^[0-9a-f]{64}$/);
-    if (process.platform !== 'win32') assert.equal(statSync(tokenFile).mode & 0o777, 0o600);
-    // The token file goes with the rules that keep the data files out of Git.
+    assert.equal(running.url, `http://localhost:${running.port}/`);
+    assert.equal('token' in running, false);
+    assert.equal(existsSync(tokenFile), false);
+    // The rules that keep the data files out of Git name the file of a token no more.
     const gitignore = join(root, '.asdm', '.gitignore');
-    assert.ok(readFileSync(gitignore, 'utf8').includes('workspace/.data/board-token'));
+    assert.ok(!readFileSync(gitignore, 'utf8').includes('board-token'));
     assert.deepEqual(ensureDataIgnored(gitignore), []);
+    // A workspace that holds the rule of an earlier version is left as it is.
+    const earlier = `${readFileSync(gitignore, 'utf8')}workspace/.data/board-token\n`;
+    writeFileSync(gitignore, earlier);
+    assert.deepEqual(ensureDataIgnored(gitignore), []);
+    assert.equal(readFileSync(gitignore, 'utf8'), earlier);
   } finally {
     await running.close();
   }
@@ -481,9 +493,8 @@ test('令牌文件：the access token is written for its owner only while the bo
 
 test('端口：a port that is taken is an error, and nothing is written for it', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, workspace, data } = await setup(t);
-  const tokenFile = join(data, 'board-token');
-  await assert.rejects(startBoard(workspace, { port: board.port, tokenFile, agentCheck: AGENT_OF_TESTS }), { code: 'EADDRINUSE' });
-  assert.equal(existsSync(tokenFile), false);
+  await assert.rejects(startBoard(workspace, { port: board.port, agentCheck: AGENT_OF_TESTS }), { code: 'EADDRINUSE' });
+  assert.equal(existsSync(join(data, 'board-token')), false);
 });
 
 test('文档：the text of a Markdown document of the requirement suites is read, and nothing outside them is served', { skip: NEEDS_SQLITE }, async (t) => {
@@ -511,14 +522,14 @@ test('文档：the text of a Markdown document of the requirement suites is read
 
 /**
  * Opens the channel of the board — `GET /api/events` — and collects the
- * names of the events it tells; `token` `null` leaves the token out. The
+ * names of the events it tells. The
  * answer of the service is `response`; `ended` tells whether the channel was
  * closed, by the page (`close()`) or by the service.
  */
-function openEvents(board, { token = TOKEN } = {}) {
+function openEvents(board) {
   let text = '';
   const channel = { events: [], ended: false, response: null };
-  const req = request({ host: '127.0.0.1', port: board.port, path: '/api/events', method: 'GET', headers: token === null ? {} : { [TOKEN_HEADER]: token } }, (res) => {
+  const req = request({ host: '127.0.0.1', port: board.port, path: '/api/events', method: 'GET' }, (res) => {
     channel.response = { status: res.statusCode, headers: res.headers };
     res.setEncoding('utf8');
     res.on('data', (chunk) => {
@@ -569,11 +580,10 @@ async function armed(channel, file) {
   return changesOn(channel);
 }
 
-test('通道：the channel tells the page of a change of the workspace, once the access token was checked', { skip: NEEDS_SQLITE }, async (t) => {
+test('通道：the channel tells the page of a change of the workspace', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, feature, read, data, suite } = await setup(t);
-  // The token travels in the header of the channel as in every call; a channel without it, or with a wrong one, is refused.
-  assert.equal((await callApi(board, '/api/events', { token: null })).status, 403);
-  assert.equal((await callApi(board, '/api/events', { token: 'another-token' })).status, 403);
+  // The channel is opened as every call is — without a token — and under a name of this machine alone.
+  assert.equal((await callApi(board, '/api/events', { headers: { host: `evil.example:${board.port}` } })).status, 403);
   const channel = openEvents(board);
   t.after(channel.close);
   // The service states what it sends and that a proxy does not buffer it; the first message says that the channel is open.
@@ -625,23 +635,23 @@ test('通道：stopping the board closes the channels of the pages', { skip: NEE
 
 test('路由：the page is served at the routes of the pages of the board, so that a refresh stays on the page', { skip: NEEDS_SQLITE }, async (t) => {
   const { board } = await setup(t);
-  const page = (await callApi(board, '/', { token: null })).text;
-  // The list page of a requirement — `/requirements/REQnnn`, with or without a slash at the end — and the page of an entry of a requirement — a feature, a task or a Hotfix entry — are the page of the board itself, which opens what the route names there; the page is served without a token, as at its root. The activity center is the page of the board as well, at `/activity`, with or without a slash at the end.
+  const page = (await callApi(board, '/')).text;
+  // The list page of a requirement — `/requirements/REQnnn`, with or without a slash at the end — and the page of an entry of a requirement — a feature, a task or a Hotfix entry — are the page of the board itself, which opens what the route names there; the page is served at each of them as at its root. The activity center is the page of the board as well, at `/activity`, with or without a slash at the end.
   for (const path of ['/requirements/REQ001', '/requirements/REQ001/', '/requirements/REQ001/FT01', '/requirements/REQ001/TASK1.1', '/requirements/REQ001/FT01/', '/requirements/REQ001/HOTFIX1', '/activity', '/activity/']) {
-    const result = await callApi(board, path, { token: null });
+    const result = await callApi(board, path);
     assert.equal(result.status, 200, path);
     assert.match(result.headers['content-type'], /^text\/html/);
     assert.equal(result.text, page);
   }
-  // The script of the activity center is served as it lies, as the script of the page is, without a token.
-  const script = await callApi(board, '/activity.js', { token: null });
+  // The script of the activity center is served as it lies, as the script of the page is.
+  const script = await callApi(board, '/activity.js');
   assert.equal(script.status, 200);
   assert.match(script.headers['content-type'], /^text\/javascript/);
   assert.match(script.text, /^\/\/ SPDX-License-Identifier: Apache-2\.0/);
   assert.match(script.text, /export function createActivity\(/);
   // Only a requirement and an entry of it — not a step, which has no page, and not a path deeper than that — make such a route; anything else under `/requirements` leads nowhere, as before; and the activity center has no page under its route.
   for (const path of ['/requirements', '/requirements/', '/requirements/XT001', '/requirements/REQ1', '/requirements/REQ001/XT01', '/requirements/REQ001/STEP1.1.1', '/requirements/REQ001/HOTFIX1.1', '/requirements/REQ001/REQ001', '/requirements/REQ001/FT01/TASK1.1', '/activity/REQ001', '/activity/other']) {
-    assert.equal((await callApi(board, path, { token: null })).status, 404, path);
+    assert.equal((await callApi(board, path)).status, 404, path);
   }
 });
 
@@ -673,14 +683,13 @@ test('文档：a text comes with the number of its lines and is cut off beyond 2
   assert.deepEqual((await read(at('archive.zip'))).json, { path: at('archive.zip'), kind: 'other', size: 4 });
   writeFileSync(join(suite, 'pointer.png'), 'version https://git-lfs.github.com/spec/v1\noid sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef\nsize 123\n');
   assert.equal((await read(at('pointer.png'))).json.kind, 'lfs');
-  // A PDF is read as the file itself, with its content type; the token is checked as everywhere.
+  // A PDF is read as the file itself, with its content type.
   const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
   writeFileSync(join(suite, 'report.pdf'), pdf);
   const readPdf = await callApi(board, `/api/doc?path=${encodeURIComponent(at('report.pdf'))}`);
   assert.equal(readPdf.status, 200);
   assert.equal(readPdf.headers['content-type'], 'application/pdf');
   assert.ok(readPdf.text.startsWith('%PDF-1.4'));
-  assert.equal((await callApi(board, `/api/doc?path=${encodeURIComponent(at('report.pdf'))}`, { token: null })).status, 403);
   // The paths are checked as for every file of the suites.
   assert.equal((await read('.asdm/workspace/.data/backlogs.db')).status, 400);
   assert.equal((await callApi(board, '/api/files?path=../..')).status, 400);
@@ -769,26 +778,39 @@ test('检查：a command line that is not there is stated with the reason, and a
   assert.equal(failed.model, 'glm-5.4');
 });
 
-test('board 命令：the command prints the address with the token, states whether the agent command line is there, runs until a stop signal and ends with 0; a start that fails after the board began to listen ends the board and leaves no token file behind', { skip: NEEDS_SQLITE }, async (t) => {
+test('board 命令：the command prints the address of the board — with no token in it —, states whether the agent command line is there, runs until a stop signal and ends with 0; a start that fails after the board began to listen ends the board', { skip: NEEDS_SQLITE }, async (t) => {
   const made = makeWorkspace();
-  // A stop signal ends the command when a check before it failed; without a listener it does nothing.
+  // A stop signal ends the command once it runs — also when a check before it failed; a signal that no listener waits for does nothing.
   t.after(() => {
     process.emit('SIGTERM');
     made.remove();
   });
   assert.equal((await call(made.root, ['init', '--lang', 'zh-CN'])).code, 0);
-  const tokenFile = join(made.root, '.asdm', 'workspace', '.data', 'board-token');
   const out = collector();
   const running = board({ cwd: made.root, stdout: out, port: 0, agentCheck: async () => ({ available: false, version: null, reason: 'command', detail: 'the agent command line "no-such-agent" was not found' }) });
   // The command runs until a stop signal comes; the address and the word about the agent command line come first.
   await until(() => out.text.includes('agent 命令行：不可用——the agent command line "no-such-agent" was not found'), 'the command to state the agent command line');
-  assert.match(out.text, /^看板：http:\/\/localhost:\d+\/\?token=\S+\n工作区：/);
-  assert.equal(existsSync(tokenFile), true);
+  // The address carries no token, and the command says nothing of one.
+  assert.match(out.text, /^看板：(http:\/\/localhost:\d+\/)\n工作区：[^\n]+\n只监听本机（127\.0\.0\.1:\d+）；按 Ctrl\+C 停止。\n/);
+  assert.doesNotMatch(out.text, /token|令牌/);
+  // The page opens at the address the command printed, as a browser opens it.
+  const page = await new Promise((resolve, reject) => {
+    request(/^看板：([^\n]+)\n/.exec(out.text)[1], (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+    }).on('error', reject).end();
+  });
+  assert.equal(page.status, 200);
+  assert.match(page.text, /<script type="module" src="\/app.js"><\/script>/);
+  const tokenFile = join(made.root, '.asdm', 'workspace', '.data', 'board-token');
+  // Nothing of a token is written while the board runs.
+  assert.equal(existsSync(tokenFile), false);
   process.emit('SIGTERM');
   assert.equal(await running, 0);
   assert.equal(existsSync(tokenFile), false);
   assert.deepEqual([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGHUP')], [0, 0, 0]);
-  // A start that fails after the board began to listen — here on its second line of output: the board ends, the token file goes, and the failure is the one that happened.
+  // A start that fails after the board began to listen — here on its second line of output: the board ends, and the failure is the one that happened.
   const failing = { writes: 0, write: () => {
     failing.writes += 1;
     if (failing.writes === 2) throw new Error('the output could not be written');
@@ -796,7 +818,15 @@ test('board 命令：the command prints the address with the token, states wheth
   } };
   await assert.rejects(board({ cwd: made.root, stdout: failing, port: 0, agentCheck: AGENT_OF_TESTS }), /the output could not be written/);
   assert.equal(failing.writes, 2);
-  assert.equal(existsSync(tokenFile), false);
+  // A port that is taken is refused with a message that names it.
+  const other = openWorkspace({ cwd: made.root });
+  const holder = await startBoard(other, { port: 0, agentCheck: AGENT_OF_TESTS });
+  try {
+    await assert.rejects(board({ cwd: made.root, stdout: { write: () => true }, port: holder.port, agentCheck: AGENT_OF_TESTS }), /端口 \d+ 已被占用/);
+  } finally {
+    await holder.close();
+    other.close();
+  }
 });
 
 // ---- The activity center: the sessions of the board and the entries in progress from outside the board
@@ -948,9 +978,7 @@ test('动作：a request that is not well formed ends with 400, one that names n
   // An entry that is not there.
   const missing = await trigger(board, { action: 'review', code: 'TASK9.9' });
   assert.deepEqual([missing.status, missing.json.error], [404, 'TASK9.9 is not registered in the tracking store; run `asdm-backlogs sync` first']);
-  // The token is checked as everywhere, and a write does not come from another site.
-  assert.equal((await trigger(board, { action: 'review', code: 'HOTFIX1' }, { token: null })).status, 403);
-  assert.equal((await trigger(board, { action: 'review', code: 'HOTFIX1' }, { token: 'another-token' })).status, 403);
+  // A write does not come from another site.
   assert.equal((await trigger(board, { action: 'review', code: 'HOTFIX1' }, { headers: { origin: 'http://evil.example' } })).status, 403);
   assert.equal(board.sessions.open().length, 2);
   assert.equal(read(feature), FEATURE);
@@ -1071,7 +1099,7 @@ test('看板重启：the sessions a stopped board left behind are recorded as in
     for (const running of boards) await running.close();
   });
   const start = async () => {
-    const running = await startBoard(held.workspace, { port: 0, token: TOKEN, openDocument: async () => true, agentCheck: AGENT_OF_TESTS, sessionHooks: { evaluate } });
+    const running = await startBoard(held.workspace, { port: 0, openDocument: async () => true, agentCheck: AGENT_OF_TESTS, sessionHooks: { evaluate } });
     boards.push(running);
     return running;
   };

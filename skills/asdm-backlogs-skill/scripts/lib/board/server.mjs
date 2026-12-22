@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill, serves the page of the board and tells it when the files of the workspace changed. It listens on this machine only, and every call of its interface carries the access token of this start.
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+// The local service of the personal board. It keeps the workspace in step as `sync` does before it reads and after it writes, carries out the operations of the board through the library of the skill, serves the page of the board and tells it when the files of the workspace changed. It listens on this machine only, and it has no access token: the page opens at the address of this machine, and the interface answers a request only under the name of this machine — a write only from the page of the board.
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, join, sep } from 'node:path';
 import { assignRequirement, backlogOf, checkedName, createPlanOn, listBacklogs, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
@@ -35,12 +34,6 @@ export const BOARD_PORT = 5279;
 
 /** The address the board listens on: this machine only. */
 export const BOARD_HOST = '127.0.0.1';
-
-/** The header that carries the access token in a call of the interface. */
-export const TOKEN_HEADER = 'x-board-token';
-
-/** The name of the file in the data directory that holds the access token while the board runs. */
-export const TOKEN_FILE = 'board-token';
 
 // The page of the board, served as it lies in the directory `board/` of the skill; it is not built. The texts of the page lie in a file per language under `board/locales/`, with the list of the languages; the page reads them itself.
 const PAGE_DIR = new URL('../../../board/', import.meta.url);
@@ -96,8 +89,7 @@ const TEXT = {
     board: '看板',
     workspace: '工作区',
     listens: (address) => `只监听本机（${address}）；按 Ctrl+C 停止。`,
-    token: '访问令牌只出现在这个地址里，不写进文档、日志或产物。',
-    ignored: (file, count) => `${file}：补上 ${count} 条忽略规则（看板的访问令牌不入库）。\n`,
+    ignored: (file, count) => `${file}：补上 ${count} 条忽略规则（跟踪库的本地文件不入库）。\n`,
     portTaken: (port) => `端口 ${port} 已被占用：这个工作区的看板可能已经在运行，先停掉它再启动。`,
     agentThere: (agent) => `agent 命令行：可用（${agent.version ?? '版本未知'}）`,
     agentMissing: (agent) => `agent 命令行：不可用——${agent.detail}`,
@@ -106,8 +98,7 @@ const TEXT = {
     board: 'Board',
     workspace: 'Workspace',
     listens: (address) => `It listens on this machine only (${address}); stop it with Ctrl+C.`,
-    token: 'The access token appears in this address only; it does not go into documents, logs or products.',
-    ignored: (file, count) => `${file}: ${count} ignore rule(s) added (the access token of the board stays out of Git).\n`,
+    ignored: (file, count) => `${file}: ${count} ignore rule(s) added (the local files of the tracking store stay out of Git).\n`,
     portTaken: (port) => `Port ${port} is taken: the board of this workspace may be running already; stop it before starting it again.`,
     agentThere: (agent) => `Agent command line: there (${agent.version ?? 'version unknown'})`,
     agentMissing: (agent) => `Agent command line: not there — ${agent.detail}`,
@@ -132,18 +123,6 @@ export function skillVersion() {
   } catch {
     return null;
   }
-}
-
-/** A new access token: 32 bytes as 64 hexadecimal characters, different at every start. */
-export function newToken() {
-  return randomBytes(32).toString('hex');
-}
-
-/** Whether two texts are equal, in an amount of time that does not depend on where they differ. */
-function sameSecret(given, expected) {
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** The status and the message a failed call answers with: the error of the interface as it is, a request about a session or an entry that is not there (404), a command error as a request that is not well formed (400) or that cannot be carried out (409), anything else as a failure of the service (500). */
@@ -799,7 +778,7 @@ function sendPdf(ctx, res, url) {
   send(res, 200, readFileSync(file), { 'content-type': 'application/pdf' });
 }
 
-/** `GET /api/doc-image?path=<path>`: an image a document refers to, with its type; the page fetches it with the token and shows it from a local address. */
+/** `GET /api/doc-image?path=<path>`: an image a document refers to, with its type; the page fetches it and shows it from a local address. */
 function sendImage(ctx, res, url) {
   const { file, relative } = documentFile(ctx, url);
   const type = IMAGE_TYPES[extname(relative).toLowerCase()];
@@ -856,13 +835,10 @@ function writeEvent(res, name, data) {
  * `GET /api/events`: the channel through which the service tells the page
  * that the files of the workspace changed, or that a session of the board
  * changed. It is a connection that stays open and carries messages one way —
- * from the service to the page — in the form of server-sent events; the
- * access token is checked with it as with every call, in the header
- * `X-Board-Token`. The page reads it with `fetch` rather than an
- * `EventSource`, which cannot carry a header: the token never stands in an
- * address. The first message says that the channel is open, with how many
- * changes of each kind came so far; a comment follows now and then, so that
- * a connection that died is noticed.
+ * from the service to the page — in the form of server-sent events. The page
+ * reads it with `fetch`. The first message says that the channel is open,
+ * with how many changes of each kind came so far; a comment follows now and
+ * then, so that a connection that died is noticed.
  */
 function openEvents(ctx, res) {
   const stream = { res };
@@ -904,7 +880,16 @@ function pageRoute(pathname) {
   return match !== null && kindOfCode(match[1]) === 'req' && (match[2] === undefined || ['ft', 'task', 'hotfix'].includes(kindOfCode(match[2])));
 }
 
-/** Answers one request: the page without a token, the interface with the token of this start, and nothing to any other address than this machine. */
+/**
+ * Answers one request: the page and the interface alike, and nothing to any
+ * address but this machine. The interface has no access token. What keeps a
+ * page of another site out: the service listens on this machine only; it
+ * answers a request only under a name of this machine — a page that reaches
+ * it under the name of another site, as after the rebinding of its address,
+ * is refused —; it takes a write only from the page of the board, as the
+ * `Origin` of the request states; and it names no origin that may read an
+ * answer, so a page of another site cannot read one.
+ */
 async function handle(ctx, req, res) {
   try {
     let url;
@@ -916,29 +901,27 @@ async function handle(ctx, req, res) {
     // The host names this machine: a page that reached the service under another name is refused.
     if (typeof req.headers.host !== 'string' || !ctx.hosts.has(req.headers.host.toLowerCase())) throw new HttpError(403, 'the board is not served at this address');
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-      const given = req.headers[TOKEN_HEADER];
-      if (typeof given !== 'string' || !sameSecret(given, ctx.token)) throw new HttpError(403, 'the access token is missing or wrong');
-      // A write also comes from a page of the board, never from another site.
+      // A write comes from a page of the board, never from another site.
       if (req.method !== 'GET') {
         const origin = req.headers.origin;
         if (origin !== undefined && !ctx.origins.has(origin)) throw new HttpError(403, 'the call does not come from the board');
       }
-    if (req.method === 'GET' && url.pathname === '/api/events') {
-      openEvents(ctx, res);
+      if (req.method === 'GET' && url.pathname === '/api/events') {
+        openEvents(ctx, res);
+        return;
+      }
+      if (url.pathname === '/api/doc-image') {
+        sendImage(ctx, res, url);
+        return;
+      }
+      // A PDF is read as the file itself, for the page to show it.
+      if (url.pathname === '/api/doc' && /\.pdf$/i.test(url.searchParams.get('path') ?? '')) {
+        sendPdf(ctx, res, url);
+        return;
+      }
+      sendJson(res, 200, await route(ctx, req, url));
       return;
     }
-    if (url.pathname === '/api/doc-image') {
-      sendImage(ctx, res, url);
-      return;
-    }
-    // A PDF is read as the file itself; the page fetches it with the token.
-    if (url.pathname === '/api/doc' && /\.pdf$/i.test(url.searchParams.get('path') ?? '')) {
-      sendPdf(ctx, res, url);
-      return;
-    }
-    sendJson(res, 200, await route(ctx, req, url));
-    return;
-  }
     // The board has no icon; an empty answer keeps the browser from reporting a missing file.
     if (url.pathname === '/favicon.ico') {
       send(res, 204, '');
@@ -982,9 +965,9 @@ function openWithSystem(file) {
 }
 
 /** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. The agent command line is checked when the service starts — `agentCheck` is the check, the one of the board by default —; `agentChecked` is settled once the check ended. The sessions the board starts are made with the work of the status actions — an agent assesses, the command layer writes and the validation layer verifies; `sessionHooks` lets a test put its own in the place of any of them —, and every change of a session is told to the pages. */
-function createBoard(workspace, { token, openDocument, agentCheck = checkAgent, sessionHooks = {} }) {
+function createBoard(workspace, { openDocument, agentCheck = checkAgent, sessionHooks = {} }) {
   const settings = agentSettings(workspace);
-  const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0, sessionChanges: 0, agent: { ...settings, available: null, version: null, reason: 'checking', detail: null } };
+  const ctx = { workspace, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0, sessionChanges: 0, agent: { ...settings, available: null, version: null, reason: 'checking', detail: null } };
   // The sessions of the board: their work is that of the status actions — an agent assesses, the command layer writes, the validation layer verifies — unless a test puts its own in its place; every change of one is told to the pages that are open.
   // The usage of every turn is read from the record of the conversation and written to the usage table; a turn whose usage cannot be read is skipped and noted.
   const usage = usageReader(workspace);
@@ -1029,10 +1012,9 @@ function createBoard(workspace, { token, openDocument, agentCheck = checkAgent, 
 
 /**
  * Starts the board of an open workspace and returns when it listens: its
- * address with the access token, the token, the port, how many channels of
- * the page are open and a function that stops it. The token is written to
- * `tokenFile` — readable by its owner only — while the board runs and
- * removed when it stops. `port` 0 takes a free port; `openDocument` opens a
+ * address — `http://localhost:<port>/`, at which the page opens without an
+ * access token —, the port, how many channels of the page are open and a
+ * function that stops it. `port` 0 takes a free port; `openDocument` opens a
  * document for `POST /api/open`. While the board runs, the files of the
  * workspace are watched and a change is told to the pages that are open
  * (`GET /api/events`); stopping the board ends those channels. The agent
@@ -1046,10 +1028,10 @@ function createBoard(workspace, { token, openDocument, agentCheck = checkAgent, 
  * Stopping the board stops the work of every session that runs before
  * anything else; the sessions stay as the store holds them.
  */
-export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, token = newToken(), tokenFile = null, openDocument = openWithSystem, agentCheck = checkAgent, sessionHooks = {} } = {}) {
+export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, openDocument = openWithSystem, agentCheck = checkAgent, sessionHooks = {} } = {}) {
   // What a board that stopped left behind ends here: no session is carried on over a start.
   interruptSessions(workspace);
-  const board = createBoard(workspace, { token, openDocument, agentCheck, sessionHooks });
+  const board = createBoard(workspace, { openDocument, agentCheck, sessionHooks });
   const server = createServer((req, res) => {
     board.handle(req, res).catch(() => sendJson(res, 500, { error: 'the call could not be carried out' }));
   });
@@ -1070,30 +1052,22 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
   const base = `http://${BOARD_HOST}:${address.port}`;
   let stopWatching;
   let heartbeat;
-  let tokenWritten = false;
   try {
     board.setPort(address.port);
-    if (tokenFile !== null) {
-      writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
-      chmodSync(tokenFile, 0o600);
-      tokenWritten = true;
-    }
     // The files of the workspace are watched once the board listens, so that a board that could not start watches nothing.
     stopWatching = watchWorkspace({ backlogs: workspace.paths.backlogs, data: workspace.paths.data }, board.notify);
     // A word now and then on every open channel, so that one that died is noticed and dropped.
     heartbeat = setInterval(board.ping, HEARTBEAT_MS);
   } catch (error) {
     // What was set up after the board began to listen is taken down again: a start that failed leaves no board behind.
-    if (tokenWritten && existsSync(tokenFile)) rmSync(tokenFile);
     server.close();
     server.closeAllConnections();
     throw error;
   }
   let closing;
   return {
-    url: `http://localhost:${address.port}/?token=${token}`,
+    url: `http://localhost:${address.port}/`,
     base,
-    token,
     port: address.port,
     host: address.address,
     connections: board.connections,
@@ -1114,7 +1088,6 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
           server.close(() => resolve());
           server.closeAllConnections();
         });
-        if (tokenFile !== null && existsSync(tokenFile) && readFileSync(tokenFile, 'utf8').trim() === token) rmSync(tokenFile);
       })();
       return closing;
     },
@@ -1125,11 +1098,12 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 /**
- * `board`: starts the board of the workspace on the fixed port, prints its
- * address with the access token and runs until it is stopped. The token file
- * stays out of Git, as the store does. Returns 0 after a clean stop, and 1
- * when the port is taken. `port` and `agentCheck` are the ones of the board
- * unless a test puts its own in their place.
+ * `board`: starts the board of the workspace on the fixed port — unless
+ * `port` names another, as a test does —, prints its address —
+ * `http://localhost:5279/`, at which the page opens without an access
+ * token — and runs until it is stopped. Returns 0 after a clean stop, and 1
+ * when the port is taken. `agentCheck` is the one of the board unless a test
+ * puts its own in its place.
  */
 export async function board({ args = [], cwd, stdout, port = BOARD_PORT, agentCheck = checkAgent } = {}) {
   parseOptions(args, [], 'board');
@@ -1142,12 +1116,12 @@ export async function board({ args = [], cwd, stdout, port = BOARD_PORT, agentCh
     db.exec('PRAGMA busy_timeout = 5000');
     const ignored = ensureDataIgnored(paths.gitignore, lang);
     try {
-      running = await startBoard(workspace, { port, tokenFile: paths.boardToken, agentCheck });
+      running = await startBoard(workspace, { port, agentCheck });
     } catch (error) {
       if (error?.code === 'EADDRINUSE') throw new CommandError(text.portTaken(port));
       throw error;
     }
-    stdout.write(`${text.board}：${running.url}\n${text.workspace}：${root}\n${text.listens(`${BOARD_HOST}:${running.port}`)}\n${text.token}\n`);
+    stdout.write(`${text.board}：${running.url}\n${text.workspace}：${root}\n${text.listens(`${BOARD_HOST}:${running.port}`)}\n`);
     if (ignored.length > 0) stdout.write(text.ignored(storePath(root, paths.gitignore), ignored.length));
     // Whether the agent command line is there: a word once the check ended.
     const agent = await running.agentChecked;

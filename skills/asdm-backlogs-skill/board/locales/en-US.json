@@ -97,7 +97,6 @@
   "reserved": "Reserved for {slug}",
   "noTitle": "(no title)",
   "loading": "Loading…",
-  "noToken": "The access token is missing: open the board at the address that asdm-backlogs board prints.",
   "noRequirement": "The page of {code} was not opened: there is no such requirement, or its number is only reserved.",
   "noEntry": "{requirement} holds no entry {code}; its list page is shown instead.",
   "loadFailed": "The board could not be read: {message}",
