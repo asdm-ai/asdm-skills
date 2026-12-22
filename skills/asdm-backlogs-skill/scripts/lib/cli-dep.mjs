@@ -11,6 +11,7 @@ import { downstreamOf, upstreamOf } from './ready.mjs';
 import { deleteRow, getRow, insertRow, listRows } from './schema.mjs';
 import { parseArguments, resolveEntry } from './tracking.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 // The texts of the command in the working languages.
 const TEXT = {
@@ -72,6 +73,20 @@ export function readDependsLine(text) {
   return index === -1 ? null : { line: index + 1, text: DEPENDS_LINE.exec(lines[index])[2].trim() };
 }
 
+// The heading of the preconditions of a feature document: a heading of any level, or a bold label, in either working language.
+const PRECONDITIONS = /^\s*(?:>\s*)?(?:#{1,6}\s+.*(?:前置条件|[Pp]reconditions?)|\*\*(?:前置条件|[Pp]reconditions?)\*\*)/;
+
+/**
+ * The heading of the preconditions of a document: its number — counted from 1
+ * — and the heading as it stands; `null` when the document has no such
+ * heading.
+ */
+export function readPreconditionsHeading(text) {
+  const lines = text.split(/\r?\n/);
+  const index = lines.findIndex((line) => PRECONDITIONS.test(line));
+  return index === -1 ? null : { line: index + 1, text: lines[index].trim() };
+}
+
 /**
  * What the line of dependencies of the document of a feature states: every
  * dependency of the feature and of the entries of its document, each written
@@ -119,7 +134,7 @@ function featureOf(db, item) {
 }
 
 /** Whether a dependency of `item` on `other` would form a circle: when `item` can be reached from `other` through the dependencies that exist. */
-function wouldCircle(db, item, other) {
+export function wouldCircle(db, item, other) {
   const seen = new Set([other.id]);
   const visit = (entry) => {
     if (entry.id === item.id) return true;
@@ -144,19 +159,32 @@ function writeDocument(workspace, item) {
   writeFileSync(file, writeDependsLine(readFileSync(file, 'utf8'), dependsText(db, featureOf(db, item), lang), { lang }));
 }
 
-/** `dep add <code> depends_on <other>`: makes `code` depend on `other`; a circle is refused. The line of dependencies of the feature document is written again. */
-function add(workspace, words, options) {
+/**
+ * Makes the entry `code` depend on the entry `dependsOn` of an open workspace
+ * — what `dep add` does, as the command line and the server of the board call
+ * it alike: a dependency that would form a circle is refused, the line of
+ * dependencies of the feature document is written again and the ledger is
+ * exported, all inside the lock of the workspace. Returns the two entries,
+ * whether anything changed — an entry that depends on the other already
+ * changes nothing — and the line of the result. `req` names the requirement
+ * when a code is held by entries of several requirements.
+ */
+export function addDependency(workspace, { code, dependsOn, req }) {
+  return withWorkspaceLock(workspace.paths, () => addWithin(workspace, { code, dependsOn, req }), { lang: workspace.lang });
+}
+
+/** What `addDependency` does while it holds the lock of the workspace. */
+function addWithin(workspace, { code, dependsOn, req }) {
   const { db, lang } = workspace;
   const text = TEXT[lang];
-  if (words[1] !== 'depends_on') throw new CommandError(text.notWellFormed, 2);
-  const item = resolveEntry(db, words[0], { req: options.req });
-  const other = resolveEntry(db, words[2], { req: options.req });
+  const item = resolveEntry(db, code, { req });
+  const other = resolveEntry(db, dependsOn, { req });
   if (item.id === other.id || wouldCircle(db, item, other)) throw new CommandError(text.circle(item.code, other.code));
-  if (hasDependency(db, item, other)) return text.already(item.code, other.code);
+  if (hasDependency(db, item, other)) return { item, other, changed: false, line: text.already(item.code, other.code) };
   insertRow(db, 'link', { from_id: item.id, to_id: other.id, type: 'depends_on' });
   writeDocument(workspace, item);
   writeLedger(workspace.paths, db);
-  return text.dependsOn(item.code, other.code);
+  return { item, other, changed: true, line: text.dependsOn(item.code, other.code) };
 }
 
 /** `dep remove <code> depends_on <other>`: takes the dependency away and writes the line of dependencies again. */
@@ -173,12 +201,12 @@ function remove(workspace, words, options) {
   return text.removed(item.code, other.code);
 }
 
-/** `dep list [<code>]`: what a code depends on and what depends on it, or every dependency of the workspace. */
-function list(workspace, words, options) {
+/** What `dep list [<code>]` states on an open workspace: what the entry `code` depends on and what depends on it, or — for no code — every dependency of the workspace, in the order of the documents, with the count. `req` names the requirement when a code is held by entries of several requirements. */
+export function listDependencies(workspace, { code = undefined, req } = {}) {
   const { db, lang } = workspace;
   const text = TEXT[lang];
-  if (words.length === 1) {
-    const item = resolveEntry(db, words[0], { req: options.req });
+  if (code !== undefined) {
+    const item = resolveEntry(db, code, { req });
     const byCode = (a, b) => compareCodes(a.code, b.code);
     return [
       ...upstreamOf(db, item.id).sort(byCode).map((other) => text.dependsOn(item.code, other.code)),
@@ -258,17 +286,24 @@ function importDependencies(workspace, options) {
 export function dep({ action, args = [], cwd, stdout }) {
   const workspace = openWorkspace({ cwd, readOnly: action === 'list' });
   try {
+    // What writes — the line of dependencies of a document, the store and the ledger — does so inside the lock of the workspace.
+    const locked = (fn) => withWorkspaceLock(workspace.paths, fn, { lang: workspace.lang });
     let lines;
-    if (action === 'add' || action === 'remove') {
-      const { words, options } = parseArguments(args, { count: 3, values: ['req'], command: `dep ${action}` });
-      lines = [action === 'add' ? add(workspace, words, options) : remove(workspace, words, options)];
+    if (action === 'add') {
+      const { words, options } = parseArguments(args, { count: 3, values: ['req'], command: 'dep add' });
+      if (words[1] !== 'depends_on') throw new CommandError(TEXT[workspace.lang].notWellFormed, 2);
+      // The write takes the lock of the workspace itself, as the server of the board takes it when it writes a dependency a person confirmed.
+      lines = [addDependency(workspace, { code: words[0], dependsOn: words[2], req: options.req }).line];
+    } else if (action === 'remove') {
+      const { words, options } = parseArguments(args, { count: 3, values: ['req'], command: 'dep remove' });
+      lines = [locked(() => remove(workspace, words, options))];
     } else if (action === 'list') {
       const code = args[0] !== undefined && !args[0].startsWith('--') ? args[0] : undefined;
       const { options } = parseArguments(code === undefined ? args : args.slice(1), { count: 0, values: ['req'], command: 'dep list' });
-      lines = list(workspace, code === undefined ? [] : [code], options);
+      lines = listDependencies(workspace, { code, req: options.req });
     } else {
       const { options } = parseArguments(args, { count: 0, values: ['req'], command: 'dep import' });
-      lines = importDependencies(workspace, options);
+      lines = locked(() => importDependencies(workspace, options));
     }
     stdout.write(`${lines.join('\n')}\n`);
     return 0;

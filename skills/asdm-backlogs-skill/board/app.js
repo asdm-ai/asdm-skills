@@ -3,6 +3,7 @@
 // The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The plan page, the list page of a requirement and the page of an entry of a requirement have routes of their own — `/`, `/requirements/<code>` and `/requirements/<code>/<entry>` — so that a refresh stays on the page. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are. The texts of the page lie in a file per language under `locales/`; the page shows the language this browser remembers, else the working language of the workspace, else Chinese.
 
 import { renderMarkdown } from './markdown.js';
+import { createActivity, filtersQuery, readFilters } from './activity.js';
 
 // How the page reaches its interface; a service that serves the page under other values states them in `window.ASDM_BOARD_CONFIG` before this script loads.
 const CONFIG = {
@@ -50,6 +51,12 @@ const state = {
   view: 'plan',
   selected: null,
   form: null,
+  // The sessions of the activity center as the service states them — in three groups, with what needs a person —, the entries that are in progress from outside the board, and whether the agent command line is there; `null` before they were read.
+  sessions: null,
+  outside: null,
+  agent: null,
+  // The filters of the activity page: the day of the history, the status, the action and the requirement chosen, whether only what needs a person is shown, the search, and the session whose detail is open. The address of the page names them, so that a refresh or another tab shows the same.
+  activity: { date: null, status: 'all', action: 'all', req: 'all', attention: false, search: '', session: null },
   // Whether the page scrolls to the next entry to work on by itself, and whether it may still do so: the user scrolling the page stops it until the requirement is opened again or the switch is turned on.
   autoScroll: readAutoScroll(),
   autoScrollArmed: true,
@@ -83,8 +90,11 @@ const state = {
   // The entries whose linked files are shown under their line, and the entries whose chain of upstream entries is shown.
   filesOpen: new Set(),
   waitOpen: new Set(),
-  // Whether the list of the entries that can be started now hangs open below the button of the toolbar.
+  // Whether the list of the entries that can be started now hangs open below the button of the toolbar, and the entries of that list the user ticked to start them together.
   nextOpen: false,
+  nextSelected: new Set(),
+  // The handover that was copied last — its entry and its text — shown on the page to be checked; `null` when none was.
+  handover: null,
   // The widths of the panes at the left — the tree of the reading view and the list of the plans —, in pixels: the one the user gave each by dragging, else the width it starts with; read when the page starts.
   paneWidths: { tree: null, plan: null },
   // The file browser: whether it stands at the left of the document, the directories it shows open, and what the directories hold once it was read.
@@ -255,18 +265,22 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-/** Reads the settings — with the workspace —, the tree of the entries and the plans anew. */
+/** Reads the settings — with the workspace and whether the agent command line is there —, the tree of the entries, the plans, the sessions of the activity center — those that ended on the day of the history — and the entries in progress from outside the board anew. */
 async function load() {
-  const [settings, tree, backlogs] = await Promise.all([api('/settings'), api('/tree'), api('/backlogs')]);
+  const day = state.activity.date === null ? '' : `?date=${encodeURIComponent(state.activity.date)}`;
+  const [settings, tree, backlogs, sessions, outside] = await Promise.all([api('/settings'), api('/tree'), api('/backlogs'), api(`/sessions${day}`), api('/outside')]);
   state.workspaceLang = settings.lang ?? null;
   state.workspace = settings.workspace;
   state.version = settings.version ?? null;
+  state.agent = settings.agent ?? null;
   state.tree = tree;
   state.backlogs = backlogs.backlogs;
+  state.sessions = sessions;
+  state.outside = outside;
 }
 
 /** What the page shows of the workspace at this moment, as one text: it is compared with what was drawn, and only a difference is drawn. */
-const shown = () => JSON.stringify([state.lang, state.workspace, state.tree, state.backlogs, state.doc?.path ?? null, state.doc?.text ?? null, state.doc?.kind ?? null, state.browser]);
+const shown = () => JSON.stringify([state.lang, state.workspace, state.tree, state.backlogs, state.sessions, state.outside, state.doc?.path ?? null, state.doc?.text ?? null, state.doc?.kind ?? null, state.browser]);
 
 /** A message that shows for a moment; one about a failure stays longer. */
 let toastTimer;
@@ -589,6 +603,10 @@ const ICONS = {
   clock: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M8 4.5V8l2.5 1.5' }],
   workspace: [{ d: 'M2 2.5h12v11H2z' }, { d: 'M2 6.5h12' }, { d: 'M6.5 6.5v7' }],
   inbox: [{ d: 'M2 9.5l2-7h8l2 7v4H2z' }, { d: 'M2 9.5h4l1 2h2l1-2h4' }],
+  // The activity center: a pulse, as a monitor of activity shows it.
+  activity: [{ d: 'M1.5 8.5h3l2-5 3 9.5 2-4.5h3' }],
+  // A stack of coins: the tokens a turn of a conversation used.
+  coins: [{ d: 'M14 4.5c0 1.4-2.7 2.5-6 2.5S2 5.9 2 4.5 4.7 2 8 2s6 1.1 6 2.5z' }, { d: 'M2 4.5v3.5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V4.5' }, { d: 'M2 8v3.5C2 12.9 4.7 14 8 14s6-1.1 6-2.5V8' }],
   // The outline of a document — lines of which the one in the middle is indented — and the two ways of its button: folding the outline away to the right, and showing it again.
   outline: [{ d: 'M2.5 3.5h11M5.5 8h8M2.5 12.5h11' }],
   'chevrons-right': [{ d: 'M3.5 4l4 4-4 4' }, { d: 'M8.5 4l4 4-4 4' }],
@@ -959,34 +977,38 @@ function requirementsPane(plan) {
   );
 }
 
-/** One number of the statistics, over its name with the picture of what is counted. */
-function stat(icon, label, value) {
-  return h('li', { class: 'stat', 'data-testid': 'stat', 'data-stat': label }, h('span', { class: 'stat-value' }, String(value)), h('span', { class: 'stat-label' }, svgIcon(ICONS[icon]), label));
+/** One number of the statistics, over its name with the picture of what is counted; `attributes` are set on the element as well — the usage names its element, so that it is told apart. */
+function stat(icon, label, value, attributes = {}) {
+  return h('li', { class: 'stat', 'data-testid': 'stat', 'data-stat': label, ...attributes }, h('span', { class: 'stat-value' }, String(value)), h('span', { class: 'stat-label' }, svgIcon(ICONS[icon]), label));
 }
 
-/** The statistics of the workspace for the head of the plan page: how many plans, requirements, features and tasks it holds; a number that is only reserved is not a requirement. */
+/** The statistics of the workspace for the head of the plan page: how many plans, requirements, features and tasks it holds; a number that is only reserved is not a requirement; the tokens of every usage, with the requirement it counts for or without one. */
 function workspaceStats() {
   const requirements = state.tree.requirements.filter((requirement) => !requirement.reserved);
   const features = requirements.reduce((sum, requirement) => sum + requirement.features.length, 0);
   const tasks = requirements.reduce((sum, requirement) => sum + requirement.features.reduce((count, feature) => count + feature.tasks.length, 0), 0);
   const work = workOfWorkspace();
+  const usage = state.tree.usage ?? { turns: 0, inputTokens: 0, outputTokens: 0 };
   return [
     ['plan', t('statPlans'), state.backlogs.length],
     ['req', t('statRequirements'), requirements.length],
     ['ft', t('statFeatures'), features],
     ['task', t('statTasks'), tasks],
     ['clock', t('statHours'), hoursText(work.hours)],
+    ['coins', t('statTokens'), usage.turns > 0 ? tokensText(usage.inputTokens + usage.outputTokens) : '—', { 'data-testid': 'usage-summary', title: t('statTokensTitle') }],
     ['plan', t('statDuration'), work.firstStartedAt === null ? '—' : daysText(work.firstStartedAt)],
   ];
 }
 
-/** The statistics of a requirement: its tasks and its steps, the hours the agents worked on it, and its duration. */
+/** The statistics of a requirement: its tasks and its steps, the hours the agents worked on it, the tokens of its usage, and its duration. */
 function requirementStats(requirement) {
   const work = workOf(requirement);
+  const usage = requirement.usage ?? { turns: 0, inputTokens: 0, outputTokens: 0 };
   return [
     ['task', t('statTasks'), `${requirement.progress.tasksDone}/${requirement.progress.tasks}`],
     ['list', t('statSteps'), `${requirement.progress.stepsDone}/${requirement.progress.steps}`],
     ['clock', t('statHours'), hoursText(work.hours)],
+    ['coins', t('statTokens'), usage.turns > 0 ? tokensText(usage.inputTokens + usage.outputTokens) : '—', { 'data-testid': 'usage-summary', title: t('statTokensTitle') }],
     ['plan', t('statDuration'), work.firstStartedAt === null ? '—' : daysText(work.firstStartedAt)],
   ];
 }
@@ -997,7 +1019,7 @@ function workspaceHead(workspace) {
     'header',
     { class: 'detail-head workspace-head' },
     h('div', { class: 'detail-title' }, h('h1', {}, withIcon('workspace', workspace.name)), h('div', { class: 'workspace-path', title: workspace.root }, svgIcon(ICONS.folder), workspace.root), workspace.description ? h('p', { class: 'workspace-note' }, workspace.description) : null),
-    h('ul', { class: 'workspace-stats', 'data-testid': 'workspace-stats' }, workspaceStats().map(([icon, label, value]) => stat(icon, label, value))),
+    h('ul', { class: 'workspace-stats', 'data-testid': 'workspace-stats' }, workspaceStats().map(([icon, label, value, attributes]) => stat(icon, label, value, attributes))),
     h('button', { type: 'button', class: 'icon-button', 'data-testid': 'edit-workspace', title: t('editWorkspace'), 'aria-label': t('editWorkspace'), onclick: (event) => openFormFrom(event.currentTarget, () => { state.workspaceForm = true; state.form = null; state.planForm = null; }) }, svgIcon(ICONS.edit)),
   );
 }
@@ -1184,15 +1206,45 @@ function updateWorkTimers() {
   }
 }
 
-/** Copies the command a button names to the clipboard, for the user to hand it to an agent; a tab that may not write to the clipboard states the command instead. */
-async function copyCommand(button) {
-  const command = button.dataset.command;
+/** Copies the handover of an entry to the clipboard, for the user to give it to their own agent; the text is shown on the page as well, to be checked or copied by hand when the tab may not write to the clipboard. */
+async function copyHandover(entry) {
+  let text;
   try {
-    await navigator.clipboard.writeText(command);
-    toast(t('commandCopied', { command }));
-  } catch {
-    toast(t('copyFailed', { command }), { failure: true });
+    ({ text } = await api(`/handover?code=${encodeURIComponent(entry.code)}`));
+  } catch (error) {
+    toast(t('failed', { message: error.message }), { failure: true });
+    return;
   }
+  state.handover = { code: entry.code, text };
+  showHandover();
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(t('handoverCopied', { code: entry.code }));
+  } catch {
+    toast(t('handoverFailed', { code: entry.code }), { failure: true });
+  }
+}
+
+/** The place on the page where the handover that was copied last lies as text; it is made once and stays until the page goes. */
+function handoverPanel() {
+  const panel = find('[data-testid=handover-preview]');
+  if (panel) return panel;
+  const made = h('section', { class: 'handover-preview', 'data-testid': 'handover-preview', 'aria-label': t('handoverTitle'), hidden: true }, h('header', { class: 'handover-head' }, h('h2', {}, t('handoverTitle')), h('button', { type: 'button', class: 'icon-button', 'data-testid': 'close-handover', title: t('closeHandover'), 'aria-label': t('closeHandover'), onclick: () => { state.handover = null; showHandover(); } }, svgIcon(ICONS.close))), h('pre', { class: 'handover-text', 'data-testid': 'handover-text' }));
+  document.body.append(made);
+  return made;
+}
+
+/** Shows the handover that was copied last, or hides the place when none was. */
+function showHandover() {
+  const panel = handoverPanel();
+  const text = panel.querySelector('[data-testid=handover-text]');
+  if (state.handover === null) {
+    panel.hidden = true;
+    text.textContent = '';
+    return;
+  }
+  text.textContent = state.handover.text;
+  panel.hidden = false;
 }
 
 /** What the user can ask for on the line of a row, in the style of the statistics of tasks and steps — an icon and a text —, as a button without a border. `name` names the icon. */
@@ -1200,21 +1252,56 @@ function statButton(attributes, name, ...text) {
   return h('button', { type: 'button', class: 'with-icon stat-button', ...attributes }, svgIcon(ICONS[name]), ...text);
 }
 
+/** A number of tokens as a line states it: whole below a thousand, in thousands up to one decimal below a million, in millions above. */
+function tokensText(count) {
+  if (count >= 1000000) return `${Math.round(count / 100000) / 10}M`;
+  if (count >= 1000) return `${Math.round(count / 100) / 10}k`;
+  return String(count);
+}
+
+/** A length of time in the usage of a row as a line states it: in seconds while it is under a minute — a turn of a few calls is short —, then as every length of time on the page. */
+function spanOf(ms) {
+  return ms < 60 * 1000 ? t('unitSeconds', { seconds: Math.round(ms / 1000) }) : durationText(ms / HOUR_MS);
+}
+
+/**
+ * The usage of an entry for the line of its row — its tokens with the two
+ * ways of counting the hours of an agent, each named: the time of the work
+ * sessions, and the time the model calls took. The tokens are stated as a
+ * total; how much of the input came from the cache, how much of the output
+ * was reasoning, and how many turns and calls there were, stand in the
+ * description of the element.
+ */
+function usageCell(entry) {
+  const usage = entry.usage;
+  return h(
+    'span',
+    { class: 'with-icon usage-cell', 'data-testid': 'usage-cell', title: t('usageDetail', { turns: usage.turns, calls: usage.calls, input: usage.inputTokens, hit: usage.cacheHitTokens, miss: usage.cacheMissTokens, output: usage.outputTokens, thinking: usage.thinkingTokens }) },
+    svgIcon(ICONS.coins),
+    t('usageTokens', { tokens: tokensText(usage.inputTokens + usage.outputTokens) }),
+    h('span', { class: 'usage-part' }, t('usageWorked', { time: spanOf(entry.worked * HOUR_MS) })),
+    h('span', { class: 'usage-part' }, t('usageModel', { time: spanOf(usage.modelMs) })),
+  );
+}
+
 /**
  * What the tracking holds about an entry, for the line of its row — in the
  * style of the statistics of tasks and steps, before them: the estimate
  * and the time worked on it — a feature or a requirement states the totals
- * and the difference —, the work session that is open, the entries it
- * waits for — with their whole chain in place on request —, the mark of an
- * entry that can be started and the way to copy the command that claims
- * it, and the files linked to it, whose number leads to the reading view
- * where they are shown. Nothing for an entry none of this is known about.
+ * and the difference —, the usage of tokens and of the model calls when
+ * there is any, the work session that is open, the entries it waits for —
+ * with their whole chain in place on request —, the mark of an entry that
+ * can be started and the way to copy the command that claims it, and the
+ * files linked to it, whose number leads to the reading view where they are
+ * shown. Nothing for an entry none of this is known about.
  */
 function trackingOf(entry, level) {
   const whole = level === 'ft' || level === 'req';
   const parts = [];
   if (entry.estimate > 0) parts.push(h('span', { class: 'with-icon', 'data-testid': 'estimate' }, svgIcon(ICONS.clock), whole ? t('estimateTotal', { time: durationText(entry.estimate) }) : t('estimate', { time: durationText(entry.estimate) })));
-  if (entry.worked > 0) parts.push(h('span', { class: 'with-icon', 'data-testid': 'worked' }, svgIcon(ICONS.clock), t('worked', { time: durationText(entry.worked) })));
+  // An entry with usage states the time of its work sessions in the usage, named as such; the time worked stands alone only when there is no usage.
+  if (entry.usage?.turns > 0) parts.push(usageCell(entry));
+  else if (entry.worked > 0) parts.push(h('span', { class: 'with-icon', 'data-testid': 'worked' }, svgIcon(ICONS.clock), t('worked', { time: durationText(entry.worked) })));
   if (whole && entry.estimate > 0 && entry.worked > 0) {
     const difference = entry.worked - entry.estimate;
     parts.push(h('span', { class: 'with-icon', 'data-testid': 'deviation' }, t('deviation', { time: `${difference >= 0 ? '+' : '-'}${durationText(Math.abs(difference))}` })));
@@ -1230,11 +1317,134 @@ function trackingOf(entry, level) {
   }
   if (entry.ready) {
     parts.push(readyMark(entry));
-    parts.push(statButton({ 'data-testid': 'copy-command', 'data-command': `asdm-backlogs status ${entry.code} doing`, onclick: (event) => { event.stopPropagation(); copyCommand(event.currentTarget); } }, 'copy', t('copyCommand')));
+    parts.push(statButton({ 'data-testid': 'copy-handover', onclick: (event) => { event.stopPropagation(); copyHandover(entry); } }, 'copy', t('copyHandover')));
   }
+  parts.push(...actionsOf(entry, level));
   // The number of the files leads to the reading view, where the files of the entry are shown as child nodes of its node.
   if (entry.fileCount > 0) parts.push(statButton({ 'data-testid': 'file-count', onclick: (event) => { event.stopPropagation(); openFilesOf(entry); } }, 'file', t('files', { count: entry.fileCount })));
   return parts;
+}
+
+/**
+ * What the sessions of the board mean for the entries of the tree, by code:
+ * a session that waits or runs locks its entry, the entries above it and
+ * the entries under it, and states the stage it is in; a session that ended
+ * as refused and waits for the person to choose marks its entry as refused.
+ * The marks are read from the sessions and the tree as they were read last,
+ * and are made once for both.
+ */
+let markedWith = null;
+let marks = new Map();
+function sessionMarks() {
+  if (markedWith === state.sessions && indexedTree === state.tree) return marks;
+  markedWith = state.sessions;
+  marks = new Map();
+  const put = (code, mark) => {
+    // A lock outranks a refusal: an entry that is locked states the stage of the session that locks it.
+    if (!marks.has(code) || marks.get(code).locked === false) marks.set(code, mark);
+  };
+  const groups = state.sessions?.groups ?? { queued: [], running: [], ended: [] };
+  for (const session of [...groups.queued, ...groups.running]) {
+    const found = entryOf(session.itemId);
+    if (!found) continue;
+    const mark = { locked: true, stage: session.status === 'queued' ? 'waiting' : session.stage, sessionId: session.id };
+    // The entry, the entries above it, and the entries under it.
+    for (let above = found; above; above = entryOf(above.parent?.id)) put(above.entry.code, mark);
+    for (const under of indexed.values()) {
+      for (let node = under; node; node = entryOf(node.parent?.id)) {
+        if (node.entry.id === found.entry.id) {
+          put(under.entry.code, mark);
+          break;
+        }
+      }
+    }
+  }
+  for (const session of groups.ended) {
+    if (session.outcome !== 'rejected' || !session.attention) continue;
+    const found = entryOf(session.itemId);
+    if (found) put(found.entry.code, { locked: false, stage: 'rejected', sessionId: session.id });
+  }
+  return marks;
+}
+
+/** The word for the stage of a session as a row states it: waiting for a place, being assessed, waiting for the person, being written, or refused. */
+function stageWord(stage) {
+  return stage === 'waiting' ? t('sessionStates.queued') : stage === 'rejected' ? t('sessionStates.rejected') : t(`stages.${stage}`);
+}
+
+/**
+ * What a person can ask for on the line of a row, in the style of the
+ * statistics of tasks and steps: to start an entry that can be started now,
+ * to have an agent look at one that cannot, and to complete one that is not
+ * completed — each a button of the interface, never a change written here.
+ * An entry a session locks offers no action and states the stage of that
+ * session instead; a refused one states that as well, beside its actions.
+ */
+function actionsOf(entry, level) {
+  if (level === 'req') return [];
+  const mark = sessionMarks().get(entry.code);
+  const parts = [];
+  // An entry an agent is working on — a session that executes or drafts — states that; any other locked entry states the stage of the session that locks it.
+  if (mark) parts.push(h('span', { class: 'with-icon row-stage', 'data-testid': 'session-stage', 'data-stage': mark.stage, 'data-session': mark.sessionId }, svgIcon(ICONS.clock), mark.stage === 'executing' ? t('agentWorking') : stageWord(mark.stage)));
+  // A step takes the state of its task: it states the stage of a session that locks it and offers no action of its own.
+  if (level === 'step') return parts;
+  const button = (action, name, ...text) =>
+    h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-testid': 'action-button', 'data-action': action, 'data-code': entry.code, disabled: mark?.locked === true, title: mark?.locked === true ? t('sessionLocks') : undefined, onclick: (event) => { event.stopPropagation(); triggerAction(action, entry); } }, svgIcon(ICONS[name]), ...text);
+  // To start is offered for an entry of the list "What is next" alone; any other entry that is not completed can be looked at by an agent.
+  if (entry.ready) parts.push(button('start', 'play', t('actions.start')));
+  else if (entry.status === 'todo' || entry.status === 'blocked') parts.push(button('analyze', 'code', t('analyze')));
+  // The proposal actions: the analysis of dependencies reads the document of a feature, so it stands on a feature that is not completed; the alignment of progress is for an entry in progress, whose steps may be ahead of its status.
+  if (level === 'ft' && entry.status !== 'done' && entry.status !== 'cancelled') parts.push(button('analyze-deps', 'list', t('actions.analyze-dependencies')));
+  if (entry.status === 'doing') parts.push(button('align', 'tag', t('actions.align-progress')));
+  if (entry.status === 'todo' || entry.status === 'doing' || entry.status === 'blocked') parts.push(button('complete', 'check', t('actions.complete')));
+  // The execution actions: an agent carries out a task or a feature that is not completed from its first step that is not completed; a feature whose tasks are not worked out yet has them drafted — the Hotfix record of a requirement is drafted from the toolbar of the requirement.
+  const open = entry.status !== 'done' && entry.status !== 'cancelled';
+  if (open && (level === 'task' || level === 'ft' || level === 'hotfix')) parts.push(button('execute', 'code', t('actions.execute')));
+  if (open && level === 'ft' && Array.isArray(entry.tasks) && entry.tasks.length === 0) parts.push(button('draft', 'file', t('actions.draft')));
+  return parts;
+}
+
+/** Asks the board for a status action on an entry: one the board can carry out at once is done when the answer comes, any other starts a session an agent assesses. Either way a message says so, and the page is not covered by a dialog. */
+const triggerAction = (action, entry) => perform(() => api('/actions', { method: 'POST', body: { action, code: entry.code } }), (answer) => (answer.direct ? t('actionDone', { action: actionName(action), code: entry.code }) : t('actionSubmitted', { action: actionName(action), code: entry.code })));
+
+/** How the page names an action in a message: the actions of the list of actions by their name, and the two the page asks for under another name — the analysis an agent is asked for, and the analysis of dependencies. */
+const NAMED = { analyze: 'analyze', 'analyze-deps': 'analyze-dependencies', align: 'align-progress' };
+
+/** The name of an action as the page states it in a message: the analysis an agent is asked for, or the action of the list of actions. */
+const actionName = (action) => (NAMED[action] === 'analyze' ? t('analyze') : t(`actions.${NAMED[action] ?? action}`));
+
+/**
+ * Starts the entries that were ticked in the list "What is next", one after
+ * the other: each takes the fast lane of the board — the board carries it
+ * out at once and no agent is asked —, and the requests name one batch, so
+ * that an entry that needs an agent after all joins the same batch. The
+ * ticked entries that could not be started stay ticked and are named.
+ */
+async function startSelected() {
+  const codes = [...state.nextSelected];
+  if (codes.length === 0) return;
+  const batch = `batch-${Date.now().toString(36)}`;
+  const notStarted = [];
+  state.writing += 1;
+  try {
+    for (const code of codes) {
+      try {
+        await api('/actions', { method: 'POST', body: { action: 'start', code, batch } });
+      } catch {
+        notStarted.push(code);
+      }
+    }
+    await load();
+  } catch (error) {
+    toast(t('failed', { message: error.message }), { failure: true });
+    return;
+  } finally {
+    state.writing -= 1;
+  }
+  for (const code of codes) if (!notStarted.includes(code)) state.nextSelected.delete(code);
+  render();
+  toast(notStarted.length === 0 ? t('startedSelected', { count: codes.length }) : t('startedSome', { count: codes.length - notStarted.length, failed: notStarted.join(', ') }), { failure: notStarted.length > 0 });
+  applyPending();
 }
 
 /** Opens the reading view on an entry with the files linked to it shown as child nodes of its node: the way from the number of the files in the list. */
@@ -1276,7 +1486,10 @@ function nextControl(requirement) {
  * — and that requirement when it is not the one of the page —, and what
  * those tasks depend on; a Hotfix entry, which has no feature above it,
  * stands for itself. A click opens the page of the feature, where its tasks
- * that can be started are marked.
+ * that can be started are marked. Under each feature stand its entries that
+ * can be started, each with a box to tick it and the way to copy its
+ * handover; the entries that are ticked are started together by the button
+ * at the end of the list, each through the fast lane of the board.
  */
 function nextMenu(entries, requirement) {
   if (entries.length === 0) return h('div', { class: 'next-menu', 'data-testid': 'next-menu', role: 'menu', 'aria-label': t('nextTitle') }, h('p', { class: 'next-empty' }, t('nextEmpty')));
@@ -1285,12 +1498,14 @@ function nextMenu(entries, requirement) {
     const owner = state.tree.requirements.find((candidate) => findEntry(candidate, entry.code)) ?? null;
     const feature = owner ? parentOf(owner, findEntry(owner, entry.code)) : null;
     const key = feature?.code ?? entry.code;
-    const group = groups.get(key) ?? { code: key, title: feature?.title ?? entry.title, count: 0, plan: entry.plan, elsewhere: owner && owner.code !== requirement.code ? owner.code : null, estimate: 0, depends: [] };
+    const group = groups.get(key) ?? { code: key, title: feature?.title ?? entry.title, count: 0, plan: entry.plan, elsewhere: owner && owner.code !== requirement.code ? owner.code : null, estimate: 0, depends: [], entries: [] };
     group.count += 1;
     group.estimate += entry.estimate ?? 0;
+    group.entries.push(entry);
     for (const code of entry.depends ?? []) if (!group.depends.includes(code)) group.depends.push(code);
     groups.set(key, group);
   }
+  const selected = state.nextSelected.size;
   return h(
     'div',
     { class: 'next-menu', 'data-testid': 'next-menu', role: 'menu', 'aria-label': t('nextTitle') },
@@ -1299,10 +1514,49 @@ function nextMenu(entries, requirement) {
       'ol',
       { class: 'next-list' },
       [...groups.values()].map((group) =>
-        h('li', { class: 'next-item', 'data-testid': 'next-item', 'data-code': group.code }, h('button', { type: 'button', class: 'link next-open', role: 'menuitem', onclick: () => { state.nextOpen = false; openNext(group.code); } }, h('span', { class: 'code' }, group.code), h('span', { class: 'title' }, group.title ?? t('noTitle'))), h('span', { class: 'next-meta' }, [group.count > 1 ? t('readyTasks', { count: group.count }) : null, group.elsewhere, group.plan ?? t('unscheduled'), group.estimate > 0 ? t('estimate', { time: durationText(group.estimate) }) : null, group.depends.length > 0 ? t('dependsOn', { codes: group.depends.join(', ') }) : null].filter(Boolean).map((part) => h('span', {}, part)))),
+        h(
+          'li',
+          { class: 'next-item', 'data-testid': 'next-item', 'data-code': group.code },
+          h('button', { type: 'button', class: 'link next-open', role: 'menuitem', onclick: () => { state.nextOpen = false; openNext(group.code); } }, h('span', { class: 'code' }, group.code), h('span', { class: 'title' }, group.title ?? t('noTitle'))),
+          h('span', { class: 'next-meta' }, [group.count > 1 ? t('readyTasks', { count: group.count }) : null, group.elsewhere, group.plan ?? t('unscheduled'), group.estimate > 0 ? t('estimate', { time: durationText(group.estimate) }) : null, group.depends.length > 0 ? t('dependsOn', { codes: group.depends.join(', ') }) : null].filter(Boolean).map((part) => h('span', {}, part))),
+          // The entries of the feature that can be started: a box to tick, the code and the title, and the way to copy the handover.
+          h(
+            'ul',
+            { class: 'next-entries' },
+            group.entries.map((entry) =>
+              h(
+                'li',
+                { class: 'next-entry', 'data-testid': 'next-entry', 'data-code': entry.code },
+                h('input', { type: 'checkbox', class: 'next-select', 'data-testid': 'next-select', 'data-code': entry.code, 'aria-label': t('nextSelect', { code: entry.code }), checked: state.nextSelected.has(entry.code), onclick: (event) => event.stopPropagation(), onchange: (event) => toggleNext(entry.code, event.target.checked) }),
+                h('span', { class: 'code' }, entry.code),
+                h('span', { class: 'title' }, entry.title ?? t('noTitle')),
+                statButton({ 'data-testid': 'copy-handover', onclick: (event) => { event.stopPropagation(); copyHandover(entry); } }, 'copy', t('copyHandover')),
+              ),
+            ),
+          ),
+        ),
       ),
     ),
+    h(
+      'div',
+      { class: 'next-actions' },
+      h('button', { type: 'button', class: 'btn next-start', 'data-testid': 'start-selected', disabled: selected === 0, onclick: (event) => { event.stopPropagation(); startSelected(); } }, svgIcon(ICONS.play), t('startSelected'), selected > 0 ? h('span', { class: 'next-count' }, String(selected)) : null),
+    ),
   );
+}
+
+/** Ticks or unticks an entry of the list "What is next" for starting it together with the others; the list itself stays as it is. */
+function toggleNext(code, ticked) {
+  if (ticked) state.nextSelected.add(code);
+  else state.nextSelected.delete(code);
+  // Only the list is drawn again, so that the boxes the user ticked keep their place.
+  const menu = main.querySelector('[data-testid=next-menu]');
+  if (menu) menu.replaceWith(nextMenu(state.tree?.next ?? [], selected()));
+  const start = main.querySelector('[data-testid=start-selected]');
+  if (start) {
+    start.disabled = state.nextSelected.size === 0;
+    start.replaceChildren(svgIcon(ICONS.play), t('startSelected'), state.nextSelected.size > 0 ? h('span', { class: 'next-count' }, String(state.nextSelected.size)) : null);
+  }
 }
 
 /** Opens the page of an entry that can be started, in the requirement it belongs to. */
@@ -1495,7 +1749,7 @@ function detailView(requirement) {
         h('h1', {}, requirement.title ?? t('noTitle')),
         h('div', { class: `req-status status-${requirement.status}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
       ),
-      h('ul', { class: 'workspace-stats', 'data-testid': 'requirement-stats' }, requirementStats(requirement).map(([icon, label, value]) => stat(icon, label, value))),
+      h('ul', { class: 'workspace-stats', 'data-testid': 'requirement-stats' }, requirementStats(requirement).map(([icon, label, value, attributes]) => stat(icon, label, value, attributes))),
     ),
     // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
     requirementToolbar(requirement),
@@ -1541,6 +1795,8 @@ function requirementToolbar(requirement) {
     { class: 'req-toolbar', 'data-testid': 'req-toolbar', role: 'toolbar', 'aria-label': t('toolbar') },
     h('div', { class: 'icon-group', role: 'group', 'aria-label': t('folding') }, foldButtonIcon('fold-all', 'foldAll', 'all'), foldButtonIcon('expand-all', 'expandAll', 'none'), foldButtonIcon('fold-done', 'foldDone', 'done')),
     nextControl(requirement),
+    // The Hotfix record of the requirement is drafted by an agent: its way stands here once, for the record is the requirement's and not an entry's.
+    requirement.reserved ? null : h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'action-button', 'data-action': 'draft', 'data-code': requirement.code, title: t('draftTitle'), onclick: (event) => { event.stopPropagation(); triggerAction('draft', requirement); } }, svgIcon(ICONS.file), t('actions.draft')),
     // In the reading view the page stands on the document, so the switch for scrolling by itself is not shown.
     state.doc === null ? autoScrollSwitch() : null,
     h('span', { class: 'spacer' }),
@@ -2508,7 +2764,8 @@ function draw() {
   // Before the view is drawn again, where the page stands is kept, so that it can be put back when the page does not move by itself.
   const drawn = state.view === 'detail' && main.querySelector('[data-testid=detail]') !== null;
   const anchor = drawn ? captureAnchor() : null;
-  const planDrawn = state.view === 'plan' && main.querySelector('[data-testid=board]') !== null;
+  // The plan page and the activity page stay where the user left them when a change draws them again.
+  const planDrawn = state.view !== 'detail' && main.querySelector('[data-testid=board], [data-testid=activity-view]') !== null;
   const planScroll = main.scrollTop;
   // The tree of the entries keeps how far it was scrolled, and so does the outline of the document. The document keeps its place when the view is drawn again in the reading view: the block that is being read shows at the same place afterwards.
   state.treeScroll = (state.view === 'detail' ? main.querySelector('.tree-view')?.scrollTop : undefined) ?? state.treeScroll;
@@ -2521,7 +2778,7 @@ function draw() {
   if (main.querySelector('[data-testid=doc-pane]')) revokeImages();
   // The pages of the board have no blank space around them: their regions touch each other.
   main.classList.add('is-detail');
-  main.replaceChildren(state.view === 'detail' ? detailView(requirement) : planView());
+  main.replaceChildren(state.view === 'detail' ? detailView(requirement) : state.view === 'activity' ? activity.view() : planView());
   showNotice();
   // The work sessions that are shown state the time since they began; an image that was enlarged lies over the page.
   updateWorkTimers();
@@ -2576,10 +2833,32 @@ function render({ route = 'replace' } = {}) {
   draw();
   state.drawn = shown();
   if (state.tree === null) return;
-  const codes = codesOfPage();
-  document.title = codes.length > 0 ? `${codes.join(' ')} · ${t('title')}` : t('title');
+  document.title = pageTitle();
   writeRoute(route);
   syncModal();
+}
+
+/** The title of the tab: the pages above the one that is open — or the name of the activity page —, the number of what needs a person when something does, and the name of the board. */
+function pageTitle() {
+  const attention = state.sessions?.attention ?? 0;
+  const codes = codesOfPage();
+  const name = state.view === 'activity' ? t('activityView') : codes.join(' ');
+  return `${attention > 0 ? `(${attention}) ` : ''}${name === '' ? '' : `${name} · `}${t('title')}`;
+}
+
+/** The number of sessions that have not ended and the number of what needs a person, as the service states them. */
+const activityNumbers = () => ({ running: (state.sessions?.counts.queued ?? 0) + (state.sessions?.counts.running ?? 0), attention: state.sessions?.attention ?? 0 });
+
+/**
+ * Draws what the way to the activity center states — the number of the
+ * sessions that have not ended and the mark of what needs a person — and the
+ * title of the tab, without drawing the page: for a change that came while
+ * the user works in a form or drags a card, which waits to be drawn.
+ */
+function updateActivityMarks() {
+  document.title = pageTitle();
+  const link = find('[data-testid=activity-link]');
+  if (link) link.replaceChildren(svgIcon(ICONS.activity), h('span', {}, t('activityView')), ...activity.marks(activityNumbers()));
 }
 
 // ---- The routes of the pages: the plan page, the list page of a requirement and the page of an entry
@@ -2589,6 +2868,18 @@ const PLAN_ROUTE = '/';
 
 /** The route of the list page of a requirement. */
 const routeOf = (code) => `/requirements/${encodeURIComponent(code)}`;
+
+/** The route of the activity center, with or without a slash at the end; its filters are named in the parameters of the address. */
+const ACTIVITY_ROUTE = '/activity';
+
+/** Whether the address of the browser stands on the activity page. */
+const isActivityRoute = () => window.location.pathname === ACTIVITY_ROUTE || window.location.pathname === `${ACTIVITY_ROUTE}/`;
+
+/** The address of the activity page with the filters that are not at their default. */
+const activityAddress = () => {
+  const query = filtersQuery(state.activity).toString();
+  return `${ACTIVITY_ROUTE}${query === '' ? '' : `?${query}`}`;
+};
 
 /** The route of the page of an entry of a requirement — a feature, a task or a Hotfix entry, by its code; a step has no page of its own. */
 const routeOfEntry = (requirement, code) => `${routeOf(requirement)}/${encodeURIComponent(code)}`;
@@ -2664,16 +2955,21 @@ function drawTrail() {
     if (entry) crumbs.push({ label: entry.code, route: null, icon: levelIcon(entry.code) });
   }
   const last = crumbs.length - 1;
+  // On the activity page the page that is open is the way to the activity center, which stands after the crumbs; the crumbs all lead to a page then.
+  const current = state.view !== 'activity';
   nav.replaceChildren(
     ...crumbs.flatMap((crumb, index) => {
       const label = { 'data-testid': 'crumb', 'data-code': index === 0 ? '' : crumb.label };
       return [
         ...(index === 0 ? [] : [h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '›')]),
-        index === last
+        index === last && current
           ? h('span', { ...label, class: 'tab is-active', 'aria-current': 'page' }, svgIcon(ICONS[crumb.icon]), crumb.label)
           : h('button', { ...label, type: 'button', class: 'tab', onclick: () => navigate(crumb.route) }, svgIcon(ICONS[crumb.icon]), crumb.label),
       ];
     }),
+    // The way to the activity center stands at the end of the way on every page: the page that is open there, else a button that goes to it — with the number of the sessions that have not ended and the mark of what needs a person.
+    h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '›'),
+    activity.link({ active: state.view === 'activity', ...activityNumbers() }),
   );
 }
 
@@ -2698,18 +2994,24 @@ function navigate(route, line = undefined) {
  * history of the browser holds an entry of its own for each of them. A move
  * of the user adds an entry to the history; anything else replaces the
  * address — a route that differs by a slash only, or a page whose
- * requirement or entry is gone.
+ * requirement or entry is gone. The activity page is at `/activity`, with
+ * the filters that are not at their default in the parameters of its address.
  */
 function writeRoute(mode) {
+  const address = state.view === 'activity' ? activityAddress() : pageAddress();
+  if (address === `${window.location.pathname}${window.location.search}`) return;
+  if (mode === 'push') window.history.pushState(null, '', address);
+  else window.history.replaceState(null, '', address);
+}
+
+/** The address of the page of a requirement or of an entry that is open: its route, and the file that is shown beside it when it is not the document of the entry. */
+function pageAddress() {
   const requirement = state.view === 'detail' ? selected() : null;
   const entry = pageEntry();
   const route = !requirement ? PLAN_ROUTE : entry ? routeOfEntry(requirement.code, entry.code) : routeOf(requirement.code);
   // A file that is shown, when it is not the document of the page's entry, is named in the address — by its path from the directory of the requirement —, so that a refresh stays on it.
   const file = state.doc?.path && requirement && state.doc.path !== entry?.path && state.doc.path.startsWith(`${requirement.path}/`) ? state.doc.path.slice(requirement.path.length + 1) : null;
-  const address = `${route}${file === null ? '' : `?doc=${encodeURIComponent(file)}`}`;
-  if (address === `${window.location.pathname}${window.location.search}`) return;
-  if (mode === 'push') window.history.pushState(null, '', address);
-  else window.history.replaceState(null, '', address);
+  return `${route}${file === null ? '' : `?doc=${encodeURIComponent(file)}`}`;
 }
 
 /** The file the address names, as the page of a requirement is opened: its path from the directory of the requirement, or `null` when the address names none. */
@@ -2753,6 +3055,15 @@ function showView(view, { route = 'push' } = {}) {
  * said.
  */
 function showRoute(line = undefined) {
+  // The activity page: its filters are the ones its address names.
+  if (isActivityRoute()) {
+    state.activity = readFilters(new URLSearchParams(window.location.search));
+    state.page = null;
+    showView('activity', { route: 'replace' });
+    // The sessions were read for another day than the one the address names: they are read anew for that day.
+    if (state.activity.date !== null && state.sessions?.date !== state.activity.date) load().then(() => render()).catch(() => {});
+    return;
+  }
   const route = readRoute(window.location.pathname);
   const requirement = route === null ? null : (state.tree?.requirements.find((candidate) => candidate.code === route.code) ?? null);
   const page = requirement && !requirement.reserved ? requirement : null;
@@ -2879,9 +3190,10 @@ async function refresh() {
   } finally {
     state.refreshing = false;
   }
-  // Nothing is drawn while the user works in a form or drags a card: the change waits until they are done.
+  // Nothing is drawn while the user works in a form or drags a card: the change waits until they are done. What stands around the page — the way to the activity center and the title of the tab — is drawn anyway: it does not touch the form.
   if (busy()) {
     state.stale = true;
+    updateActivityMarks();
     return;
   }
   // Only a difference from what was drawn is drawn — a change the board made itself, or one that was read already, leaves the page as it is.
@@ -2946,7 +3258,9 @@ async function connectEvents() {
       while ((end = buffer.indexOf('\n\n')) !== -1) {
         const message = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
-        if (eventOf(message) === 'change') refresh();
+        // A change of the workspace, or of a session of the activity center, reads everything anew.
+        const event = eventOf(message);
+        if (event === 'change' || event === 'session') refresh();
       }
     }
     throw new Error('the channel was closed');
@@ -2968,6 +3282,121 @@ async function connectEvents() {
 function checkLive() {
   if (state.live.status === 'on' && Date.now() - state.live.seen > SILENT_MS) connectEvents();
 }
+
+// ---- The activity center: the sessions of the board and the entries in progress from outside the board
+
+// The entries of the tree by their identifier — with the requirement each belongs to and the entry above it —, for the tree that was read last.
+let indexedTree = null;
+let indexed = new Map();
+
+/** The requirement an entry belongs to, the entry itself and the entry above it, by the identifier of the entry in the store; `undefined` when the tree holds no such entry. */
+function entryOf(itemId) {
+  // Nothing is asked for an entry that is not there — the entry above a requirement, for one.
+  if (itemId === undefined || itemId === null) return undefined;
+  if (indexedTree !== state.tree) {
+    indexed = new Map();
+    for (const requirement of state.tree?.requirements ?? []) {
+      const put = (entry, parent) => indexed.set(entry.id, { requirement, entry, parent });
+      put(requirement, null);
+      for (const feature of requirement.features) {
+        put(feature, requirement);
+        for (const task of feature.tasks) {
+          put(task, feature);
+          for (const step of task.steps) put(step, task);
+        }
+      }
+      for (const hotfix of requirement.hotfixes) {
+        put(hotfix, requirement);
+        for (const step of hotfix.steps) put(step, hotfix);
+      }
+    }
+    indexedTree = state.tree;
+  }
+  return indexed.get(itemId);
+}
+
+/** Opens the page of an entry the tree holds; a step has no page of its own — the page of the entry above it opens at the line of the step. */
+function openEntryById(itemId) {
+  const found = entryOf(itemId);
+  if (!found) return;
+  const { requirement, entry, parent } = found;
+  if (entry.kind === 'step') navigate(routeOfEntry(requirement.code, parent.code), entry.line);
+  else if (entry.kind === 'req') navigate(routeOf(requirement.code));
+  else navigate(routeOfEntry(requirement.code, entry.code));
+}
+
+/** Opens the page of an entry that is in progress from outside the board: the entry of the tree that carries its code — the one whose work session names the same session, when several do. */
+function openOutsideEntry({ code, sessionId }) {
+  entryOf(null);
+  const candidates = [...indexed.values()].filter((found) => found.entry.code === code && !found.requirement.reserved);
+  const found = candidates.find((candidate) => candidate.entry.work?.sessionId === sessionId) ?? candidates[0];
+  if (found) openEntryById(found.entry.id);
+}
+
+/** Cancels one session; the message comes from the answer of the write. */
+const cancelSession = (session) => perform(() => api('/sessions/cancel', { method: 'POST', body: { id: session.id } }), () => t('cancelSubmitted', { code: session.code }));
+
+/** Cancels every session of a batch that waits or runs. */
+const cancelBatch = (batch) => perform(() => api('/sessions/cancel', { method: 'POST', body: { batch } }), () => t('cancelBatchSubmitted', { batch }));
+
+/** Carries a session that ended as refused through after all, with the reason a person states; the message comes from the answer of the write. */
+const forceSession = (session, reason) => perform(() => api('/sessions/force', { method: 'POST', body: { id: session.id, reason } }), () => t('forceSubmitted', { code: session.code }));
+
+/** Drops a session that ended as refused: it stays refused and needs nobody any more. */
+const dropSession = (session) => perform(() => api('/sessions/drop', { method: 'POST', body: { id: session.id } }), () => t('dropSubmitted', { code: session.code }));
+
+/** Has the entries a refused session waits for completed first: a session of the action complete starts for each of them. */
+const completeUpstream = (session) => perform(() => api('/sessions/complete-upstream', { method: 'POST', body: { id: session.id } }), () => t('upstreamSubmitted', { code: session.code }));
+
+/** Carries the ticked parts of a proposal out: the server writes them through the command layer; `items` names the parts by their number. */
+const confirmProposal = (session, items) => perform(() => api('/sessions/confirm', { method: 'POST', body: { id: session.id, decision: 'execute', items } }), () => t('proposalSubmitted', { code: session.code }));
+
+/** Drops the proposal of a session that waits for a person: the session ends as cancelled and nothing is written. */
+const dropProposal = (session) => perform(() => api('/sessions/confirm', { method: 'POST', body: { id: session.id, decision: 'drop' } }), () => t('proposalDropped', { code: session.code }));
+
+/** Draws the part of the activity page that changes with the filters and with the sessions again. */
+function redrawActivityBody() {
+  const body = main.querySelector('[data-testid=activity-body]');
+  if (body === null) return;
+  body.replaceChildren(...activity.body());
+  body.classList.toggle('has-detail', activity.hasDetail());
+  updateWorkTimers();
+}
+
+/** Opens — or closes, with `null` — the detail of a session; the page itself stays where it is. */
+function selectSession(id) {
+  if (state.activity.session === id) return;
+  state.activity.session = id;
+  writeRoute('replace');
+  redrawActivityBody();
+}
+
+/** Narrows the list by the code or the title of an entry as the user types; the page itself is not drawn again, so that what was typed stays. */
+function searchSessions(text) {
+  state.activity.search = text;
+  writeRoute('replace');
+  redrawActivityBody();
+}
+
+/** Changes a filter of the activity page and draws the page again; a day of the history that changed reads the sessions of that day first. `testid` names the control that keeps the focus. */
+async function setActivityFilters(patch, testid) {
+  const dayChanged = patch.date !== undefined && patch.date !== state.activity.date;
+  Object.assign(state.activity, patch);
+  if (dayChanged) state.activity.session = null;
+  if (dayChanged) {
+    try {
+      await load();
+    } catch (error) {
+      toast(t('failed', { message: error.message }), { failure: true });
+      return;
+    }
+  }
+  render();
+  if (testid) main.querySelector(`[data-testid=${testid}]`)?.focus({ preventScroll: true });
+}
+
+/** The activity center, made with what the page gives it; the way to it from another page keeps the filters of the activity page. */
+const activity = createActivity({ state, h, t, svgIcon, ICONS, levelIcon, durationText, entryOf, openEntry: openEntryById, openOutside: openOutsideEntry, cancel: cancelSession, cancelBatch, force: forceSession, drop: dropSession, completeUpstream, confirmProposal, dropProposal, setFilters: setActivityFilters, search: searchSessions, select: selectSession, redraw: redrawActivityBody, updateTimers: updateWorkTimers, open: () => navigate(activityAddress()) });
 
 /** Starts the page: takes the token, reads the texts of the page in its language and the workspace, and draws it; without a token, or when the service does not answer, the page says so. */
 async function start() {
@@ -3041,6 +3470,8 @@ async function start() {
   window.addEventListener('popstate', () => showRoute());
   // The channel opens before the workspace is read, so that a change that comes in between is told as well.
   connectEvents();
+  // The activity page opens with the filters its address names, so that the sessions of the day it names are read.
+  if (isActivityRoute()) state.activity = readFilters(new URLSearchParams(window.location.search));
   try {
     await load();
   } catch (error) {

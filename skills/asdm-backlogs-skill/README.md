@@ -31,7 +31,7 @@ To be led through these steps by an agent, copy the prompt at the start of the q
    node .codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs sync
    ```
 
-4. **Work with the commands an agent uses too:** `next` says what can be started, `status` claims an entry and completes it, `show` states what is known about an entry, and `board` opens the local board on port 5279 that shows the plans and the entries while work goes on.
+4. **Work with the commands an agent uses too:** `next` says what can be started, `status` claims an entry and completes it, `show` states what is known about an entry, and `board` opens the local board on port 5279 that shows the plans and the entries while work goes on — with the actions on the entries, the activity center and "Copy handover" for your own agent; `usage export` writes the usage of the tokens and the hours of the agents as CSV.
 
 The rest of this README lists every command and the library; the rules an agent follows are in the [SKILL.md](SKILL.md).
 
@@ -72,7 +72,8 @@ The commands of the personal mode:
 | `files <code>`, `attach <code> <path>`, `detach <code> <path>` | Lists the files linked to an entry — by the convention of the directories and by the links in the documents, which the next `sync` registers —, and links or unlinks a file that no convention covers. |
 | `renumber REQnnn` | Gives a requirement whose number is in conflict a new number and renames its directory and files. |
 | `plan create`, `plan update <plan>`, `plan remove <plan>`, `assign REQnnn [--to <plan>] [--none]`, `order REQnnn …`, `workspace set --name <name> [--description <text>]` | The plans and the workspace: what the board does with the same functions — creating, changing and removing a plan, putting a requirement into a plan or out of every plan, setting the order of the requirements, and naming the workspace. |
-| `board` | Starts the local board of the personal mode on port 5279 of this machine and prints its address with the access token of this start; the page shows the plans and the requirement suites, and every change it makes goes through the library into the documents. |
+| `board` | Starts the local board of the personal mode on port 5279 of this machine and prints its address with the access token of this start; the page shows the plans and the requirement suites, and every change it makes goes through the library into the documents. The actions on the lines of the entries are of four kinds — what the board carries out at once, a status action an agent assesses, a proposal an agent makes and a person confirms, and an execution or a drafting the agent writes itself —; the activity center (`/activity`) lists the sessions of the board and the entries started outside it, and "Copy handover" puts the prompt on the clipboard that has a person's own agent work on an entry. |
+| `usage export [--req REQnnn]` | Writes the usage of the tokens and the hours of the agents as CSV to the standard output — the turns, the calls of the model, the tokens read and written, the hours worked and the hours of the calls of the model —, one line per requirement, feature, task and step, each the sum with the entries below; with `--req` for one requirement alone. |
 
 ## Library
 
@@ -80,7 +81,7 @@ The personal mode stores its data in SQLite through the shared data model of ASD
 
 | Module | Contents |
 |---|---|
-| `scripts/lib/schema.mjs` | The tracking store: its eight tables — the entries, the plans and their members, the links between entries, the events, the work sessions and the files linked to entries —, their indexes and the `meta` table; a store of an earlier version is brought to the current one when it is opened for writing. |
+| `scripts/lib/schema.mjs` | The tracking store: its eight tables that travel with the ledger — the entries, the plans and their members, the links between entries, the events, the work sessions, the files linked to entries and the usage of the turns —, its two tables that stay local — the sessions of the board and the progress of reading the usage —, their indexes and the `meta` table; a store of an earlier version is brought to the current one when it is opened for writing, and the structure is of version 5. |
 | `scripts/lib/tracking.mjs` | The events of an entry, the times and the work sessions that follow its status, the estimate and the planned period, and how a code names an entry. |
 | `scripts/lib/ready.mjs` | What an entry depends on, what it waits for and whether it can be started; the order of the entries that can be started. |
 | `scripts/lib/files.mjs` | The files of a requirement suite: their type, the entry each belongs to by the convention of the directories or by a link in a document, and how the store keeps the links. |
@@ -90,6 +91,12 @@ The personal mode stores its data in SQLite through the shared data model of ASD
 | `scripts/lib/ledger.mjs` | Exporting the store to JSON Lines and importing it back under the revision rules. |
 | `scripts/lib/progress.mjs` | The status line and the progress summary of a Plan. |
 | `scripts/lib/backlogs.mjs` | The plans — a name, a description, a period and a status — and the name and the description of the workspace: creating a plan, changing it, removing it, putting a requirement into one and taking it out again. |
+| `scripts/lib/actions.mjs` | The definitions of the actions of the board, the parsing of the conclusion of an agent and of its proposals, and the texts of the refusals of the hard rules. |
+| `scripts/lib/agent.mjs` | Starting the agent command line over ACP, the handshake, a turn with its timeouts, ending a process and checking that none is left. |
+| `scripts/lib/sessions.mjs` | The sessions of the board — the queue, the stages, the limits of concurrency, the item locks, the validation layer after a commit — and the work of a status action, of a proposal action and of an execution. |
+| `scripts/lib/workspace-lock.mjs` | The lock of the workspace that every write of a document or of the ledger takes, so that processes write one after the other. |
+| `scripts/lib/usage.mjs` | Reading the usage out of the records of a conversation, writing a turn into the store, collecting the usage of the conversations the board did not start when `sync` runs, and the export as CSV. |
+| `scripts/lib/handover.mjs` | The handover a person copies for their own agent: the prompt that names the entry, claims it, states the way of working and ends the work. |
 | `scripts/lib/board/server.mjs` | The local service of the board and the `board` command; the page of the board is in `board/` and needs no build. |
 | `scripts/lib/board/watch.mjs` | The watching of the files of the workspace for the board — the documents of the requirement suites and the ledger — which tells the service of a change once the files have stayed quiet. |
 | `scripts/lib/cli-*.mjs` | The commands, one module per group of commands. |

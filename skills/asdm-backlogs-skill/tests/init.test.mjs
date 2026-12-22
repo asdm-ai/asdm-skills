@@ -80,7 +80,7 @@ test('语言：the language is written to the store and to the settings', { skip
   assert.equal(meta.lang, 'en-US');
   assert.equal(meta.mode, 'personal');
   assert.match(meta.backlogs_id, /^[0-9a-f-]{36}$/);
-  assert.equal(meta.schema_version, '4');
+  assert.equal(meta.schema_version, '5');
   assert.deepEqual(JSON.parse(readFileSync(join(root, '.asdm', 'workspace', '.data', 'settings.json'), 'utf8')), { lang: 'en-US', workspace: { name: basename(root), description: '' } });
   // The directory the skill is initialized in is recorded in the local store, and the workspace is shown with the name saved for it and that directory.
   assert.equal(meta.workspace_root, resolve(root));
@@ -133,7 +133,7 @@ test('忽略规则：the rules of the data files are added once', (t) => {
   assert.deepEqual(ensureDataIgnored(file), []);
   assert.equal((readFileSync(file, 'utf8').match(/workspace\/\.data\/\*\.db/g) ?? []).length, 1);
   // A file that holds the rules in another wording and order is left as it is.
-  const present = '.DS_Store\n\n# comment\n*.db-wal\nworkspace/.data/*.db\n*.db-shm\nworkspace/.data/board-token\n';
+  const present = '.DS_Store\n\n# comment\n*.db-wal\nworkspace/.data/*.db\n*.db-shm\nworkspace/.data/board-token\nworkspace/.data/backlogs.lock\n';
   writeFileSync(file, present);
   assert.deepEqual(missingDataRules(present), []);
   assert.deepEqual(ensureDataIgnored(file), []);

@@ -10,6 +10,7 @@ import { isDirectory, storePath } from './paths.mjs';
 import { changeRow, insertRow, newGuid, transaction } from './schema.mjs';
 import { recordEvent } from './tracking.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 /** The templates of the documents, one directory per working language. */
 const TEMPLATES = new URL('../../assets/templates/', import.meta.url);
@@ -127,7 +128,12 @@ export function isReservation(item) {
  * the directory, the files and whether a reservation was used; the ledger is
  * not written here.
  */
-export function createRequirement(workspace, { slug, title }) {
+export function createRequirement(workspace, options) {
+  return withWorkspaceLock(workspace.paths, () => createRequirementLocked(workspace, options), { lang: workspace.lang });
+}
+
+/** What `createRequirement` does while it holds the lock of the workspace. */
+function createRequirementLocked(workspace, { slug, title }) {
   const { root, paths, db, lang } = workspace;
   return transaction(db, () => {
     const reservation = reservationFor(db, slug);
@@ -176,8 +182,16 @@ export function reqCreate({ args, cwd, stdout }) {
   const workspace = openWorkspace({ cwd });
   try {
     const { root, paths, db, lang } = workspace;
-    const created = createRequirement(workspace, { slug, title });
-    writeLedger(paths, db);
+    // The documents and the store are created and the ledger exported inside the lock of the workspace.
+    const created = withWorkspaceLock(
+      paths,
+      () => {
+        const made = createRequirement(workspace, { slug, title });
+        writeLedger(paths, db);
+        return made;
+      },
+      { lang },
+    );
     const text = TEXT[lang];
     stdout.write(`${text.created} ${created.code}${text.colon}${storePath(root, created.dir)}${created.reservation ? text.usedReservation : ''}\n`);
     for (const file of created.files) stdout.write(`- ${file}\n`);
@@ -203,17 +217,25 @@ export function reqReserve({ args, cwd, stdout }) {
   const workspace = openWorkspace({ cwd });
   try {
     const { db, lang } = workspace;
-    const held = transaction(db, () => {
-      const holder = requirementByCode(db, code);
-      if (holder) {
-        if (isReservation(holder) && slugOfReservation(holder) === slug) return 'same';
-        throw new CommandError(`${code} is taken by a requirement or is reserved for another slug: ${holder.path}`);
-      }
-      const id = newGuid();
-      insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code, path: `${RESERVED}${slug}`, seq: Number(match[1]), status: 'todo', doc_status: 'todo' });
-      return 'new';
-    });
-    writeLedger(workspace.paths, db);
+    // The reservation is written into the store and the ledger exported inside the lock of the workspace.
+    const held = withWorkspaceLock(
+      workspace.paths,
+      () => {
+        const outcome = transaction(db, () => {
+          const holder = requirementByCode(db, code);
+          if (holder) {
+            if (isReservation(holder) && slugOfReservation(holder) === slug) return 'same';
+            throw new CommandError(`${code} is taken by a requirement or is reserved for another slug: ${holder.path}`);
+          }
+          const id = newGuid();
+          insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code, path: `${RESERVED}${slug}`, seq: Number(match[1]), status: 'todo', doc_status: 'todo' });
+          return 'new';
+        });
+        writeLedger(workspace.paths, db);
+        return outcome;
+      },
+      { lang },
+    );
     const text = TEXT[lang];
     stdout.write(`${code} ${held === 'same' ? text.alreadyReserved : text.reservedFor} ${slug}${text.period}\n`);
     return 0;
@@ -250,7 +272,12 @@ function featuresKnown(db, rootId, dir, reqCode) {
  * tracking store; a feature document the store does not know yet is taken
  * into account. Returns the code and the path; the ledger is not written here.
  */
-export function createFeature(workspace, { req, slug, title, after = null }) {
+export function createFeature(workspace, options) {
+  return withWorkspaceLock(workspace.paths, () => createFeatureLocked(workspace, options), { lang: workspace.lang });
+}
+
+/** What `createFeature` does while it holds the lock of the workspace. */
+function createFeatureLocked(workspace, { req, slug, title, after = null }) {
   const { root, paths, db, lang } = workspace;
   return transaction(db, () => {
     const requirement = requirementByCode(db, req);
@@ -303,13 +330,20 @@ export async function ftCreate({ args, cwd, stdout }) {
   }
   const slug = slugFrom(options, command);
   const title = titleFrom(options, command);
+  // The run of sync that follows registers the new document, places its rows in the progress summary of the Plan — an inserted feature between the one it follows and the next one — and exports the ledger. It is loaded here so that the two modules do not depend on each other at load time, and before the lock of the workspace is taken: nothing awaits inside a locked section.
+  const { hasProblems, problemLines, syncWorkspace } = await import('./cli-sync.mjs');
   const workspace = openWorkspace({ cwd });
   try {
     const { root, paths, db, lang } = workspace;
-    const created = createFeature(workspace, { req: reqCode, slug, title, after });
-    // The run of sync that follows registers the new document, places its rows in the progress summary of the Plan — an inserted feature between the one it follows and the next one — and exports the ledger. It is loaded here so that the two modules do not depend on each other at load time.
-    const { hasProblems, problemLines, syncWorkspace } = await import('./cli-sync.mjs');
-    const report = syncWorkspace(workspace);
+    // The document and its record are created, and the sync that follows runs, inside the lock of the workspace.
+    const { created, report } = withWorkspaceLock(
+      paths,
+      () => {
+        const made = createFeature(workspace, { req: reqCode, slug, title, after });
+        return { created: made, report: syncWorkspace(workspace) };
+      },
+      { lang },
+    );
     const text = TEXT[lang];
     stdout.write([`${text.created} ${created.code}${text.colon}${storePath(root, created.path)}`, text.planUpdated, ...problemLines(report, lang)].join('\n') + '\n');
     return hasProblems(report) ? 1 : 0;
