@@ -225,6 +225,38 @@ function firstObject(text) {
   return null;
 }
 
+/** The JSON object of an output — the whole of it, or the first one in it —, or `null` when there is none that can be read. */
+function objectOf(text) {
+  if (typeof text !== 'string' || text.trim() === '') return null;
+  const source = text.trim();
+  try {
+    return JSON.parse(source);
+  } catch {
+    const object = firstObject(source);
+    if (object === null) return null;
+    try {
+      return JSON.parse(object);
+    } catch {
+      return null;
+    }
+  }
+}
+
+/**
+ * The proposal an agent returns with its conclusion — what the server is to
+ * write once a person confirms it: a list of `{ code, status }` —, or `null`
+ * when the output holds no proposal that can be read. A proposal that is not
+ * a list, and a part whose code or status is not text, give `null`.
+ */
+export function proposalOf(text) {
+  const value = objectOf(text);
+  const proposal = value?.proposal;
+  if (proposal === undefined || proposal === null) return null;
+  if (!Array.isArray(proposal)) return null;
+  const parts = proposal.map((part) => (part !== null && typeof part === 'object' && typeof part.code === 'string' && typeof part.status === 'string' ? { code: part.code, status: part.status } : null));
+  return parts.includes(null) ? null : parts;
+}
+
 /**
  * The texts of the three kinds of refusal in the two working languages; a
  * text that names the entries takes their names — already stated with their

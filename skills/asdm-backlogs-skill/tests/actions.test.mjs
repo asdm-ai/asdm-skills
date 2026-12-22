@@ -2,7 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ACTIONS, ACTION_GROUPS, CHECKS, CONCLUSIONS, parseConclusion, REFUSAL_KINDS, refusalText } from '../scripts/lib/actions.mjs';
+import { ACTIONS, ACTION_GROUPS, CHECKS, CONCLUSIONS, parseConclusion, proposalOf, REFUSAL_KINDS, refusalText } from '../scripts/lib/actions.mjs';
 import { refusalFor } from '../scripts/lib/cli-status.mjs';
 import { ACTORS, SOURCES } from '../scripts/lib/schema.mjs';
 import { STATUSES } from '../scripts/lib/status.mjs';
@@ -77,6 +77,14 @@ test('parseConclusion：fields that are not known are left out of the result', (
 test('parseConclusion：the three conclusions of the design are the ones that are known', () => {
   assert.deepEqual(CONCLUSIONS, ['execute', 'do_not_execute', 'needs_human']);
   for (const conclusion of CONCLUSIONS) assert.equal(parseConclusion(`{"conclusion":"${conclusion}"}`).conclusion, conclusion);
+});
+
+test('proposalOf：the proposal of an agent — what the server writes once a person confirms — is a list of a code and a status; what is not that is not taken', () => {
+  assert.deepEqual(proposalOf('{"conclusion":"needs_human","proposal":[{"code":"STEP1.1.1","status":"done"}]}'), [{ code: 'STEP1.1.1', status: 'done' }]);
+  // A code block around the object is tolerated, as it is for the conclusion; a part with more fields keeps the two that matter.
+  assert.deepEqual(proposalOf('```json\n{"conclusion":"needs_human","proposal":[{"code":"STEP1.1.1","status":"done","why":"passed"}]}\n```'), [{ code: 'STEP1.1.1', status: 'done' }]);
+  // No proposal gives `null`, as does one that is not a list or whose parts are not a code and a status.
+  for (const text of ['{"conclusion":"execute"}', '{"conclusion":"needs_human","proposal":null}', '{"proposal":{"code":"STEP1.1.1"}}', '{"proposal":[{"code":"STEP1.1.1"}]}', '{"proposal":["STEP1.1.1"]}', 'nothing', '']) assert.equal(proposalOf(text), null, text);
 });
 
 test('ACTIONS：the list of actions is covered, by name', () => {

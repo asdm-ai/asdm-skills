@@ -12,18 +12,19 @@ import { suitesOf, titlesOf } from '../cli-inspect.mjs';
 import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
 import { compareItems, kindOfCode } from '../codes.mjs';
 import { findSuiteEntry, scanSuite } from '../docs.mjs';
+import { handoverOf } from '../handover.mjs';
 import { ensureDataIgnored } from '../manifest.mjs';
 import { CommandError, parseOptions } from '../options.mjs';
 import { storePath } from '../paths.mjs';
 import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
-import { decideSync, STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
-import { changeStatus, estimateOf, HOUR_MS, openSessions, plannedOf, workedTotalMs } from '../tracking.mjs';
+import { STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
+import { estimateOf, HOUR_MS, openSessions, plannedOf, resolveEntry, workedTotalMs } from '../tracking.mjs';
 import { isReady, waitingFor, WORK_KINDS } from '../ready.mjs';
 import { filesOf, isLfsPointer, typeOfFile } from '../files.mjs';
 import { readyEntries } from '../ready.mjs';
 import { OPEN_SESSION_LIMIT_MS } from '../tracking.mjs';
 import { titlesOf as titlesOfDocuments } from '../cli-inspect.mjs';
-import { createSessions, interruptSessions, SessionError, sessionView, sessionsOf } from '../sessions.mjs';
+import { commitStatus, createSessions, interruptSessions, SessionError, sessionView, sessionsOf, statusWork } from '../sessions.mjs';
 import { openWorkspace, agentSettings, updateWorkspace, workspaceOf } from '../workspace.mjs';
 import { checkAgent, unavailableByHandshake } from '../agent.mjs';
 import { watchWorkspace } from './watch.mjs';
@@ -202,11 +203,6 @@ function send(res, status, data, headers) {
 }
 
 const sendJson = (res, status, value) => send(res, status, JSON.stringify(value), { 'content-type': 'application/json; charset=utf-8' });
-
-/** The status of an entry as a line of a message states it: the symbol and the word in the working language. */
-function labelOf(status, lang, kind = 'task') {
-  return `${symbolOf(status, { todoSymbol: '⬜' })} ${wordsOf(status, lang, { kind })}`;
-}
 
 /** What happened to an entry last: the kind of the event, the statuses before and after, when, who brought it about, where it came from and the session it belongs to; `null` when nothing was recorded. */
 function lastEventOf(db, itemId) {
@@ -396,18 +392,53 @@ function sessionsList(ctx, url) {
 }
 
 /**
- * `POST /api/actions` `{ action, code, note?, reason?, batch?, req? }`: starts
- * a session for an action on an entry, or leads to the session that is there
- * for the entry already — the entry is locked while a session about it waits
- * or runs. A request that is not well formed ends with 400, one that names no
- * entry with 404, one that finds the queue full with 409. `req` names the
- * requirement when a code is held by entries of several requirements.
+ * `POST /api/actions` `{ action, code, note?, reason?, batch?, req? }`: carries
+ * a status action out at once — the fast lane, when the entry is one the
+ * board can act on without an agent: an entry of the next ones for `start`,
+ * one whose entries are all completed for `complete`, any entry for `pause`,
+ * `block` and `cancel` —, or starts a session for it, or leads to the session
+ * that is there for the entry already — the entry is locked while a session
+ * about it waits or runs. `analyze` asks an agent to look at an entry that
+ * cannot be started: it is the action `start` handed to an agent, never the
+ * fast lane. The answer of the fast lane is `{ direct, session: null,
+ * existing: null }` with what the command layer wrote and its verification;
+ * otherwise it is the session and `existing`. A request that is not well
+ * formed ends with 400, one that names no entry with 404, one that finds the
+ * queue full with 409, and one the rules of the command refuse with 409 and
+ * nothing changed. `req` names the requirement when a code is held by entries
+ * of several requirements.
  */
 function triggerAction(ctx, body) {
   // The workspace is kept in step first, as before every other write: an entry a document holds since the last read is found.
   syncWorkspace(ctx.workspace);
   const optional = (name) => (body[name] === undefined || body[name] === null ? null : textOf(body, name, { required: false }) ?? null);
-  return ctx.sessions.trigger({ action: textOf(body, 'action'), code: textOf(body, 'code'), req: optional('req') ?? undefined, note: optional('note'), reason: optional('reason'), batch: optional('batch') });
+  const action = textOf(body, 'action');
+  const analyze = action === 'analyze';
+  // The fast lane: the write of the command layer with who brings a direct change about, and the verification of the validation layer.
+  const direct = (item, definition) => {
+    const writes = definition.direct.writes;
+    const written = commitStatus(ctx.workspace, { code: item.code, req: optional('req') ?? undefined, word: writes.status, reason: writes.reason === 'input' ? (optional('reason') ?? optional('note')) ?? undefined : undefined, actor: writes.actor, source: writes.source });
+    return { code: item.code, action, status: writes.status, changed: written.changed, line: written.line, verification: written.verification };
+  };
+  const found = ctx.sessions.trigger({ action: analyze ? 'start' : action, code: textOf(body, 'code'), req: optional('req') ?? undefined, note: optional('note'), reason: optional('reason'), batch: optional('batch'), via: analyze ? 'analyze' : null, direct });
+  return found.direct !== undefined && found.session === null ? { direct: found.direct, session: null, existing: null } : found;
+}
+
+/**
+ * `POST /api/sessions/force` `{ id, reason }`: carries a session that ended
+ * as rejected through after all — the person states the reason, which the
+ * event of the change records; the same session goes on to the commit and the
+ * verification. `POST /api/sessions/drop` `{ id }` leaves it rejected.
+ * `POST /api/sessions/complete-upstream` `{ id, batch? }` starts a session of
+ * the action `complete` for every entry the entry waits for.
+ */
+function wayOut(way) {
+  return (ctx, body) => {
+    const id = textOf(body, 'id');
+    if (way === 'force') return { session: ctx.sessions.force(id, { reason: textOf(body, 'reason') }) };
+    if (way === 'drop') return { session: ctx.sessions.drop(id) };
+    return ctx.sessions.completeUpstream(id, { batch: body.batch === undefined || body.batch === null ? null : textOf(body, 'batch') });
+  };
 }
 
 /** `POST /api/sessions/cancel` `{ id }` or `{ batch }`: cancels one session, or every session that waits or runs in a batch; one that is being committed is left alone and named in `kept`. */
@@ -449,6 +480,31 @@ function outsideEntries(ctx) {
   return { groups: [...ordered.filter((group) => group.sessionId !== null), ...ordered.filter((group) => group.sessionId === null)], count: sessions.length };
 }
 
+/**
+ * `GET /api/handover?code=<code>`: the handover of an entry — the whole
+ * prompt a person gives to their own agent to work on the entry, in the
+ * working language of the workspace —, with the code, the title and the
+ * document of the entry. Nothing is written: the command of the claim is
+ * part of the text, and the agent of the person runs it.
+ */
+function handover(ctx, url) {
+  const { db, root, paths, lang } = ctx.workspace;
+  const code = url.searchParams.get('code');
+  const req = url.searchParams.get('req') ?? undefined;
+  if (typeof code !== 'string' || code === '') throw badRequest('code names the entry to hand over');
+  syncWorkspace(ctx.workspace);
+  let item;
+  try {
+    item = resolveEntry(db, code, { req });
+  } catch (error) {
+    if (error.exitCode === 2) throw badRequest(error.message);
+    throw notFound(error.message);
+  }
+  if (item.kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
+  const title = titlesOfDocuments(paths, root).get(`${item.path}|${item.code}`) ?? null;
+  return { code: item.code, title, path: item.path, text: handoverOf(lang, { code: item.code, title, path: item.path }) };
+}
+
 /** The requirement a call names, after the workspace was kept in step; one that is not registered cannot be addressed. */
 function requirementOf(ctx, req) {
   if (kindOfCode(req) !== 'req') throw badRequest('req must be the code of a requirement, for example REQ001');
@@ -459,43 +515,49 @@ function requirementOf(ctx, req) {
 }
 
 /**
- * `POST /api/status` `{ req, code, status }`: changes the status of a feature,
- * a task, a step or a Hotfix entry. The store takes the status first; the run
- * of `sync` that follows writes it into the document through the write-back
- * of the status module — the status line, the line of dates of a Hotfix entry
- * or the checkbox — and exports the ledger. A status the document and the
- * store disagree on is a conflict and is left alone.
+ * `POST /api/status` `{ code, status, req?, reason?, force? }`: changes the
+ * status of a feature, a task, a step or a Hotfix entry through the command
+ * layer — `setStatusOf`, the function the command line `status` calls — with
+ * the person on the page as the one who brings the change about and the page
+ * as where it comes from; the document is written by the command layer, the
+ * baseline of the document follows, and the lock of the workspace and the
+ * rules of the command hold. What a rule refuses ends with 409 — the message
+ * is in the working language and names the rule — and nothing changes, unless
+ * `force` comes with a `reason`; blocking needs a `reason` as well, and a
+ * reason is recorded with the event. What was written is verified — the four
+ * checks of the validation layer — and the result comes with the answer. A
+ * status a document was changed to by hand was taken over by the run of
+ * `sync` that precedes the write, as before every write.
  */
 function setStatus(ctx, body) {
-  const { db, root, lang } = ctx.workspace;
-  const req = textOf(body, 'req');
+  const { db, lang } = ctx.workspace;
+  syncWorkspace(ctx.workspace);
+  const req = textOf(body, 'req', { required: false }) ?? undefined;
   const code = textOf(body, 'code');
   const status = textOf(body, 'status');
   const kind = kindOfCode(code);
   if (!kind || kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
   const allowed = kind === 'step' ? STEP_STATUSES : ['todo', 'doing', 'done', 'blocked', 'cancelled'];
   if (!allowed.includes(status)) throw badRequest(kind === 'step' ? 'a step is either todo or done' : 'status is todo, doing, done, blocked or cancelled');
-  const requirement = requirementOf(ctx, req);
-  const item = childItem(db, requirement.id, code);
-  if (!item) throw notFound(`there is no entry ${code} in ${req}`);
-  if (item.status === status) return { code, status, changed: false, path: item.path, problems: [] };
-  // The document has to be able to take the status, and it must agree with the store on the current one.
-  const entry = findSuiteEntry(scanSuite(join(root, requirement.path)), code);
-  if (!entry) throw notFound(`the document of ${req} no longer holds ${code}`);
+  if (req !== undefined) requirementOf(ctx, req);
+  let item;
+  try {
+    item = resolveEntry(db, code, { req });
+  } catch (error) {
+    if (error.exitCode === 2) throw badRequest(error.message);
+    throw notFound(error.message);
+  }
+  if (item.kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
+  const reason = textOf(body, 'reason', { required: false }) ?? undefined;
+  const force = body.force === true;
+  if (force && (reason === undefined || reason.trim() === '')) throw badRequest('force takes a reason');
+  if (status === 'blocked' && (reason === undefined || reason.trim() === '')) throw badRequest('a reason is required to block an entry');
+  // The document has to be able to take the status.
+  const entry = findSuiteEntry(scanSuite(join(ctx.workspace.root, getRow(db, 'item', item.root_id).path)), code);
+  if (!entry) throw notFound(`the document of ${code} no longer holds ${code}`);
   if (kind !== 'step' && entry.statusLine === null) throw new HttpError(409, `${code} has no status line in its document; write one before its status is changed here`);
-  if (decideSync(entry.status, item.doc_status, item.status) === 'conflict') {
-    throw new HttpError(409, `${code}: the document says ${labelOf(entry.status, lang, kind)}, the store says ${labelOf(item.status, lang, kind)}; neither side is changed until the user decides`);
-  }
-  changeStatus(db, item, status, { actor: 'human', source: 'board', docStatus: item.doc_status });
-  const report = syncWorkspace(ctx.workspace);
-  const notWritten = report.issues.find((issue) => issue.type === 'cannot-write' && issue.code === code);
-  if (notWritten) {
-    // The document could not be written: the store goes back to the status the document has.
-    changeStatus(db, getRow(db, 'item', item.id), item.status, { actor: 'human', source: 'board' });
-    syncWorkspace(ctx.workspace);
-    throw new HttpError(409, notWritten.message);
-  }
-  return { code, status, changed: true, path: item.path, problems: problemLines(report, lang) };
+  const written = commitStatus(ctx.workspace, { code, req, word: status, force, reason });
+  return { code, status, changed: written.changed, line: written.line, path: item.path, verification: written.verification };
 }
 
 // The plan as the interface states it.
@@ -735,11 +797,15 @@ async function route(ctx, req, url) {
   // The activity center: the sessions of the board, and the entries that are in progress from outside the board.
   if (key === 'GET /api/sessions') return sessionsList(ctx, url);
   if (key === 'GET /api/outside') return outsideEntries(ctx);
+  if (key === 'GET /api/handover') return handover(ctx, url);
   const writes = {
     'POST /api/status': setStatus,
     'POST /api/actions': triggerAction,
     'POST /api/sessions/cancel': cancelSessions,
     'POST /api/sessions/confirm': confirmSession,
+    'POST /api/sessions/force': wayOut('force'),
+    'POST /api/sessions/drop': wayOut('drop'),
+    'POST /api/sessions/complete-upstream': wayOut('complete-upstream'),
     'POST /api/backlogs': createPlan,
     'POST /api/backlog': changePlan,
     'POST /api/backlog/delete': deletePlan,
@@ -890,12 +956,12 @@ function openWithSystem(file) {
   });
 }
 
-/** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. The agent command line is checked when the service starts — `agentCheck` is the check, the one of the board by default —; `agentChecked` is settled once the check ended. The sessions the board starts are made with `sessionHooks` — the work of a session, which the board leaves to what a later step connects unless a test puts its own in its place —, and every change of a session is told to the pages. */
+/** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. The agent command line is checked when the service starts — `agentCheck` is the check, the one of the board by default —; `agentChecked` is settled once the check ended. The sessions the board starts are made with the work of the status actions — an agent assesses, the command layer writes and the validation layer verifies; `sessionHooks` lets a test put its own in the place of any of them —, and every change of a session is told to the pages. */
 function createBoard(workspace, { token, openDocument, agentCheck = checkAgent, sessionHooks = {} }) {
   const settings = agentSettings(workspace);
   const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0, sessionChanges: 0, agent: { ...settings, available: null, version: null, reason: 'checking', detail: null } };
-  // The sessions of the board: every change of one is told to the pages that are open.
-  ctx.sessions = createSessions(workspace, { ...sessionHooks, onChange: (session) => notifySession(ctx, session) });
+  // The sessions of the board: their work is that of the status actions — an agent assesses, the command layer writes, the validation layer verifies — unless a test puts its own in its place; every change of one is told to the pages that are open.
+  ctx.sessions = createSessions(workspace, { ...statusWork(workspace), ...sessionHooks, onChange: (session) => notifySession(ctx, session) });
   // Whether the command line is there is told to the interface once it is known; the board listens meanwhile.
   const agentChecked = Promise.resolve()
     .then(() => agentCheck(settings))
@@ -950,10 +1016,12 @@ function createBoard(workspace, { token, openDocument, agentCheck = checkAgent, 
  * command line is checked as the board starts — with `agentCheck`, the check
  * of the board unless a test puts its own in its place —; `agentChecked` is
  * settled once the check ended, and `agentUnavailable` states that a
- * handshake failed since. `sessionHooks` is the work of the sessions the
- * board starts, for a test that puts its own in the place of what the board
- * connects. Stopping the board stops the work of every session that runs
- * before anything else; the sessions stay as the store holds them.
+ * handshake failed since. `sessionHooks` is what a test puts in the place
+ * of the work of the sessions the board starts — the assessment by an agent,
+ * the commit through the command layer or the verification —; an action
+ * this version of the board does not connect to an agent yet ends as failed.
+ * Stopping the board stops the work of every session that runs before
+ * anything else; the sessions stay as the store holds them.
  */
 export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HOST, token = newToken(), tokenFile = null, openDocument = openWithSystem, agentCheck = checkAgent, sessionHooks = {} } = {}) {
   // What a board that stopped left behind ends here: no session is carried on over a start.

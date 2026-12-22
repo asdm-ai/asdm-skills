@@ -21,6 +21,7 @@ const TEXT = {
     paren: (text) => `（${text}）`,
     forced: (reason) => `（已放行：${reason}）`,
     already: (code, label) => `${code}已经是 ${label}`,
+    rewritten: (code, label) => `${code}：文档重新写入 ${label}（跟踪库已是这个状态）`,
     carry: '确实需要放行时，用 --force --reason "<原因>"',
     refused: (code, label, why, carry) => `${code} 不能设为 ${label}：${why}；${carry}`,
     unknownActor: (value) => `ASDM_ACTOR 的取值是 ${ACTORS.join('、')} 之一：${value}`,
@@ -44,6 +45,7 @@ const TEXT = {
     paren: (text) => ` (${text})`,
     forced: (reason) => ` (carried through: ${reason})`,
     already: (code, label) => `${code} is ${label} already`,
+    rewritten: (code, label) => `${code}: the document was written again with ${label} (the store has it already)`,
     carry: 'to carry it through after all, use --force --reason "<why>"',
     refused: (code, label, why, carry) => `${code} cannot be changed to ${label}: ${why}; ${carry}`,
     unknownActor: (value) => `ASDM_ACTOR is one of ${ACTORS.join(', ')}: ${value}`,
@@ -136,10 +138,6 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
   if (item.kind === 'req') throw new CommandError(text.requirement);
   const status = statusNamed(word, lang, item.kind);
   if (force && (reason === undefined || reason.trim() === '')) throw new CommandError(text.forceNeedsReason, 2);
-  const refusal = refusalFor(db, item, status, lang);
-  if (refusal !== null && !force) throw new CommandError(text.refused(item.code, statusLabel(status, lang, item.kind), refusal.text, text.carry));
-  // A reason goes with the event when a rule was carried through, and when a person states why the entry is blocked or cancelled; other statuses take none.
-  const stated = (refusal !== null || status === 'blocked' || status === 'cancelled') && reason !== undefined && reason.trim() !== '' ? reason : null;
   const label = statusLabel(status, lang, item.kind);
   // The document of the entry has to be able to take the status before anything is changed.
   const file = join(root, item.path);
@@ -152,6 +150,17 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
     throw new CommandError(error.message);
   }
   const from = statusLabel(item.status, lang, item.kind);
+  // The store has the status already and only the document lags behind — a write that did not reach it —: the status is written into the document anew. An entry that is not in progress, or one that is in progress and claimed, needs nothing more: no rule is consulted, no work session opens and no event is recorded, for the entry was not changed but its document repaired.
+  const repairing = item.status === status && written !== document && !force;
+  if (repairing) {
+    writeFileSync(file, written);
+    if (exportLedger) writeLedger(paths, db);
+    if (status !== 'doing' || isClaimed(db, item)) return { line: text.rewritten(item.code, label), changed: true, status, rewritten: true };
+  }
+  const refusal = refusalFor(db, item, status, lang);
+  if (refusal !== null && !force) throw new CommandError(text.refused(item.code, label, refusal.text, text.carry));
+  // A reason goes with the event when a rule was carried through, and when a person states why the entry is blocked or cancelled; other statuses take none.
+  const stated = (refusal !== null || status === 'blocked' || status === 'cancelled') && reason !== undefined && reason.trim() !== '' ? reason : null;
   // An entry that has the status already is left as it is — except one in progress, which is claimed again when nobody works on it.
   if (item.status === status && written === document && status !== 'doing') return { line: text.already(item.code, label), changed: false, item };
   if (written !== document) writeFileSync(file, written);

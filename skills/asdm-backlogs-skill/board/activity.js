@@ -103,12 +103,16 @@ const KNOWN = ['request', 'stages', 'conclusion', 'decision', 'failure', 'interr
  * about; `openEntry(itemId)` opens the page of that entry and
  * `openOutside(entry)` the page of an entry from outside the board;
  * `cancel(session)` cancels a session and `cancelBatch(batch)` a batch;
+ * `force(session, reason)` carries a session that was refused through after
+ * all with the reason a person states, `drop(session)` leaves it refused and
+ * `completeUpstream(session)` has the entries it waits for completed first;
  * `setFilters(patch, testid)` changes a filter, `search(text)` the search and
  * `select(id)` the session whose detail is open — `null` for none;
+ * `redraw()` draws the part of the page that changes with the sessions again;
  * `updateTimers()` draws the time each running session took so far anew; and
  * `open()` goes to the activity page from another page of the board.
  */
-export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, durationText, entryOf, openEntry, openOutside, cancel, cancelBatch, setFilters, search, select, updateTimers, open }) {
+export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, durationText, entryOf, openEntry, openOutside, cancel, cancelBatch, force, drop, completeUpstream, setFilters, search, select, redraw, updateTimers, open }) {
   const data = () => state.sessions ?? emptyData();
   const filters = () => state.activity;
   const every = () => [...data().groups.queued, ...data().groups.running, ...data().groups.ended];
@@ -121,6 +125,13 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
   const stateOf = (session) => (session.status === 'ended' ? session.outcome : session.status);
   /** Whether a person may cancel a session: one that waits or runs and is not being written or verified — the service leaves a session that is being committed alone. */
   const cancellable = (session) => session.status !== 'ended' && session.stage !== 'committing' && session.stage !== 'verifying';
+  /** Whether a person still has to choose what to do with a session: one that ended as refused and whose way out was not chosen yet. */
+  const awaiting = (session) => session.status === 'ended' && session.outcome === 'rejected' && session.attention === true;
+  /** Whether the entry of a session waits for entries that are not completed: the way out that deals with them first is offered then. */
+  const waits = (session) => (entryOf(session.itemId)?.entry?.waiting ?? []).length > 0;
+  /** The session whose reason for carrying it through is being written, and what was written; no session when `null`. */
+  let reasonFor = null;
+  let reasonText = '';
   /** A note that a place holds nothing yet. */
   const empty = (text) => h('p', { class: 'empty' }, svgIcon(ICONS.inbox), text);
   /** A value the page has no words for, shown as it is — as JSON — so that nothing of a record is lost. */
@@ -148,12 +159,49 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
   const openOfBatch = (batch) => every().filter((session) => session.batchId === batch && session.status !== 'ended').length;
 
   /**
+   * The three ways out of a session that ended as refused, on its row: to
+   * have the entries it waits for completed first — when it waits for any —,
+   * to carry it through after all with a reason the person states, and to
+   * drop it. The reason is written in a small form that opens under the
+   * buttons and closes when the way is chosen; a form that is being filled
+   * in is never drawn over.
+   */
+  function waysOut(session) {
+    const stop = (event) => event.stopPropagation();
+    const opened = reasonFor === session.id;
+    return [
+      h(
+        'span',
+        { class: 'session-ways' },
+        waits(session) ? h('button', { type: 'button', class: 'link', 'data-testid': 'complete-upstream', 'data-session': session.id, onclick: (event) => { stop(event); completeUpstream?.(session); } }, t('completeUpstream')) : null,
+        h('button', { type: 'button', class: 'link', 'data-testid': 'force-button', 'data-session': session.id, 'aria-expanded': String(opened), onclick: (event) => { stop(event); reasonFor = opened ? null : session.id; reasonText = ''; redraw?.(); } }, t('force')),
+        h('button', { type: 'button', class: 'link', 'data-testid': 'drop-button', 'data-session': session.id, onclick: (event) => { stop(event); drop?.(session); } }, t('drop')),
+      ),
+      opened
+        ? h(
+            'label',
+            { class: 'session-reason', onclick: stop },
+            h('span', {}, t('forceReason')),
+            h('input', { type: 'text', 'data-testid': 'force-reason', 'data-session': session.id, placeholder: t('forceReason'), 'aria-label': t('forceReason'), value: reasonText, oninput: (event) => {
+              reasonText = event.target.value;
+              // The way is confirmed once a reason is written: the button follows what was written.
+              const confirm = event.target.parentElement?.querySelector?.('[data-testid=force-confirm]');
+              if (confirm) confirm.disabled = reasonText.trim() === '';
+            } }),
+            h('button', { type: 'button', class: 'btn', 'data-testid': 'force-confirm', disabled: reasonText.trim() === '', onclick: () => { if (reasonText.trim() === '') return; reasonFor = null; force?.(session, reasonText.trim()); } }, t('forceConfirm')),
+          )
+        : null,
+    ];
+  }
+
+  /**
    * One session as a row: how it stands, its action, its entry, when it began,
    * how long it took, where it is — the place in the queue, the stage, or
    * when and how it ended — and what a person can do with it. A click on the
    * row opens its detail; the way to the entry and the cancellation act on
    * their own. The sessions of one batch are cancelled together by the button
-   * that names the batch.
+   * that names the batch. A session that ended as refused offers its ways
+   * out until the person chose one.
    */
   function row(session, position) {
     const found = entryOf(session.itemId);
@@ -179,6 +227,7 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
       session.batchId ? h('span', { class: 'session-batch' }, session.batchId) : null,
       cancellable(session) ? h('button', { type: 'button', class: 'link', 'data-testid': 'cancel-session', 'data-session': session.id, onclick: (event) => { event.stopPropagation(); cancel(session); } }, t('cancel')) : null,
       cancellable(session) && session.batchId && openOfBatch(session.batchId) > 1 ? h('button', { type: 'button', class: 'link', 'data-testid': 'cancel-batch', 'data-batch': session.batchId, onclick: (event) => { event.stopPropagation(); cancelBatch(session.batchId); } }, t('cancelBatch')) : null,
+      ...(awaiting(session) ? waysOut(session) : []),
     );
   }
 

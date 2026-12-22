@@ -3105,3 +3105,143 @@ input[type='checkbox'] {
 }
 
 
+
+/* ---- The actions on the line of a row and the list of what can be started ---- */
+
+/* The stage of the session that locks an entry, or the refusal of a session on it, on the line of its row: the words in the colour of work that goes on. */
+.item-row .row-stage {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.item-row .row-stage[data-stage="rejected"] {
+  color: var(--doing);
+  font-weight: 600;
+}
+
+/* An action on the line of a row is a button without a border, like the statistics; an entry a session locks offers its actions disabled. */
+.row-stats .action-button {
+  color: var(--highlight);
+}
+
+.row-stats .action-button:disabled {
+  color: var(--text-2);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+/* The entries that can be started under their feature in the list of what can be started: a box to tick, the code, the title and the way to copy the handover. */
+.next-entries {
+  margin: 0;
+  padding: 0 0 2px 6px;
+  list-style: none;
+}
+
+.next-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 13px;
+}
+
+.next-entry .title {
+  flex: 1;
+  min-width: 0;
+}
+
+.next-entry .code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+}
+
+.next-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.next-start:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* ---- The handover that was copied last: a panel over the page at the lower left, where the toast is not ---- */
+
+.handover-preview {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  z-index: 30;
+  width: min(560px, calc(100vw - 40px));
+  max-height: 50vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.handover-preview[hidden] {
+  display: none;
+}
+
+.handover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.handover-head h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.handover-text {
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- The ways out of a session that ended as refused, on its row ---- */
+
+.session-ways {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin-left: 8px;
+}
+
+.session-ways .link {
+  color: var(--highlight);
+  font-weight: 600;
+}
+
+.session-reason {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 20px 6px 40px;
+  font-size: 13px;
+}
+
+.session-reason input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}

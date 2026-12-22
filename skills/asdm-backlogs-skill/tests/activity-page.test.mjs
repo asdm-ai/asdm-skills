@@ -162,6 +162,10 @@ function drawn({ filters = {}, lang = 'zh-CN', sessions = SESSIONS, outside = OU
     openOutside: note('openOutside'),
     cancel: note('cancel'),
     cancelBatch: note('cancelBatch'),
+    force: note('force'),
+    drop: note('drop'),
+    completeUpstream: note('completeUpstream'),
+    redraw: note('redraw'),
     setFilters: note('setFilters'),
     search: note('search'),
     select: note('select'),
@@ -627,4 +631,68 @@ test('活动页：the way to the activity center stands at the top of every page
   assert.equal(text('en-US')('cancelSubmitted', { code: 'TASK1.1' }), 'Submitted: cancel the session on TASK1.1');
   assert.equal(text('zh-CN')('cancelBatchSubmitted', { batch: 'b-1' }), '已提交：整批取消批次 b-1');
   assert.doesNotMatch(source, /modal|showModal/);
+});
+
+test('活动页：a session that ended as refused offers its three ways out on its row — to deal with the entries it waits for first, to carry it through with a reason and to drop it — and each goes through the page; a form that is being filled in is no dialog', () => {
+  const { center, calls } = drawn();
+  const click = (element) => element.attrs.onclick({ stopPropagation: () => calls.push('stopped') });
+  const asked = () => plain(calls.splice(0).map((call) => (typeof call === 'string' ? call : [call[0], ...(call[1] === undefined ? [] : [call[1]?.id ?? call[1]]), ...call.slice(2)])));
+  const rejectedOf = (view) => byTestid(view, 'session-row').find((row) => row.attrs['data-status'] === 'rejected');
+  // The refused session offers to carry it through and to drop it; it waits for no entry, so the way that deals with the upstream first is not offered. The other sessions offer no way out.
+  const view = center.view();
+  const refused = rejectedOf(view);
+  assert.deepEqual([byTestid(refused, 'force-button').map((button) => [textOf(button), button.attrs['data-session'], button.attrs['aria-expanded']]), byTestid(refused, 'drop-button').map((button) => [textOf(button), button.attrs['data-session']]), byTestid(refused, 'complete-upstream').length, byTestid(view, 'force-button').length, byTestid(view, 'drop-button').length], [[['强制放行', 's-rejected', 'false']], [['放弃', 's-rejected']], 0, 1, 1]);
+  // Dropping asks the page to drop that session; the click does not open the detail.
+  click(byTestid(refused, 'drop-button')[0]);
+  assert.deepEqual(asked(), ['stopped', ['drop', 's-rejected']]);
+  // Carrying it through opens a small form for the reason: the page draws the part that changes again, the way to confirm waits until a reason is written, and nothing opens a dialog.
+  click(byTestid(refused, 'force-button')[0]);
+  assert.deepEqual(asked(), ['stopped', ['redraw']]);
+  const opened = center.view();
+  const form = rejectedOf(opened);
+  const [input] = byTestid(form, 'force-reason');
+  const [confirm] = byTestid(form, 'force-confirm');
+  assert.deepEqual([input.attrs.type, input.attrs.placeholder, input.attrs['aria-label'], input.attrs.value, confirm.attrs.disabled, textOf(confirm), byTestid(form, 'force-button')[0].attrs['aria-expanded']], ['text', '放行的原因', '放行的原因', '', true, '确认放行', 'true']);
+  // The reason is kept as it is typed; a reason of blanks keeps the way closed.
+  const typed = { disabled: true };
+  input.attrs.oninput({ target: { value: '   ', parentElement: { querySelector: () => typed } } });
+  assert.equal(typed.disabled, true);
+  input.attrs.oninput({ target: { value: '演示放行', parentElement: { querySelector: () => typed } } });
+  assert.equal(typed.disabled, false);
+  // Confirming asks the page to carry the session through with the reason; the form closes.
+  confirm.attrs.onclick();
+  assert.deepEqual(asked(), [['force', 's-rejected', '演示放行']]);
+  assert.equal(byTestid(center.view(), 'force-reason').length, 0);
+  // A refused session whose entry waits for another one offers the way that deals with the upstream first as well.
+  lookup['i-task-2-2'].entry.waiting = ['TASK2.1'];
+  try {
+    const drawnWaiting = drawn({ filters: { session: 's-rejected' } });
+    const row = rejectedOf(drawnWaiting.view);
+    assert.deepEqual(byTestid(row, 'complete-upstream').map((button) => [textOf(button), button.attrs['data-session']]), [['先完成上游', 's-rejected']]);
+    byTestid(row, 'complete-upstream')[0].attrs.onclick({ stopPropagation: () => drawnWaiting.calls.push('stopped') });
+    assert.deepEqual(plain(drawnWaiting.calls.splice(0).map((call) => (typeof call === 'string' ? call : [call[0], call[1]?.id]))), ['stopped', ['completeUpstream', 's-rejected']]);
+    // The detail of the session states the choice once it was made.
+    const detail = textOf(byTestid(drawn({ filters: { session: 's-rejected' }, sessions: { ...SESSIONS, groups: { ...SESSIONS.groups, ended: SESSIONS.groups.ended.map((session) => (session.id === 's-rejected' ? { ...session, attention: false, detail: { ...session.detail, decision: { by: 'human', decision: 'complete-upstream', upstream: ['TASK2.1'], at: at(NOW - minute) } } } : session)) } } }).view, 'session-detail')[0]);
+    for (const value of ['先完成上游', 'TASK2.1']) assert.ok(detail.includes(value), `the detail does not show ${value}`);
+  } finally {
+    delete lookup['i-task-2-2'].entry.waiting;
+  }
+  // A refused session whose way out was chosen offers none.
+  const chosen = drawn({ sessions: { ...SESSIONS, groups: { ...SESSIONS.groups, ended: SESSIONS.groups.ended.map((session) => (session.id === 's-rejected' ? { ...session, attention: false } : session)) } } }).view;
+  assert.deepEqual([byTestid(chosen, 'force-button').length, byTestid(chosen, 'drop-button').length], [0, 0]);
+  // The page answers the three ways through the interface of the board, each with a message; the activity center calls none of it itself.
+  assert.ok(page.includes(`const forceSession = (session, reason) => perform(() => api('/sessions/force', { method: 'POST', body: { id: session.id, reason } }), () => t('forceSubmitted', { code: session.code }));`));
+  assert.ok(page.includes(`const dropSession = (session) => perform(() => api('/sessions/drop', { method: 'POST', body: { id: session.id } }), () => t('dropSubmitted', { code: session.code }));`));
+  assert.ok(page.includes(`const completeUpstream = (session) => perform(() => api('/sessions/complete-upstream', { method: 'POST', body: { id: session.id } }), () => t('upstreamSubmitted', { code: session.code }));`));
+  assert.ok(page.includes('force: forceSession, drop: dropSession, completeUpstream,'));
+  assert.equal(text('zh-CN')('forceSubmitted', { code: 'TASK1.1' }), '已提交：强制放行 TASK1.1');
+  assert.equal(text('en-US')('dropSubmitted', { code: 'TASK1.1' }), 'Dropped: the request on TASK1.1');
+  const code = source
+    .split('\n')
+    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+    .join('\n');
+  assert.doesNotMatch(code, /showModal|dialog|api\(|\/sessions\//);
+  // The look of the ways out and of the form is made with classes the style sheet knows.
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  for (const selector of ['.session-ways', '.session-ways .link', '.session-reason', '.session-reason input']) assert.ok(style.includes(`${selector} {`), `the style sheet has no rule for ${selector}`);
 });

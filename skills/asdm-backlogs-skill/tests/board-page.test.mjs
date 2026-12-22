@@ -127,12 +127,12 @@ test('页面：an icon is drawn from its shapes and from its name alike, in a br
   assert.equal(draw('home').children.length, icons.home.length);
 });
 
-test('页面：a status is stated and never changed — nothing on the page writes a status', () => {
-  // The board is for watching the entries change while work goes on: the status of an entry is a label, the status of a step is the picture of a box.
-  assert.doesNotMatch(source, /api\('\/status'/);
+test('页面：a status is written only through the interface of the board — the calls of /api/status and /api/actions — and never edited on the page', () => {
+  // The board is for watching the entries change while work goes on: the status of an entry is a label, the status of a step is the picture of a box. Nothing on the page edits a status in place: there is no control for it, and no code that writes a document.
   assert.doesNotMatch(source, /'data-testid': '(status-button|step-checkbox)'/);
   assert.match(source, /'data-testid': 'status-label'/);
   assert.match(source, /'data-testid': 'step-state'/);
+  assert.doesNotMatch(source, /writeFile|\.md['"]\s*,\s*(await|\w+\()|\/api\/doc[^\n]*method: 'POST'/);
   // Every element that states a status is a span, whatever entry it states it for.
   const labels = [...source.matchAll(/class: `status status-/g)];
   assert.ok(labels.length >= 2, 'the page states the status of a requirement and of an entry');
@@ -140,6 +140,11 @@ test('页面：a status is stated and never changed — nothing on the page writ
     const opening = source.lastIndexOf('h(', label.index);
     assert.match(source.slice(opening, opening + 24), /^h\(\s*'span'/, 'a status is stated by a span');
   }
+  // What changes a status asks the board: the actions go through /api/actions and name the action and the entry; the page holds no other call that changes a status.
+  const writes = [...source.matchAll(/api\('(\/[a-z/-]+)'/g)].map((match) => match[1]);
+  assert.ok(writes.includes('/actions'), 'the page triggers actions through the interface');
+  for (const call of writes) assert.ok(!/\/doc|\/files/.test(call), `the page writes to ${call}`);
+  assert.match(source, /api\('\/actions', \{ method: 'POST', body: \{ action, code: entry\.code \} \}\)/);
 });
 
 /** The texts of the page: a file per language under `board/locales/`, named by the code of the language, and the list of the languages. */
@@ -452,12 +457,17 @@ test('页面：the outline stands at the right of the document, is shown when a 
 
 // ---- What the tracking holds about the entries, and the files of the requirement
 
-test('页面：the elements the interface steps read are named in the page, the command a ready entry offers is named on its button, and the page writes no style into an element', () => {
+test('页面：the elements the interface steps read are named in the page, the handover a ready entry offers is named on its button, and the page writes no style into an element', () => {
   // The identifiers the steps of the interface depend on, declared where they are made.
   for (const [testid, declaration] of [
     ['next-item', `'data-testid': 'next-item'`],
+    ['next-select', `'data-testid': 'next-select', 'data-code': entry.code`],
+    ['start-selected', `'data-testid': 'start-selected'`],
+    ['action-button', `'data-testid': 'action-button', 'data-action': action, 'data-code': entry.code`],
+    ['session-stage', `'data-testid': 'session-stage', 'data-stage': mark.stage`],
+    ['handover-preview', `'data-testid': 'handover-preview'`],
     ['wait-for', `'data-testid': 'wait-for'`],
-    ['copy-command', `'data-testid': 'copy-command', 'data-command': \`asdm-backlogs status \${entry.code} doing\``],
+    ['copy-handover', `'data-testid': 'copy-handover'`],
     ['work-timer', `'data-testid': 'work-timer', 'data-started': entry.workStartedAt`],
     ['file-count', `'data-testid': 'file-count'`],
     ['file-node', `'data-testid': 'file-node', 'data-path': file.path`],
@@ -469,6 +479,8 @@ test('页面：the elements the interface steps read are named in the page, the 
   ]) {
     assert.ok(source.includes(declaration), `the page does not declare ${testid}`);
   }
+  // The way to copy the command that claims an entry is gone: the handover took its place.
+  assert.doesNotMatch(source, /copy-command|copyCommand|commandCopied/);
   // Differences of look are made with classes and attributes, never with a style written into an element: the service refuses those.
   assert.doesNotMatch(source, /setAttribute\('style'/);
   assert.doesNotMatch(source, /'data-testid': '[a-z-]+', style:/);
@@ -482,8 +494,21 @@ function fakeH(tag, attrs, ...children) {
 /** What a drawn element holds: its attributes, and the text of its children in their order. */
 const textOf = (node) => (typeof node === 'string' ? node : (node.children ?? []).map(textOf).join(''));
 
-test('页面：the line of a row states, in the style of the statistics of tasks and steps, the estimate, the time worked, the work session, what the entry waits for, the mark of an entry that can be started, the command to copy and the files — each when it is known', () => {
+/** What comes out of another realm, as plain data. */
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+/** A drawn element and every element under it, in the order of the document. */
+function allOf(node) {
+  if (typeof node !== 'object' || node === null) return [];
+  return [node, ...(node.children ?? []).flatMap(allOf)];
+}
+
+/** The drawn elements under a node that carry a testid, in the order of the document. */
+const byTestid = (node, testid) => allOf(node).filter((element) => element.attrs?.['data-testid'] === testid);
+
+test('页面：the line of a row states, in the style of the statistics of tasks and steps, the estimate, the time worked, the work session, what the entry waits for, the mark of an entry that can be started, the handover to copy and the files — each when it is known', () => {
   const state = { waitOpen: new Set(), filesOpen: new Set() };
+  const copied = [];
   const context = {
     state,
     h: fakeH,
@@ -494,6 +519,8 @@ test('页面：the line of a row states, in the style of the statistics of tasks
     durationText: (hours) => (hours >= 1 ? `${Math.round(hours * 10) / 10}h` : `${Math.round(hours * 60)}min`),
     workTimer: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'work-timer', 'data-started': entry.workStartedAt }, children: [] }),
     readyMark: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'ready-mark', 'data-code': entry.code }, children: [] }),
+    copyHandover: (entry) => copied.push(entry.code),
+    actionsOf: () => [],
     toggleIn: (set, key) => (set.has(key) ? set.delete(key) : set.add(key)),
     render: () => {},
   };
@@ -503,14 +530,14 @@ test('页面：the line of a row states, in the style of the statistics of tasks
   const of = (entry, level = 'task') => JSON.parse(JSON.stringify(trackingOf(entry, level).map((part) => [part.attrs['data-testid'], textOf(part), part.attrs['data-command'] ?? part.attrs['data-started'] ?? part.attrs['aria-expanded']])));
   // An entry nothing is known about states nothing.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, waiting: [], fileCount: 0 }), []);
-  // A task states the estimate and the time worked on it; an entry that can be started carries the mark and offers the command that claims it.
+  // A task states the estimate and the time worked on it; an entry that can be started carries the mark and offers its handover.
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 2, worked: 0.5, ready: true }), [
     ['estimate', 'estimate:2h', null],
     ['worked', 'worked:30min', null],
     ['ready-mark', '', null],
-    ['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'],
+    ['copy-handover', 'copyHandover:', null],
   ]);
-  // A feature states the totals and the difference between the estimate and the time worked; its command is not offered, for a feature is not started.
+  // A feature states the totals and the difference between the estimate and the time worked; no handover is offered, for a feature is not started.
   assert.deepEqual(of({ code: 'FT01', estimate: 4, worked: 3, ready: false }, 'ft'), [
     ['estimate', 'estimateTotal:4h', null],
     ['worked', 'worked:3h', null],
@@ -528,7 +555,7 @@ test('页面：the line of a row states, in the style of the statistics of tasks
   ]);
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, ready: true, fileCount: 3 }), [
     ['ready-mark', '', null],
-    ['copy-command', 'copyCommand:', 'asdm-backlogs status TASK1.1 doing'],
+    ['copy-handover', 'copyHandover:', null],
     ['file-count', 'files:3', null],
   ]);
   // A click on the number of the files does not list them under the row: it leads to the reading view with the files of the entry shown.
@@ -537,6 +564,172 @@ test('页面：the line of a row states, in the style of the statistics of tasks
   const opened = vm.runInNewContext(`(${partOf('function trackingOf(entry, level) {', '}')})`, context)({ code: 'TASK1.1', estimate: 0, worked: 0, fileCount: 2 }, 'task').at(-1);
   opened.attrs.onclick({ stopPropagation: () => {} });
   assert.deepEqual(leads, ['TASK1.1']);
+});
+
+test('页面：the line of a row offers the actions of an entry — to start it when it can be started now, to have an agent look at it when it cannot, to complete it — while an entry a session locks offers none and states the stage of that session', () => {
+  const calls = [];
+  const state = {
+    sessions: { groups: { queued: [], running: [], ended: [] }, counts: { queued: 0, running: 0, ended: 0 } },
+    tree: {
+      requirements: [
+        {
+          id: 'req-1',
+          code: 'REQ001',
+          reserved: false,
+          features: [
+            { id: 'ft-1', code: 'FT01', tasks: [{ id: 't-1', code: 'TASK1.1', steps: [{ id: 's-1', code: 'STEP1.1.1' }] }, { id: 't-2', code: 'TASK1.2', steps: [] }] },
+            { id: 'ft-2', code: 'FT02', tasks: [{ id: 't-3', code: 'TASK2.1', steps: [] }] },
+          ],
+          hotfixes: [],
+        },
+      ],
+    },
+  };
+  const context = vm.createContext({ state, calls, h: fakeH, t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`, svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), indexedTree: null, indexed: new Map(), triggerAction: (action, entry) => calls.push([action, entry.code]) });
+  vm.runInContext(['function entryOf(itemId) {', 'let markedWith = null;', 'function stageWord(stage) {', 'function actionsOf(entry, level) {'].map((start) => partOf(start, '}')).join('\n') + '\nglobalThis.actionsOf = actionsOf;', context);
+  const actionsOf = context.actionsOf;
+  // What the line of a row holds: the testid, the action, the entry, whether it is disabled, the stage it states and its text.
+  const of = (entry, level = 'task') => JSON.parse(JSON.stringify(actionsOf(entry, level).map((part) => [part.attrs['data-testid'], part.attrs['data-action'] ?? null, part.attrs['data-code'] ?? null, part.attrs.disabled === true ? true : null, part.attrs['data-stage'] ?? null, textOf(part)])));
+  // An entry that can be started offers to start it and to complete it; one that cannot be started yet offers to have an agent look at it and to complete it; a completed entry offers nothing; a requirement offers nothing.
+  assert.deepEqual(of({ code: 'TASK1.1', status: 'todo', ready: true }), [
+    ['action-button', 'start', 'TASK1.1', null, null, 'actions.start:'],
+    ['action-button', 'complete', 'TASK1.1', null, null, 'actions.complete:'],
+  ]);
+  assert.deepEqual(of({ code: 'TASK1.2', status: 'todo', ready: false }), [
+    ['action-button', 'analyze', 'TASK1.2', null, null, 'analyze:'],
+    ['action-button', 'complete', 'TASK1.2', null, null, 'actions.complete:'],
+  ]);
+  assert.deepEqual(of({ code: 'TASK1.1', status: 'done', ready: false }), []);
+  assert.deepEqual(of({ code: 'REQ001', status: 'todo' }, 'req'), []);
+  assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step'), []);
+  // A click asks the page to trigger the action for the entry, and does not open the document of the entry.
+  actionsOf({ code: 'TASK1.1', status: 'todo', ready: true })[0].attrs.onclick({ stopPropagation: () => calls.push('stop') });
+  assert.deepEqual(calls.splice(0), ['stop', ['start', 'TASK1.1']]);
+  // A session that assesses the completion of TASK1.1 locks the entry, the feature and the requirement above it and the step under it: they state the stage of the session, and the actions are disabled.
+  state.sessions = { groups: { queued: [], running: [{ id: 's-1', itemId: 't-1', status: 'running', stage: 'evaluating', attention: false }], ended: [] }, counts: { queued: 0, running: 1, ended: 0 } };
+  assert.deepEqual(of({ code: 'TASK1.1', status: 'todo', ready: true }), [
+    ['session-stage', null, null, null, 'evaluating', 'stages.evaluating:'],
+    ['action-button', 'start', 'TASK1.1', true, null, 'actions.start:'],
+    ['action-button', 'complete', 'TASK1.1', true, null, 'actions.complete:'],
+  ]);
+  assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step'), [['session-stage', null, null, null, 'evaluating', 'stages.evaluating:']]);
+  assert.deepEqual(of({ code: 'FT01', status: 'todo' }, 'ft').map((part) => part.slice(0, 5)), [
+    ['session-stage', null, null, null, 'evaluating'],
+    ['action-button', 'analyze', 'FT01', true, null],
+    ['action-button', 'complete', 'FT01', true, null],
+  ]);
+  // An entry under another feature is not locked; a session that waits in the queue states that.
+  assert.deepEqual(of({ code: 'TASK2.1', status: 'todo', ready: true }).map((part) => part[3]), [null, null]);
+  state.sessions = { groups: { queued: [{ id: 's-2', itemId: 'ft-2', status: 'queued', stage: 'waiting' }], running: [], ended: [] }, counts: { queued: 1, running: 0, ended: 0 } };
+  assert.deepEqual(of({ code: 'TASK2.1', status: 'todo', ready: true }).map((part) => [part[3], part[4], part[5]]), [[null, 'waiting', 'sessionStates.queued:'], [true, null, 'actions.start:'], [true, null, 'actions.complete:']]);
+  // A session that ended as refused marks its entry as refused without locking it: its actions stay.
+  state.sessions = { groups: { queued: [], running: [], ended: [{ id: 's-3', itemId: 't-2', status: 'ended', outcome: 'rejected', attention: true }] }, counts: { queued: 0, running: 0, ended: 1 } };
+  assert.deepEqual(of({ code: 'TASK1.2', status: 'todo', ready: false }).map((part) => [part[0], part[1], part[3], part[4], part[5]]), [['session-stage', null, null, 'rejected', 'sessionStates.rejected:'], ['action-button', 'analyze', null, null, 'analyze:'], ['action-button', 'complete', null, null, 'actions.complete:']]);
+});
+
+test('页面：copying the handover of an entry reads it from the interface, puts it on the clipboard and shows it on the page at the same time; a clipboard that may not be written leaves the text on the page', async () => {
+  const calls = [];
+  const state = {};
+  const context = {
+    state,
+    api: async (path) => (calls.push(['api', path]), { text: 'HANDOVER TEXT' }),
+    toast: (message, options) => calls.push(['toast', message, options?.failure ?? false]),
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    showHandover: () => calls.push(['shown', state.handover]),
+    navigator: { clipboard: { writeText: async (text) => calls.push(['clipboard', text]) } },
+  };
+  const copyHandover = vm.runInNewContext(`(${partOf('async function copyHandover(entry) {', '}')})`, context);
+  await copyHandover({ code: 'TASK1.1' });
+  // What comes out of the other realm is compared as plain data.
+  assert.deepEqual(plain(calls.splice(0)), [['api', '/handover?code=TASK1.1'], ['shown', { code: 'TASK1.1', text: 'HANDOVER TEXT' }], ['clipboard', 'HANDOVER TEXT'], ['toast', 'handoverCopied:TASK1.1', false]]);
+  // The clipboard may not be written: the handover is on the page all the same, and the message says so.
+  context.navigator.clipboard.writeText = async () => {
+    throw new Error('denied');
+  };
+  await copyHandover({ code: 'TASK1.2' });
+  assert.deepEqual(plain(calls.splice(0)), [['api', '/handover?code=TASK1.2'], ['shown', { code: 'TASK1.2', text: 'HANDOVER TEXT' }], ['toast', 'handoverFailed:TASK1.2', true]]);
+  // The interface does not answer: the failure is stated, and nothing is shown.
+  context.api = async () => {
+    throw new Error('HTTP 404');
+  };
+  await copyHandover({ code: 'TASK9.9' });
+  assert.deepEqual(plain(calls.splice(0)), [['toast', 'failed:HTTP 404', true]]);
+  assert.equal(state.handover.code, 'TASK1.2');
+  // The place on the page is made once, with a way to close it, and shows the text of the handover that was copied last; it is hidden when there is none.
+  const panel = { attrs: null, hidden: true, querySelector: () => text };
+  const text = { textContent: 'old' };
+  const shown = [];
+  const made = [];
+  const page = { find: () => null, h: fakeH, t: (key) => key, svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), document: { body: { append: (node) => made.push(node) } }, state: { handover: { code: 'TASK1.1', text: 'THE TEXT' } }, handoverPanel: () => panel };
+  const handoverPanel = vm.runInNewContext(`(${partOf('function handoverPanel() {', '}')})`, page);
+  const first = handoverPanel();
+  assert.deepEqual([first.attrs['data-testid'], first.attrs.hidden, first.attrs['aria-label'], byTestid(first, 'handover-text').length, byTestid(first, 'close-handover')[0].attrs.title, made.length], ['handover-preview', true, 'handoverTitle', 1, 'closeHandover', 1]);
+  // Closing hides the place and forgets the handover.
+  page.handoverPanel = () => first;
+  page.state = { handover: { code: 'TASK1.1', text: 'THE TEXT' } };
+  page.showHandover = () => shown.push('hidden');
+  byTestid(first, 'close-handover')[0].attrs.onclick();
+  assert.deepEqual([page.state.handover, shown], [null, ['hidden']]);
+  const showHandover = vm.runInNewContext(`(${partOf('function showHandover() {', '}')})`, { handoverPanel: () => panel, state: { handover: { code: 'TASK1.1', text: 'THE TEXT' } } });
+  showHandover();
+  assert.deepEqual([panel.hidden, text.textContent], [false, 'THE TEXT']);
+  const hidden = vm.runInNewContext(`(${partOf('function showHandover() {', '}')})`, { handoverPanel: () => panel, state: { handover: null } });
+  hidden();
+  assert.deepEqual([panel.hidden, text.textContent], [true, '']);
+});
+
+test('页面：starting the ticked entries asks the board for each of them in turn, in one batch; the ones the board could not start stay ticked and are named', async () => {
+  const calls = [];
+  const state = { nextSelected: new Set(['TASK1.1', 'TASK1.2', 'TASK1.3']), writing: 0 };
+  const context = {
+    state,
+    api: async (path, options) => {
+      calls.push([path, options.body]);
+      if (options.body.code === 'TASK1.2') throw new Error('claimed');
+      return { direct: { code: options.body.code } };
+    },
+    load: async () => calls.push('load'),
+    render: () => calls.push('render'),
+    toast: (message, options) => calls.push(['toast', message, options?.failure ?? false]),
+    applyPending: () => calls.push('pending'),
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+  };
+  const startSelected = vm.runInNewContext(`(${partOf('async function startSelected() {', '}')})`, context);
+  await startSelected();
+  const asked = calls.filter((call) => Array.isArray(call) && call[0] === '/actions').map(([path, body]) => [path, body.action, body.code, body.batch]);
+  assert.deepEqual(asked.map(([path, action, code]) => [path, action, code]), [
+    ['/actions', 'start', 'TASK1.1'],
+    ['/actions', 'start', 'TASK1.2'],
+    ['/actions', 'start', 'TASK1.3'],
+  ]);
+  assert.equal(new Set(asked.map(([, , , batch]) => batch)).size, 1, 'the requests name one batch');
+  assert.deepEqual(calls.filter((call) => typeof call === 'string'), ['load', 'render', 'pending']);
+  assert.deepEqual([plain(calls.filter((call) => Array.isArray(call) && call[0] === 'toast')), [...state.nextSelected], state.writing], [[[ 'toast', 'startedSome:2,TASK1.2', true]], ['TASK1.2'], 0]);
+  // When every ticked entry started, the message counts them and the ticks are gone.
+  calls.length = 0;
+  state.nextSelected = new Set(['TASK1.4']);
+  await startSelected();
+  assert.deepEqual([plain(calls.filter((call) => Array.isArray(call) && call[0] === 'toast')), state.nextSelected.size], [[[ 'toast', 'startedSelected:1', false]], 0]);
+  // Nothing ticked: nothing is asked.
+  calls.length = 0;
+  await startSelected();
+  assert.deepEqual(calls, []);
+});
+
+test('页面：an action is asked of the board with the action and the entry, and the message says whether it was carried out at once or handed to an agent', async () => {
+  const calls = [];
+  const context = { perform: (write, message) => [write, message], api: async (path, options) => calls.push([path, options.body]), t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}` };
+  context.actionName = vm.runInNewContext(`(${statedLine('const actionName = ')})`, context);
+  const triggerAction = vm.runInNewContext(`(${statedLine('const triggerAction = ')})`, context);
+  const [write, message] = triggerAction('complete', { code: 'TASK1.1' });
+  await write();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))), [['/actions', { action: 'complete', code: 'TASK1.1' }]]);
+  assert.equal(message({ direct: { code: 'TASK1.1', status: 'done' } }), 'actionDone:actions.complete:,TASK1.1');
+  assert.equal(message({ session: { id: 's-1' }, existing: null }), 'actionSubmitted:actions.complete:,TASK1.1');
+  assert.equal(message({ session: { id: 's-1' }, existing: 'same' }), 'actionSubmitted:actions.complete:,TASK1.1');
+  // The analysis an agent is asked for is named as the page names it, not by the action it is handed to the agent as.
+  const [, analyse] = triggerAction('analyze', { code: 'TASK1.2' });
+  assert.equal(analyse({ session: { id: 's-2' }, existing: null }), 'actionSubmitted:analyze:,TASK1.2');
 });
 
 test('页面：a row is one line — what the tracking holds about the entry and the statistics of its tasks and steps stand after its title in one group, parted by dots; a long title is cut off and states its whole text as a tip', () => {
@@ -885,7 +1078,7 @@ test('页面：the plan page does not show what can be started now — the way t
   assert.doesNotMatch(source, /next-panel|nextPanel/);
 });
 
-test('页面：the button of the toolbar counts the entries that can be started and unfolds their list in the order of their priority, by feature; a click on a feature opens its page', () => {
+test('页面：the button of the toolbar counts the entries that can be started and unfolds their list in the order of their priority, by feature; a click on a feature opens its page; under each feature its entries can be ticked to start them together', () => {
   const calls = [];
   const state = {
     tree: {
@@ -898,6 +1091,7 @@ test('页面：the button of the toolbar counts the entries that can be started 
       requirements: [{ code: 'REQ001' }, { code: 'REQ002' }],
     },
     nextOpen: false,
+    nextSelected: new Set(['TASK1.2']),
   };
   const inRequirement = (requirement, code) => ((code === 'TASK1.1' || code === 'TASK1.2' || code === 'HOTFIX1') && requirement.code === 'REQ001') || (code === 'TASK2.1' && requirement.code === 'REQ002');
   const context = {
@@ -912,7 +1106,11 @@ test('页面：the button of the toolbar counts the entries that can be started 
     parentOf: (requirement, entry) => ({ 'TASK1.1': { code: 'FT01', title: 'Feature 1' }, 'TASK1.2': { code: 'FT01', title: 'Feature 1' }, 'TASK2.1': { code: 'FT02', title: 'Feature 2' } })[entry.code] ?? null,
     openNext: (code) => calls.push(code),
     render: () => calls.push('render'),
+    copyHandover: (entry) => calls.push(`copy:${entry.code}`),
+    startSelected: () => calls.push('start-selected'),
   };
+  context.statButton = vm.runInNewContext(`(${partOf('function statButton(attributes, name, ...text) {', '}')})`, context);
+  context.toggleNext = vm.runInNewContext(`(${partOf('function toggleNext(code, ticked) {', '}')})`, { ...context, main: { querySelector: () => null } });
   context.nextMenu = vm.runInNewContext(`(${partOf('function nextMenu(entries, requirement) {', '}')})`, context);
   const nextControl = vm.runInNewContext(`(${partOf('function nextControl(requirement) {', '}')})`, context);
   const page = { code: 'REQ001' };
@@ -927,11 +1125,12 @@ test('页面：the button of the toolbar counts the entries that can be started 
   assert.equal(state.nextOpen, true);
   button.attrs.onclick({ stopPropagation: () => calls.push('stop') });
   assert.equal(state.nextOpen, false);
+  calls.length = 0;
   // Open: the list goes down to the features — the tasks of a feature on one line, with how many of them can be started —, in the order of the service; a Hotfix entry stands for itself.
   state.nextOpen = true;
   const [, menu] = nextControl(page).children;
   assert.equal(menu.attrs['data-testid'], 'next-menu');
-  const [caption, list] = menu.children;
+  const [caption, list, actions] = menu.children;
   assert.equal(textOf(caption), 'nextOrder:');
   const items = list.children;
   assert.deepEqual(
@@ -944,9 +1143,35 @@ test('页面：the button of the toolbar counts the entries that can be started 
   );
   // A feature of the page states how many of its tasks can be started, its plan, the estimate of those tasks and what they depend on; a feature of another requirement names that requirement.
   assert.deepEqual(items.map((item) => item.children[1].children.map(textOf)), [['readyTasks:2', 'unscheduled:', 'estimate:2h', 'dependsOn:FT09'], ['REQ002', 'Iteration 1', 'dependsOn:TASK1.1'], ['unscheduled:', 'estimate:1h']]);
+  // Under each feature stand its entries that can be started, in the order of the service: a box to tick — ticked for the entries the user chose —, the code, the title and the way to copy the handover; the box and the way do not open the feature.
+  const entries = items.map((item) => byTestid(item.children[2], 'next-entry'));
+  assert.deepEqual(
+    entries.map((group) => group.map((entry) => [entry.attrs['data-code'], textOf(entry.children[1]), textOf(entry.children[2]), entry.children[0].attrs.checked === true, entry.children[0].attrs['aria-label'], textOf(entry.children[3])])),
+    [
+      [['TASK1.1', 'TASK1.1', 'First', false, 'nextSelect:TASK1.1', 'copyHandover:'], ['TASK1.2', 'TASK1.2', 'Second', true, 'nextSelect:TASK1.2', 'copyHandover:']],
+      [['TASK2.1', 'TASK2.1', 'Third', false, 'nextSelect:TASK2.1', 'copyHandover:']],
+      [['HOTFIX1', 'HOTFIX1', 'Fix', false, 'nextSelect:HOTFIX1', 'copyHandover:']],
+    ],
+  );
+  const [first] = entries[0];
+  first.children[0].attrs.onclick({ stopPropagation: () => calls.push('stop-box') });
+  first.children[3].attrs.onclick({ stopPropagation: () => calls.push('stop-copy') });
+  assert.deepEqual(calls.splice(-3), ['stop-box', 'stop-copy', 'copy:TASK1.1']);
+  // Ticking a box keeps the entry among the ones to start; unting takes it out; the list itself is drawn again on its own.
+  context.toggleNext('TASK1.1', true);
+  context.toggleNext('TASK1.2', false);
+  assert.deepEqual([...state.nextSelected], ['TASK1.1']);
+  // The button at the end of the list starts the ticked entries together and counts them; with nothing ticked it is disabled.
+  const [start] = actions.children;
+  assert.deepEqual([start.attrs['data-testid'], start.attrs.disabled, textOf(start)], ['start-selected', false, 'startSelected:1']);
+  start.attrs.onclick({ stopPropagation: () => calls.push('stop') });
+  assert.deepEqual(calls.splice(0), ['stop', 'start-selected']);
+  state.nextSelected.clear();
+  const [, , none] = context.nextMenu(state.tree.next, page).children;
+  assert.deepEqual([byTestid(none, 'start-selected')[0].attrs.disabled, textOf(none)], [true, 'startSelected:']);
   // A click on a feature closes the list and opens the page of the feature.
   items[1].children[0].attrs.onclick();
-  assert.deepEqual(calls, ['stop', 'render', 'stop', 'render', 'FT02']);
+  assert.deepEqual(calls.splice(0), ['FT02']);
   assert.equal(state.nextOpen, false);
   // When nothing can be started the list says so.
   const empty = context.nextMenu([], page);

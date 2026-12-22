@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ import { AgentError } from '../scripts/lib/agent.mjs';
 import { setStatusOf } from '../scripts/lib/cli-status.mjs';
 import { changeRow, openDatabase } from '../scripts/lib/schema.mjs';
 import { ensureDataIgnored } from '../scripts/lib/manifest.mjs';
-import { recordSession } from '../scripts/lib/sessions.mjs';
+import { recordSession, verifyWrite } from '../scripts/lib/sessions.mjs';
 import { AGENT_DEFAULTS, openWorkspace } from '../scripts/lib/workspace.mjs';
 import { AGENT_OF_TESTS, call, HOTFIX_RECORD, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
@@ -46,9 +47,11 @@ function withoutTracking(entry, keys = []) {
  * board, the store and the directory close and go away when the test ends,
  * in that order. `sessionHooks` is the work of the sessions the board starts,
  * and `agent` what the settings state in their `agent` group — the limits of
- * the sessions.
+ * the sessions. With `git` the management area is a Git repository with the
+ * baseline committed, as the validation layer tells the files that changed
+ * from it.
  */
-async function setup(t, { start = true, agentCheck = AGENT_OF_TESTS, sessionHooks = {}, agent = {} } = {}) {
+async function setup(t, { start = true, agentCheck = AGENT_OF_TESTS, sessionHooks = {}, agent = {}, lang = 'zh-CN', git = false } = {}) {
   const made = makeWorkspace();
   let workspace;
   let board;
@@ -57,12 +60,13 @@ async function setup(t, { start = true, agentCheck = AGENT_OF_TESTS, sessionHook
     if (workspace) workspace.close();
     made.remove();
   });
-  assert.equal((await call(made.root, ['init', '--lang', 'zh-CN'])).code, 0);
+  assert.equal((await call(made.root, ['init', '--lang', lang])).code, 0);
   assert.equal((await call(made.root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
   const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
   const feature = join(suite, 'REQ001-FT01-login.md');
   const plan = join(suite, 'REQ001-Plan-demo.md');
   writeFileSync(feature, FEATURE);
+  if (git) commitBaseline(made.root);
   const opened = [];
   workspace = openWorkspace({ cwd: made.root });
   workspace.settings = { ...workspace.settings, agent };
@@ -87,7 +91,22 @@ async function setup(t, { start = true, agentCheck = AGENT_OF_TESTS, sessionHook
         db.close();
       }
     },
+    /** Every row of a table of the store. */
+    rows: (table) => workspace.db.prepare(`SELECT * FROM ${table}`).all().map((row) => ({ ...row })),
+    /** The rows of a table of the store that are about the entry `code`. */
+    of: (table, code) => {
+      const { id } = workspace.db.prepare('SELECT id FROM item WHERE code = ?').get(code);
+      return workspace.db.prepare(`SELECT * FROM ${table} WHERE item_id = ?`).all(id).map((row) => ({ ...row }));
+    },
   };
+}
+
+/** Makes the management area of the workspace a Git repository with everything committed: the validation layer compares the files Git sees as changed with this baseline. */
+function commitBaseline(root) {
+  const area = join(root, '.asdm');
+  execFileSync('git', ['-C', area, 'init', '-q']);
+  execFileSync('git', ['-C', area, 'add', '-A']);
+  execFileSync('git', ['-C', area, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'baseline']);
 }
 
 /** A call of the interface of the board; `token` `null` leaves the token out, `headers` replace what the request states by default. */
@@ -258,24 +277,28 @@ test('读取：an inserted feature comes after the feature it follows in the tre
   ]);
 });
 
-test('写入：POST /api/status changes the status line of the document and keeps the rest of it', { skip: NEEDS_SQLITE }, async (t) => {
+test('写入：POST /api/status changes the status line of the document through the command layer and keeps the rest of it', { skip: NEEDS_SQLITE }, async (t) => {
   const { root, board, feature, plan, read, data } = await setup(t);
   const result = await setStatus(board, 'TASK1.1', 'doing');
   assert.equal(result.status, 200, result.text);
-  assert.equal(result.json.changed, true);
+  assert.deepEqual([result.json.changed, result.json.code, result.json.status, result.json.path, result.json.line], [true, 'TASK1.1', 'doing', '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', 'TASK1.1：⬜ 待开始 → 🔶 进行中']);
   // Only the status line of the task changed, byte for byte.
   assert.equal(read(feature), FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：🔶 进行中**'));
-  assert.match(read(plan), /TASK1\.1: 建页 \| 🔶 进行中 \|/);
+  // The progress summary of the Plan follows at the next read: the board keeps the workspace in step before it reads.
   assert.equal((await callApi(board, '/api/tree')).json.requirements[0].features[0].tasks[0].status, 'doing');
+  assert.match(read(plan), /TASK1\.1: 建页 \| 🔶 进行中 \|/);
   // The ledger was exported again.
   assert.match(read(join(data, 'backlogs.jsonl')), /"code":"TASK1.1"[^\n]*"status":"doing"/);
-  // The same status again changes nothing.
-  const again = await setStatus(board, 'TASK1.1', 'doing');
-  assert.equal(again.json.changed, false);
-  // A feature takes its status line, a step its checkbox.
+  // The answer states the verification of the validation layer; the management area of this workspace is not a Git repository, so the check of the files states that it could not be made.
+  assert.deepEqual([result.json.verification.ok, result.json.verification.checks.store.ok, result.json.verification.checks.status.ok, result.json.verification.checks.check.ok, result.json.verification.checks.files], [true, true, true, true, { ok: null, verified: false, changed: [], outside: [], reason: 'not a Git repository' }]);
+  // A feature takes its status line, a step its checkbox; the same status again on a step changes nothing.
   assert.equal((await setStatus(board, 'FT01', 'doing')).status, 200);
   assert.equal((await setStatus(board, 'STEP1.1.1', 'done')).status, 200);
   assert.equal(read(feature), FEATURE.replace('> **状态：⏳ 待开始**', '> **状态：🔶 进行中**').replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：🔶 进行中**').replace('- [ ] **STEP1.1.1**', '- [x] **STEP1.1.1**'));
+  assert.equal((await setStatus(board, 'STEP1.1.1', 'done')).json.changed, false);
+  // An entry in progress that is worked on is claimed: the rule of the command refuses the same status again, and nothing changes.
+  const again = await setStatus(board, 'TASK1.1', 'doing');
+  assert.deepEqual([again.status, again.json.error], [409, 'TASK1.1 不能设为 🔶 进行中：它已是「进行中」，且有一个没有结束的工作时段——已被认领；确实需要放行时，用 --force --reason "<原因>"']);
   assert.equal((await call(root, ['list', '--status', 'doing'])).stdout.split('\n').filter((line) => line.includes('TASK')).length, 1);
 });
 
@@ -302,28 +325,103 @@ test('地址：a request under another host is refused with 403', { skip: NEEDS_
   assert.equal((await callApi(board, '/api/tree', { headers: { host: evil } })).status, 403);
   assert.equal((await callApi(board, '/', { headers: { host: evil } })).status, 403);
   // A write that a page of another site would send is refused as well, token or not.
-  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'done' }, headers: { origin: 'http://evil.example' } })).status, 403);
-  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'done' }, headers: { origin: `http://localhost:${board.port}` } })).status, 200);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'doing' }, headers: { origin: 'http://evil.example' } })).status, 403);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'doing' }, headers: { origin: `http://localhost:${board.port}` } })).status, 200);
 });
 
-test('冲突：a status the document and the store disagree on is left to the user', { skip: NEEDS_SQLITE }, async (t) => {
-  const { root, feature, read, board, workspace } = await setup(t);
-  // The document and the store both changed the status of TASK1.1 since they were last in step.
+test('手改：a status changed by hand in the document is taken over by the sync before the board reads or writes, and the status interface then writes through the command layer', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature, read, of } = await setup(t);
+  // The document of TASK1.1 was changed by hand to completed; the store still says not started.
+  const hand = FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：✅ 已完成**');
+  writeFileSync(feature, hand);
+  // The board keeps the workspace in step before it reads: the tree states the hand-made status, and no conflict is left to the user.
+  const tree = await callApi(board, '/api/tree');
+  assert.equal(tree.json.requirements[0].features[0].tasks[0].status, 'done');
+  assert.deepEqual(tree.json.problems, []);
+  // The status interface writes from there through the command layer: the event goes from the hand-made status to the one asked for.
+  const result = await setStatus(board, 'TASK1.1', 'doing');
+  assert.deepEqual([result.status, result.json.changed, result.json.line], [200, true, 'TASK1.1：✅ 已完成 → 🔶 进行中']);
+  assert.equal(of('event', 'TASK1.1').filter((row) => row.kind === 'status').at(-1).from_status, 'done');
+  assert.equal(read(feature), hand.replace('**状态：✅ 已完成**', '**状态：🔶 进行中**'));
+});
+
+test('快速通道：POST /api/status starts an entry of the next ones through the command layer — the store, the document, the event and the work session agree, and the answer states the four checks', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature, read, of } = await setup(t, { git: true });
+  const result = await setStatus(board, 'TASK1.1', 'doing');
+  assert.equal(result.status, 200, result.text);
+  const { verification } = result.json;
+  assert.equal(verification.ok, true);
+  assert.deepEqual(Object.keys(verification.checks), ['store', 'status', 'check', 'files']);
+  assert.deepEqual([verification.checks.store, verification.checks.status, verification.checks.check.ok, verification.checks.files], [
+    { ok: true, rewritten: false, how: 'none', document: null, store: 'doing' },
+    { ok: true, expected: 'doing', actual: 'doing' },
+    true,
+    // The ledger was written by the sync that precedes the write already — it registered the entries of the document —, so the commit changed the document alone among the files Git sees.
+    { ok: true, verified: true, changed: ['workspace/backlogs/REQ001/REQ001-FT01-login.md'], outside: [] },
+  ]);
+  // The status line of the document, the store, the event — brought about by a person on the page — and the work session agree.
+  assert.match(read(feature), /### TASK1\.1: 建页\n\n\*\*状态：🔶 进行中\*\*/);
+  const [event] = of('event', 'TASK1.1').filter((row) => row.kind === 'status');
+  assert.deepEqual([event.actor, event.source, event.session_id, event.from_status, event.to_status, event.reason], ['human', 'board', null, 'todo', 'doing', null]);
+  const [work] = of('work_log', 'TASK1.1');
+  assert.deepEqual([work.actor, work.source, work.session_id, work.ended_at], ['human', 'board', null, null]);
+});
+
+test('硬规则：an entry that waits for an upstream entry is refused with 409 — the message names the upstream entry in the working language — and nothing changes; a reason carries it through', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, board, feature, read, of } = await setup(t);
+  // The entries of the feature document are registered first, as the board does before it reads.
   assert.equal((await call(root, ['sync'])).code, 0);
-  const db = openDatabase(join(root, '.asdm', 'workspace', '.data', 'backlogs.db'));
-  try {
-    const item = db.prepare("SELECT id FROM item WHERE code = 'TASK1.1'").get();
-    changeRow(db, 'item', item.id, { status: 'doing' });
-  } finally {
-    db.close();
-  }
-  const document = FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：✅ 已完成**');
-  writeFileSync(feature, document);
-  const result = await setStatus(board, 'TASK1.1', 'done');
-  assert.equal(result.status, 409, result.text);
-  assert.match(result.json.error, /TASK1\.1: the document says .*已完成.*the store says .*进行中.*neither side is changed/);
-  assert.equal(read(feature), document);
-  assert.equal(workspace.db.prepare("SELECT status FROM item WHERE code = 'TASK1.1'").get().status, 'doing');
+  assert.equal((await call(root, ['dep', 'add', 'TASK1.2', 'depends_on', 'TASK1.1'])).code, 0);
+  // The command wrote the line of dependencies into the document: it is the state the refusal leaves as it is.
+  const before = read(feature);
+  const statusEvents = () => of('event', 'TASK1.2').filter((row) => row.kind === 'status');
+  const refused = await setStatus(board, 'TASK1.2', 'doing');
+  assert.deepEqual([refused.status, refused.json.error], [409, 'TASK1.2 不能设为 🔶 进行中：它的上游依赖还没有完成：TASK1.1（⬜ 待开始）；确实需要放行时，用 --force --reason "<原因>"']);
+  assert.deepEqual([read(feature), statusEvents(), of('work_log', 'TASK1.2')], [before, [], []]);
+  // The same refusal in English, in a workspace whose working language is English.
+  const english = await setup(t, { lang: 'en-US' });
+  assert.equal((await call(english.root, ['sync'])).code, 0);
+  assert.equal((await call(english.root, ['dep', 'add', 'TASK1.2', 'depends_on', 'TASK1.1'])).code, 0);
+  const englishBefore = english.read(english.feature);
+  const inEnglish = await setStatus(english.board, 'TASK1.2', 'doing');
+  assert.equal(inEnglish.status, 409, inEnglish.text);
+  assert.match(inEnglish.json.error, /^TASK1\.2 cannot be changed to .*: the entries it depends on are not all completed: TASK1\.1 \(.*\); to carry it through after all, use --force --reason "<why>"$/);
+  assert.equal(english.read(english.feature), englishBefore);
+  // A force without a reason is not well formed; with a reason the rule is carried through and the reason is recorded with the event.
+  assert.equal((await setStatus(board, 'TASK1.2', 'doing', { force: true })).status, 400);
+  const forced = await setStatus(board, 'TASK1.2', 'doing', { force: true, reason: '上游其实已完成，只是没有标记' });
+  assert.deepEqual([forced.status, forced.json.changed, forced.json.verification.ok], [200, true, true]);
+  const [event] = of('event', 'TASK1.2').filter((row) => row.kind === 'status');
+  assert.deepEqual([event.actor, event.source, event.to_status, event.reason], ['human', 'board', 'doing', '上游其实已完成，只是没有标记']);
+});
+
+test('阻塞：blocking an entry from the board takes a reason, and the reason is recorded with the event', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, feature, read, of } = await setup(t);
+  const missing = await setStatus(board, 'TASK1.2', 'blocked');
+  assert.deepEqual([missing.status, missing.json.error, read(feature)], [400, 'a reason is required to block an entry', FEATURE]);
+  const blocked = await setStatus(board, 'TASK1.2', 'blocked', { reason: '等待设计确认' });
+  assert.deepEqual([blocked.status, blocked.json.verification.ok, read(feature).includes('### TASK1.2: 联调\n\n**状态：⛔ 阻塞**')], [200, true, true]);
+  const [event] = of('event', 'TASK1.2').filter((row) => row.kind === 'status');
+  assert.deepEqual([event.actor, event.source, event.to_status, event.reason], ['human', 'board', 'blocked', '等待设计确认']);
+});
+
+test('校验层：a document that lost the write of a status is written again through the write function of the command layer, and the document and the store agree afterwards with the status that was expected', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, workspace, feature, read, of } = await setup(t);
+  assert.equal((await call(root, ['sync'])).code, 0);
+  const entry = (code) => ({ ...workspace.db.prepare('SELECT * FROM item WHERE code = ?').get(code) });
+  const options = { actor: 'human', source: 'board' };
+  // A status that opens no work session: the command layer wrote it, then the document lost the write — it stands as it did before.
+  setStatusOf(workspace, { code: 'TASK1.2', word: 'blocked', reason: '等待确认', ...options });
+  const written = read(feature);
+  writeFileSync(feature, FEATURE);
+  const repaired = verifyWrite(workspace, { item: entry('TASK1.2'), status: 'blocked', write: () => setStatusOf(workspace, { code: 'TASK1.2', word: 'blocked', reason: '等待确认', ...options }), before: null });
+  assert.deepEqual([repaired.ok, repaired.checks.store, repaired.checks.status.actual, read(feature) === written, of('event', 'TASK1.2').filter((row) => row.kind === 'status').length], [true, { ok: true, rewritten: true, how: 'use-document', document: 'todo', store: 'blocked', after: 'none' }, 'blocked', true, 1]);
+  // A status that opened a work session — the entry is in progress and claimed: the document is written again all the same, and no second work session opens.
+  setStatusOf(workspace, { code: 'TASK1.1', word: 'doing', ...options });
+  const started = read(feature);
+  writeFileSync(feature, FEATURE.replace('### TASK1.2: 联调\n\n**状态：⬜ 待开始**', '### TASK1.2: 联调\n\n**状态：⛔ 阻塞**'));
+  const again = verifyWrite(workspace, { item: entry('TASK1.1'), status: 'doing', write: () => setStatusOf(workspace, { code: 'TASK1.1', word: 'doing', ...options }), before: null });
+  assert.deepEqual([again.ok, again.checks.store.rewritten, again.checks.status.actual, read(feature) === started, of('work_log', 'TASK1.1').length, of('event', 'TASK1.1').filter((row) => row.kind === 'status').length], [true, true, 'doing', true, 1, 1]);
 });
 
 test('请求：a call that is not well formed ends with 400 and changes nothing', { skip: NEEDS_SQLITE }, async (t) => {

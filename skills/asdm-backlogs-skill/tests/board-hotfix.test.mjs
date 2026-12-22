@@ -112,16 +112,21 @@ test('看板 Hotfix：the status of an entry and the checkbox of a verification 
   assert.equal((await setStatus(board, 'HOTFIX1', 'landed')).status, 400);
 });
 
-test('看板 Hotfix：a status that the record and the store disagree on is refused', { skip: NEEDS_SQLITE }, async (t) => {
+test('看板 Hotfix：a status that the record and the store disagree on is reported by the read that keeps the workspace in step, and a status asked of the board is written to both sides through the command layer', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, record, workspace } = await setup(t);
   // A read registers the entry; then the store changes the status, and the record is edited as well.
   assert.equal((await callApi(board, '/api/tree')).status, 200);
   const id = workspace.db.prepare("SELECT id FROM item WHERE code = 'HOTFIX1'").get().id;
   changeRow(workspace.db, 'item', id, { status: 'done' });
   writeFileSync(record, RECORD.replace('**状态**：🔶 修复中', '**状态**：待排查'));
-  const result = await setStatus(board, 'HOTFIX1', 'doing');
-  assert.equal(result.status, 409);
-  assert.match(result.json.error, /HOTFIX1: the document says .*待排查.*the store says .*已落位.*neither side is changed/);
+  // The read that precedes every write of the board states the conflict of the two sides and decides nothing: the record and the store stay as they are.
+  const tree = await callApi(board, '/api/tree');
+  assert.ok(tree.json.problems.some((line) => /HOTFIX1/.test(line) && /待开始/.test(line) && /已完成/.test(line)), JSON.stringify(tree.json.problems));
   assert.ok(readFileSync(record, 'utf8').includes('**状态**：待排查'));
   assert.equal(workspace.db.prepare("SELECT status FROM item WHERE code = 'HOTFIX1'").get().status, 'done');
+  // A status the person asks the board for is their decision: the command layer writes it into the record and the store, and the event records it.
+  const result = await setStatus(board, 'HOTFIX1', 'doing');
+  assert.equal(result.status, 200, result.text);
+  assert.deepEqual([result.json.changed, result.json.verification.checks.store.ok, readFileSync(record, 'utf8').includes('**状态**：🔶 修复中'), workspace.db.prepare("SELECT status FROM item WHERE code = 'HOTFIX1'").get().status], [true, true, true, 'doing']);
+  assert.deepEqual((await callApi(board, '/api/tree')).json.problems, []);
 });

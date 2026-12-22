@@ -290,11 +290,14 @@ test('一致：after the changes of the board the documents, the store and the l
   const { api, root, feature, read } = await setup(t);
   const plan = (await api('/api/backlogs', { name: '迭代 1' })).json.backlog;
   assert.equal((await api('/api/assign', { req: 'REQ001', backlog: plan.id })).status, 200);
-  assert.equal((await api('/api/status', { req: 'REQ001', code: 'TASK1.1', status: 'done' })).status, 200);
+  // The statuses are written through the command layer, which refuses to complete a task while a step under it is not completed: the step comes first.
   assert.equal((await api('/api/status', { req: 'REQ001', code: 'STEP1.1.1', status: 'done' })).status, 200);
+  assert.equal((await api('/api/status', { req: 'REQ001', code: 'TASK1.1', status: 'done' })).status, 200);
   assert.equal((await api('/api/status', { req: 'REQ001', code: 'FT01', status: 'done' })).status, 200);
-  // The document took the three statuses through the write-back of the status module.
+  // The document took the three statuses through the command layer.
   assert.equal(read(feature), FEATURE.replace('> **状态：⏳ 待开始**', '> **状态：✅ 已完成**').replace('**状态：⬜ 待开始**', '**状态：✅ 已完成**').replace('- [ ] **STEP1.1.1**', '- [x] **STEP1.1.1**'));
+  // The progress summary of the Plan follows at the next read of the board, which keeps the workspace in step first.
+  assert.equal((await api('/api/tree')).status, 200);
   // Nothing is left for a run of sync, and check finds no problem.
   const check = await call(root, ['check']);
   assert.equal(check.code, 0, check.stderr);
