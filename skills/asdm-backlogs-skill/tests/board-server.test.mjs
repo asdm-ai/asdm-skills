@@ -524,15 +524,21 @@ test('通道：stopping the board closes the channels of the pages', { skip: NEE
 test('路由：the page is served at the routes of the pages of the board, so that a refresh stays on the page', { skip: NEEDS_SQLITE }, async (t) => {
   const { board } = await setup(t);
   const page = (await callApi(board, '/', { token: null })).text;
-  // The list page of a requirement — `/requirements/REQnnn`, with or without a slash at the end — and the page of an entry of a requirement — a feature, a task or a Hotfix entry — are the page of the board itself, which opens what the route names there; the page is served without a token, as at its root.
-  for (const path of ['/requirements/REQ001', '/requirements/REQ001/', '/requirements/REQ001/FT01', '/requirements/REQ001/TASK1.1', '/requirements/REQ001/FT01/', '/requirements/REQ001/HOTFIX1']) {
+  // The list page of a requirement — `/requirements/REQnnn`, with or without a slash at the end — and the page of an entry of a requirement — a feature, a task or a Hotfix entry — are the page of the board itself, which opens what the route names there; the page is served without a token, as at its root. The activity center is the page of the board as well, at `/activity`, with or without a slash at the end.
+  for (const path of ['/requirements/REQ001', '/requirements/REQ001/', '/requirements/REQ001/FT01', '/requirements/REQ001/TASK1.1', '/requirements/REQ001/FT01/', '/requirements/REQ001/HOTFIX1', '/activity', '/activity/']) {
     const result = await callApi(board, path, { token: null });
     assert.equal(result.status, 200, path);
     assert.match(result.headers['content-type'], /^text\/html/);
     assert.equal(result.text, page);
   }
-  // Only a requirement and an entry of it — not a step, which has no page, and not a path deeper than that — make such a route; anything else under `/requirements` leads nowhere, as before.
-  for (const path of ['/requirements', '/requirements/', '/requirements/XT001', '/requirements/REQ1', '/requirements/REQ001/XT01', '/requirements/REQ001/STEP1.1.1', '/requirements/REQ001/HOTFIX1.1', '/requirements/REQ001/REQ001', '/requirements/REQ001/FT01/TASK1.1']) {
+  // The script of the activity center is served as it lies, as the script of the page is, without a token.
+  const script = await callApi(board, '/activity.js', { token: null });
+  assert.equal(script.status, 200);
+  assert.match(script.headers['content-type'], /^text\/javascript/);
+  assert.match(script.text, /^\/\/ SPDX-License-Identifier: Apache-2\.0/);
+  assert.match(script.text, /export function createActivity\(/);
+  // Only a requirement and an entry of it — not a step, which has no page, and not a path deeper than that — make such a route; anything else under `/requirements` leads nowhere, as before; and the activity center has no page under its route.
+  for (const path of ['/requirements', '/requirements/', '/requirements/XT001', '/requirements/REQ1', '/requirements/REQ001/XT01', '/requirements/REQ001/STEP1.1.1', '/requirements/REQ001/HOTFIX1.1', '/requirements/REQ001/REQ001', '/requirements/REQ001/FT01/TASK1.1', '/activity/REQ001', '/activity/other']) {
     assert.equal((await callApi(board, path, { token: null })).status, 404, path);
   }
 });

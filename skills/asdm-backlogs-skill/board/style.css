@@ -2598,4 +2598,510 @@ input[type='checkbox'] {
   height: calc(100vh - 330px);
 }
 
+/* ---- The activity center: the overview, the filters, the three groups of sessions, the detail of one session and the entries started outside the board */
+
+/* The head of the activity page: what the page is for at the left, then the numbers — one line each, as the statistics of the workspace; on a window that is not wide enough for all of them, the numbers wrap onto another line. The selector names both classes: the head of the plan page, with the same two, states that it does not wrap. */
+.detail-head.activity-head {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  padding: 14px 16px 14px 20px;
+}
+
+.activity-head .workspace-note {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+.activity-head .workspace-stats {
+  gap: 16px;
+}
+
+/* What needs a person: a number in a pill the colour of work in progress; nothing to do is said in passing */
+.activity-attention {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: var(--doing-soft);
+  color: var(--doing);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.activity-attention strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-attention.is-clear {
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+/* Whether the agent command line is there, and how many sessions run at each stage: one line each, in passing */
+.activity-agent,
+.activity-concurrency {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.activity-agent[data-state='available'] {
+  color: var(--done);
+}
+
+.activity-agent[data-state='unavailable'] {
+  color: var(--blocked);
+}
+
+/* The filters and the search stand in the toolbar below the head, as on the page of a requirement; they wrap on a narrow window */
+.activity-toolbar {
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 6px 12px 6px 16px;
+}
+
+.activity-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.activity-filter select {
+  max-width: 220px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.activity-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* The search takes the rest of the line, up to a width that keeps it a search and not a page */
+.activity-search {
+  flex: 1 1 200px;
+  max-width: 320px;
+  margin-left: auto;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+/* The groups and the detail of the selected session: the detail takes a column at the right when one is selected */
+.activity-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.activity-body.has-detail {
+  grid-template-columns: minmax(0, 1fr) 400px;
+}
+
+.activity-list {
+  min-width: 0;
+}
+
+/* One of the three groups: its name with its number, a line, and its rows */
+.session-group {
+  border-bottom: 1px solid var(--border);
+}
+
+.session-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 20px 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.session-group-count {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-list,
+.outside-list {
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+
+/* A session as a row: its line opens the detail; the way to the entry and the cancellation stand at the right */
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 20px;
+}
+
+.session-row:hover,
+.session-row.is-selected {
+  background: var(--surface-2);
+}
+
+.session-select {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-select:hover {
+  background: var(--accent-soft);
+}
+
+.session-select:focus-visible {
+  outline-offset: -2px;
+}
+
+/* How a session stands: a pill as the statuses have, coloured by what it means — waiting, in progress, done, refused or given up */
+.session-state {
+  flex: none;
+  min-width: 84px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.state-queued,
+.state-waiting,
+.state-unnecessary,
+.state-changed,
+.state-cancelled,
+.state-interrupted {
+  background: var(--cancelled-soft);
+  color: var(--cancelled);
+}
+
+.state-running,
+.state-evaluating,
+.state-committing,
+.state-verifying,
+.state-executing {
+  background: var(--doing-soft);
+  color: var(--doing);
+}
+
+.state-confirming {
+  background: var(--doing-soft);
+  color: var(--doing);
+  font-weight: 600;
+}
+
+.state-success {
+  background: var(--done-soft);
+  color: var(--done);
+}
+
+.state-rejected,
+.state-failed,
+.state-timeout {
+  background: var(--blocked-soft);
+  color: var(--blocked);
+}
+
+.session-action {
+  flex: none;
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* The way to the entry of a session: its code in the colour of a link, its title in passing, cut off when it is long. It takes the room its words need and no more: the rest of the line is the way to open the detail of the session. */
+.session-entry-link {
+  display: inline-flex;
+  flex: 0 1 auto;
+  max-width: 42%;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 13px;
+  text-align: left;
+}
+
+.session-entry-link:hover {
+  background: var(--accent-soft);
+}
+
+.session-entry-code {
+  flex: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.session-entry-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-time,
+.session-elapsed,
+.session-stage {
+  flex: none;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.session-elapsed.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.session-stage.is-attention {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--doing);
+  font-weight: 600;
+}
+
+.session-batch {
+  flex: none;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--highlight-soft);
+  color: var(--highlight);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-row .link {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* The detail of the selected session: a column at the right, with a heading that states the session and a section for each part of its record */
+.activity-detail {
+  min-width: 0;
+  padding: 12px 20px 24px;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.activity-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.activity-detail-head h2 {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+}
+
+.activity-detail-head .code {
+  min-width: 0;
+}
+
+.detail-section h3 {
+  margin: 14px 0 4px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.detail-subhead {
+  margin: 8px 0 2px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.detail-pairs {
+  margin: 0;
+}
+
+.detail-pair {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+.detail-pair dt {
+  color: var(--text-2);
+}
+
+.detail-pair dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* A record the page has no words for is shown as it is */
+.session-json {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.session-stages,
+.session-commands {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+}
+
+.session-stages li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.session-stages time {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+/* A command that ran: its line in a monospace face, the end of its output below it, and how it ended */
+.session-command {
+  display: block;
+  margin-top: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.session-command-exit {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+/* The entries started outside the board: a group of its own at the foot of the list, by the session the work session names */
+.outside-group {
+  padding: 4px 0 16px;
+}
+
+.outside-session-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0 20px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.outside-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 4px 20px;
+  font-size: 13px;
+}
+
+.outside-row .session-entry-link {
+  flex: 0 1 auto;
+  padding-left: 0;
+}
+
+.outside-meta {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.outside-session-id {
+  font-variant-numeric: tabular-nums;
+}
+
+/* What the way to the activity center states besides its name: the number of sessions that have not ended, and the mark of what needs a person */
+.tab-count {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--highlight-soft);
+  color: var(--highlight);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--doing);
+}
+
+/* On a narrow window the detail of a session stands below the groups, as a region of its own */
+@media (max-width: 1100px) {
+  .activity-body.has-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .activity-detail {
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+}
+
 

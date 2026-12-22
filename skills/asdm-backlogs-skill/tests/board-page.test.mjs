@@ -29,9 +29,9 @@ test('页面：the script of the page runs from its first line to its last witho
   const onUnhandled = (error) => unhandled.push(error);
   process.on('unhandledRejection', onUnhandled);
   try {
-    // What the script takes from the renderer of the documents stands for anything as well.
-    const imported = /^import \{ ([^}]+) \} from '[^']+';/m.exec(source)[1].split(',').map((name) => name.trim());
-    const run = vm.runInNewContext(`${source.replace(/^import \{ [^}]+ \} from '[^']+';\n/m, '').replace(/\nstart\(\);\s*$/, '\n')}\nstart`, {
+    // What the script takes from its modules stands for anything as well: the renderer of the documents and the activity center.
+    const imported = [...source.matchAll(/^import \{ ([^}]+) \} from '[^']+';\n/gm)].flatMap((match) => match[1].split(',').map((name) => name.trim()));
+    const run = vm.runInNewContext(`${source.replace(/^import \{ [^}]+ \} from '[^']+';\n/gm, '').replace(/\nstart\(\);\s*$/, '\n')}\nstart`, {
       ...Object.fromEntries(imported.map((name) => [name, anything])),
       document: anything,
       window: anything,
@@ -1111,6 +1111,9 @@ test('页面：the address names the file that is shown when it is not the docum
     routeOfEntry: (requirement, code) => `/requirements/${requirement}/${code}`,
     PLAN_ROUTE: '/',
   };
+  // The address of the page of a requirement or of an entry is made on its own; the activity page names its filters in its address.
+  context.pageAddress = vm.runInNewContext(`(${partOf('function pageAddress() {', '}')})`, context);
+  context.activityAddress = () => '/activity?status=running';
   const writeRoute = vm.runInNewContext(`(${partOf('function writeRoute(mode) {', '}')})`, context);
   // A file opened beside the list of the requirement, by a link or from the browser, is named by its path from the directory of the requirement.
   context.state.doc = { path: '.asdm/workspace/backlogs/REQ001/artifacts/FT01/report.pdf' };
@@ -1121,6 +1124,13 @@ test('页面：the address names the file that is shown when it is not the docum
   context.state.doc = { path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-x.md' };
   writeRoute('push');
   assert.deepEqual(written.pop(), ['push', '/requirements/REQ001/FT01']);
+  // The activity page is at its own route, with the filters that are not at their default; when the address already names them, nothing is written.
+  context.state.view = 'activity';
+  writeRoute('replace');
+  assert.deepEqual(written.pop(), ['replace', '/activity?status=running']);
+  window.location = { pathname: '/activity', search: '?status=running' };
+  writeRoute('push');
+  assert.deepEqual(written, []);
   // The parameter is read back as the path of the file; one that climbs out of the directory is ignored.
   const docParam = vm.runInNewContext(`(${partOf('function docParam(requirement) {', '}')})`, { window: { location: { search: '?doc=assets%2Fimages%2Fa.svg' } }, URLSearchParams });
   assert.equal(docParam({ path: '.asdm/workspace/backlogs/REQ001' }), '.asdm/workspace/backlogs/REQ001/assets/images/a.svg');

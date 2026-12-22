@@ -3,6 +3,7 @@
 // The page of the board of ASDM backlogs. It talks to the local service of the personal mode through the interface under `/api` and carries the access token of its start in the header `X-Board-Token`; the team version serves this page with an interface of the same shape. The plan page, the list page of a requirement and the page of an entry of a requirement have routes of their own — `/`, `/requirements/<code>` and `/requirements/<code>/<entry>` — so that a refresh stays on the page. The service tells the page of a change of the workspace through the channel `GET /api/events`, and the page then reads the workspace anew. Nothing here is built: the service hands out the files of this directory as they are. The texts of the page lie in a file per language under `locales/`; the page shows the language this browser remembers, else the working language of the workspace, else Chinese.
 
 import { renderMarkdown } from './markdown.js';
+import { createActivity, filtersQuery, readFilters } from './activity.js';
 
 // How the page reaches its interface; a service that serves the page under other values states them in `window.ASDM_BOARD_CONFIG` before this script loads.
 const CONFIG = {
@@ -50,6 +51,12 @@ const state = {
   view: 'plan',
   selected: null,
   form: null,
+  // The sessions of the activity center as the service states them — in three groups, with what needs a person —, the entries that are in progress from outside the board, and whether the agent command line is there; `null` before they were read.
+  sessions: null,
+  outside: null,
+  agent: null,
+  // The filters of the activity page: the day of the history, the status, the action and the requirement chosen, whether only what needs a person is shown, the search, and the session whose detail is open. The address of the page names them, so that a refresh or another tab shows the same.
+  activity: { date: null, status: 'all', action: 'all', req: 'all', attention: false, search: '', session: null },
   // Whether the page scrolls to the next entry to work on by itself, and whether it may still do so: the user scrolling the page stops it until the requirement is opened again or the switch is turned on.
   autoScroll: readAutoScroll(),
   autoScrollArmed: true,
@@ -255,18 +262,22 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-/** Reads the settings — with the workspace —, the tree of the entries and the plans anew. */
+/** Reads the settings — with the workspace and whether the agent command line is there —, the tree of the entries, the plans, the sessions of the activity center — those that ended on the day of the history — and the entries in progress from outside the board anew. */
 async function load() {
-  const [settings, tree, backlogs] = await Promise.all([api('/settings'), api('/tree'), api('/backlogs')]);
+  const day = state.activity.date === null ? '' : `?date=${encodeURIComponent(state.activity.date)}`;
+  const [settings, tree, backlogs, sessions, outside] = await Promise.all([api('/settings'), api('/tree'), api('/backlogs'), api(`/sessions${day}`), api('/outside')]);
   state.workspaceLang = settings.lang ?? null;
   state.workspace = settings.workspace;
   state.version = settings.version ?? null;
+  state.agent = settings.agent ?? null;
   state.tree = tree;
   state.backlogs = backlogs.backlogs;
+  state.sessions = sessions;
+  state.outside = outside;
 }
 
 /** What the page shows of the workspace at this moment, as one text: it is compared with what was drawn, and only a difference is drawn. */
-const shown = () => JSON.stringify([state.lang, state.workspace, state.tree, state.backlogs, state.doc?.path ?? null, state.doc?.text ?? null, state.doc?.kind ?? null, state.browser]);
+const shown = () => JSON.stringify([state.lang, state.workspace, state.tree, state.backlogs, state.sessions, state.outside, state.doc?.path ?? null, state.doc?.text ?? null, state.doc?.kind ?? null, state.browser]);
 
 /** A message that shows for a moment; one about a failure stays longer. */
 let toastTimer;
@@ -589,6 +600,8 @@ const ICONS = {
   clock: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M8 4.5V8l2.5 1.5' }],
   workspace: [{ d: 'M2 2.5h12v11H2z' }, { d: 'M2 6.5h12' }, { d: 'M6.5 6.5v7' }],
   inbox: [{ d: 'M2 9.5l2-7h8l2 7v4H2z' }, { d: 'M2 9.5h4l1 2h2l1-2h4' }],
+  // The activity center: a pulse, as a monitor of activity shows it.
+  activity: [{ d: 'M1.5 8.5h3l2-5 3 9.5 2-4.5h3' }],
   // The outline of a document — lines of which the one in the middle is indented — and the two ways of its button: folding the outline away to the right, and showing it again.
   outline: [{ d: 'M2.5 3.5h11M5.5 8h8M2.5 12.5h11' }],
   'chevrons-right': [{ d: 'M3.5 4l4 4-4 4' }, { d: 'M8.5 4l4 4-4 4' }],
@@ -2508,7 +2521,8 @@ function draw() {
   // Before the view is drawn again, where the page stands is kept, so that it can be put back when the page does not move by itself.
   const drawn = state.view === 'detail' && main.querySelector('[data-testid=detail]') !== null;
   const anchor = drawn ? captureAnchor() : null;
-  const planDrawn = state.view === 'plan' && main.querySelector('[data-testid=board]') !== null;
+  // The plan page and the activity page stay where the user left them when a change draws them again.
+  const planDrawn = state.view !== 'detail' && main.querySelector('[data-testid=board], [data-testid=activity-view]') !== null;
   const planScroll = main.scrollTop;
   // The tree of the entries keeps how far it was scrolled, and so does the outline of the document. The document keeps its place when the view is drawn again in the reading view: the block that is being read shows at the same place afterwards.
   state.treeScroll = (state.view === 'detail' ? main.querySelector('.tree-view')?.scrollTop : undefined) ?? state.treeScroll;
@@ -2521,7 +2535,7 @@ function draw() {
   if (main.querySelector('[data-testid=doc-pane]')) revokeImages();
   // The pages of the board have no blank space around them: their regions touch each other.
   main.classList.add('is-detail');
-  main.replaceChildren(state.view === 'detail' ? detailView(requirement) : planView());
+  main.replaceChildren(state.view === 'detail' ? detailView(requirement) : state.view === 'activity' ? activity.view() : planView());
   showNotice();
   // The work sessions that are shown state the time since they began; an image that was enlarged lies over the page.
   updateWorkTimers();
@@ -2576,10 +2590,32 @@ function render({ route = 'replace' } = {}) {
   draw();
   state.drawn = shown();
   if (state.tree === null) return;
-  const codes = codesOfPage();
-  document.title = codes.length > 0 ? `${codes.join(' ')} · ${t('title')}` : t('title');
+  document.title = pageTitle();
   writeRoute(route);
   syncModal();
+}
+
+/** The title of the tab: the pages above the one that is open — or the name of the activity page —, the number of what needs a person when something does, and the name of the board. */
+function pageTitle() {
+  const attention = state.sessions?.attention ?? 0;
+  const codes = codesOfPage();
+  const name = state.view === 'activity' ? t('activityView') : codes.join(' ');
+  return `${attention > 0 ? `(${attention}) ` : ''}${name === '' ? '' : `${name} · `}${t('title')}`;
+}
+
+/** The number of sessions that have not ended and the number of what needs a person, as the service states them. */
+const activityNumbers = () => ({ running: (state.sessions?.counts.queued ?? 0) + (state.sessions?.counts.running ?? 0), attention: state.sessions?.attention ?? 0 });
+
+/**
+ * Draws what the way to the activity center states — the number of the
+ * sessions that have not ended and the mark of what needs a person — and the
+ * title of the tab, without drawing the page: for a change that came while
+ * the user works in a form or drags a card, which waits to be drawn.
+ */
+function updateActivityMarks() {
+  document.title = pageTitle();
+  const link = find('[data-testid=activity-link]');
+  if (link) link.replaceChildren(svgIcon(ICONS.activity), h('span', {}, t('activityView')), ...activity.marks(activityNumbers()));
 }
 
 // ---- The routes of the pages: the plan page, the list page of a requirement and the page of an entry
@@ -2589,6 +2625,18 @@ const PLAN_ROUTE = '/';
 
 /** The route of the list page of a requirement. */
 const routeOf = (code) => `/requirements/${encodeURIComponent(code)}`;
+
+/** The route of the activity center, with or without a slash at the end; its filters are named in the parameters of the address. */
+const ACTIVITY_ROUTE = '/activity';
+
+/** Whether the address of the browser stands on the activity page. */
+const isActivityRoute = () => window.location.pathname === ACTIVITY_ROUTE || window.location.pathname === `${ACTIVITY_ROUTE}/`;
+
+/** The address of the activity page with the filters that are not at their default. */
+const activityAddress = () => {
+  const query = filtersQuery(state.activity).toString();
+  return `${ACTIVITY_ROUTE}${query === '' ? '' : `?${query}`}`;
+};
 
 /** The route of the page of an entry of a requirement — a feature, a task or a Hotfix entry, by its code; a step has no page of its own. */
 const routeOfEntry = (requirement, code) => `${routeOf(requirement)}/${encodeURIComponent(code)}`;
@@ -2664,16 +2712,21 @@ function drawTrail() {
     if (entry) crumbs.push({ label: entry.code, route: null, icon: levelIcon(entry.code) });
   }
   const last = crumbs.length - 1;
+  // On the activity page the page that is open is the way to the activity center, which stands after the crumbs; the crumbs all lead to a page then.
+  const current = state.view !== 'activity';
   nav.replaceChildren(
     ...crumbs.flatMap((crumb, index) => {
       const label = { 'data-testid': 'crumb', 'data-code': index === 0 ? '' : crumb.label };
       return [
         ...(index === 0 ? [] : [h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '›')]),
-        index === last
+        index === last && current
           ? h('span', { ...label, class: 'tab is-active', 'aria-current': 'page' }, svgIcon(ICONS[crumb.icon]), crumb.label)
           : h('button', { ...label, type: 'button', class: 'tab', onclick: () => navigate(crumb.route) }, svgIcon(ICONS[crumb.icon]), crumb.label),
       ];
     }),
+    // The way to the activity center stands at the end of the way on every page: the page that is open there, else a button that goes to it — with the number of the sessions that have not ended and the mark of what needs a person.
+    h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '›'),
+    activity.link({ active: state.view === 'activity', ...activityNumbers() }),
   );
 }
 
@@ -2698,18 +2751,24 @@ function navigate(route, line = undefined) {
  * history of the browser holds an entry of its own for each of them. A move
  * of the user adds an entry to the history; anything else replaces the
  * address — a route that differs by a slash only, or a page whose
- * requirement or entry is gone.
+ * requirement or entry is gone. The activity page is at `/activity`, with
+ * the filters that are not at their default in the parameters of its address.
  */
 function writeRoute(mode) {
+  const address = state.view === 'activity' ? activityAddress() : pageAddress();
+  if (address === `${window.location.pathname}${window.location.search}`) return;
+  if (mode === 'push') window.history.pushState(null, '', address);
+  else window.history.replaceState(null, '', address);
+}
+
+/** The address of the page of a requirement or of an entry that is open: its route, and the file that is shown beside it when it is not the document of the entry. */
+function pageAddress() {
   const requirement = state.view === 'detail' ? selected() : null;
   const entry = pageEntry();
   const route = !requirement ? PLAN_ROUTE : entry ? routeOfEntry(requirement.code, entry.code) : routeOf(requirement.code);
   // A file that is shown, when it is not the document of the page's entry, is named in the address — by its path from the directory of the requirement —, so that a refresh stays on it.
   const file = state.doc?.path && requirement && state.doc.path !== entry?.path && state.doc.path.startsWith(`${requirement.path}/`) ? state.doc.path.slice(requirement.path.length + 1) : null;
-  const address = `${route}${file === null ? '' : `?doc=${encodeURIComponent(file)}`}`;
-  if (address === `${window.location.pathname}${window.location.search}`) return;
-  if (mode === 'push') window.history.pushState(null, '', address);
-  else window.history.replaceState(null, '', address);
+  return `${route}${file === null ? '' : `?doc=${encodeURIComponent(file)}`}`;
 }
 
 /** The file the address names, as the page of a requirement is opened: its path from the directory of the requirement, or `null` when the address names none. */
@@ -2753,6 +2812,15 @@ function showView(view, { route = 'push' } = {}) {
  * said.
  */
 function showRoute(line = undefined) {
+  // The activity page: its filters are the ones its address names.
+  if (isActivityRoute()) {
+    state.activity = readFilters(new URLSearchParams(window.location.search));
+    state.page = null;
+    showView('activity', { route: 'replace' });
+    // The sessions were read for another day than the one the address names: they are read anew for that day.
+    if (state.activity.date !== null && state.sessions?.date !== state.activity.date) load().then(() => render()).catch(() => {});
+    return;
+  }
   const route = readRoute(window.location.pathname);
   const requirement = route === null ? null : (state.tree?.requirements.find((candidate) => candidate.code === route.code) ?? null);
   const page = requirement && !requirement.reserved ? requirement : null;
@@ -2879,9 +2947,10 @@ async function refresh() {
   } finally {
     state.refreshing = false;
   }
-  // Nothing is drawn while the user works in a form or drags a card: the change waits until they are done.
+  // Nothing is drawn while the user works in a form or drags a card: the change waits until they are done. What stands around the page — the way to the activity center and the title of the tab — is drawn anyway: it does not touch the form.
   if (busy()) {
     state.stale = true;
+    updateActivityMarks();
     return;
   }
   // Only a difference from what was drawn is drawn — a change the board made itself, or one that was read already, leaves the page as it is.
@@ -2946,7 +3015,9 @@ async function connectEvents() {
       while ((end = buffer.indexOf('\n\n')) !== -1) {
         const message = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
-        if (eventOf(message) === 'change') refresh();
+        // A change of the workspace, or of a session of the activity center, reads everything anew.
+        const event = eventOf(message);
+        if (event === 'change' || event === 'session') refresh();
       }
     }
     throw new Error('the channel was closed');
@@ -2968,6 +3039,104 @@ async function connectEvents() {
 function checkLive() {
   if (state.live.status === 'on' && Date.now() - state.live.seen > SILENT_MS) connectEvents();
 }
+
+// ---- The activity center: the sessions of the board and the entries in progress from outside the board
+
+// The entries of the tree by their identifier — with the requirement each belongs to and the entry above it —, for the tree that was read last.
+let indexedTree = null;
+let indexed = new Map();
+
+/** The requirement an entry belongs to, the entry itself and the entry above it, by the identifier of the entry in the store; `undefined` when the tree holds no such entry. */
+function entryOf(itemId) {
+  if (indexedTree !== state.tree) {
+    indexed = new Map();
+    for (const requirement of state.tree?.requirements ?? []) {
+      const put = (entry, parent) => indexed.set(entry.id, { requirement, entry, parent });
+      put(requirement, null);
+      for (const feature of requirement.features) {
+        put(feature, requirement);
+        for (const task of feature.tasks) {
+          put(task, feature);
+          for (const step of task.steps) put(step, task);
+        }
+      }
+      for (const hotfix of requirement.hotfixes) {
+        put(hotfix, requirement);
+        for (const step of hotfix.steps) put(step, hotfix);
+      }
+    }
+    indexedTree = state.tree;
+  }
+  return indexed.get(itemId);
+}
+
+/** Opens the page of an entry the tree holds; a step has no page of its own — the page of the entry above it opens at the line of the step. */
+function openEntryById(itemId) {
+  const found = entryOf(itemId);
+  if (!found) return;
+  const { requirement, entry, parent } = found;
+  if (entry.kind === 'step') navigate(routeOfEntry(requirement.code, parent.code), entry.line);
+  else if (entry.kind === 'req') navigate(routeOf(requirement.code));
+  else navigate(routeOfEntry(requirement.code, entry.code));
+}
+
+/** Opens the page of an entry that is in progress from outside the board: the entry of the tree that carries its code — the one whose work session names the same session, when several do. */
+function openOutsideEntry({ code, sessionId }) {
+  entryOf(null);
+  const candidates = [...indexed.values()].filter((found) => found.entry.code === code && !found.requirement.reserved);
+  const found = candidates.find((candidate) => candidate.entry.work?.sessionId === sessionId) ?? candidates[0];
+  if (found) openEntryById(found.entry.id);
+}
+
+/** Cancels one session; the message comes from the answer of the write. */
+const cancelSession = (session) => perform(() => api('/sessions/cancel', { method: 'POST', body: { id: session.id } }), () => t('cancelSubmitted', { code: session.code }));
+
+/** Cancels every session of a batch that waits or runs. */
+const cancelBatch = (batch) => perform(() => api('/sessions/cancel', { method: 'POST', body: { batch } }), () => t('cancelBatchSubmitted', { batch }));
+
+/** Draws the part of the activity page that changes with the filters and with the sessions again. */
+function redrawActivityBody() {
+  const body = main.querySelector('[data-testid=activity-body]');
+  if (body === null) return;
+  body.replaceChildren(...activity.body());
+  body.classList.toggle('has-detail', activity.hasDetail());
+  updateWorkTimers();
+}
+
+/** Opens — or closes, with `null` — the detail of a session; the page itself stays where it is. */
+function selectSession(id) {
+  if (state.activity.session === id) return;
+  state.activity.session = id;
+  writeRoute('replace');
+  redrawActivityBody();
+}
+
+/** Narrows the list by the code or the title of an entry as the user types; the page itself is not drawn again, so that what was typed stays. */
+function searchSessions(text) {
+  state.activity.search = text;
+  writeRoute('replace');
+  redrawActivityBody();
+}
+
+/** Changes a filter of the activity page and draws the page again; a day of the history that changed reads the sessions of that day first. `testid` names the control that keeps the focus. */
+async function setActivityFilters(patch, testid) {
+  const dayChanged = patch.date !== undefined && patch.date !== state.activity.date;
+  Object.assign(state.activity, patch);
+  if (dayChanged) state.activity.session = null;
+  if (dayChanged) {
+    try {
+      await load();
+    } catch (error) {
+      toast(t('failed', { message: error.message }), { failure: true });
+      return;
+    }
+  }
+  render();
+  if (testid) main.querySelector(`[data-testid=${testid}]`)?.focus({ preventScroll: true });
+}
+
+/** The activity center, made with what the page gives it; the way to it from another page keeps the filters of the activity page. */
+const activity = createActivity({ state, h, t, svgIcon, ICONS, levelIcon, durationText, entryOf, openEntry: openEntryById, openOutside: openOutsideEntry, cancel: cancelSession, cancelBatch, setFilters: setActivityFilters, search: searchSessions, select: selectSession, updateTimers: updateWorkTimers, open: () => navigate(activityAddress()) });
 
 /** Starts the page: takes the token, reads the texts of the page in its language and the workspace, and draws it; without a token, or when the service does not answer, the page says so. */
 async function start() {
@@ -3041,6 +3210,8 @@ async function start() {
   window.addEventListener('popstate', () => showRoute());
   // The channel opens before the workspace is read, so that a change that comes in between is told as well.
   connectEvents();
+  // The activity page opens with the filters its address names, so that the sessions of the day it names are read.
+  if (isActivityRoute()) state.activity = readFilters(new URLSearchParams(window.location.search));
   try {
     await load();
   } catch (error) {

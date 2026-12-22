@@ -46,6 +46,7 @@ const PAGES = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/activity.js', ['activity.js', 'text/javascript; charset=utf-8']],
   ['/markdown.js', ['markdown.js', 'text/javascript; charset=utf-8']],
   ['/asdm-logo.svg', ['asdm-logo.svg', 'image/svg+xml']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
@@ -798,13 +799,16 @@ function notifySession(ctx, session) {
 
 /**
  * Whether a path is a route of the pages of the board, where the board serves
- * its page: the list page of a requirement — `/requirements/REQnnn`, with or
- * without a slash at the end — or the page of an entry of a requirement — a
- * feature, a task or a Hotfix entry, as `/requirements/REQnnn/TASKn.n`; a step
- * has no page of its own. The page opens what the route names. Only codes of
- * these kinds make such a route; other paths lead nowhere.
+ * its page: the activity center — `/activity`, with or without a slash at the
+ * end, its filters in the parameters of the address —; the list page of a
+ * requirement — `/requirements/REQnnn`, with or without a slash at the end —;
+ * or the page of an entry of a requirement — a feature, a task or a Hotfix
+ * entry, as `/requirements/REQnnn/TASKn.n`; a step has no page of its own.
+ * The page opens what the route names. Only codes of these kinds make such a
+ * route; other paths lead nowhere.
  */
 function pageRoute(pathname) {
+  if (pathname === '/activity' || pathname === '/activity/') return true;
   const match = /^\/requirements\/([^/]+)(?:\/([^/]+))?\/?$/.exec(pathname);
   return match !== null && kindOfCode(match[1]) === 'req' && (match[2] === undefined || ['ft', 'task', 'hotfix'].includes(kindOfCode(match[2])));
 }
