@@ -362,6 +362,75 @@ test('活动页：the detail of a session shows its whole record — the request
   assert.equal(state.activity.session, 's-ok');
 });
 
+test('活动页：the detail of a session an agent executes shows the step it is at, every tool it called in a row of its own, what its work left — the files with their lines, what lies outside the documents, the entries added —, the check of completion, the conversation record it keeps and what the agent said; its row states the step beside the stage', () => {
+  const stages = [{ stage: 'waiting', at: at(NOW - 30 * minute) }, { stage: 'executing', at: at(NOW - 29 * minute) }];
+  const running = session('s-exec', 'i-task-1-1', 'execute', 'execution', 'running', 'executing', null, {
+    agentSessionId: 'agent-9',
+    detail: {
+      request: { action: 'execute', code: 'TASK1.1', note: null, reason: null, batch: null },
+      stages,
+      outcome: null,
+      claim: { refused: false, forced: false },
+      commands: [
+        { toolCallId: 'c-1', title: 'Write', kind: 'edit', input: { file_path: 'x.md', content: 'record' }, output: 'written', permission: false, turn: 1 },
+        { toolCallId: 'c-2', title: 'Bash', kind: 'execute', input: { command: 'echo alpha-one' }, output: 'alpha-one', permission: true, turn: 1 },
+      ],
+      execution: { step: 2, turns: 1, phase: 'model_streaming', text: '', limited: false },
+    },
+  });
+  const ended = session('s-drafted', 'i-task-1-2', 'draft', 'execution', 'ended', null, 'success', {
+    agentSessionId: 'agent-10',
+    detail: {
+      request: { action: 'draft', code: 'TASK1.2', note: null, reason: null, batch: null },
+      stages: [...stages, { stage: 'verifying', at: at(NOW - 26 * minute) }],
+      outcome: 'success',
+      execution: { step: 1, turns: 2, phase: 'idle', text: '追加了 HOTFIX2', limited: false },
+      commands: [{ toolCallId: 'c-3', title: 'Write', kind: 'edit', input: { file_path: 'REQ001-Hotfix-demo.md' }, output: '', permission: false, turn: 1 }],
+      completion: { by: 'children-done', line: 'TASK1.1：🔶 进行中 → ✅ 已完成', verification: { ok: true, checks: {} } },
+      result: {
+        changed: [
+          { path: '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md', document: true, diff: { added: ['## HOTFIX2：列太窄', ''], removed: ['## 当前条目'] } },
+          { path: 'src/board/x.js', document: false },
+        ],
+        outside: ['src/board/x.js'],
+        ledger: true,
+        entries: [{ code: 'HOTFIX2', kind: 'hotfix', path: '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md', title: '列太窄' }],
+        check: { ok: true, lines: [] },
+      },
+      record: { kept: true, agentSessionId: 'agent-10', file: '/users/me/.codebuddy/projects/ws/agent-10.jsonl' },
+    },
+  });
+  const data = { ...SESSIONS, groups: { queued: [], running: [running], ended: [ended] }, counts: { queued: 0, running: 1, ended: 1 } };
+  const { view } = drawn({ filters: { session: 's-exec' }, sessions: data });
+  // The row of the session that runs states the step beside its stage; the row of the one that ended states when.
+  const rowOf = (id) => byTestid(view, 'session-row').find((row) => row.attrs['data-session'] === id);
+  assert.equal(textOf(allOf(rowOf('s-exec')).find((element) => element.attrs.class === 'session-stage')), '执行中 · 进行到第 2 步');
+  assert.match(textOf(allOf(rowOf('s-drafted')).find((element) => element.attrs.class === 'session-stage')), /^结束于 /);
+  // While it runs: the step it is at, the turns, the phase, and every tool in a row of its own — its name, what it was given and what it produced.
+  const detail = byTestid(view, 'session-detail')[0];
+  assert.equal(textOf(byTestid(detail, 'executing-step')[0]), '进行到第 2 步');
+  const rows = byTestid(detail, 'command-row');
+  assert.deepEqual(rows.map((row) => row.attrs['data-tool']), ['Write', 'Bash']);
+  assert.deepEqual(rows.map(textOf), ['Write{\n  "file_path": "x.md",\n  "content": "record"\n}written', 'Bash{\n  "command": "echo alpha-one"\n}alpha-one命令行请求过权限，已允许']);
+  const shown = textOf(detail);
+  for (const value of ['进度', '1 轮', '输出中', '执行过的命令与输出']) assert.ok(shown.includes(value), `the detail does not show ${value}`);
+  for (const value of ['产出', '结束后的完成核对', '对话记录', '记录的其余部分']) assert.equal(shown.includes(value), false, `the detail of a session that runs shows ${value} before there is any`);
+  // Once it ended: what the work left, the check of completion, the conversation record and what the agent said — and nothing of the record is left to "the rest".
+  const done = byTestid(drawn({ filters: { session: 's-drafted' }, sessions: data }).view, 'session-detail')[0];
+  assert.equal(textOf(byTestid(done, 'executing-step')[0]), '共做了 1 步');
+  // The blank line the document gained is not shown.
+  assert.deepEqual(byTestid(done, 'changed-file').map((file) => [file.attrs['data-document'], textOf(file)]), [['true', '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md+ ## HOTFIX2：列太窄− ## 当前条目'], ['false', 'src/board/x.js']]);
+  assert.deepEqual(byTestid(done, 'outside-files').map(textOf), ['src/board/x.js']);
+  assert.deepEqual(byTestid(done, 'added-entry').map((entry) => [entry.attrs['data-code'], textOf(entry)]), [['HOTFIX2', 'HOTFIX2 列太窄']]);
+  assert.equal(textOf(byTestid(done, 'record-kept')[0]), '记录文件保留：/users/me/.codebuddy/projects/ws/agent-10.jsonl');
+  const text = textOf(done);
+  for (const value of ['产出', '新追加的条目', '文档之外的变化', '结束后的完成核对', '下级都已完成：看板直接写入完成', 'TASK1.1：🔶 进行中 → ✅ 已完成', '对话记录', 'agent 的说明', '追加了 HOTFIX2', 'agent-10']) assert.ok(text.includes(value), `the detail does not show ${value}`);
+  assert.equal(text.includes('记录的其余部分'), false);
+  // The words come from the files of both languages.
+  const english = textOf(byTestid(drawn({ filters: { session: 's-exec' }, sessions: data, lang: 'en-US' }).view, 'session-detail')[0]);
+  for (const value of ['At step 2', 'Progress', '1 turns', 'answering']) assert.ok(english.includes(value), `the detail in English does not show ${value}`);
+});
+
 test('活动页：the entries in progress from outside the board are a group of their own — read only, by the session the work session names, the ones that name none last — and are not counted among the sessions', () => {
   const { view, calls } = drawn();
   const group = byTestid(view, 'outside-group')[0];

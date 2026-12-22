@@ -2,10 +2,12 @@
 // Copyright (c) 2026 asdm.ai
 // The sessions the board starts for an agent. A session is one request a person made on the page — an action on an entry —, from the click to its end: it waits in the queue, an agent assesses it or carries it out, a person confirms what needs confirming, the server commits the change through the command layer, verifies it and ends the session. The sessions are recorded in the table `session` of the tracking store; they lock their entry and the entries above and under it while they wait or run, and the assessments, the executions and the commits each have a limit of how many may run at once. A status action the board can carry out at once takes the fast lane and is no session. The work of the status actions is here too: what an agent is asked with the facts of the entry, how the server writes through the command layer and verifies it — the validation layer —, and the three ways out of a session that ended as refused.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, relative, sep } from 'node:path';
-import { ACTIONS, CONCLUSIONS, parseConclusion, proposalOf } from './actions.mjs';
-import { startAgent } from './agent.mjs';
+import { fileURLToPath } from 'node:url';
+import { ACTIONS, CONCLUSIONS, continuationOf, executionRequestOf, notReachedOf, parseConclusion, proposalOf } from './actions.mjs';
+import { isReading, noticeOf, startAgent } from './agent.mjs';
 import { check as checkCommand, titlesOf } from './cli-inspect.mjs';
 import { addDependency, listDependencies, readDependsLine, readPreconditionsHeading, wouldCircle } from './cli-dep.mjs';
 import { setStatusOf, statusNamed } from './cli-status.mjs';
@@ -17,7 +19,7 @@ import { storePath } from './paths.mjs';
 import { ancestorsOf, dependsOn, isBlocked, isReady, upstreamOf, waitingFor, WORK_KINDS } from './ready.mjs';
 import { SESSION_STAGES, SESSION_STATUSES, changeRow, getRow, insertRow, newGuid, nowIso, transaction } from './schema.mjs';
 import { STEP_STATUSES, decideSync, wordsOf } from './status.mjs';
-import { childrenOf, estimateOf, openChildren, openSessions, resolveEntry, workedTotalMs, HOUR_MS } from './tracking.mjs';
+import { childrenOf, estimateOf, openChildren, openSessions, openWork, recordEvent, resolveEntry, workedTotalMs, HOUR_MS } from './tracking.mjs';
 import { agentSettings } from './workspace.mjs';
 
 /** How a session ended: the action was carried out and verified; there was nothing to do any more; the agent advised against it; the entry changed again while the session ran; something failed — the agent, the commit or the verification —; it ran out of time; it was cancelled, by a person or with the board; or the board stopped while it ran. */
@@ -169,8 +171,10 @@ export function sessionView(db, row) {
 /**
  * Whether an action is still worth an agent by the rule of its definition:
  * an entry that was deleted is not, and a status action is not when the entry
- * has the status the action writes already. Everything else is — whether
- * there is something to align or to review is for the agent to find out.
+ * has the status the action writes already; there is nothing to execute on
+ * an entry that is completed or cancelled. Everything else is — whether
+ * there is something to align, to review or to draft is for the agent to
+ * find out.
  */
 export function stillNeeded(db, session) {
   const item = getRow(db, 'item', session.itemId);
@@ -179,6 +183,7 @@ export function stillNeeded(db, session) {
   // A status action that writes nothing — the review — has no status the entry could have already.
   const target = definition?.group === 'status' ? (definition.direct?.writes?.status ?? definition.agent?.writes?.status) : undefined;
   if (target !== undefined && item.status === target) return { needed: false, because: 'satisfied' };
+  if (session.action === 'execute' && (item.status === 'done' || item.status === 'cancelled')) return { needed: false, because: 'satisfied' };
   return { needed: true, because: null };
 }
 
@@ -337,8 +342,10 @@ export function commitStatus(workspace, { code, req, word, force = false, reason
  * ended — the board stopped while it waited or ran — ends as interrupted,
  * and nothing is carried on. Its entry is verified as it stands now, and the
  * result is kept with the session: whether the document and the store agree
- * on the entry, and what `check` reports for the workspace. The entries the
- * sessions locked are free from then on. Returns the sessions as they ended.
+ * on the entry, and what `check` reports for the workspace. A work session
+ * an agent held for the session — it executed or drafted — ends with it, so
+ * that the entry is not left claimed. The entries the sessions locked are
+ * free from then on. Returns the sessions as they ended.
  */
 export function interruptSessions(workspace, { check = checkCommand } = {}) {
   const { db, root } = workspace;
@@ -354,7 +361,7 @@ export function interruptSessions(workspace, { check = checkCommand } = {}) {
           status: 'ended',
           stage: null,
           ended_at: at,
-          detail: JSON.stringify({ ...session.detail, outcome: 'interrupted', interrupted: { at, stage: session.stage, verification: { entry: verifiedEntry(db, root, session.item_id), check: report } } }),
+          detail: JSON.stringify({ ...session.detail, outcome: 'interrupted', interrupted: { at, stage: session.stage, workSessionsClosed: closeWorkOf(db, session.item_id, session.id, at), verification: { entry: verifiedEntry(db, root, session.item_id), check: report } } }),
         }),
       ),
     ),
@@ -430,14 +437,14 @@ const becauseOf = (verdict) => (typeof verdict === 'object' && verdict !== null 
  *
  * - `needed(session)` says whether the action is still worth an agent when the turn of the session comes; by default an entry that was deleted and a status the entry has already make it unnecessary;
  * - `evaluate(session, { signal, snapshot, progress })` has an agent assess a status or a proposal action and returns `{ conclusion, reason, suggestion, proposal }` — the conclusion is one of `CONCLUSIONS` —, or `{ outcome: 'timeout' | 'failed', message }` when no conclusion was reached; what it notes with `progress(patch)` is kept until the next change of stage;
- * - `run(session, { signal, snapshot, progress })` has an agent carry an execution action out and returns `{ outcome, message }`;
+ * - `run(session, { signal, snapshot, progress, settle })` has an agent carry an execution action out and returns `{ outcome, message }`; what it notes with `progress(patch)` is told to the page at once and kept until the next change of stage, and what it states with `settle(patch)` is written into the record of the session when the session ended meanwhile — cancelled, for one — and is kept in memory otherwise;
  * - `commit(session, { signal })` writes the change through the command layer and returns what was written; an error it throws ends the session as failed, or as `error.sessionOutcome` when it states one;
  * - `verify(session, written)` checks what was written and returns `{ ok, ... }`;
- * - `onChange(session)` is told of every change of a session.
+ * - `onChange(session)` is told of every change of a session, and `onProgress(session)` of every progress a hook notes between two stages — in memory alone, nothing is written to the store for it.
  *
  * A session that waits or runs is written to the store when its stage changes and at no other time. The limits come from the `agent` group of the settings: how many assessments and how many executions run at once, and how many sessions may wait.
  */
-export function createSessions(workspace, { evaluate, run, commit, verify, needed, onChange, evaluateTimeoutMs, runTimeoutMs = null, cancelGraceMs = CANCEL_GRACE_MS } = {}) {
+export function createSessions(workspace, { evaluate, run, commit, verify, needed, onChange, onProgress, evaluateTimeoutMs, runTimeoutMs = null, cancelGraceMs = CANCEL_GRACE_MS } = {}) {
   const { db, root } = workspace;
   const text = TEXT[workspace.lang] ?? TEXT['zh-CN'];
   const settings = agentSettings(workspace);
@@ -453,6 +460,7 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
     verify: verify ?? (async () => ({ ok: true })),
     needed: needed ?? ((session) => stillNeeded(db, session)),
     onChange,
+    onProgress,
   };
   // The assessment of a session ends when its hook does not answer in time: the agent ends a turn on its own timeouts, so this only catches a hook that ignores them. An execution has no limit of the board — it reports its own progress.
   const timeouts = { eval: evaluateTimeoutMs ?? countOf(settings.noProgressTimeoutMs, 120000) + 5000, run: runTimeoutMs };
@@ -466,9 +474,9 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
   /** How many sessions hold a place of `kind` — `eval`, `run` or `commit`. */
   const placesOf = (kind) => [...running.values()].filter((work) => work.place === kind).length;
 
-  /** Takes a place for the session that leaves the queue; `cancelRequested` is set when its work is to stop. */
+  /** Takes a place for the session that leaves the queue; `cancelRequested` is set when its work is to stop. `agentSessionId` is the conversation of the agent process the work noted with `progress`, written to the store with the next change. */
   function enter(session, place) {
-    const work = { place, unit: place === 'run' ? unitOf(db, getRow(db, 'item', session.item_id)) : null, controller: new AbortController(), cancelRequested: false, clock: null, snapshot: null, progress: {} };
+    const work = { id: session.id, place, unit: place === 'run' ? unitOf(db, getRow(db, 'item', session.item_id)) : null, controller: new AbortController(), cancelRequested: false, clock: null, snapshot: null, progress: {}, agentSessionId: undefined };
     running.set(session.id, work);
     return work;
   }
@@ -509,9 +517,26 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
     const changes = { status, stage: ended ? null : stage, detail: JSON.stringify(detail) };
     if (ended) changes.ended_at = at;
     if (agentSessionId !== undefined) changes.agent_session_id = agentSessionId;
+    // The conversation of the agent process that the work of the session noted while it ran is the session's agent session from this change on.
+    else if (current.agent_session_id === null && running.get(id)?.agentSessionId !== undefined) changes.agent_session_id = running.get(id).agentSessionId;
     const stored = read(changeRow(db, 'session', id, changes));
     hooks.onChange?.(sessionView(db, stored));
     schedule();
+    return stored;
+  }
+
+  /**
+   * Records what the work of a session left behind in the record of a
+   * session that ended meanwhile — one that was cancelled while the agent
+   * worked, for one: the files it changed and the work session it closed
+   * belong in its record all the same. A session that did not end takes
+   * what its work notes with `progress`; nothing is written here then.
+   */
+  function settle(id, patch) {
+    const current = sessionOf(db, id);
+    if (current === undefined || current.status !== 'ended') return current;
+    const stored = read(changeRow(db, 'session', id, { detail: JSON.stringify({ ...current.detail, ...patch }) }));
+    hooks.onChange?.(sessionView(db, stored));
     return stored;
   }
 
@@ -581,8 +606,23 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
     return { outcome: OUTCOMES.includes(error?.sessionOutcome) ? error.sessionOutcome : 'failed', failure: error?.failure ?? { kind, message: error?.message ?? String(error) } };
   }
 
-  /** What the context of a hook lets it do: stop when the board asks, read what was assessed, and note progress that is kept until the next change of stage. */
-  const contextOf = (work) => ({ signal: work.controller.signal, snapshot: work.snapshot, progress: (patch) => Object.assign(work.progress, patch) });
+  /** The session a work is about as the page sees it while the work runs: the record of the store with what the work noted since the last change of stage. */
+  const liveView = (work) => {
+    const view = sessionView(db, sessionOf(db, work.id));
+    return view === undefined ? view : { ...view, detail: { ...view.detail, ...work.progress } };
+  };
+
+  /** What the context of a hook lets it do: stop when the board asks, read what was assessed, note progress — kept in memory until the next change of stage and told to the page at once —, and state what the work left behind for the record of a session that ended meanwhile. */
+  const contextOf = (work) => ({
+    signal: work.controller.signal,
+    snapshot: work.snapshot,
+    progress: (patch) => {
+      Object.assign(work.progress, patch);
+      if (typeof patch?.agentSessionId === 'string' && patch.agentSessionId !== '') work.agentSessionId = patch.agentSessionId;
+      hooks.onProgress?.(liveView(work));
+    },
+    settle: (patch) => settle(work.id, patch),
+  });
 
   /**
    * Has an agent do the work of a session that took its place — an
@@ -750,7 +790,15 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
     const session = rejected(id);
     if (lockersOf(db, session.item_id).length > 0) throw new SessionError(text.locked(id), { code: 'E_LOCKED' });
     const at = nowIso();
-    const detail = { ...session.detail, outcome: null, stages: [...(session.detail.stages ?? []), { stage: 'committing', at }], decision: { by: 'human', decision: 'force', reason, at }, snapshot: snapshotOf(db, root, session.item_id), forced: { at } };
+    const decision = { by: 'human', decision: 'force', reason, at };
+    // An execution is carried out by an agent, not committed by the server: the session goes back to the queue, and its work claims the entry with the reason — or takes the reason as the answer to what the agent asked.
+    if (ACTIONS[session.action]?.group === 'execution') {
+      const stored = read(changeRow(db, 'session', id, { status: 'queued', stage: 'waiting', ended_at: null, detail: JSON.stringify({ ...session.detail, outcome: null, stages: [...(session.detail.stages ?? []), { stage: 'waiting', at }], decision, forced: { at } }) }));
+      hooks.onChange?.(sessionView(db, stored));
+      schedule();
+      return sessionView(db, stored);
+    }
+    const detail = { ...session.detail, outcome: null, stages: [...(session.detail.stages ?? []), { stage: 'committing', at }], decision, snapshot: snapshotOf(db, root, session.item_id), forced: { at } };
     const stored = read(changeRow(db, 'session', id, { status: 'running', stage: 'committing', ended_at: null, detail: JSON.stringify(detail) }));
     hooks.onChange?.(sessionView(db, stored));
     schedule();
@@ -767,8 +815,9 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
      * another action or for a locked entry above or under it leads to the
      * session that locks it (`self`, `ancestor` or `descendant`); nothing is
      * queued twice. A request that names no known action or lacks an input
-     * the action needs, and one that names a requirement, is not well formed;
-     * one that names no entry states so; one that finds the queue full is
+     * the action needs, and one that names a requirement, is not well formed
+     * — `draft` alone takes a requirement: it drafts the Hotfix record of
+     * it; one that names no entry states so; one that finds the queue full is
      * refused. `via` names how the person asked for the action on the page —
      * `analyze` when they asked an agent to look at an entry that cannot be
      * started —, and is kept with the request. `direct`, when given, is the
@@ -791,7 +840,8 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
       } catch (error) {
         throw new SessionError(error.message, { exitCode: error.exitCode ?? 1, code: 'E_NO_ENTRY' });
       }
-      if (item.kind === 'req') throw new SessionError(text.notAnEntry, { exitCode: 2, code: 'E_INPUT' });
+      // An action is about an entry; the drafting of documents alone takes a requirement as well — the Hotfix record is the requirement's.
+      if (item.kind === 'req' && action !== 'draft') throw new SessionError(text.notAnEntry, { exitCode: 2, code: 'E_INPUT' });
       const lockers = lockersOf(db, item.id);
       if (lockers.length > 0) {
         const same = lockers.find(({ session }) => session.item_id === item.id && session.action === action);
@@ -884,6 +934,12 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
 
     /** The limits the sessions run under. */
     limits,
+
+    /** What the work of the sessions that run noted since their last change of stage, by session — in memory alone; the page shows it while the store keeps the record of the last change. */
+    live: () => new Map([...running.values()].filter((work) => Object.keys(work.progress).length > 0).map((work) => [work.id, { ...work.progress }])),
+
+    /** Records what the work of a session that ended meanwhile left behind in its record; a session that did not end takes nothing. */
+    settle,
 
     /** Stops the work of every session that runs: their hooks are told to stop and nothing is started any more. The sessions stay as the store holds them; the next start of the board records them as interrupted. */
     stop() {
@@ -1046,8 +1102,13 @@ export function assessmentOf(lang, { action, via = null, note = null, facts }) {
  *
  * `start` is the way an agent process is started, `env` the environment it
  * gets, and `check` and `git` are the commands the validation layer runs.
+ * `usage`, when given, is told of every turn with where the record of the
+ * conversation lies and that a status or proposal session keeps no record
+ * once the usage was read — the place the usage is read from; the table of
+ * the usage is made by a later task. `recordHome` is the home directory the
+ * record files are looked for under.
  */
-export function statusWork(workspace, { env = process.env, start = startAgent, check = checkCommand, git = gitChangesOf } = {}) {
+export function statusWork(workspace, { env = process.env, start = startAgent, check = checkCommand, git = gitChangesOf, usage = null, recordHome = homedir() } = {}) {
   const { db, root, lang } = workspace;
   const settings = agentSettings(workspace);
 
@@ -1197,7 +1258,7 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
    * reading only — answer one request, and ends it. A turn that did not end
    * well states how the session ends instead of the turn.
    */
-  async function ask(text, { signal, progress }) {
+  async function ask(text, { signal, progress, session }) {
     const agent = await start({ cwd: root, settings, readOnly: true, env });
     try {
       // A session that is cancelled or a board that stops ends the process; a turn that waits on it ends with it.
@@ -1207,6 +1268,8 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
       const { sessionId: conversation } = await agent.newSession();
       const turn = await agent.prompt(conversation, text);
       progress({ agentSessionId: conversation, model: turn.model, tools: turn.toolCalls.map(({ title, kind, status }) => ({ title, kind, status })) });
+      // The place the usage of the turn is read from: the record of the conversation, which a status or proposal session keeps no longer once the usage was read.
+      usage?.(session, { agentSessionId: conversation, requestId: turn.requestId, model: turn.model, recordFile: recordFileOf(root, conversation, { home: recordHome }), keep: false, turn: 1 });
       if (turn.stopReason !== 'end_turn') {
         const why = turn.timeout === 'no-progress' || turn.timeout === 'turn' ? 'timeout' : turn.stopReason === 'cancelled' ? 'cancelled' : 'other';
         return { outcome: why === 'timeout' ? 'timeout' : 'failed', message: `${ASKED[lang]?.notReached[why] ?? why}${turn.text ? `: ${turn.text.slice(0, 500)}` : ''}` };
@@ -1225,7 +1288,7 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
       const proposal = ACTIONS[session.action]?.group === 'proposal';
       const text = proposal ? proposalRequestOf(root, lang, { action: session.action, note: request.note, facts, current: listDependencies(workspace, { code: item.code }) }) : assessmentOf(lang, { action: session.action, via: request.via ?? null, note: request.note, facts });
       progress({ facts });
-      const answered = await ask(text, { signal, progress });
+      const answered = await ask(text, { signal, progress, session });
       if (answered.turn === undefined) return answered;
       const conclusion = parseConclusion(answered.turn.text);
       if (conclusion === null) return { text: answered.turn.text };
@@ -1402,4 +1465,379 @@ export function proposalRequestOf(root, lang, { action, note = null, facts, curr
     text.shape[action],
     ...text.rules[action].map((rule) => `- ${rule}`),
   ].join('\n');
+}
+
+// ---- The execution actions: what an agent is asked, how it works, and what follows its work
+
+/** Who brings about what an agent that executes writes — the claim of the entry, the work session, the completion —, and where it comes from: the agent, set to work from the page. */
+const FROM_EXECUTING = Object.freeze({ actor: 'agent', source: 'ui-agent' });
+
+/** How many turns an agent may take for one execution action before the board ends its work: a turn that changes nothing ends it earlier. */
+const MAX_TURNS = 8;
+
+/**
+ * Where the command line keeps the record of a conversation it saved: under
+ * the directory of the projects of the user, in the directory of the
+ * workspace — its real path, every separator turned into a dash —, in a file
+ * named after the identifier of the conversation. `null` when there is no
+ * such file: a command line that keeps no record — the fake agent of the
+ * tests —, or one that did not write it.
+ */
+export function recordFileOf(cwd, agentSessionId, { home = homedir() } = {}) {
+  if (typeof agentSessionId !== 'string' || agentSessionId === '') return null;
+  let dir;
+  try {
+    dir = join(home, '.codebuddy', 'projects', realpathSync(cwd).split(sep).filter((part) => part !== '').join('-'));
+  } catch {
+    return null;
+  }
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return null;
+  }
+  const name = names.find((candidate) => candidate.startsWith(agentSessionId) && candidate.endsWith('.jsonl'));
+  return name === undefined ? null : join(dir, name);
+}
+
+/** Ends the work sessions of an entry that belong to the session `sessionId` — the ones an agent that executed or drafted held — at `at`; a work session someone else opened stays open. Returns how many ended. */
+function closeWorkOf(db, itemId, sessionId, at = nowIso()) {
+  const open = openSessions(db, itemId).filter((work) => work.session_id === sessionId);
+  for (const work of open) changeRow(db, 'work_log', work.id, { ended_at: at < work.started_at ? work.started_at : at });
+  return open.length;
+}
+
+/** The documents of the suite an entry lies in — its Plan, its Solution, the documents of its features and of its drafts and its Hotfix record —, as paths relative to the root of the workspace; none when the suite cannot be read. */
+function suitePathsOf(db, root, item) {
+  const requirement = item.kind === 'req' ? item : getRow(db, 'item', item.root_id);
+  if (requirement === undefined) return [];
+  try {
+    const suite = scanSuite(join(root, requirement.path));
+    const files = [suite.files.plan, suite.files.solution, ...suite.files.features, ...suite.files.drafts, suite.files.hotfix];
+    return [...new Set(files.filter((file) => file !== null).map((file) => storePath(root, join(requirement.path, file))))];
+  } catch {
+    return [];
+  }
+}
+
+/** The text of a document of the workspace, or `null` when it cannot be read. */
+function textOf(root, path) {
+  try {
+    return readFileSync(join(root, path), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** The lines a document gained and lost between two of its texts: those of the later text that were not in the earlier one, and those of the earlier one that are not in the later — counted, not placed. */
+function linesBetween(before, after) {
+  const counts = (text) => {
+    const counted = new Map();
+    for (const line of text.split('\n')) counted.set(line, (counted.get(line) ?? 0) + 1);
+    return counted;
+  };
+  const had = counts(before);
+  const has = counts(after);
+  const added = [];
+  const removed = [];
+  for (const [line, number] of has) for (let index = had.get(line) ?? 0; index < number; index += 1) added.push(line);
+  for (const [line, number] of had) for (let index = has.get(line) ?? 0; index < number; index += 1) removed.push(line);
+  return { added, removed };
+}
+
+/**
+ * The work of the board for the execution actions — the `run` hook the
+ * sessions of the board run with unless a test puts its own in its place.
+ * An agent process carries the action out itself: it is started with the
+ * settings of the workspace, with every tool and the permissions bypassed,
+ * and its conversation is kept; the commands it runs record the session of
+ * the board through the environment the process gets.
+ *
+ * - `execute` claims the entry first — through the command layer, with the
+ *   agent as the actor and the session in the event, which opens the work
+ *   session of the agent —; a rule of the command that refuses the claim ends
+ *   the session as refused, so that a person can carry it through with a
+ *   reason. Then the agent is asked to go on from the first step that is not
+ *   completed; a turn that changed nothing ends its work. Once it ended, the
+ *   work session is closed and the board goes through the action `complete`
+ *   once: an entry whose entries under it are completed is completed at
+ *   once, otherwise the agent assesses whether it can be, and the board
+ *   writes it when it can — what it concluded stays with the session when it
+ *   cannot;
+ * - `draft` opens a work session for the agent — no status is written — and
+ *   has it draft what its target names: the Hotfix record of a requirement,
+ *   or the tasks and the steps of a feature. What it wrote is adopted by a
+ *   run of sync and checked.
+ *
+ * In either case the agent is asked again while its turn changed something,
+ * up to `maxTurns` turns; what it did is told to the page as it happens. When
+ * its work ends — by the agent, by a timeout, by a cancellation or by a
+ * failure — the process is ended, the work session is closed, the files that
+ * changed are listed with the difference of the documents among them, and
+ * `check` reports on the workspace: a problem it finds ends the session as
+ * failed and needs a person. The conversation record the command line kept
+ * is kept for good — its location is stated with the session —, and
+ * `usage`, when given, is told of every turn for the usage to be read: the
+ * table of the usage is made by a later task, this is the place it is read
+ * from — with `keep`, whether the session keeps the record: an execution
+ * does. `env` is the environment the process gets, `start` the way it is
+ * started, `check` and `git` the commands the validation layer runs, and
+ * `recordHome` the home directory the record files are looked for under.
+ */
+/**
+ * Follows what an agent that executes does, from the notifications of the
+ * command line: the commands it ran — every tool call that changes
+ * something, with its title, its input and the end of what it produced —,
+ * how many steps it took, the phase it is in and what it said. A tool call
+ * the command line only announced — the name of the tool alone — is no
+ * command yet: it becomes one when the command line states the call in
+ * full, and one that only reads never becomes one. `onChange` is told
+ * whenever anything of it changed. Returns the state and the function the
+ * notifications are given to.
+ */
+export function followExecution(onChange) {
+  const state = { step: 0, turns: 0, phase: null, text: '', limited: false, commands: [] };
+  const follow = (message) => {
+    const notice = noticeOf(message);
+    if (notice === null) return;
+    if (notice.type === 'phase') {
+      if (notice.phase !== state.phase) {
+        state.phase = notice.phase;
+        onChange();
+      }
+      return;
+    }
+    if (notice.type === 'tool_call_update') {
+      // What the tool produced comes with the update that ends its call; the standard output and the exit code of a command are stated in the response the command line keeps for itself.
+      const entry = state.commands.find((command) => command.toolCallId === notice.toolCallId);
+      if (entry === undefined) return;
+      let changed = false;
+      if (notice.input !== null && notice.input !== undefined && Object.keys(notice.input).length > 0) entry.input = notice.input;
+      if (notice.output !== '') {
+        entry.output += notice.output;
+        changed = true;
+      }
+      if (notice.response !== null && typeof notice.response === 'object') {
+        if (typeof notice.response.stdout === 'string' && notice.response.stdout !== '') entry.output += notice.response.stdout;
+        if (typeof notice.response.stderr === 'string' && notice.response.stderr !== '') entry.output += notice.response.stderr;
+        if (notice.response.exitCode !== undefined) entry.exitCode = notice.response.exitCode;
+        changed = true;
+      }
+      if (notice.status !== null) entry.status = notice.status;
+      if (changed) onChange();
+      return;
+    }
+    const call = notice.toolCall;
+    // An announcement is no command yet: the command line states the call in full once its arguments are in.
+    if (!call.complete && call.kind === 'other' && (call.input === null || typeof call.input !== 'object' || Object.keys(call.input).length === 0)) return;
+    // A tool that only reads is no step of the work.
+    if (isReading(call.kind, call.title ?? call.name)) return;
+    const entry = state.commands.find((command) => command.toolCallId === call.toolCallId);
+    const stated = { title: call.title, kind: call.kind, status: call.status, input: call.input };
+    if (entry === undefined) {
+      state.commands.push({ toolCallId: call.toolCallId, ...stated, turn: state.turns + 1, output: '', permission: false });
+      state.step += 1;
+    } else Object.assign(entry, stated);
+    onChange();
+  };
+  return { state, follow };
+}
+
+export function executionWork(workspace, { env = process.env, start = startAgent, check = checkCommand, git = gitChangesOf, usage = null, recordHome = homedir(), maxTurns = MAX_TURNS } = {}) {
+  const { db, root, lang } = workspace;
+  const settings = agentSettings(workspace);
+  // An execution takes as long as the agent keeps making progress: a turn of it is not held to the limit of a turn of an assessment.
+  const turnTimeoutMs = countOf(settings.runTurnTimeoutMs, 30 * 60 * 1000);
+  // How the commands of the skill are run by the agent: the script of the skill the board itself runs from.
+  const command = `node ${fileURLToPath(new URL('../../asdm-backlogs.mjs', import.meta.url))}`;
+  const asked = ASKED[lang] ?? ASKED['zh-CN'];
+
+  /** What the request of an execution names: the entry with its title, its kind and its document; for the drafting of a Hotfix record the requirement and its record — `null` when there is none yet. */
+  function targetOf(session, item) {
+    const facts = factsOf(db, root, item, { action: session.action, titles: titlesOf(workspace.paths, root) });
+    if (session.action !== 'draft' || item.kind !== 'req') return { ...facts, kindWord: asked.kinds[item.kind] ?? item.kind };
+    const requirement = getRow(db, 'item', item.root_id);
+    let record = null;
+    try {
+      record = scanSuite(join(root, requirement.path)).files.hotfix;
+    } catch {
+      // A suite that cannot be read states no record; the agent is told to create it.
+    }
+    return { ...facts, kind: 'req', path: record === null ? null : storePath(root, join(requirement.path, record)) };
+  }
+
+  /** The codes of the entries of the requirement of an item, for the entries a draft added to be told apart. */
+  const codesUnder = (item) => new Set(db.prepare('SELECT code FROM item WHERE root_id = ? AND deleted_at IS NULL').all(item.root_id ?? item.id).map((row) => row.code));
+
+  /**
+   * What the work of an agent left in the workspace: the files that changed —
+   * a document by its text before and after, with the lines it gained and
+   * lost; any other file as Git sees it changed since `seen` —, the ones
+   * that are neither documents nor the ledger, the entries the documents
+   * gained, and what `check` reports.
+   */
+  function leftOf(item, seen, texts, codesBefore, report) {
+    const after = git(workspace);
+    // Git names the paths from the root of its repository; the files of the workspace are named from its root — the real path, as Git names it.
+    const real = seen === null || after === null ? null : realpathSync(root);
+    const fresh = seen === null || after === null ? [] : after.changed.filter((path) => !seen.changed.includes(path)).map((path) => storePath(real, join(after.top, path)));
+    const documents = new Set(texts.map((text) => text.path));
+    const backlogs = `${storePath(root, workspace.paths.backlogs)}/`;
+    const ledger = storePath(root, workspace.paths.ledger);
+    // A document the agent changed is told by its text — it may have been changed before the session already, which Git states as one change —; any other file by Git alone.
+    const paths = [...new Set([...fresh, ...texts.filter((text) => textOf(root, text.path) !== text.text).map((text) => text.path)])];
+    const changed = paths.map((path) => {
+      const document = documents.has(path) || path.startsWith(backlogs);
+      const before = texts.find((text) => text.path === path)?.text ?? null;
+      const now = document && before !== null ? textOf(root, path) : null;
+      return { path, document, ...(now === null ? {} : { diff: linesBetween(before, now) }) };
+    });
+    const titles = titlesOf(workspace.paths, root);
+    // The entries the documents gained — a Hotfix entry a draft wrote, for example.
+    const entries = db
+      .prepare('SELECT * FROM item WHERE root_id = ? AND deleted_at IS NULL')
+      .all(item.root_id ?? item.id)
+      .filter((row) => !codesBefore.has(row.code))
+      .sort((one, other) => compareCodes(one.code, other.code))
+      .map((row) => ({ code: row.code, kind: row.kind, path: row.path, title: titles.get(`${row.path}|${row.code}`) ?? null }));
+    return {
+      changed,
+      outside: fresh.filter((path) => !changed.some((file) => file.document) && path !== ledger),
+      ledger: fresh.includes(ledger),
+      entries,
+      check: { ok: report.ok, lines: report.lines, ...(report.error ? { error: report.error } : {}) },
+      ...(seen === null || after === null ? { git: 'not a Git repository' } : {}),
+    };
+  }
+
+  async function run(session, { signal, progress, settle }) {
+    const item = getRow(db, 'item', session.itemId);
+    const request = session.detail.request ?? {};
+    const decision = session.detail.decision ?? null;
+    const forced = decision?.decision === 'force';
+    const executing = session.action === 'execute';
+    const req = item.kind === 'req' ? undefined : getRow(db, 'item', item.root_id)?.code;
+    const seen = git(workspace);
+    const paths = suitePathsOf(db, root, item);
+    const texts = paths.map((path) => ({ path, text: textOf(root, path) })).filter((text) => text.text !== null);
+    const codesBefore = codesUnder(item);
+    // What the agent did: told to the page as it happens and kept in the record of the session with its next change.
+    const tell = () => progress({ commands: state.commands, execution: { step: state.step, turns: state.turns, phase: state.phase, text: state.text, limited: state.limited } });
+    const { state, follow } = followExecution(tell);
+    const ending = { outcome: 'success', message: null, failure: null };
+    let agent = null;
+    let conversation = null;
+    let report = null;
+    try {
+      if (executing) {
+        try {
+          setStatusOf(workspace, { code: item.code, req, word: 'doing', force: forced, reason: forced ? decision.reason : undefined, ...FROM_EXECUTING, sessionId: session.id });
+        } catch (error) {
+          if (!(error instanceof CommandError) || error.exitCode === 2) throw error;
+          // The rule of the command refused the claim — the entry is claimed by someone else, for example: the session ends as refused with what the rule stated, and a person can carry it through with a reason.
+          const open = openSessions(db, item.id)[0];
+          progress({ conclusion: { conclusion: 'do_not_execute', reason: error.message, suggestion: '', proposal: null, at: nowIso() }, claim: { refused: true, forced, by: open ? { since: open.started_at, actor: open.actor, source: open.source, sessionId: open.session_id } : null } });
+          return { outcome: 'rejected', message: error.message };
+        }
+        progress({ claim: { refused: false, forced } });
+      } else {
+        // A draft writes no status; the work session of the agent opens all the same, so that the hours on the entry are the agent's.
+        openWork(db, item.id, { ...FROM_EXECUTING, sessionId: session.id });
+        recordEvent(db, { itemId: item.id, kind: 'work', ...FROM_EXECUTING, sessionId: session.id });
+      }
+      // The process gets the session in its environment: every command the agent runs itself records it.
+      agent = await start({ cwd: root, settings, readOnly: false, keepSession: true, sessionId: session.id, env, onUpdate: follow });
+      // A session that is cancelled or a board that stops ends the process; a turn that waits on it ends with it.
+      signal?.addEventListener('abort', () => agent.end().catch(() => {}), { once: true });
+      if (signal?.aborted) throw Object.assign(new Error('the work of the session was told to stop'), { stopped: true });
+      await agent.initialize();
+      ({ sessionId: conversation } = await agent.newSession());
+      progress({ agentSessionId: conversation });
+      tell();
+      /** Asks one turn and tells of it for the usage to be read; the record of the conversation is kept. */
+      const ask = async (text) => {
+        const turn = await agent.prompt(conversation, text, { turnTimeoutMs });
+        usage?.(sessionView(db, sessionOf(db, session.id)), { agentSessionId: conversation, requestId: turn.requestId, model: turn.model, recordFile: recordFileOf(root, conversation, { home: recordHome }), keep: true, turn: state.turns + 1 });
+        return turn;
+      };
+      let text = executionRequestOf(lang, { action: session.action, facts: targetOf(session, item), note: request.note, answer: forced ? decision.reason : null, command });
+      for (let turn = 1; ; turn += 1) {
+        const result = await ask(text);
+        state.turns = turn;
+        state.text = result.text;
+        for (const command of result.commands) Object.assign(state.commands.find((entry) => entry.toolCallId === command.toolCallId) ?? {}, { output: command.output, permission: command.permission });
+        tell();
+        if (result.stopReason !== 'end_turn') {
+          const why = result.timeout !== null ? 'timeout' : result.stopReason === 'cancelled' ? 'cancelled' : 'other';
+          ending.outcome = why === 'timeout' ? 'timeout' : 'failed';
+          ending.message = `${notReachedOf(lang, why)}${result.text ? `: ${result.text.slice(0, 500)}` : ''}`;
+          break;
+        }
+        // A turn that changed nothing — the agent only read and said — means it had nothing more to do, or waits for a person.
+        if (turn >= maxTurns) {
+          state.limited = true;
+          break;
+        }
+        if (result.toolCalls.every((call) => isReading(call.kind))) break;
+        text = continuationOf(lang);
+      }
+      if (executing && ending.outcome === 'success') progress({ completion: await complete(session, item, req, ask) });
+    } catch (error) {
+      // A session that was cancelled, or a board that stopped, ends as the engine records it; everything else is a failure of the agent.
+      if (error?.stopped !== true && !signal?.aborted) {
+        ending.outcome = 'failed';
+        ending.message = error?.message ?? String(error);
+      }
+    } finally {
+      if (agent !== null) await agent.end().catch(() => {});
+      const at = nowIso();
+      const workSessionsClosed = closeWorkOf(db, item.id, session.id, at);
+      if (workSessionsClosed > 0) recordEvent(db, { itemId: item.id, kind: 'work', at, ...FROM_EXECUTING, sessionId: session.id });
+      // The workspace is kept in step with what the agent wrote, and checked.
+      syncWorkspace(workspace);
+      report = checkedWorkspace(workspace, check);
+      const left = { commands: state.commands, execution: { step: state.step, turns: state.turns, phase: state.phase, text: state.text, limited: state.limited }, workSessionsClosed, result: leftOf(item, seen, texts, codesBefore, report), record: { kept: true, agentSessionId: conversation, file: conversation === null ? null : recordFileOf(root, conversation, { home: recordHome }) } };
+      // A session that ended meanwhile — cancelled while the agent worked — takes what the work left into its record here.
+      progress(left);
+      settle(left);
+    }
+    if (ending.outcome === 'success' && !report.ok) ending.failure = { kind: 'verification', message: 'check reported a problem after the agent worked', lines: report.lines };
+    if (ending.failure !== null) throw Object.assign(new Error(ending.failure.message), { sessionOutcome: 'failed', failure: ending.failure });
+    return { outcome: ending.outcome, ...(ending.message === null ? {} : { message: ending.message }) };
+  }
+
+  /**
+   * Goes through the action `complete` once for the entry an agent executed,
+   * after its work: an entry completed already — by the agent's own command
+   * — is left as it is; one whose entries under it are all completed or
+   * cancelled is completed at once through the command layer — the case the
+   * board carries out without an agent —; otherwise the agent assesses
+   * whether it can be completed, and the board writes it when it concludes so
+   * and the rule of the command allows it. Whatever it concluded stays with
+   * the session when nothing was written.
+   */
+  async function complete(session, item, req, ask) {
+    const now = () => getRow(db, 'item', item.id);
+    if (['done', 'cancelled'].includes(now().status)) return { by: 'agent', status: now().status };
+    const write = (by) => {
+      const written = commitStatus(workspace, { code: item.code, req, word: 'done', ...FROM_EXECUTING, sessionId: session.id, documents: suitePathsOf(db, root, item), before: git(workspace), check, git });
+      return { by, line: written.line, changed: written.changed, verification: written.verification };
+    };
+    syncWorkspace(workspace);
+    if (directCase(ACTIONS.complete, db, now())) return write('children-done');
+    const facts = factsOf(db, root, now(), { action: 'complete', titles: titlesOf(workspace.paths, root) });
+    const turn = await ask(assessmentOf(lang, { action: 'complete', note: null, facts }));
+    const conclusion = parseConclusion(turn.text);
+    if (conclusion === null) return { by: 'agent', conclusion: null, text: turn.text.slice(0, 500) };
+    if (conclusion.conclusion !== 'execute') return { by: 'agent', ...conclusion };
+    try {
+      return write('assessed');
+    } catch (error) {
+      if (!(error instanceof CommandError) || error.exitCode === 2) throw error;
+      return { by: 'agent', ...conclusion, refused: error.message };
+    }
+  }
+
+  return { run };
 }

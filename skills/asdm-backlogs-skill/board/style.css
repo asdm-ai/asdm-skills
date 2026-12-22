@@ -3036,6 +3036,59 @@ input[type='checkbox'] {
   font-size: 12px;
 }
 
+/* A tool an agent that executes called: its name, what it was given and the end of what it produced — one row for each */
+.session-command-row {
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.session-command-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* The step an agent that executes is at */
+.session-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.session-step svg {
+  width: 14px;
+  height: 14px;
+  color: var(--text-2);
+}
+
+/* What an agent said, and a note on the record of a session */
+.session-text,
+.session-note {
+  margin: 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The lines a document gained and lost */
+.diff-lines {
+  margin: 2px 0 6px;
+  padding-left: 20px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff-lines.is-added li {
+  color: var(--done);
+}
+
+.diff-lines.is-removed li {
+  color: var(--text-2);
+}
+
 /* The entries started outside the board: a group of its own at the foot of the list, by the session the work session names */
 .outside-group {
   padding: 4px 0 16px;

@@ -33,6 +33,8 @@ const ERROR_TAIL = 500;
 /** The variables of the environment that belong to an agent the IDE started itself: the process the board starts must not see them, or it takes itself for a part of the IDE. */
 const IDE_VARIABLES = new Set(['CODEBUDDY_IDE_SESSION', 'CODEBUDDY_NODE_BIN', 'CODEBUDDY_NODE_RUN_AS_NODE', 'CODEBUDDY_CLI_CAPABILITIES']);
 const IDE_PREFIX = 'AGENT_HARNESS_';
+/** The variables of the environment that name a session or who brings a change about: those of the session of the IDE the board itself may run in, which an agent the board starts must not record; the board states the session of an execution itself with `sessionId`. */
+const SESSION_VARIABLES = new Set(['CODEBUDDY_SESSION_ID', 'ASDM_ACTOR', 'ASDM_SOURCE']);
 
 /** An error of the agent command line; `code` names the kind — `E_SETTINGS` when the settings do not state a command line, `ENOENT` when the command was not found, `E_HANDSHAKE` when it did not answer the handshake, `E_ENDED` when something was asked of a process that ended, `E_AGENT_END` when a process could not be ended. */
 export class AgentError extends Error {
@@ -44,13 +46,21 @@ export class AgentError extends Error {
   }
 }
 
-/** The environment for the agent command line: the one of the board without the variables that belong to an agent of the IDE. */
-export function agentEnvironment(env = process.env) {
+/**
+ * The environment for the agent command line: the one of the board without
+ * the variables that belong to an agent of the IDE and without those that
+ * name a session. With `sessionId` — for an agent that executes — the three
+ * variables are stated through which every command the agent runs itself
+ * records the session of the board: the identifier of the session, the agent
+ * as the actor and the page as the source.
+ */
+export function agentEnvironment(env = process.env, { sessionId = null } = {}) {
   const clean = {};
   for (const [name, value] of Object.entries(env)) {
-    if (IDE_VARIABLES.has(name) || name.startsWith(IDE_PREFIX)) continue;
+    if (IDE_VARIABLES.has(name) || name.startsWith(IDE_PREFIX) || SESSION_VARIABLES.has(name)) continue;
     clean[name] = value;
   }
+  if (sessionId !== null) Object.assign(clean, { CODEBUDDY_SESSION_ID: sessionId, ASDM_ACTOR: 'agent', ASDM_SOURCE: 'ui-agent' });
   return clean;
 }
 
@@ -74,6 +84,43 @@ export function agentArgs(settings, { readOnly = false, keepSession = false } = 
 function tailOf(text) {
   const trimmed = (text ?? '').trim();
   return trimmed.length > ERROR_TAIL ? `…${trimmed.slice(-ERROR_TAIL)}` : trimmed;
+}
+
+/** The tools that only read — a document, or a search for one — named as the command line names them; a command line that states no kind of a tool is asked by name. */
+const READING_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
+
+/** Whether a tool call only reads — one that reads a document or searches for one: it changes nothing and is not a step of the work. `kind` decides when the command line states one; otherwise the name of the tool does. */
+export const isReading = (kind, title = null) => kind === 'read' || kind === 'search' || ((kind === null || kind === 'other') && READING_TOOLS.has(String(title).split(/[ (:]/)[0]));
+
+/**
+ * What a notification of the command line says about the progress of a turn,
+ * for a caller that follows the turn while it runs — the board shows what an
+ * agent that executes does as it does it: a tool call that started — with
+ * its identifier, its title, its kind and its input —, an update of a tool
+ * call — its status and the output it produced so far — or a phase of the
+ * agent; `null` for every other message. The keys the command line keeps for
+ * itself are looked for as `Turn.receive` looks for them.
+ */
+export function noticeOf(message) {
+  const { update } = message?.params ?? {};
+  if (message?.method !== 'session/update' || update === null || typeof update !== 'object') return null;
+  const meta = ownKeys(message, update);
+  if (update.sessionUpdate === 'tool_call') {
+    // The command line announces a tool call first — its name alone, with no kind and no input —, and states the call in full once the arguments streamed in: the title, the kind, the input, and `complete`.
+    return { type: 'tool_call', toolCall: { toolCallId: update.toolCallId, title: update.title ?? null, kind: update.kind ?? null, status: update.status ?? null, input: update.rawInput ?? null, name: meta['codebuddy.ai/toolName'] ?? null, complete: meta['codebuddy.ai/toolArgumentsComplete'] === true } };
+  }
+  if (update.sessionUpdate === 'tool_call_update') {
+    // While the arguments stream in, the content of an update is a piece of the arguments, not what the tool produced; the output comes with the update that ends the call — as text content, or as the raw response the command line keeps for itself (the standard output and the exit code of a command, for example).
+    const ended = update.status === 'completed' || update.status === 'failed';
+    let output = '';
+    for (const content of update.content ?? []) if (content?.content?.type === 'text') output += content.content.text ?? '';
+    return { type: 'tool_call_update', toolCallId: update.toolCallId, status: update.status ?? null, input: update.rawInput ?? null, output: ended ? output : '', response: ended ? (meta['codebuddy.ai/rawResponse'] ?? null) : null };
+  }
+  if (update.sessionUpdate === 'session_info_update') {
+    const phase = meta['codebuddy.ai/agentPhase']?.phase;
+    return phase === undefined ? null : { type: 'phase', phase };
+  }
+  return null;
 }
 
 /**
@@ -372,7 +419,8 @@ class Turn {
       const call = this.toolCalls.get(update.toolCallId);
       if (call !== undefined && update.status !== undefined) call.status = update.status;
       const command = this.commands.get(update.toolCallId);
-      if (command !== undefined) {
+      // What a tool produced comes with the update that ends its call; the content of an update before that is a piece of its arguments.
+      if (command !== undefined && (update.status === 'completed' || update.status === 'failed')) {
         for (const content of update.content ?? []) {
           if (content?.content?.type === 'text') command.output += content.content.text ?? '';
         }
@@ -435,9 +483,11 @@ class Turn {
  * error that says so. `handshakeTimeoutMs` is how long the handshake may
  * take; the board takes the default of half a minute. `onUpdate` is told
  * of every notification the command line sends, as it came — for a caller
- * that looks at what the command line sends.
+ * that looks at what the command line sends. `sessionId` names the session
+ * of the board an agent that executes belongs to: the process gets it in its
+ * environment, so that the commands it runs itself record the session.
  */
-export async function startAgent({ cwd, settings, readOnly = false, keepSession = false, handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS, env = process.env, onUpdate = null } = {}) {
+export async function startAgent({ cwd, settings, readOnly = false, keepSession = false, sessionId = null, handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS, env = process.env, onUpdate = null } = {}) {
   const merged = { ...AGENT_DEFAULTS, ...settings };
   if (typeof merged.command !== 'string' || merged.command === '') throw new AgentError('the agent command line is named by the setting "command"', { code: 'E_SETTINGS' });
   let dir;
@@ -449,7 +499,7 @@ export async function startAgent({ cwd, settings, readOnly = false, keepSession 
   const args = agentArgs(merged, { readOnly, keepSession });
   const command = merged.command;
   // The process leads a group of its own, so that everything it starts can be ended as a group.
-  const child = spawn(command, args, { cwd: dir, env: agentEnvironment(env), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  const child = spawn(command, args, { cwd: dir, env: agentEnvironment(env, { sessionId }), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   await new Promise((resolve, reject) => {
     child.once('spawn', resolve);
     child.once('error', () => reject(new AgentError(`the agent command line "${command}" was not found`, { code: 'ENOENT' })));

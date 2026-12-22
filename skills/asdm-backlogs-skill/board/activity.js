@@ -90,7 +90,7 @@ export function emptyData() {
 }
 
 /** The keys of the record of a session that the detail shows under a heading of their own; the rest of the record is shown as it is. */
-const KNOWN = ['request', 'stages', 'conclusion', 'decision', 'failure', 'interrupted', 'verification', 'commands', 'diff', 'usage', 'outcome'];
+const KNOWN = ['request', 'stages', 'conclusion', 'decision', 'failure', 'interrupted', 'verification', 'commands', 'diff', 'usage', 'outcome', 'claim', 'execution', 'completion', 'result', 'record'];
 
 /**
  * Makes the activity center with what the page gives it. `state` is the state
@@ -214,6 +214,8 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
     // A session that ended takes no ticks any more.
     if (session.status === 'ended') chosen.delete(session.id);
     const stage = session.status === 'ended' ? t('endedAtText', { time: timeText(session.endedAt) }) : session.status === 'queued' ? t('queuePosition', { position }) : word(`stages.${session.stage}`, session.stage ?? '');
+    // An agent that executes states the step it is at beside its stage.
+    const step = session.status === 'running' && session.stage === 'executing' && session.detail?.execution?.step > 0 ? ` · ${t('executingStep', { step: session.detail.execution.step })}` : '';
     const choose = (event) => {
       event.stopPropagation();
       select(session.id);
@@ -229,7 +231,7 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
         entryLink({ code: session.code, title: found?.entry?.title ?? null, itemId: session.itemId }),
         h('span', { class: 'session-time' }, t('startedAt', { time: timeText(session.startedAt) })),
         h('span', { class: 'session-elapsed' }, elapsed(session)),
-        h('span', { class: `session-stage${session.attention ? ' is-attention' : ''}` }, session.attention ? svgIcon(ICONS.warning) : null, stage),
+        h('span', { class: `session-stage${session.attention ? ' is-attention' : ''}` }, session.attention ? svgIcon(ICONS.warning) : null, `${stage}${step}`),
       ),
       session.batchId ? h('span', { class: 'session-batch' }, session.batchId) : null,
       cancellable(session) ? h('button', { type: 'button', class: 'link', 'data-testid': 'cancel-session', 'data-session': session.id, onclick: (event) => { event.stopPropagation(); cancel(session); } }, t('cancel')) : null,
@@ -368,16 +370,71 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
 
   /** A command that ran, with the end of its output and how it ended; a record of another shape is shown as it is. */
   function commandOf(command) {
-    if (command === null || typeof command !== 'object' || typeof command.output !== 'string') return h('li', {}, json(command));
+    if (command === null || typeof command !== 'object') return h('li', {}, json(command));
+    // A tool an agent that executes called: its name, what it was given, the end of what it produced — one row for each.
+    if (typeof command.title === 'string' || typeof command.toolCallId === 'string') {
+      return h('li', { class: 'session-command-row', 'data-testid': 'command-row', 'data-tool': typeof command.title === 'string' ? command.title : undefined }, h('code', { class: 'session-command' }, typeof command.title === 'string' ? command.title : json(command)), command.input !== undefined && command.input !== null ? h('pre', { class: 'session-json' }, typeof command.input === 'string' ? command.input : json(command.input)) : null, command.output ? h('pre', { class: 'session-json' }, outputText(command.output)) : null, command.permission ? h('p', { class: 'session-command-exit' }, t('commandPermission')) : null, command.exitCode !== undefined && command.exitCode !== null ? h('p', { class: 'session-command-exit' }, t('commandExit', { code: command.exitCode })) : null);
+    }
     return h('li', {}, h('code', { class: 'session-command' }, String(command.command ?? json(command))), h('pre', { class: 'session-json' }, outputText(command.output)), command.exitCode !== undefined && command.exitCode !== null ? h('p', { class: 'session-command-exit' }, t('commandExit', { code: command.exitCode })) : null);
   }
 
   /**
+   * The progress of an agent that executes: the step it is at — told as it
+   * changes while the session runs — and how many turns it took so far, or
+   * in all; a record of another shape is shown as it is.
+   */
+  function progressOf(execution, running) {
+    if (execution === null || typeof execution !== 'object') return json(execution);
+    return [
+      h('p', { class: 'session-step', 'data-testid': 'executing-step' }, svgIcon(ICONS.play), t(running ? 'executingAt' : 'stepsTaken', { step: execution.step ?? 0 })),
+      pairs([[t('turnsTaken'), t('turnsCount', { turns: execution.turns ?? 0 })], [t('agentPhase'), running && execution.phase ? word(`phases.${execution.phase}`, execution.phase) : null], [t('turnLimit'), execution.limited ? t('turnLimitReached') : null]]),
+    ];
+  }
+
+  /**
+   * What the work of an agent left in the workspace: the files that changed
+   * — the documents with the lines they gained and lost —, what changed
+   * outside the documents, the entries the documents gained, and what `check`
+   * reports; a record of another shape is shown as it is.
+   */
+  function resultOf(result) {
+    if (result === null || typeof result !== 'object' || !Array.isArray(result.changed)) return json(result);
+    // A line that is blank — the empty lines a document gains between its paragraphs — is not worth a row.
+    const lines = (texts, mark, tone) => (texts.length === 0 ? null : h('ul', { class: `diff-lines is-${tone}` }, texts.filter((text) => text.trim() !== '').map((text) => h('li', {}, `${mark} ${text}`))));
+    const file = (entry) => h('li', { class: 'diff-item', 'data-testid': 'changed-file', 'data-document': entry?.document === true ? 'true' : 'false' }, h('code', {}, entry?.path ?? json(entry)), entry?.diff ? [lines(entry.diff.added ?? [], '+', 'added'), lines(entry.diff.removed ?? [], '−', 'removed')] : null);
+    return [
+      h('ul', { class: 'diff-list', 'data-testid': 'changed-files' }, result.changed.length === 0 ? h('li', { class: 'diff-item' }, t('noChanges')) : result.changed.map(file)),
+      result.outside?.length > 0 ? [h('h4', { class: 'detail-subhead', 'data-testid': 'outside-title' }, t('outsideChanges')), h('ul', { class: 'diff-list', 'data-testid': 'outside-files' }, result.outside.map((path) => h('li', { class: 'diff-item is-refused' }, h('code', {}, String(path)))))] : null,
+      result.entries?.length > 0 ? [h('h4', { class: 'detail-subhead', 'data-testid': 'added-title' }, t('addedEntries')), h('ul', { class: 'diff-list', 'data-testid': 'added-entries' }, result.entries.map((entry) => h('li', { class: 'diff-item', 'data-testid': 'added-entry', 'data-code': entry?.code }, h('span', { class: 'code' }, entry?.code ?? ''), ' ', entry?.title ?? '')))] : null,
+      result.check?.lines?.length > 0 ? [h('h4', { class: 'detail-subhead', 'data-testid': 'check-title' }, t('checkReport')), h('pre', { class: 'session-json', 'data-testid': 'check-lines' }, result.check.lines.join('\n'))] : null,
+    ];
+  }
+
+  /** The check of "complete" that follows the execution of an entry: who completed it — the agent by its own command, the board because every entry under it is completed, or the board after the agent assessed it —, what the agent concluded when nothing was written, and the verification of what was written; a record of another shape is shown as it is. */
+  function completionOf(completion) {
+    if (completion === null || typeof completion !== 'object') return json(completion);
+    return [
+      pairs([[t('completionBy'), word(`completion.${completion.by}`, completion.by ?? '')], [t('completionLine'), completion.line], [t('completionStatus'), completion.status ? word(`words.${completion.status}`, completion.status) : null], [t('completionRefused'), completion.refused]]),
+      completion.conclusion !== undefined && completion.conclusion !== null ? conclusion(completion) : null,
+      completion.text ? h('p', { class: 'session-text' }, completion.text) : null,
+      completion.verification !== undefined ? json(completion.verification) : null,
+    ];
+  }
+
+  /** The record of the conversation the command line kept: it stays for an execution, and where it lies is stated; a record of another shape is shown as it is. */
+  function recordOf(record) {
+    if (record === null || typeof record !== 'object') return json(record);
+    return h('p', { class: 'session-note', 'data-testid': 'record-kept' }, record.file ? t('recordKept', { file: record.file }) : t('recordKeptNoFile', { id: record.agentSessionId ?? '' }));
+  }
+
+  /**
    * The record of one session as the page shows all of it: the request, the
-   * time of each stage, the conclusion of the agent, the decision of the
-   * person, what was run and what it changed, the verification, the usage of
-   * each turn, a failure or an interruption, the identifiers, and the end.
-   * What the record holds beyond these is shown as it is.
+   * time of each stage, the progress of an agent that executes, the
+   * conclusion of the agent, the decision of the person, what was run and
+   * what it changed, the completion that follows an execution, the
+   * verification, the usage of each turn, a failure or an interruption, the
+   * identifiers, and the end. What the record holds beyond these is shown as
+   * it is.
    */
   function detailOf() {
     const id = filters().session;
@@ -409,6 +466,8 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
         ]),
       ),
       section(t('detailStages'), h('ol', { class: 'session-stages' }, (record.stages ?? []).map((stage) => h('li', {}, h('span', {}, word(`stages.${stage.stage}`, stage.stage ?? '')), h('time', { datetime: stage.at }, timeText(stage.at, true)))))),
+      record.execution !== undefined ? section(t('detailProgress'), progressOf(record.execution, session.status === 'running' && session.stage === 'executing')) : null,
+      record.claim !== undefined ? section(t('detailClaim'), pairs([[t('claimRefused'), record.claim?.refused === true ? t('affirmative') : null], [t('claimForced'), record.claim?.forced === true ? t('affirmative') : null]])) : null,
       record.conclusion !== undefined ? section(t('detailConclusion'), conclusion(record.conclusion)) : null,
       // A session that waits for a person about a proposal shows it to be ticked and answered.
       session.status === 'running' && session.stage === 'confirming' && Array.isArray(record.conclusion?.proposal) && record.conclusion.proposal.length > 0 ? section(t('proposalTitle'), proposalForm(session, record.conclusion.proposal)) : null,
@@ -419,6 +478,11 @@ export function createActivity({ state, h, t, svgIcon, ICONS, levelIcon, duratio
       record.usage !== undefined ? section(t('detailUsage'), json(record.usage)) : null,
       record.failure !== undefined ? section(t('detailFailure'), json(record.failure)) : null,
       record.interrupted !== undefined ? section(t('detailInterrupted'), json(record.interrupted)) : null,
+      // An agent that executes: what it left, the check of "complete" that followed, the conversation record it keeps, and what it said.
+      record.completion !== undefined ? section(t('detailCompletion'), completionOf(record.completion)) : null,
+      record.result !== undefined ? section(t('detailResult'), resultOf(record.result)) : null,
+      record.record !== undefined ? section(t('detailRecord'), recordOf(record.record)) : null,
+      typeof record.execution?.text === 'string' && record.execution.text !== '' ? section(t('detailAgentText'), h('p', { class: 'session-text', 'data-testid': 'agent-text' }, record.execution.text)) : null,
       section(t('detailIds'), pairs([[t('sessionId'), session.id], [t('batchId'), session.batchId], [t('agentSessionId'), session.agentSessionId]])),
       session.status === 'ended' ? section(t('detailEnd'), pairs([[t('outcome'), word(`sessionStates.${session.outcome}`, session.outcome ?? '')], [t('endedAt'), timeText(session.endedAt, true)]])) : null,
       Object.keys(rest).length > 0 ? section(t('detailRest'), json(rest)) : null,

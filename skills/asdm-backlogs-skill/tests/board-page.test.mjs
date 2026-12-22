@@ -590,14 +590,16 @@ test('页面：the line of a row offers the actions of an entry — to start it 
   const actionsOf = context.actionsOf;
   // What the line of a row holds: the testid, the action, the entry, whether it is disabled, the stage it states and its text.
   const of = (entry, level = 'task') => JSON.parse(JSON.stringify(actionsOf(entry, level).map((part) => [part.attrs['data-testid'], part.attrs['data-action'] ?? null, part.attrs['data-code'] ?? null, part.attrs.disabled === true ? true : null, part.attrs['data-stage'] ?? null, textOf(part)])));
-  // An entry that can be started offers to start it and to complete it; one that cannot be started yet offers to have an agent look at it and to complete it; a completed entry offers nothing; a requirement offers nothing.
+  // An entry that can be started offers to start it, to complete it and to have an agent execute it; one that cannot be started yet offers to have an agent look at it, to complete it and to have an agent execute it; a completed entry offers nothing; a requirement offers nothing.
   assert.deepEqual(of({ code: 'TASK1.1', status: 'todo', ready: true }), [
     ['action-button', 'start', 'TASK1.1', null, null, 'actions.start:'],
     ['action-button', 'complete', 'TASK1.1', null, null, 'actions.complete:'],
+    ['action-button', 'execute', 'TASK1.1', null, null, 'actions.execute:'],
   ]);
   assert.deepEqual(of({ code: 'TASK1.2', status: 'todo', ready: false }), [
     ['action-button', 'analyze', 'TASK1.2', null, null, 'analyze:'],
     ['action-button', 'complete', 'TASK1.2', null, null, 'actions.complete:'],
+    ['action-button', 'execute', 'TASK1.2', null, null, 'actions.execute:'],
   ]);
   assert.deepEqual(of({ code: 'TASK1.1', status: 'done', ready: false }), []);
   assert.deepEqual(of({ code: 'REQ001', status: 'todo' }, 'req'), []);
@@ -607,14 +609,19 @@ test('页面：the line of a row offers the actions of an entry — to start it 
     ['action-button', 'analyze', 'FT02', null, null, 'analyze:'],
     ['action-button', 'analyze-deps', 'FT02', null, null, 'actions.analyze-dependencies:'],
     ['action-button', 'complete', 'FT02', null, null, 'actions.complete:'],
+    ['action-button', 'execute', 'FT02', null, null, 'actions.execute:'],
   ]);
   assert.deepEqual(of({ code: 'FT02', status: 'doing', ready: false }, 'ft'), [
     ['action-button', 'analyze-deps', 'FT02', null, null, 'actions.analyze-dependencies:'],
     ['action-button', 'align', 'FT02', null, null, 'actions.align-progress:'],
     ['action-button', 'complete', 'FT02', null, null, 'actions.complete:'],
+    ['action-button', 'execute', 'FT02', null, null, 'actions.execute:'],
   ]);
   assert.deepEqual(of({ code: 'FT02', status: 'done', ready: false }, 'ft'), []);
-  assert.deepEqual(of({ code: 'TASK1.1', status: 'doing', ready: false }).map((part) => [part[1], part[5]]), [['align', 'actions.align-progress:'], ['complete', 'actions.complete:']]);
+  assert.deepEqual(of({ code: 'TASK1.1', status: 'doing', ready: false }).map((part) => [part[1], part[5]]), [['align', 'actions.align-progress:'], ['complete', 'actions.complete:'], ['execute', 'actions.execute:']]);
+  // A feature whose tasks are not worked out yet offers to have them drafted; one that has tasks does not.
+  assert.deepEqual(of({ code: 'FT03', status: 'todo', ready: false, tasks: [] }, 'ft').map((part) => [part[1], part[5]]), [['analyze', 'analyze:'], ['analyze-deps', 'actions.analyze-dependencies:'], ['complete', 'actions.complete:'], ['execute', 'actions.execute:'], ['draft', 'actions.draft:']]);
+  assert.equal(of({ code: 'FT02', status: 'todo', ready: false, tasks: [{ code: 'TASK2.1' }] }, 'ft').some((part) => part[1] === 'draft'), false);
   // A click asks the page to trigger the action for the entry, and does not open the document of the entry.
   actionsOf({ code: 'TASK1.1', status: 'todo', ready: true })[0].attrs.onclick({ stopPropagation: () => calls.push('stop') });
   assert.deepEqual(calls.splice(0), ['stop', ['start', 'TASK1.1']]);
@@ -627,6 +634,7 @@ test('页面：the line of a row offers the actions of an entry — to start it 
     ['session-stage', null, null, null, 'evaluating', 'stages.evaluating:'],
     ['action-button', 'start', 'TASK1.1', true, null, 'actions.start:'],
     ['action-button', 'complete', 'TASK1.1', true, null, 'actions.complete:'],
+    ['action-button', 'execute', 'TASK1.1', true, null, 'actions.execute:'],
   ]);
   assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step'), [['session-stage', null, null, null, 'evaluating', 'stages.evaluating:']]);
   assert.deepEqual(of({ code: 'FT01', status: 'todo' }, 'ft').map((part) => part.slice(0, 5)), [
@@ -634,14 +642,19 @@ test('页面：the line of a row offers the actions of an entry — to start it 
     ['action-button', 'analyze', 'FT01', true, null],
     ['action-button', 'analyze-deps', 'FT01', true, null],
     ['action-button', 'complete', 'FT01', true, null],
+    ['action-button', 'execute', 'FT01', true, null],
   ]);
+  // An entry an agent is working on — a session that executes — states that instead of the stage.
+  state.sessions = { groups: { queued: [], running: [{ id: 's-1', itemId: 't-1', status: 'running', stage: 'executing', attention: false }], ended: [] }, counts: { queued: 0, running: 1, ended: 0 } };
+  assert.deepEqual(of({ code: 'TASK1.1', status: 'doing', ready: false })[0], ['session-stage', null, null, null, 'executing', 'agentWorking:']);
+  state.sessions = { groups: { queued: [], running: [{ id: 's-1', itemId: 't-1', status: 'running', stage: 'evaluating', attention: false }], ended: [] }, counts: { queued: 0, running: 1, ended: 0 } };
   // An entry under another feature is not locked; a session that waits in the queue states that.
-  assert.deepEqual(of({ code: 'TASK2.1', status: 'todo', ready: true }).map((part) => part[3]), [null, null]);
+  assert.deepEqual(of({ code: 'TASK2.1', status: 'todo', ready: true }).map((part) => part[3]), [null, null, null]);
   state.sessions = { groups: { queued: [{ id: 's-2', itemId: 'ft-2', status: 'queued', stage: 'waiting' }], running: [], ended: [] }, counts: { queued: 1, running: 0, ended: 0 } };
-  assert.deepEqual(of({ code: 'TASK2.1', status: 'todo', ready: true }).map((part) => [part[3], part[4], part[5]]), [[null, 'waiting', 'sessionStates.queued:'], [true, null, 'actions.start:'], [true, null, 'actions.complete:']]);
+  assert.deepEqual(of({ code: 'TASK2.1', status: 'todo', ready: true }).map((part) => [part[3], part[4], part[5]]), [[null, 'waiting', 'sessionStates.queued:'], [true, null, 'actions.start:'], [true, null, 'actions.complete:'], [true, null, 'actions.execute:']]);
   // A session that ended as refused marks its entry as refused without locking it: its actions stay.
   state.sessions = { groups: { queued: [], running: [], ended: [{ id: 's-3', itemId: 't-2', status: 'ended', outcome: 'rejected', attention: true }] }, counts: { queued: 0, running: 0, ended: 1 } };
-  assert.deepEqual(of({ code: 'TASK1.2', status: 'todo', ready: false }).map((part) => [part[0], part[1], part[3], part[4], part[5]]), [['session-stage', null, null, 'rejected', 'sessionStates.rejected:'], ['action-button', 'analyze', null, null, 'analyze:'], ['action-button', 'complete', null, null, 'actions.complete:']]);
+  assert.deepEqual(of({ code: 'TASK1.2', status: 'todo', ready: false }).map((part) => [part[0], part[1], part[3], part[4], part[5]]), [['session-stage', null, null, 'rejected', 'sessionStates.rejected:'], ['action-button', 'analyze', null, null, 'analyze:'], ['action-button', 'complete', null, null, 'actions.complete:'], ['action-button', 'execute', null, null, 'actions.execute:']]);
 });
 
 test('页面：copying the handover of an entry reads it from the interface, puts it on the clipboard and shows it on the page at the same time; a clipboard that may not be written leaves the text on the page', async () => {

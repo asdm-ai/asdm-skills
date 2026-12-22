@@ -172,6 +172,142 @@ export const ACTIONS = {
 };
 
 /**
+ * What the board says to an agent that carries an execution action out, in
+ * the working languages: the entry and its document, the way of working —
+ * from the first step that is not completed, recording what every step
+ * output, using `next` and `status` as the skill asks, stopping to ask when
+ * something needs a decision —, how the commands of the skill are run, and
+ * how the agent ends its turn. A draft is asked for by what it drafts: a
+ * Hotfix entry — by its six sections, as the Hotfix record asks — or the
+ * tasks and steps of a feature.
+ */
+const EXECUTED = {
+  'zh-CN': {
+    execute: {
+      title: '你在执行看板上的一次「交给 agent 执行」。看板已经认领了这个条目：你从第一个未完成的步骤继续做，自己写文件、自己运行命令。',
+      rules: [
+        '按文档的「执行和验收步骤」从第一个未完成的步骤继续：每一步都执行它的验证动作，并把实测输出写进文档里这一步的下面。',
+        '按 asdm-backlogs skill 的规则使用 next 与 status：步骤做完后用 {command} status <步骤编号> done 勾选；不要手工修改状态行或勾选框。',
+        '这些命令会自动带上本次会话的标识、操作者与来源，不需要另外设置。条目的「完成」由看板在结束之后核对并写入，你不需要运行 status <条目编号> done。',
+        '遇到需要裁决的事先停下询问，不要自行决定。',
+        '全部步骤做完，或者需要裁决时，只回复文字说明，不要再调用工具。',
+      ],
+      go: '请开始。',
+    },
+    draft: {
+      title: '你在执行看板上的一次「起草文档」。你读取文档并直接修改，产出是文档的改动，由人在 IDE 里审阅。',
+      hotfix: '要做的事：为这个需求的 Hotfix 记录起草条目。',
+      feature: '要做的事：为这个特性细化任务与步骤。',
+      rules: {
+        hotfix: [
+          '读取需求的 Plan、特性文档与评审记录，找出其中写明的、还没有立档的缺陷与调整；有说明时按说明起草。',
+          '每个条目先用 {command} hotfix create --req {code} --title "<标题>" 追加（编号由命令分配），再按六节填写：问题、根因、修复、影响范围、验证、与特性的关系；「验证」一节写成可以执行的步骤，每一步写明验证动作与期望输出。',
+          '遵守 Hotfix 记录的格式：标题行、日期、发现环节与状态行都按已有条目的写法；不要改动已有的条目。',
+          '没有可以起草的条目时，不写入任何内容，只回复说明。',
+        ],
+        feature: [
+          '读取特性的目标与验收标准，以及需求的 Plan，在「任务分解」一节里写出任务，每个任务下写出「执行和验收步骤」，每一步写明验证动作与期望输出；编号接着已有的任务与步骤。',
+          '不要改动特性的状态行，不要手工修改勾选框。',
+        ],
+      },
+      after: '最后运行 {command} sync。',
+      go: '做完之后只回复文字说明改了什么，不要再调用工具。',
+    },
+    entry: '要做的条目',
+    requirement: '需求',
+    document: '所在的文档（相对工作区根目录）',
+    noRecord: 'Hotfix 记录还没有建出：先运行 {command} hotfix create --req {code}',
+    note: '说明',
+    none: '（无）',
+    answer: '人对上一次询问的答复',
+    how: '工作方式：',
+    continue: '请继续：从第一个未完成的步骤继续做。如果没有未完成的步骤，或者需要人裁决，只回复文字说明，不要调用工具。',
+    notReached: { timeout: 'agent 在限定时间内没有进展', cancelled: 'agent 的这一轮被取消', other: 'agent 没有完成这一轮' },
+  },
+  'en-US': {
+    execute: {
+      title: 'You are carrying out "Have the agent execute", an action a person triggered on the board. The board has claimed the entry: go on from the first step that is not completed, writing files and running commands yourself.',
+      rules: [
+        'Go on from the first step that is not completed in "Steps of execution and acceptance" of the document: carry out the verification action of every step and record what it actually output under that step in the document.',
+        'Use next and status as the asdm-backlogs skill asks: once a step is done check it with {command} status <step code> done; never change a status line or a checkbox by hand.',
+        'These commands carry the identifier, the actor and the source of this session on their own; nothing has to be set. The board checks whether the entry can be completed once you are done and writes it: you do not run status <entry code> done.',
+        'When something needs a decision, stop and ask; do not decide on your own.',
+        'When every step is done, or when you need a decision, answer with text alone and call no tool.',
+      ],
+      go: 'Begin.',
+    },
+    draft: {
+      title: 'You are carrying out "Draft documents", an action a person triggered on the board. You read documents and change them yourself; the result is a change of documents that a person reviews in the IDE.',
+      hotfix: 'What to do: draft entries for the Hotfix record of this requirement.',
+      feature: 'What to do: work out the tasks and the steps of this feature.',
+      rules: {
+        hotfix: [
+          'Read the Plan of the requirement, the documents of its features and its review log, and find the defects and the adjustments they state that have no entry yet; when there is a note, draft what it asks for.',
+          'Add each entry with {command} hotfix create --req {code} --title "<title>" first — the command gives its number —, then fill in its six sections: problem, root cause, fix, scope, verification and relation to the features; write "Verification" as steps that can be carried out, each with its verification action and its expected output.',
+          'Keep to the format of the Hotfix record: the heading, the date, where it was found and the status line are written as those of the entries that are there; do not change an entry that is there.',
+          'When there is nothing to draft, write nothing and answer with what you found.',
+        ],
+        feature: [
+          'Read what the feature is for and how it is accepted, and the Plan of the requirement; write the tasks under "Task breakdown", and under every task its "Steps of execution and acceptance", each step with its verification action and its expected output; number them after the tasks and the steps that are there.',
+          'Do not change the status line of the feature and never change a checkbox by hand.',
+        ],
+      },
+      after: 'Then run {command} sync.',
+      go: 'When you are done, answer with text alone saying what you changed, and call no tool.',
+    },
+    entry: 'Entry',
+    requirement: 'Requirement',
+    document: 'Document (relative to the root of the workspace)',
+    noRecord: 'The Hotfix record does not exist yet: run {command} hotfix create --req {code} first',
+    note: 'Note',
+    none: '(none)',
+    answer: 'What a person answered the last question',
+    how: 'How to work:',
+    continue: 'Go on: continue from the first step that is not completed. When no step is left, or when a person has to decide, answer with text alone and call no tool.',
+    notReached: { timeout: 'the agent made no progress in time', cancelled: 'the turn of the agent was cancelled', other: 'the agent did not finish its turn' },
+  },
+};
+
+/**
+ * The request the board makes of an agent that carries an execution action
+ * out, in the working language: what is to be done — the entry with its
+ * title and its document for `execute`; for `draft` the requirement whose
+ * Hotfix record is drafted — `facts.path` is `null` when there is none yet —
+ * or the feature whose tasks and steps are worked out —, the note of the
+ * person, what a person answered when the session was carried through after
+ * a question, the way of working and how the turn ends. `command` is how the
+ * commands of the skill are run.
+ */
+export function executionRequestOf(lang, { action, facts, note = null, answer = null, command = 'asdm-backlogs' }) {
+  const text = EXECUTED[lang] ?? EXECUTED['zh-CN'];
+  const asked = text[action];
+  const line = (label, value) => `${label}${lang === 'en-US' ? ': ' : '：'}${value}`;
+  const fill = (rule) => rule.replaceAll('{command}', command).replaceAll('{code}', facts.code);
+  const name = `${facts.code}${facts.title ? ` ${facts.title}` : ''}`;
+  // A draft is asked for by what it drafts: the Hotfix record of a requirement, or the tasks and steps of a feature.
+  const drafting = facts.kind === 'req' ? 'hotfix' : 'feature';
+  const lines = [asked.title, ''];
+  if (action === 'draft') lines.push(asked[drafting]);
+  if (action === 'draft' && drafting === 'hotfix') lines.push(line(text.requirement, name), line(text.document, facts.path ?? fill(text.noRecord)));
+  else lines.push(line(text.entry, `${name}${lang === 'en-US' ? `(${facts.kindWord ?? facts.kind})` : `（${facts.kindWord ?? facts.kind}）`}`), line(text.document, facts.path));
+  lines.push(line(text.note, note ?? text.none));
+  if (answer !== null) lines.push(line(text.answer, answer));
+  lines.push('', text.how, ...(Array.isArray(asked.rules) ? asked.rules : asked.rules[drafting]).map((rule) => `- ${fill(rule)}`));
+  if (action === 'draft') lines.push(`- ${fill(asked.after)}`);
+  return [...lines, '', asked.go].join('\n');
+}
+
+/** What the board says to an agent that ended a turn of an execution with work left: to go on, and how to end when there is nothing left or a person has to decide. */
+export function continuationOf(lang) {
+  return (EXECUTED[lang] ?? EXECUTED['zh-CN']).continue;
+}
+
+/** Why a turn of an execution did not end as the agent's answer, in the working language. */
+export function notReachedOf(lang, why) {
+  return (EXECUTED[lang] ?? EXECUTED['zh-CN']).notReached[why] ?? why;
+}
+
+/**
  * The conclusion an agent returns as a structured result, or `null` when it
  * cannot be taken — the caller records a failure and writes nothing. The
  * output is one JSON object; when a code block or other text surrounds it,

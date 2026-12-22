@@ -24,7 +24,7 @@ import { filesOf, isLfsPointer, typeOfFile } from '../files.mjs';
 import { readyEntries } from '../ready.mjs';
 import { OPEN_SESSION_LIMIT_MS } from '../tracking.mjs';
 import { titlesOf as titlesOfDocuments } from '../cli-inspect.mjs';
-import { commitStatus, createSessions, interruptSessions, SessionError, sessionView, sessionsOf, statusWork } from '../sessions.mjs';
+import { commitStatus, createSessions, executionWork, interruptSessions, SessionError, sessionView, sessionsOf, statusWork } from '../sessions.mjs';
 import { openWorkspace, agentSettings, updateWorkspace, workspaceOf } from '../workspace.mjs';
 import { checkAgent, unavailableByHandshake } from '../agent.mjs';
 import { watchWorkspace } from './watch.mjs';
@@ -379,8 +379,11 @@ function sessionsList(ctx, url) {
   const day = given ?? dayOf(Date.now());
   const { all, queued, running, ended } = groupsOf(db, day);
   const at = (stage) => running.filter((session) => session.stage === stage).length;
+  // What the work of a session noted since its last change of stage — the commands an agent that executes ran, the step it is at — stands in memory alone; the page reads it with the sessions.
+  const live = ctx.sessions.live?.() ?? new Map();
+  const withProgress = (session) => (live.has(session.id) ? { ...session, detail: { ...session.detail, ...live.get(session.id) } } : session);
   return {
-    groups: { queued, running, ended },
+    groups: { queued: queued.map(withProgress), running: running.map(withProgress), ended },
     counts: { queued: queued.length, running: running.length, ended: ended.length },
     // What needs a person, whatever the day shown: a session that waits for a confirmation, one that was refused, one whose verification did not pass.
     attention: all.filter((session) => session.attention).length,
@@ -967,7 +970,7 @@ function createBoard(workspace, { token, openDocument, agentCheck = checkAgent, 
   const settings = agentSettings(workspace);
   const ctx = { workspace, token, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0, sessionChanges: 0, agent: { ...settings, available: null, version: null, reason: 'checking', detail: null } };
   // The sessions of the board: their work is that of the status actions — an agent assesses, the command layer writes, the validation layer verifies — unless a test puts its own in its place; every change of one is told to the pages that are open.
-  ctx.sessions = createSessions(workspace, { ...statusWork(workspace), ...sessionHooks, onChange: (session) => notifySession(ctx, session) });
+  ctx.sessions = createSessions(workspace, { ...statusWork(workspace), ...executionWork(workspace), ...sessionHooks, onChange: (session) => notifySession(ctx, session), onProgress: (session) => notifySession(ctx, session) });
   // Whether the command line is there is told to the interface once it is known; the board listens meanwhile.
   const agentChecked = Promise.resolve()
     .then(() => agentCheck(settings))

@@ -1343,7 +1343,8 @@ function actionsOf(entry, level) {
   if (level === 'req') return [];
   const mark = sessionMarks().get(entry.code);
   const parts = [];
-  if (mark) parts.push(h('span', { class: 'with-icon row-stage', 'data-testid': 'session-stage', 'data-stage': mark.stage, 'data-session': mark.sessionId }, svgIcon(ICONS.clock), stageWord(mark.stage)));
+  // An entry an agent is working on — a session that executes or drafts — states that; any other locked entry states the stage of the session that locks it.
+  if (mark) parts.push(h('span', { class: 'with-icon row-stage', 'data-testid': 'session-stage', 'data-stage': mark.stage, 'data-session': mark.sessionId }, svgIcon(ICONS.clock), mark.stage === 'executing' ? t('agentWorking') : stageWord(mark.stage)));
   // A step takes the state of its task: it states the stage of a session that locks it and offers no action of its own.
   if (level === 'step') return parts;
   const button = (action, name, ...text) =>
@@ -1355,6 +1356,10 @@ function actionsOf(entry, level) {
   if (level === 'ft' && entry.status !== 'done' && entry.status !== 'cancelled') parts.push(button('analyze-deps', 'list', t('actions.analyze-dependencies')));
   if (entry.status === 'doing') parts.push(button('align', 'tag', t('actions.align-progress')));
   if (entry.status === 'todo' || entry.status === 'doing' || entry.status === 'blocked') parts.push(button('complete', 'check', t('actions.complete')));
+  // The execution actions: an agent carries out a task or a feature that is not completed from its first step that is not completed; a feature whose tasks are not worked out yet has them drafted — the Hotfix record of a requirement is drafted from the toolbar of the requirement.
+  const open = entry.status !== 'done' && entry.status !== 'cancelled';
+  if (open && (level === 'task' || level === 'ft' || level === 'hotfix')) parts.push(button('execute', 'code', t('actions.execute')));
+  if (open && level === 'ft' && Array.isArray(entry.tasks) && entry.tasks.length === 0) parts.push(button('draft', 'file', t('actions.draft')));
   return parts;
 }
 
@@ -1749,6 +1754,8 @@ function requirementToolbar(requirement) {
     { class: 'req-toolbar', 'data-testid': 'req-toolbar', role: 'toolbar', 'aria-label': t('toolbar') },
     h('div', { class: 'icon-group', role: 'group', 'aria-label': t('folding') }, foldButtonIcon('fold-all', 'foldAll', 'all'), foldButtonIcon('expand-all', 'expandAll', 'none'), foldButtonIcon('fold-done', 'foldDone', 'done')),
     nextControl(requirement),
+    // The Hotfix record of the requirement is drafted by an agent: its way stands here once, for the record is the requirement's and not an entry's.
+    requirement.reserved ? null : h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'action-button', 'data-action': 'draft', 'data-code': requirement.code, title: t('draftTitle'), onclick: (event) => { event.stopPropagation(); triggerAction('draft', requirement); } }, svgIcon(ICONS.file), t('actions.draft')),
     // In the reading view the page stands on the document, so the switch for scrolling by itself is not shown.
     state.doc === null ? autoScrollSwitch() : null,
     h('span', { class: 'spacer' }),
