@@ -78,11 +78,12 @@ async function runTurn(id, params) {
   const turn = { id, sessionId, cancelled: false, hanging: script.hang === true, interrupted: [] };
   current = turn;
   const answer = (stopReason) => {
-    send({ jsonrpc: '2.0', id, result: { stopReason, _meta: { 'codebuddy.ai/conversationRequestId': `fake-request-${nextTurn}` } } });
+    // The report states the turn before its answer is sent: a test that reads the report once it saw the answer finds the turn in it.
     record.answeredAt = Date.now();
     record.stopReason = stopReason;
     report.turns.push(record);
     save();
+    send({ jsonrpc: '2.0', id, result: { stopReason, _meta: { 'codebuddy.ai/conversationRequestId': `fake-request-${nextTurn}` } } });
   };
   if (turn.hanging) {
     record.hanging = true;
@@ -118,9 +119,10 @@ async function runTurn(id, params) {
       if (!script.silent) phase(sessionId, 'waiting_for_permission');
       const requestId = nextRequest;
       nextRequest += 1;
-      send({ jsonrpc: '2.0', id: requestId, method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: request.toolCallId, kind: request.kind ?? 'execute', rawInput: request.rawInput ?? {} }, options: [{ optionId: 'allow_always', name: 'Always' }, { optionId: 'allow', name: 'Allow' }, { optionId: 'reject', name: 'Reject' }], _meta: { 'codebuddy.ai/toolName': request.toolName ?? 'Bash' } } });
+      // The report states the request before it is sent, for the same reason as the answer of a turn.
       report.permissions.push({ id: requestId });
       save();
+      send({ jsonrpc: '2.0', id: requestId, method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: request.toolCallId, kind: request.kind ?? 'execute', rawInput: request.rawInput ?? {} }, options: [{ optionId: 'allow_always', name: 'Always' }, { optionId: 'allow', name: 'Allow' }, { optionId: 'reject', name: 'Reject' }], _meta: { 'codebuddy.ai/toolName': request.toolName ?? 'Bash' } } });
       record.permission = await new Promise((resolve) => permissions.set(requestId, resolve));
     }
     if (!script.silent) phase(sessionId, 'model_done');

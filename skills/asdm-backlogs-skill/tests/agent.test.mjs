@@ -200,7 +200,8 @@ test('一轮：a turn that is asked while one runs waits for the answer of that 
     results.map((result) => result.text),
     ['first', 'second'],
   );
-  const { turns } = await made.report();
+  // Both answers came; the report states both turns — it is written before each answer is sent, and the reader waits for the second turn in any case.
+  const { turns } = await made.report((parsed) => parsed.turns.length === 2);
   assert.equal(turns.length, 2);
   assert.ok(turns[1].startedAt >= turns[0].answeredAt);
 });
