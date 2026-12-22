@@ -10,6 +10,7 @@ import { CommandError, parseOptions, required, usage } from './options.mjs';
 import { isDirectory, storePath } from './paths.mjs';
 import { insertRow, newGuid, transaction } from './schema.mjs';
 import { openWorkspace } from './workspace.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 // The texts of the command in the working languages, and the skeleton of an entry it appends.
 const TEXT = {
@@ -60,7 +61,12 @@ function recordOf(dir, reqCode) {
  * the path of the record, whether it was created, and the code of the entry;
  * the ledger is not written here.
  */
-export function createHotfix(workspace, { req, title = null, found }) {
+export function createHotfix(workspace, options) {
+  return withWorkspaceLock(workspace.paths, () => createHotfixLocked(workspace, options), { lang: workspace.lang });
+}
+
+/** What `createHotfix` does while it holds the lock of the workspace. */
+function createHotfixLocked(workspace, { req, title = null, found }) {
   const { root, db, lang } = workspace;
   return transaction(db, () => {
     const requirement = requirementByCode(db, req);
@@ -101,18 +107,25 @@ export async function hotfixCreate({ args = [], cwd, stdout }) {
   const title = options.title === undefined ? null : options.title.trim();
   if (title !== null && (title === '' || /[\r\n]/.test(title) || title.length > 200)) throw usage('--title must be one line of text of at most 200 characters');
   if (options.found !== undefined && /[\r\n]/.test(options.found)) throw usage('--found must be one line of text');
+  // The run of sync that follows registers the entry's steps and places its row in the progress summary of the Plan. It is loaded here so that the modules do not depend on each other at load time, and before the lock of the workspace is taken: nothing awaits inside a locked section.
+  const { hasProblems, problemLines, syncWorkspace } = await import('./cli-sync.mjs');
   const workspace = openWorkspace({ cwd });
   try {
     const { root, lang } = workspace;
     const text = TEXT[lang];
-    const created = createHotfix(workspace, { req: formatCode('req', code.numbers), title, found: options.found?.trim() });
+    // The record and its entry are written, and the sync that follows runs, inside the lock of the workspace.
+    const { created, report } = withWorkspaceLock(
+      workspace.paths,
+      () => {
+        const made = createHotfix(workspace, { req: formatCode('req', code.numbers), title, found: options.found?.trim() });
+        return { created: made, report: made.code === null ? null : syncWorkspace(workspace) };
+      },
+      { lang },
+    );
     if (created.code === null) {
       stdout.write(`${text.recordCreated}${text.colon}${storePath(root, created.path)}\n`);
       return 0;
     }
-    // The run of sync that follows registers the entry's steps and places its row in the progress summary of the Plan; it is loaded here so that the modules do not depend on each other at load time.
-    const { hasProblems, problemLines, syncWorkspace } = await import('./cli-sync.mjs');
-    const report = syncWorkspace(workspace);
     stdout.write([`${text.entryRegistered} ${created.code}${text.colon}${storePath(root, created.path)}`, text.planUpdated, ...problemLines(report, lang)].join('\n') + '\n');
     return hasProblems(report) ? 1 : 0;
   } finally {

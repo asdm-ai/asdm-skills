@@ -40,6 +40,8 @@ const TEXT = {
     total: (counts) => `共 ${counts.req + counts.ft + counts.task + counts.step + counts.hotfix} 个条目：需求 ${counts.req}、特性 ${counts.ft}、任务 ${counts.task}、步骤 ${counts.step}${counts.hotfix > 0 ? `、Hotfix ${counts.hotfix}` : ''}。`,
     unknownStatus: '状态可以是 todo、doing、done、blocked、cancelled，或工作语言里的状态文字',
     unknownRequirement: (code) => `${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`,
+    usageUnread: '用量读取失败（只是提示，不算问题；记录文件还在的，下次运行 sync 会重试）',
+    usageUnreadLine: (file, reason) => `${file}：${reason}`,
   },
   'en-US': {
     list: ', ',
@@ -60,6 +62,8 @@ const TEXT = {
     total: (counts) => `${counts.req + counts.ft + counts.task + counts.step + counts.hotfix} entries: ${counts.req} requirements, ${counts.ft} features, ${counts.task} tasks, ${counts.step} steps${counts.hotfix > 0 ? `, ${counts.hotfix} Hotfix entries` : ''}.`,
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
     unknownRequirement: (code) => `${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`,
+    usageUnread: 'Usage that could not be read (a notice, not a problem; the next run of sync reads a record file that is still there again)',
+    usageUnreadLine: (file, reason) => `${file}: ${reason}`,
   },
 };
 
@@ -109,7 +113,9 @@ function statusOf(value, lang) {
  * ledger holds for another record, work sessions open for more than a day,
  * files and directories that no convention covers, links in documents that
  * reach no file, Git LFS objects that were not downloaded and statuses that
- * changed on both sides. What a run of `sync` would settle
+ * changed on both sides. The usage of turns that could not be read from
+ * the record files of the command line is stated as a notice apart — it
+ * makes no problem. What a run of `sync` would settle
  * — including the entries it would mark as deleted — is counted apart.
  * Returns the exit code 1 when there is a problem.
  */
@@ -118,7 +124,7 @@ export function check({ args = [], cwd, stdout }) {
   const workspace = openWorkspace({ cwd, readOnly: true });
   const { db, root, paths, lang } = workspace;
   const text = TEXT[lang];
-  const report = { missing: [], codes: [], conflicts: [], issues: [], sessions: [], stale: 0, pending: 0, deleted: 0, ledger: 0 };
+  const report = { missing: [], codes: [], conflicts: [], issues: [], sessions: [], usage: [], stale: 0, pending: 0, deleted: 0, ledger: 0 };
   const seen = new Set();
   try {
     // The ledger against the store.
@@ -207,6 +213,8 @@ export function check({ args = [], cwd, stdout }) {
     // A work session that has been open for more than a day was left behind — the agent that worked on it may have been interrupted.
     const now = Date.now();
     report.sessions.push(...db.prepare('SELECT work_log.started_at, item.code FROM work_log JOIN item ON item.id = work_log.item_id WHERE work_log.ended_at IS NULL AND item.deleted_at IS NULL ORDER BY work_log.started_at').all().filter((session) => now - new Date(session.started_at).getTime() > OPEN_SESSION_LIMIT_MS));
+    // The usage of a turn that could not be read was skipped and is stated here: it is a notice, not a problem — the rest of the workspace is not held up by it, and the check of a session the board verified does not fail for it.
+    report.usage = db.prepare('SELECT agent_session_id, file, failed FROM usage_progress WHERE failed IS NOT NULL ORDER BY read_at, agent_session_id').all();
 
     const problems = report.conflicts.length + report.codes.length + report.missing.length + report.issues.length + report.sessions.length;
     const lines = [
@@ -217,6 +225,7 @@ export function check({ args = [], cwd, stdout }) {
       ...group(text.openSessions, report.sessions.map((item) => text.openSession(item.code, displayTime(item.started_at)))),
     ];
     if (lines.length === 0) lines.push(text.clean);
+    if (report.usage.length > 0) lines.push(...group(text.usageUnread, report.usage.map((item) => text.usageUnreadLine(item.file ?? item.agent_session_id, item.failed))));
     lines.push(text.pending(report.pending, report.stale, report.deleted, report.ledger));
     stdout.write(`${lines.join('\n')}\n`);
     return problems > 0 ? 1 : 0;

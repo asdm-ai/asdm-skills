@@ -2,8 +2,8 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exportLedger, exportRecords, importLedger, parseLedger } from '../scripts/lib/ledger.mjs';
-import { changeRow, getRow, insertRow, listRows, newGuid, nowIso, setMeta } from '../scripts/lib/schema.mjs';
+import { exportLedger, exportRecords, importLedger, LEDGER_TABLES, parseLedger } from '../scripts/lib/ledger.mjs';
+import { changeRow, getRow, insertRow, listRows, LOCAL_TABLES, newGuid, nowIso, RECORD_TABLES, setMeta } from '../scripts/lib/schema.mjs';
 import { addBacklog, addItem, assign, link, NEEDS_SQLITE, openStore } from './helpers.mjs';
 
 /** Fills a store with records in every table the ledger holds: the items, a plan with its record, a link, an event, a work session and a file linked to an item. */
@@ -195,4 +195,72 @@ test('账本：the events, the work sessions and the files of an item travel wit
   const third = openStore();
   assert.deepEqual(importLedger(third, old), { inserted: 8, ...NOTHING });
   assert.deepEqual(listRows(third, 'event'), []);
+});
+
+test('账本：the sessions the board starts carry no revision number and stay out of the ledger; a work session travels with the session it names, and one of a ledger written before version 5 names none', { skip: NEEDS_SQLITE }, () => {
+  const db = openStore();
+  const { task, work } = fill(db);
+  // The ledger holds the tables whose records carry a revision number; the table of the sessions is not among them, and neither is the reading progress of the usage.
+  assert.deepEqual(LEDGER_TABLES, RECORD_TABLES);
+  assert.deepEqual(LOCAL_TABLES, ['session', 'usage_progress']);
+  assert.equal(LEDGER_TABLES.includes('session'), false);
+  const before = exportLedger(db);
+  const session = insertRow(db, 'session', { id: newGuid(), item_id: task.id, action: 'start', status: 'ended', started_at: nowIso(), ended_at: nowIso(), detail: '{"outcome":"success"}' });
+  // A session in the store changes nothing in the ledger.
+  assert.equal(exportLedger(db), before);
+  assert.equal(exportRecords(db).some((record) => record.table === 'session'), false);
+  assert.equal(listRows(db, 'session').length, 1);
+  // A line that names the table of the sessions is not a record of the ledger, and nothing is read from such a ledger.
+  assert.throws(() => parseLedger(`${before}{"table":"session","id":"${session.id}","data":${JSON.stringify(session)}}\n`), /ledger line \d+: not a table of the ledger: session/);
+  // A work session travels with the session it names.
+  const named = changeRow(db, 'work_log', work.id, { session_id: session.id });
+  assert.deepEqual([named.session_id, named.rev], [session.id, 2]);
+  const target = openStore();
+  assert.deepEqual(importLedger(target, exportLedger(db)).conflicts, []);
+  assert.equal(getRow(target, 'work_log', work.id).session_id, session.id);
+  assert.equal(getRow(target, 'session', session.id), undefined);
+  // A ledger written before the store reached version 5 states no session for a work session: the work session is imported without one.
+  const line = exportLedger(db).split('\n').find((entry) => entry.includes('"table":"work_log"'));
+  const record = JSON.parse(line);
+  delete record.data.session_id;
+  const earlier = openStore();
+  importLedger(earlier, before);
+  assert.deepEqual(importLedger(earlier, JSON.stringify(record)), { inserted: 0, ...NOTHING, updated: 1 });
+  assert.equal(getRow(earlier, 'work_log', work.id).session_id, null);
+  // Importing the same record again finds it unchanged: the session the line does not state is none, as the record in the store holds none.
+  assert.deepEqual(importLedger(earlier, JSON.stringify(record)), { inserted: 0, ...NOTHING, unchanged: 1 });
+});
+
+test('账本：the usage of a turn travels with the ledger like the other records, and how far the records of a conversation were read stays in the local store', { skip: NEEDS_SQLITE }, () => {
+  const source = openStore();
+  const { reqB, feature, task } = fill(source);
+  const before = exportLedger(source);
+  // A turn of a session the board starts, and one of a conversation nobody started from the page that is attributed to no entry.
+  const at = '2026-12-22T01:00:00.000Z';
+  const turn = insertRow(source, 'usage', { id: newGuid(), item_id: task.id, root_id: reqB.id, session_id: 'sess-1', agent_session_id: 'agent-session-1', request_id: 'request-1', turn: 1, started_at: at, ended_at: at, model: 'glm-5.4', model_calls: 3, input_tokens: 30000, cache_hit_tokens: 28000, cache_miss_tokens: 2000, output_tokens: 600, thinking_tokens: 120, credit: 4.84, model_ms: 21000, source: 'ui-agent' });
+  const loose = insertRow(source, 'usage', { id: newGuid(), root_id: null, agent_session_id: 'agent-session-2', request_id: 'request-2', turn: 1, started_at: at, ended_at: at, model: 'glm-5.4', model_calls: 1, input_tokens: 1000, output_tokens: 10, source: 'cli', credit: null });
+  // Both records are in the ledger — the table comes after the files linked to an item and before the work sessions — and the reading progress is not.
+  const records = exportRecords(source);
+  assert.deepEqual(records.map((record) => record.table), ['backlog', 'backlog_item', 'event', 'item', 'item', 'item', 'item', 'item', 'item_file', 'link', 'usage', 'usage', 'work_log']);
+  assert.equal(exportLedger(source).startsWith(before), false);
+  const progress = insertRow(source, 'usage_progress', { agent_session_id: 'agent-session-1', file: '/records/agent-session-1.jsonl', offset: 4096, failed: null, read_at: nowIso() });
+  assert.equal(exportRecords(source).some((record) => record.table === 'usage_progress'), false);
+  assert.equal(exportLedger(source).split('\n').filter((line) => line.includes('usage_progress')).length, 0);
+  // A line that names the table of the reading progress is not a record of the ledger.
+  assert.throws(() => parseLedger(`${JSON.stringify({ table: 'usage_progress', data: progress })}\n`), /ledger line 1: not a table of the ledger: usage_progress/);
+  // The records of the usage name their entries, which the ledger brings in before them; a record that names no entry travels as it is.
+  const target = openStore();
+  const reversed = exportLedger(source).trim().split('\n').reverse().join('\n');
+  assert.deepEqual(importLedger(target, reversed), { inserted: 13, ...NOTHING });
+  assert.deepEqual(getRow(target, 'usage', turn.id), turn);
+  assert.deepEqual(getRow(target, 'usage', loose.id), loose);
+  assert.equal(getRow(target, 'usage_progress', 'agent-session-1'), undefined);
+  // The revision number decides as for the other tables: a turn that was read again with more calls replaces the record.
+  const reread = { ...turn, model_calls: 4, input_tokens: 40000, complete: 0, rev: 2 };
+  assert.deepEqual(importLedger(target, JSON.stringify({ table: 'usage', id: turn.id, rev: 2, data: reread })), { inserted: 0, ...NOTHING, updated: 1 });
+  assert.equal(getRow(target, 'usage', turn.id).model_calls, 4);
+  // A record that names an entry the store does not hold is a conflict; a source the table does not know is refused by the table.
+  const missing = importLedger(target, JSON.stringify({ table: 'usage', id: newGuid(), rev: 1, data: { ...loose, id: newGuid(), agent_session_id: 'agent-session-3', item_id: newGuid() } }));
+  assert.deepEqual(missing.conflicts.map((entry) => [entry.table, entry.reason]), [['usage', 'reference']]);
+  assert.throws(() => importLedger(target, JSON.stringify({ table: 'usage', id: newGuid(), rev: 1, data: { ...loose, id: newGuid(), agent_session_id: 'agent-session-3', source: 'board' } })), /CHECK constraint failed/);
 });

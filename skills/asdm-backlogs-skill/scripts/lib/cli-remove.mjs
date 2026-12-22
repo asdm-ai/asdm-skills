@@ -11,6 +11,7 @@ import { CommandError } from './options.mjs';
 import { changeRow, getRow, transaction } from './schema.mjs';
 import { markDeleted, parseArguments, recordEvent, resolveEntry } from './tracking.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 // The texts of the commands in the working languages.
 const TEXT = {
@@ -86,19 +87,24 @@ export function remove({ args = [], cwd, stdout }) {
   const { words, options } = parseArguments(args, { count: 1, flags: ['yes'], values: ['req'], command: 'remove' });
   const workspace = openWorkspace({ cwd });
   try {
-    const { db, lang } = workspace;
-    const item = resolveEntry(db, words[0], { req: options.req });
-    if (options.yes !== true) throw new CommandError(TEXT[lang].confirm(item.code));
-    if (isReservation(item)) throw new CommandError(TEXT[lang].reserved);
-    // The document loses the entry first; the store marks it by the command line.
-    takeOutOfDocument(workspace, item);
-    const codes = markDeleted(db, item, { actor: 'agent', source: 'cli' });
-    const report = syncWorkspace(workspace);
-    stdout.write(`${[TEXT[lang].removed(item.code, codes.length), ...problemLines(report, lang)].join('\n')}\n`);
-    return 0;
+    return withWorkspaceLock(workspace.paths, () => removeEntry(workspace, words, options, stdout), { lang: workspace.lang });
   } finally {
     workspace.close();
   }
+}
+
+/** What `remove` does while it holds the lock of the workspace. */
+function removeEntry(workspace, words, options, stdout) {
+  const { db, lang } = workspace;
+  const item = resolveEntry(db, words[0], { req: options.req });
+  if (options.yes !== true) throw new CommandError(TEXT[lang].confirm(item.code));
+  if (isReservation(item)) throw new CommandError(TEXT[lang].reserved);
+  // The document loses the entry first; the store marks it by the command line.
+  takeOutOfDocument(workspace, item);
+  const codes = markDeleted(db, item, { actor: 'agent', source: 'cli' });
+  const report = syncWorkspace(workspace);
+  stdout.write(`${[TEXT[lang].removed(item.code, codes.length), ...problemLines(report, lang)].join('\n')}\n`);
+  return 0;
 }
 
 /** `restore <code>`: takes the mark of deletion away from an entry and from the entries under it. What the documents lost is not brought back by it: an entry that no document holds is marked again by the next `sync`. */
@@ -106,20 +112,25 @@ export function restore({ args = [], cwd, stdout }) {
   const { words, options } = parseArguments(args, { count: 1, values: ['req'], command: 'restore' });
   const workspace = openWorkspace({ cwd });
   try {
-    const { db, lang, paths } = workspace;
-    const item = resolveEntry(db, words[0], { req: options.req, deleted: true });
-    transaction(db, () => {
-      const restoreItem = (entry) => {
-        changeRow(db, 'item', entry.id, { deleted_at: null });
-        recordEvent(db, { itemId: entry.id, kind: 'restored', toStatus: entry.status });
-        for (const child of db.prepare('SELECT * FROM item WHERE parent_id = ? AND deleted_at IS NOT NULL').all(entry.id)) restoreItem(getRow(db, 'item', child.id));
-      };
-      restoreItem(item);
-    });
-    writeLedger(paths, db);
-    stdout.write(`${TEXT[lang].restored(item.code)}\n`);
-    return 0;
+    return withWorkspaceLock(workspace.paths, () => restoreEntry(workspace, words, options, stdout), { lang: workspace.lang });
   } finally {
     workspace.close();
   }
+}
+
+/** What `restore` does while it holds the lock of the workspace. */
+function restoreEntry(workspace, words, options, stdout) {
+  const { db, lang, paths } = workspace;
+  const item = resolveEntry(db, words[0], { req: options.req, deleted: true });
+  transaction(db, () => {
+    const restoreItem = (entry) => {
+      changeRow(db, 'item', entry.id, { deleted_at: null });
+      recordEvent(db, { itemId: entry.id, kind: 'restored', toStatus: entry.status });
+      for (const child of db.prepare('SELECT * FROM item WHERE parent_id = ? AND deleted_at IS NOT NULL').all(entry.id)) restoreItem(getRow(db, 'item', child.id));
+    };
+    restoreItem(item);
+  });
+  writeLedger(paths, db);
+  stdout.write(`${TEXT[lang].restored(item.code)}\n`);
+  return 0;
 }
