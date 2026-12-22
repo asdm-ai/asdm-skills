@@ -672,7 +672,11 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
     }
     if (!CONCLUSIONS.includes(conclusion)) return end(id, 'failed', { ...entered.progress, failure: { kind: 'conclusion', message: 'the agent returned no conclusion that can be read', text: typeof result?.text === 'string' ? result.text : null } });
     const finding = { conclusion, reason: result.reason ?? '', suggestion: result.suggestion ?? '', proposal: result.proposal ?? null, at: nowIso() };
-    if (conclusion === 'do_not_execute') return end(id, 'rejected', { ...entered.progress, conclusion: finding });
+    if (conclusion === 'do_not_execute') {
+      // A person carried the session through with a reason, and the entry was assessed once more because it changed in the meantime — a session on a sibling of the same document was committed first, for example, which changes the time the document was modified. That the agent still advises against the action does not undo what the person decided: the session goes on to the commit, where the rules of the command and the verification hold as with any session carried through (REQ000 FT04D, the ruling of 2026-12-22).
+      if (sessionOf(db, id)?.detail?.decision?.decision === 'force') return move(id, 'committing', { ...entered.progress, conclusion: finding });
+      return end(id, 'rejected', { ...entered.progress, conclusion: finding });
+    }
     // What a person has to decide, and every proposal a person confirms, wait for them.
     if (conclusion === 'needs_human' || finding.proposal !== null) return move(id, 'confirming', { ...entered.progress, conclusion: finding });
     return move(id, 'committing', { ...entered.progress, conclusion: finding });

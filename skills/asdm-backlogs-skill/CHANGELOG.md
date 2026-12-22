@@ -36,6 +36,8 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   看板发给执行与起草动作的 agent 的请求，写明 skill 入口脚本的实际位置（`scripts/asdm-backlogs.mjs`）；此前路径多了一级，真实的命令行因此要自己去找脚本（REQ000 的 TASK4D.9）。
 - `board` states whether the agent command line is there after the address, as it means to: the command failed on that line right after the board began to listen, and a board that answered every call with `database is not open` was left behind. A start that fails after the board began to listen now ends the board (REQ000 TASK4D.9).
   `board` 在打印地址之后说明 agent 命令行是否可用：此前命令在看板开始监听之后就倒在这一行上，留下一个对每个请求都回答 `database is not open` 的看板。现在开始监听之后的启动失败会把看板结束掉（REQ000 的 TASK4D.9）。
+- A session a person carried through with a reason keeps that decision: when the entry is compared with what it was at the assessment and the document changed in the meantime — a session on a sibling of the same document was committed first —, the session is assessed once more, and it goes on to the commit although the agent still advises against the action. Before, the session ended as refused again and the entry stayed as it was (REQ000 FT04D).
+  人填写原因强制放行的会话沿用这个决定：提交之前把条目与评估时的快照比较，期间文档改动了——例如同一份文档里的兄弟条目先提交——会话会重新评估一次；agent 仍建议不执行时，会话照常进入写入。此前会话再次以「被拒绝」结束，条目保持不变（REQ000 的 FT04D）。
 
 ## [0.1.20261221-1] - 2026-12-21
 

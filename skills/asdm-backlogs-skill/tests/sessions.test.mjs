@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createSessions, interruptSessions, OUTCOMES, recordSession, sessionOf } from '../scripts/lib/sessions.mjs';
@@ -377,6 +377,41 @@ test('状态已变化：an entry that changed again after the second assessment 
   // Nothing was written for the second session; the first was committed and verified.
   assert.deepEqual(codes(commit.calls), ['TASK1.1']);
   assert.equal(row(first).detail.outcome, 'success');
+});
+
+test('提交之前重新核对：a session a person carried through with a reason is assessed once more when the document of its entry changed meanwhile — a sibling of the same document was committed first —, and goes on to the commit although the agent still advises against it: the decision of the person stands, with the reason', { skip: NEEDS_SQLITE }, async (t) => {
+  const evaluate = gate();
+  const commit = gate();
+  const { sessions, row, stages, feature } = await setup(t, { hooks: { evaluate, commit, verify: async () => ({ ok: true }) } });
+  const first = sessions.trigger({ action: 'complete', code: 'TASK1.1' }).session.id;
+  await until(() => evaluate.calls.length === 1, { what: 'the first assessment' });
+  evaluate.release('TASK1.1');
+  await until(() => commit.calls.length === 1, { what: 'the first commit' });
+  // The session on the sibling of the same document is refused by the agent; a person carries it through with a reason, and it waits for the commit, which goes one at a time.
+  const second = sessions.trigger({ action: 'complete', code: 'TASK1.2' }).session.id;
+  await until(() => row(second).stage === 'evaluating', { what: 'the second assessment' });
+  evaluate.release('TASK1.2', { conclusion: 'do_not_execute', reason: 'a step is open' });
+  await until(() => row(second).status === 'ended', { what: 'the refusal of the second session' });
+  assert.equal(row(second).detail.outcome, 'rejected');
+  sessions.force(second, { reason: 'the step was verified by hand' });
+  await until(() => row(second).stage === 'committing', { what: 'the second session at its commit' });
+  // Meanwhile the document changes — as it does when the first session is committed — without the entry itself changing.
+  const later = new Date(Date.now() + 2000);
+  utimesSync(feature, later, later);
+  commit.release('TASK1.1', { written: ['TASK1.1'] });
+  // The entry is compared with what it was when it was assessed: the document changed, so the session is assessed once more.
+  await until(() => row(second).detail.reevaluations === 1 && row(second).stage === 'evaluating', { what: 'the second assessment of the carried-through session' });
+  evaluate.release('TASK1.2', { conclusion: 'do_not_execute', reason: 'a step is open' });
+  // The agent still advises against it; the person decided otherwise, and the commit follows with the reason.
+  await until(() => commit.calls.length === 2, { what: 'the commit of the carried-through session' });
+  assert.equal(row(second).stage, 'committing');
+  assert.deepEqual(row(second).detail.decision, { by: 'human', decision: 'force', reason: 'the step was verified by hand', at: row(second).detail.decision.at });
+  commit.release('TASK1.2', { written: ['TASK1.2'] });
+  await until(() => row(second).status === 'ended', { what: 'the end of the second session' });
+  assert.equal(row(second).detail.outcome, 'success');
+  assert.equal(sessions.get(second).attention, false);
+  assert.deepEqual(stages(second), ['waiting', 'evaluating', 'committing', 'waiting', 'evaluating', 'committing', 'verifying']);
+  assert.deepEqual(codes(commit.calls), ['TASK1.1', 'TASK1.2']);
 });
 
 test('批次：sessions triggered with one batch state it, and the batch is cancelled at once', { skip: NEEDS_SQLITE }, async (t) => {
