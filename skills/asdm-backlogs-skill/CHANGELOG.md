@@ -8,6 +8,13 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
 
 ## [Unreleased]
 
+### Changed / 变更
+
+- The board of the personal mode has no access token any more: `asdm-backlogs board` prints `http://localhost:5279/`, and opening it in a browser shows the board. The address no longer carries a token that changed at every start — which made every page that was open fail after a restart —, and the file `board-token` is not written any more. What keeps a page of another site out of the interface stays as it was: the service listens on this machine only, it answers a request only under a name of this machine, and it takes a write only from the page of the board (REQ000 HOTFIX35).
+  个人版看板不再使用访问令牌：`asdm-backlogs board` 打印 `http://localhost:5279/`，在浏览器里打开它就是看板。地址里不再带着每次启动都会变的令牌——它让每次重启之后开着的页面全部失效——也不再写 `board-token` 文件。防止其他网站的页面访问接口的措施不变：服务只监听本机，只应答以本机地址为主机的请求，写入只接受来自看板页面的请求（REQ000 的 HOTFIX35）。
+
+## [0.1.20261223-1] - 2026-12-23
+
 ### Added / 新增
 
 - The board has actions on the lines of the entries, in four kinds. What needs no agent is carried out at once: an entry of "What is next" is started — one or several at a time —, and an entry is paused, blocked with a reason, cancelled, or completed once everything under it is done. A status action that needs a judgement is assessed by an agent that only reads: to start an entry that is not ready, or to complete one with a step open, the agent states why and what it suggests — or proposes that the steps whose recorded results passed be checked first —, and a person confirms in the activity center or carries the session through with a reason. The proposal actions — "Analyze dependencies" and "Align progress" — have an agent read the documents and propose, and a person confirms before the server writes. With "Have the agent execute" and "Draft documents" the agent writes itself: it goes on from the first step that is not completed and the board checks whether the entry can be completed once it is done, or it drafts a Hotfix entry or the tasks and the steps of a feature (REQ000 FT04D).
@@ -29,8 +36,6 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   每次写文档或账本都先取工作区的文件锁，同时写入的进程（命令行与看板）依次写入，改动不再丢失；认领条目的检查放进事务，多个进程同时认领同一个条目时恰好一个成功（REQ000 的 FT04D）。
 - The interface of the board that changed a status goes through the writing function of the command line: the rules of `status` hold on the board, a refusal states its reason, and a validation layer compares the document and the store and runs `check` after every commit (REQ000 FT04D).
   看板修改状态的接口并入命令层的写入函数：`status` 的规则在看板上同样成立，被拒绝时写明原因，每次提交之后由校验层对照文档与跟踪库并运行 `check`（REQ000 的 FT04D）。
-- The board of the personal mode has no access token any more: `asdm-backlogs board` prints `http://localhost:5279/`, and opening it in a browser shows the board. The address no longer carries a token that changed at every start — which made every page that was open fail after a restart —, and the file `board-token` is not written any more. What keeps a page of another site out of the interface stays as it was: the service listens on this machine only, it answers a request only under a name of this machine, and it takes a write only from the page of the board (REQ000 HOTFIX35).
-  个人版看板不再使用访问令牌：`asdm-backlogs board` 打印 `http://localhost:5279/`，在浏览器里打开它就是看板。地址里不再带着每次启动都会变的令牌——它让每次重启之后开着的页面全部失效——也不再写 `board-token` 文件。防止其他网站的页面访问接口的措施不变：服务只监听本机，只应答以本机地址为主机的请求，写入只接受来自看板页面的请求（REQ000 的 HOTFIX35）。
 
 ### Fixed / 修复
 
