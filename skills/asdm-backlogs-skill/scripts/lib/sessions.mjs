@@ -13,7 +13,7 @@ import { addDependency, listDependencies, readDependsLine, readPreconditionsHead
 import { setStatusOf, statusNamed } from './cli-status.mjs';
 import { syncWorkspace } from './cli-sync.mjs';
 import { compareCodes } from './codes.mjs';
-import { findSuiteEntry, scanSuite } from './docs.mjs';
+import { findSuiteEntry, scanLegacySuite } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { storePath } from './paths.mjs';
 import { ancestorsOf, dependsOn, isBlocked, isReady, upstreamOf, waitingFor, WORK_KINDS } from './ready.mjs';
@@ -231,7 +231,7 @@ function verifiedEntry(db, root, itemId) {
   const requirement = item.kind === 'req' ? item : getRow(db, 'item', item.root_id);
   let entry;
   try {
-    entry = findSuiteEntry(scanSuite(join(root, requirement.path)), item.code);
+    entry = findSuiteEntry(scanLegacySuite(join(root, requirement.path)), item.code);
   } catch {
     return { consistent: null, how: 'document-unreadable' };
   }
@@ -1207,7 +1207,7 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
     for (const entry of written) {
       const requirement = getRow(db, 'item', entry.root_id);
       try {
-        const suite = scanSuite(join(root, requirement.path));
+        const suite = scanLegacySuite(join(root, requirement.path));
         if (suite.files.plan !== null) documents.add(storePath(root, join(suite.path, suite.files.plan)));
       } catch {
         // A suite that cannot be read states no Plan; what sync wrote is reported by the check of the files.
@@ -1517,7 +1517,7 @@ function suitePathsOf(db, root, item) {
   const requirement = item.kind === 'req' ? item : getRow(db, 'item', item.root_id);
   if (requirement === undefined) return [];
   try {
-    const suite = scanSuite(join(root, requirement.path));
+    const suite = scanLegacySuite(join(root, requirement.path));
     const files = [suite.files.plan, suite.files.solution, ...suite.files.features, ...suite.files.drafts, suite.files.hotfix];
     return [...new Set(files.filter((file) => file !== null).map((file) => storePath(root, join(requirement.path, file))))];
   } catch {
@@ -1664,7 +1664,7 @@ export function executionWork(workspace, { env = process.env, start = startAgent
     const requirement = getRow(db, 'item', item.root_id);
     let record = null;
     try {
-      record = scanSuite(join(root, requirement.path)).files.hotfix;
+      record = scanLegacySuite(join(root, requirement.path)).files.hotfix;
     } catch {
       // A suite that cannot be read states no record; the agent is told to create it.
     }

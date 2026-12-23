@@ -10,7 +10,7 @@ import { checkedSlug, checkedTitle, createRequirement, isReservation, requiremen
 import { suitesOf, titlesOf } from '../cli-inspect.mjs';
 import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
 import { compareItems, kindOfCode } from '../codes.mjs';
-import { findSuiteEntry, scanSuite } from '../docs.mjs';
+import { findSuiteEntry, scanLegacySuite } from '../docs.mjs';
 import { handoverOf } from '../handover.mjs';
 import { ensureDataIgnored } from '../manifest.mjs';
 import { CommandError, parseOptions, usage } from '../options.mjs';
@@ -568,7 +568,7 @@ function setStatus(ctx, body) {
   if (force && (reason === undefined || reason.trim() === '')) throw badRequest('force takes a reason');
   if (status === 'blocked' && (reason === undefined || reason.trim() === '')) throw badRequest('a reason is required to block an entry');
   // The document has to be able to take the status.
-  const entry = findSuiteEntry(scanSuite(join(ctx.workspace.root, getRow(db, 'item', item.root_id).path)), code);
+  const entry = findSuiteEntry(scanLegacySuite(join(ctx.workspace.root, getRow(db, 'item', item.root_id).path)), code);
   if (!entry) throw notFound(`the document of ${code} no longer holds ${code}`);
   if (kind !== 'step' && entry.statusLine === null) throw new HttpError(409, `${code} has no status line in its document; write one before its status is changed here`);
   const written = commitStatus(ctx.workspace, { code, req, word: status, force, reason });
@@ -686,7 +686,7 @@ async function openDocument(ctx, body) {
     const requirement = requirementOf(ctx, req);
     if (isReservation(requirement)) throw notFound(`${req} is reserved and has no documents yet`);
     if (code === undefined) {
-      const plan = scanSuite(join(root, requirement.path)).files.plan;
+      const plan = scanLegacySuite(join(root, requirement.path)).files.plan;
       if (plan === null) throw notFound(`${req} has no Plan`);
       relative = `${requirement.path}/${plan}`;
     } else {

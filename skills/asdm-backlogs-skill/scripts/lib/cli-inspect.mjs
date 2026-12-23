@@ -8,7 +8,7 @@ import { isReservation, requirementByCode, slugOfReservation } from './cli-creat
 import { childItem, ISSUE_LINES, missingOf } from './cli-sync.mjs';
 import { compareItems, formatCode, kindOfCode, mustParseCode } from './codes.mjs';
 import { expectedFiles } from './files.mjs';
-import { scanSuite, statusFromWords } from './docs.mjs';
+import { scanLegacySuite, statusFromWords } from './docs.mjs';
 import { CommandError, parseOptions, usage } from './options.mjs';
 import { storePath } from './paths.mjs';
 import { planStatus, writeProgress } from './progress.mjs';
@@ -93,7 +93,7 @@ export function suitesOf(paths, root, issues) {
   const suites = [];
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const path = join(paths.backlogs, entry.name);
-    if (entry.isDirectory() && kindOfCode(entry.name) === 'req') suites.push(scanSuite(path));
+    if (entry.isDirectory() && kindOfCode(entry.name) === 'req') suites.push(scanLegacySuite(path));
     else issues.push({ type: 'unrecognized', path: storePath(root, path) });
   }
   return suites;

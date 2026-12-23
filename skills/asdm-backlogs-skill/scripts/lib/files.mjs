@@ -32,12 +32,19 @@ export function typeOfFile(path) {
   return 'other';
 }
 
-// The directories of the artifacts of a requirement: one per feature and one per Hotfix entry.
+// The directories of the artifacts of a requirement. On the layout of feature
+// 4G a feature is a directory named by its code that holds its own `artifacts/`,
+// and the artifacts of a Hotfix entry lie under `hotfix/artifacts/`. The
+// directories `artifacts/FT01/` and `artifacts/hotfix1/` belong to the layout
+// from before feature 4G, which the callers not rewritten yet still read.
 const FEATURE_DIR = /^FT\d{2}[A-Z]?$/;
 const HOTFIX_DIR = /^hotfix([1-9]\d*)$/;
-const TASK_DIR = /^TASK\d+[A-Z]?\.\d+$/;
+const TASK_DIR = /^TASK\d+[A-Z]?\.\d+[A-Z]?$/;
+const HOTFIX_DIR_NEW = /^HOTFIX([1-9]\d*)$/;
+// The name of the document of a Hotfix entry.
+const HOTFIX_FILE = /^(HOTFIX[1-9]\d*)-[a-z0-9-]+\.md$/;
 // The prefix of a file name that names the entry the file belongs to.
-const TASK_PREFIX = /^(TASK\d+[A-Z]?\.\d+)-/;
+const TASK_PREFIX = /^(TASK\d+[A-Z]?\.\d+[A-Z]?)-/;
 const HOTFIX_PREFIX = /^(HOTFIX[1-9]\d*(?:\.\d+)?)-/;
 
 /**
@@ -57,6 +64,15 @@ const HOTFIX_PREFIX = /^(HOTFIX[1-9]\d*(?:\.\d+)?)-/;
  *   belongs to that task;
  * - a directory named for a Hotfix entry holds the files of that entry, or
  *   of one of its verification steps when the file is named for it.
+ *
+ * On the layout of feature 4G:
+ * - in the directory of a feature, the overview belongs to the feature and
+ *   the document of a task to that task; its `artifacts/` holds the files as
+ *   above;
+ * - under `hotfix/`, the document of an entry belongs to it and any other
+ *   document to the requirement; `hotfix/artifacts/HOTFIX<n>/` holds the files
+ *   of the entry as above;
+ * - what lies under `artifacts/runtime/` belongs to the requirement.
  */
 export function conventionOf(db, suitePath, path) {
   if (!path.startsWith(`${suitePath}/`)) return null;
@@ -81,26 +97,59 @@ export function conventionOf(db, suitePath, path) {
   }
   if (top === 'assets') return of(requirement, 'asset');
   if (top === 'artifacts' && parts.length >= 2) {
-    if (HOTFIX_DIR.test(second)) {
-      const number = Number(HOTFIX_DIR.exec(second)[1]);
-      const prefix = HOTFIX_PREFIX.exec(parts.at(-1));
-      // A file named for a verification step of the entry belongs to that step when the store knows the step; else to the entry.
-      const step = prefix && Number(prefix[1].slice(6).split('.')[0]) === number ? entry(prefix[1]) : undefined;
-      return of(step ?? entry(`HOTFIX${number}`), 'evidence');
+    if (second === 'runtime') return of(requirement, 'evidence');
+    // The layout from before feature 4G.
+    if (HOTFIX_DIR.test(second)) return ofHotfixArtifacts(`HOTFIX${Number(HOTFIX_DIR.exec(second)[1])}`, parts.slice(2));
+    if (isFeature(second)) return ofFeatureArtifacts(second, parts.slice(2));
+  }
+  // The directory of a feature: its overview, the documents of its tasks and its artifacts.
+  if (isFeature(top)) {
+    if (parts.length === 2) {
+      const kind = classifyFile(second);
+      if (kind.type === 'feature' && kind.code === top) return of(entry(top), 'feature');
+      if (kind.type === 'task') return of(entry(kind.code), 'document');
+      return second.endsWith('.md') ? of(entry(top), 'document') : null;
     }
-    if (FEATURE_DIR.test(second) && kindOfCode(second) === 'ft') {
-      const feature = entry(second);
-      // A file at the top of the directory of the feature.
-      if (parts.length === 3) {
-        const prefix = TASK_PREFIX.exec(third);
-        if (prefix && entry(prefix[1])?.parent_id === feature?.id) return of(entry(prefix[1]), 'evidence');
-        if (third.startsWith('test-report-')) return of(feature, 'test-report');
-        if (third === 'screenshots.md') return of(feature, 'screenshots');
-        return of(feature, 'evidence');
-      }
-      // A file in the directory of a task.
-      if (parts.length === 4 && TASK_DIR.test(third)) return of(entry(third), 'evidence');
+    if (second === 'artifacts' && parts.length >= 3) return ofFeatureArtifacts(top, parts.slice(2));
+    return null;
+  }
+  // `hotfix/`: the documents of the Hotfix entries and their artifacts.
+  if (top === 'hotfix') {
+    if (parts.length === 2) {
+      const found = HOTFIX_FILE.exec(second);
+      if (found) return of(entry(found[1]), 'hotfix');
+      return second.endsWith('.md') ? of(requirement, 'document') : null;
     }
+    if (second === 'artifacts' && parts.length >= 3 && HOTFIX_DIR_NEW.test(third)) return ofHotfixArtifacts(`HOTFIX${HOTFIX_DIR_NEW.exec(third)[1]}`, parts.slice(3));
+    return null;
+  }
+  return null;
+
+  /** Whether a directory is named by the code of a feature. */
+  function isFeature(name) {
+    return FEATURE_DIR.test(name) && kindOfCode(name) === 'ft';
+  }
+
+  /** The files in the directory of artifacts of the Hotfix entry `code`; `inside` is what stands below that directory in the path. A file named for one of its verification steps belongs to that step when the store knows the step. */
+  function ofHotfixArtifacts(code, inside) {
+    const prefix = HOTFIX_PREFIX.exec(inside.at(-1));
+    const step = prefix && prefix[1].split('.')[0] === code ? entry(prefix[1]) : undefined;
+    return of(step ?? entry(code), 'evidence');
+  }
+
+  /** The files in the directory of artifacts of the feature `code`; `inside` is what stands below that directory in the path. At its top, a file named for a task belongs to that task, the test report and the screenshots to the feature; a file in the directory of a task belongs to the task. */
+  function ofFeatureArtifacts(code, inside) {
+    const feature = entry(code);
+    const name = inside[0];
+    if (inside.length === 1) {
+      const prefix = TASK_PREFIX.exec(name);
+      if (prefix && entry(prefix[1])?.parent_id === feature?.id) return of(entry(prefix[1]), 'evidence');
+      if (name.startsWith('test-report-')) return of(feature, 'test-report');
+      if (name === 'screenshots.md') return of(feature, 'screenshots');
+      return of(feature, 'evidence');
+    }
+    if (inside.length === 2 && TASK_DIR.test(name)) return of(entry(name), 'evidence');
+    return null;
   }
   return null;
 }
@@ -116,11 +165,18 @@ function knownDirectory(suitePath, path) {
   if (path === suitePath) return true;
   const parts = path.slice(suitePath.length + 1).split('/');
   const [top, second, third] = parts;
+  const feature = (name) => FEATURE_DIR.test(name) && kindOfCode(name) === 'ft';
   // What lies under `assets/` belongs to the requirement, at any depth.
   if (top === 'assets') return true;
-  if (parts.length === 1) return top === 'artifacts';
-  if (top === 'artifacts' && parts.length === 2) return FEATURE_DIR.test(second) || HOTFIX_DIR.test(second);
-  if (top === 'artifacts' && parts.length === 3 && FEATURE_DIR.test(second)) return TASK_DIR.test(third);
+  if (parts.length === 1) return top === 'artifacts' || top === 'hotfix' || feature(top);
+  // The layout from before feature 4G: the artifacts of a feature and of a Hotfix entry under `artifacts/`.
+  if (top === 'artifacts' && parts.length === 2) return second === 'runtime' || feature(second) || HOTFIX_DIR.test(second);
+  if (top === 'artifacts' && parts.length === 3 && feature(second)) return TASK_DIR.test(third);
+  // The layout of feature 4G: the artifacts inside the directory of a feature and inside `hotfix/`.
+  if (feature(top) && parts.length === 2) return second === 'artifacts';
+  if (feature(top) && parts.length === 3 && second === 'artifacts') return TASK_DIR.test(third);
+  if (top === 'hotfix' && parts.length === 2) return second === 'artifacts';
+  if (top === 'hotfix' && parts.length === 3 && second === 'artifacts') return HOTFIX_DIR_NEW.test(third);
   return false;
 }
 

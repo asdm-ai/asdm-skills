@@ -9,7 +9,7 @@ import { skillDir, skillVersion } from '../asdm-backlogs.mjs';
 import { titlesOf } from './cli-inspect.mjs';
 import { statusLabel } from './cli-status.mjs';
 import { compareCodes, featureCode } from './codes.mjs';
-import { findSuiteEntry, scanSuite } from './docs.mjs';
+import { findSuiteEntry, scanLegacySuite } from './docs.mjs';
 import { handoverOf } from './handover.mjs';
 import { CommandError, usage } from './options.mjs';
 import { storePath } from './paths.mjs';
@@ -206,7 +206,7 @@ export function resume({ args = [], cwd, stdout, stderr = process.stderr, copy =
       if (feature === undefined) throw new CommandError(TEXT[lang].nothingToResume(requirement.code));
       task = firstOpenChild(db, feature);
       // The step is taken from the checkboxes of the feature document; its document is the one of the task, as the store names it.
-      const inDocument = task === undefined ? undefined : findSuiteEntry(scanSuite(join(root, requirement.path)), task.code);
+      const inDocument = task === undefined ? undefined : findSuiteEntry(scanLegacySuite(join(root, requirement.path)), task.code);
       const unchecked = inDocument?.steps.find((candidate) => candidate.status !== 'done');
       step = unchecked ? { kind: 'step', code: unchecked.code, title: unchecked.title, status: 'todo', path: task.path } : null;
       stepState = task === undefined ? TEXT[lang].noTask : step ? 'todo' : TEXT[lang].allDone;
@@ -231,7 +231,7 @@ export function resume({ args = [], cwd, stdout, stderr = process.stderr, copy =
       }
     }
     const point = step ?? task ?? feature;
-    const suite = scanSuite(join(root, requirement.path));
+    const suite = scanLegacySuite(join(root, requirement.path));
     const document = feature?.path ?? task?.path ?? point.path;
     const branch = feature && existsSync(join(root, feature.path)) ? branchOf(readFileSync(join(root, feature.path), 'utf8')) : { workBranch: null, worktree: null };
     const prompt = resumePrompt(lang, {

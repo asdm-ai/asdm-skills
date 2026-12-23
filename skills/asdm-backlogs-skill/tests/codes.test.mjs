@@ -157,3 +157,43 @@ test('插入：the next letter is the one after the largest letter in use', () =
   const all = new Set(Array.from({ length: 26 }, (_, index) => String.fromCharCode(65 + index)));
   assert.throws(() => nextLetter(all), /A to Z/);
 });
+
+test('插入：the code of a task that was inserted after another one carries a capital letter after its own number, and so do its steps', () => {
+  for (const [text, kind, numbers, letter, taskLetter] of [
+    ['FT04D', 'ft', [4], 'D', undefined],
+    ['TASK4D.5A', 'task', [4, 5], 'D', 'A'],
+    ['STEP4D.5A.1', 'step', [4, 5, 1], 'D', 'A'],
+    ['TASK12.34B', 'task', [12, 34], undefined, 'B'],
+  ]) {
+    const code = parseCode(text);
+    assert.equal(code.kind, kind);
+    assert.deepEqual(code.numbers, numbers);
+    assert.equal(code.letter, letter);
+    assert.equal(code.taskLetter, taskLetter);
+    assert.equal(formatCode(kind, numbers, { letter, taskLetter }), text);
+  }
+  // A code without a letter of a task has none at all.
+  assert.equal('taskLetter' in parseCode('TASK4D.5'), false);
+  assert.equal(formatCode('task', [4, 5], { letter: 'D' }), 'TASK4D.5');
+  assert.equal(formatCode('step', [4, 5, 1]), 'STEP4.5.1');
+  for (const text of ['TASK4D.5AA', 'TASK4D.5a', 'TASK4D.A.5', 'STEP4D.5A', 'STEP4D.5.1A', 'STEP4D.5A.A', 'TASK4D.5A.1']) assert.equal(parseCode(text), null, text);
+  assert.throws(() => formatCode('task', [4, 5], { taskLetter: 'AB' }), /one capital letter/);
+  assert.throws(() => formatCode('task', [4, 5], { taskLetter: 'a' }), /one capital letter/);
+  assert.throws(() => formatCode('ft', [4], { taskLetter: 'A' }), /only a task or a step/);
+  assert.throws(() => formatCode('step', [1, 1, 1], { hotfix: true, taskLetter: 'A' }), /only a task or a step/);
+  // The task of one of its steps, and the feature of the task, are named with the letters.
+  assert.equal(parentCode('STEP4D.5A.1'), 'TASK4D.5A');
+  assert.equal(parentCode('TASK4D.5A'), 'FT04D');
+  assert.equal(featureCode('STEP4D.5A.1'), 'FT04D');
+});
+
+test('插入：a task that was inserted after another one sorts after it and before the next one, with its steps', () => {
+  assert.deepEqual(['TASK4D.5A', 'TASK4D.5', 'TASK4D.6', 'TASK4D.5A.1', 'TASK4D.5.1', 'TASK4D.5B'].sort(compareCodes), ['TASK4D.5', 'TASK4D.5.1', 'TASK4D.5A', 'TASK4D.5A.1', 'TASK4D.5B', 'TASK4D.6']);
+  // The letter of the feature comes first: every task of `FT04` sorts before every task of `FT04A`.
+  assert.deepEqual(['TASK4DA.1', 'TASK4D.5B', 'STEP4D.5B.1', 'TASK4.5A'].sort(compareCodes), ['TASK4.5A', 'TASK4D.5B', 'STEP4D.5B.1', 'TASK4DA.1']);
+  assert.equal(compareCodes('TASK4D.5A', 'TASK4D.5A'), 0);
+  // A verification step of a Hotfix entry has no letter of a task.
+  assert.deepEqual(['HOTFIX1.1', 'TASK1.1A'].sort(compareCodes), ['HOTFIX1.1', 'TASK1.1A']);
+  const entry = (kind, code) => ({ kind, code });
+  assert.deepEqual([entry('step', 'STEP4D.5A.1'), entry('task', 'TASK4D.6'), entry('task', 'TASK4D.5'), entry('task', 'TASK4D.5A')].sort(compareItems).map((item) => item.code), ['TASK4D.5', 'TASK4D.5A', 'STEP4D.5A.1', 'TASK4D.6']);
+});

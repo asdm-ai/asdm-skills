@@ -5,7 +5,7 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from '
 import { join } from 'node:path';
 import { kindOfCode, parseCode } from './codes.mjs';
 import { isReservation, requirementByCode } from './cli-create.mjs';
-import { parseHotfixRecord, scanSuite } from './docs.mjs';
+import { parseHotfixRecord, scanLegacySuite } from './docs.mjs';
 import { importLedger } from './ledger.mjs';
 import { compileAgentsMd } from './manifest.mjs';
 import { parseOptions } from './options.mjs';
@@ -435,7 +435,7 @@ function syncLocked(workspace) {
     for (const entry of entriesOf(paths.backlogs).sort((a, b) => a.name.localeCompare(b.name))) {
       const path = join(paths.backlogs, entry.name);
       if (entry.isDirectory() && kindOfCode(entry.name) === 'req') {
-        const suite = scanSuite(path);
+        const suite = scanLegacySuite(path);
         for (const issue of suite.issues) {
           if (issue.type === 'duplicate-feature') report.codes.push({ type: 'code-duplicate', path: storePath(root, issue.path), code: issue.code });
           else report.issues.push({ ...issue, path: storePath(root, issue.path ?? path) });

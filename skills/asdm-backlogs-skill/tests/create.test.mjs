@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path';
 import test from 'node:test';
 import { renderTemplate } from '../scripts/lib/cli-create.mjs';
-import { parseFeatureDoc, scanSuite } from '../scripts/lib/docs.mjs';
+import { parseFeatureDoc, scanLegacySuite } from '../scripts/lib/docs.mjs';
 import { workspacePaths } from '../scripts/lib/paths.mjs';
 import { listRows, openDatabase } from '../scripts/lib/schema.mjs';
 import { call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
@@ -173,7 +173,7 @@ test('建文档：the directory and the files are named as the rules ask, and th
   const dir = workspace.suite('REQ001');
   assert.deepEqual(readdirSync(dir).sort(), ['REQ001-Plan-demo-app.md', 'REQ001-Solution-demo-app.md', 'review-log.md']);
   // The suite reads back as one requirement with the slug in its file names.
-  const suite = scanSuite(dir);
+  const suite = scanLegacySuite(dir);
   assert.equal(suite.code, 'REQ001');
   assert.equal(suite.title, '演示应用');
   assert.equal(suite.files.plan, 'REQ001-Plan-demo-app.md');
