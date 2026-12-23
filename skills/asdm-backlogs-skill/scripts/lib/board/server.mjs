@@ -13,7 +13,7 @@ import { compareItems, kindOfCode } from '../codes.mjs';
 import { findSuiteEntry, scanSuite } from '../docs.mjs';
 import { handoverOf } from '../handover.mjs';
 import { ensureDataIgnored } from '../manifest.mjs';
-import { CommandError, parseOptions } from '../options.mjs';
+import { CommandError, parseOptions, usage } from '../options.mjs';
 import { storePath } from '../paths.mjs';
 import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
 import { STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
@@ -29,8 +29,11 @@ import { checkAgent, unavailableByHandshake } from '../agent.mjs';
 import { addTotals, sessionUsage, usageReader, usageTotals } from '../usage.mjs';
 import { watchWorkspace } from './watch.mjs';
 
-/** The port of the board; it is fixed, as the conventions of a workspace name it. */
+/** The port of the board when neither `--port` nor the environment variable `ASDM_BOARD_PORT` names one; it is the port the conventions of a workspace name by default. */
 export const BOARD_PORT = 5279;
+
+/** The environment variable that names the port of the board when `--port` is not given. */
+export const BOARD_PORT_VARIABLE = 'ASDM_BOARD_PORT';
 
 /** The address the board listens on: this machine only. */
 export const BOARD_HOST = '127.0.0.1';
@@ -90,7 +93,11 @@ const TEXT = {
     workspace: '工作区',
     listens: (address) => `只监听本机（${address}）；按 Ctrl+C 停止。`,
     ignored: (file, count) => `${file}：补上 ${count} 条忽略规则（跟踪库的本地文件不入库）。\n`,
-    portTaken: (port) => `端口 ${port} 已被占用：这个工作区的看板可能已经在运行，先停掉它再启动。`,
+    portTaken: (port, free) => `端口 ${port} 已被占用：这个工作区的看板可能已经在运行，先停掉它再启动${free === null ? '。' : `；本机可用的端口有 ${free}，确认后用 asdm-backlogs board --port ${free} 启动。`}`,
+    portInvalid: {
+      option: (value) => `--port 的值「${value}」不是一个端口：端口是 1 至 65535 的整数。`,
+      environment: (value) => `环境变量 ${BOARD_PORT_VARIABLE} 的值「${value}」不是一个端口：端口是 1 至 65535 的整数。`,
+    },
     agentThere: (agent) => `agent 命令行：可用（${agent.version ?? '版本未知'}）`,
     agentMissing: (agent) => `agent 命令行：不可用——${agent.detail}`,
   },
@@ -99,7 +106,11 @@ const TEXT = {
     workspace: 'Workspace',
     listens: (address) => `It listens on this machine only (${address}); stop it with Ctrl+C.`,
     ignored: (file, count) => `${file}: ${count} ignore rule(s) added (the local files of the tracking store stay out of Git).\n`,
-    portTaken: (port) => `Port ${port} is taken: the board of this workspace may be running already; stop it before starting it again.`,
+    portTaken: (port, free) => `Port ${port} is taken: the board of this workspace may be running already; stop it before starting it again${free === null ? '.' : `; port ${free} is free on this machine — confirm it and start with asdm-backlogs board --port ${free}.`}`,
+    portInvalid: {
+      option: (value) => `The value of --port, "${value}", is not a port: a port is a whole number from 1 to 65535.`,
+      environment: (value) => `The value of the environment variable ${BOARD_PORT_VARIABLE}, "${value}", is not a port: a port is a whole number from 1 to 65535.`,
+    },
     agentThere: (agent) => `Agent command line: there (${agent.version ?? 'version unknown'})`,
     agentMissing: (agent) => `Agent command line: not there — ${agent.detail}`,
   },
@@ -1098,27 +1109,98 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 /**
- * `board`: starts the board of the workspace on the fixed port — unless
- * `port` names another, as a test does —, prints its address —
- * `http://localhost:5279/`, at which the page opens without an access
- * token — and runs until it is stopped. Returns 0 after a clean stop, and 1
- * when the port is taken. `agentCheck` is the one of the board unless a test
- * puts its own in its place.
+ * The port the board is to listen on. The port a test passes in `port`
+ * comes first — the tests of the board pass 0 for a free port. Otherwise
+ * the value of `--port` is taken — `options` is what `parseOptions`
+ * returned —, else the value of the environment variable
+ * `ASDM_BOARD_PORT`, else the fixed port. A value that was given is
+ * checked before it is used: without the spaces at its ends it must be a
+ * decimal whole number from 1 to 65535, or else the command ends with a
+ * usage error whose message states — in the working language `lang` —
+ * whether the value came from `--port` or from the environment variable.
+ * The environment variable is as good as not set when nothing but spaces
+ * is left of it; `--port` with nothing but spaces is as good as `--port`
+ * without a value.
  */
-export async function board({ args = [], cwd, stdout, port = BOARD_PORT, agentCheck = checkAgent } = {}) {
-  parseOptions(args, [], 'board');
+export function boardPort({ options = {}, env = process.env, lang = 'zh-CN', port } = {}) {
+  if (port !== undefined) return port;
+  const checked = (value, source) => {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed) && Number(trimmed) >= 1 && Number(trimmed) <= 65535) return Number(trimmed);
+    throw usage(TEXT[lang].portInvalid[source](trimmed));
+  };
+  const given = options.port;
+  if (given !== undefined) {
+    if (given.trim() === '') throw usage('asdm-backlogs board: option --port needs a value');
+    return checked(given, 'option');
+  }
+  const variable = env[BOARD_PORT_VARIABLE];
+  if (variable !== undefined && variable.trim() !== '') return checked(variable, 'environment');
+  return BOARD_PORT;
+}
+
+/**
+ * The first port from `from` on that is free on this machine: each port in
+ * turn is listened on — on this machine only — and let go of at once, up
+ * to 65535; `null` when none is. The port is free at the moment of the
+ * check only, and the ports the workspaces agreed to keep for themselves
+ * are not known here: a person confirms the port before the board starts
+ * on it — the command does not start on it by itself.
+ */
+export async function freePortFrom(from) {
+  for (let port = from; port <= 65535; port += 1) {
+    if (await listens(port)) return port;
+  }
+  return null;
+}
+
+/** Whether this machine lets a server listen on `port` at the moment: a probe listens and lets go of the port at once. */
+function listens(port) {
+  return new Promise((resolve) => {
+    const probe = createServer();
+    const failed = () => {
+      probe.off('listening', ready);
+      resolve(false);
+    };
+    const ready = () => {
+      probe.off('error', failed);
+      probe.close(() => resolve(true));
+    };
+    probe.once('error', failed);
+    probe.once('listening', ready);
+    probe.listen(port, BOARD_HOST);
+  });
+}
+
+/**
+ * `board [--port <port>]`: starts the board of the workspace on the port
+ * that `--port` names, else the one the environment variable
+ * `ASDM_BOARD_PORT` names, else the fixed port — unless `port` names
+ * another, as a test does —, prints its address — `http://localhost:5279/`
+ * by default, at which the page opens without an access token — and runs
+ * until it is stopped. Returns 0 after a clean stop, and 1 when the port
+ * is taken: the board does not start then, and the message names the first
+ * port after it that is free on this machine — for a person to confirm
+ * before the command starts on it. `agentCheck` is the one of the board
+ * unless a test puts its own in its place; `env` is the environment the
+ * variable is read from.
+ */
+export async function board({ args = [], cwd, stdout, port, env = process.env, agentCheck = checkAgent } = {}) {
+  const options = parseOptions(args, ['port'], 'board');
   const workspace = openWorkspace({ cwd });
   let running;
   try {
     const { root, paths, db, lang } = workspace;
     const text = TEXT[lang];
+    const chosen = boardPort({ options, env, lang, port });
     // Another process — a command of the skill — may write to the store while the board runs.
     db.exec('PRAGMA busy_timeout = 5000');
     const ignored = ensureDataIgnored(paths.gitignore, lang);
     try {
-      running = await startBoard(workspace, { port, agentCheck });
+      running = await startBoard(workspace, { port: chosen, agentCheck });
     } catch (error) {
-      if (error?.code === 'EADDRINUSE') throw new CommandError(text.portTaken(port));
+      // A port that is taken ends the command — no board starts on another port by itself; the message names the first port after it that is free on this machine, for a person to confirm.
+      if (error?.code === 'EADDRINUSE') throw new CommandError(text.portTaken(chosen, await freePortFrom(chosen + 1)));
       throw error;
     }
     stdout.write(`${text.board}：${running.url}\n${text.workspace}：${root}\n${text.listens(`${BOARD_HOST}:${running.port}`)}\n`);

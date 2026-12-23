@@ -82,7 +82,7 @@ const COMMANDS = [
   { words: ['assign'], usage: 'assign REQnnn [--to <plan>] [--none]', description: 'Put a requirement into a plan, or out of every plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.assign) },
   { words: ['order'], usage: 'order REQnnn REQnnn …', description: 'Set the order of the requirements', load: () => import('./lib/cli-plan.mjs').then((module) => module.order) },
   { words: ['workspace', 'set'], usage: 'workspace set --name <name> [--description <text>]', description: 'Change the name and the description of the workspace', load: () => import('./lib/cli-plan.mjs').then((module) => module.workspaceSet) },
-  { words: ['board'], usage: 'board', description: 'Start the local board of the personal mode and print its address', load: () => import('./lib/board/server.mjs').then((module) => module.board) },
+  { words: ['board'], usage: 'board [--port <port>]', description: 'Start the local board of the personal mode and print its address', load: () => import('./lib/board/server.mjs').then((module) => module.board) },
 ];
 
 const HELP_WIDTH = Math.max(...COMMANDS.map((command) => command.usage.length), '--version, -v'.length) + 3;
