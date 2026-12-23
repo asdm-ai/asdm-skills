@@ -70,7 +70,105 @@
   "hotfixWords": {
     "todo": "to triage",
     "doing": "being fixed",
-    "done": "landed"
+    "done": "landed",
+    "blocked": "blocked",
+    "cancelled": "cancelled"
+  },
+  "kinds": {
+    "requirement": "Requirement",
+    "solution": "Solution",
+    "draft": "Draft",
+    "feature": "Feature",
+    "task": "Task",
+    "hotfix": "Hotfix entry"
+  },
+  "reviews": {
+    "draft": "Draft",
+    "pending": "Pending review",
+    "confirmed": "Confirmed"
+  },
+  "reporters": {
+    "user": "User",
+    "agent": "Agent"
+  },
+  "activity": {
+    "idle": "Not started",
+    "working": "In progress",
+    "active": "Active",
+    "stale": "Possibly stalled"
+  },
+  "stepCategories": {
+    "static": "Static",
+    "build": "Build gate",
+    "process": "Process",
+    "ui": "UI",
+    "ui_exempt": "UI exempt"
+  },
+  "stepParts": {
+    "verify": "Verification",
+    "expect": "Expected output",
+    "record": "Recorded results"
+  },
+  "foundIn": {
+    "review": "At review",
+    "execution": "During execution",
+    "verification": "During verification",
+    "after-release": "After release",
+    "in-tool": "While using the tool"
+  },
+  "eventKinds": {
+    "created": "Created",
+    "status": "Status change",
+    "review": "Review",
+    "schedule": "Schedule change",
+    "estimate": "Estimate change",
+    "work": "Work session",
+    "deleted": "Deleted",
+    "restored": "Restored"
+  },
+  "operators": {
+    "agent": "Agent",
+    "human": "Human",
+    "unknown": "Unknown"
+  },
+  "sources": {
+    "cli": "Command line",
+    "board": "Board page",
+    "ui-agent": "Agent started from the board",
+    "document": "Document",
+    "ledger": "Ledger",
+    "migration": "Migration"
+  },
+  "linkTypes": {
+    "depends_on": "Depends on",
+    "relates_to": "Relates to"
+  },
+  "fileRoles": {
+    "solution": "Solution",
+    "plan": "Plan",
+    "feature": "Feature document",
+    "hotfix": "Hotfix record",
+    "review-log": "Review log",
+    "document": "Document",
+    "evidence": "Evidence",
+    "test-report": "Test report",
+    "screenshots": "Screenshots",
+    "asset": "Asset"
+  },
+  "linkSources": {
+    "convention": "Directory convention",
+    "link": "Link in a document",
+    "explicit": "Explicit command"
+  },
+  "testData": {
+    "temporary": "Temporary directory",
+    "real": "Real workspace",
+    "none": "None"
+  },
+  "production": {
+    "none": "None",
+    "read-only": "Read-only",
+    "write": "Writes"
   },
   "hotfix": "Hotfix",
   "autoScroll": "Auto-scroll",

@@ -70,7 +70,105 @@
   "hotfixWords": {
     "todo": "待排查",
     "doing": "修复中",
-    "done": "已落位"
+    "done": "已落位",
+    "blocked": "阻塞",
+    "cancelled": "已取消"
+  },
+  "kinds": {
+    "requirement": "需求",
+    "solution": "方案",
+    "draft": "草稿",
+    "feature": "特性",
+    "task": "任务",
+    "hotfix": "Hotfix 条目"
+  },
+  "reviews": {
+    "draft": "草稿",
+    "pending": "待评审",
+    "confirmed": "已确认"
+  },
+  "reporters": {
+    "user": "用户",
+    "agent": "agent"
+  },
+  "activity": {
+    "idle": "未开始",
+    "working": "进行中",
+    "active": "活跃",
+    "stale": "可能已停止"
+  },
+  "stepCategories": {
+    "static": "静态",
+    "build": "编译门槛",
+    "process": "进程",
+    "ui": "界面",
+    "ui_exempt": "界面·豁免"
+  },
+  "stepParts": {
+    "verify": "验证动作",
+    "expect": "期望输出",
+    "record": "实测记录"
+  },
+  "foundIn": {
+    "review": "评审时",
+    "execution": "执行工作时",
+    "verification": "验证时",
+    "after-release": "交付后",
+    "in-tool": "使用本工具时"
+  },
+  "eventKinds": {
+    "created": "创建",
+    "status": "状态变更",
+    "review": "评审",
+    "schedule": "计划时间变更",
+    "estimate": "预估工时变更",
+    "work": "工作时段",
+    "deleted": "删除",
+    "restored": "恢复"
+  },
+  "operators": {
+    "agent": "agent",
+    "human": "人",
+    "unknown": "未知"
+  },
+  "sources": {
+    "cli": "命令行",
+    "board": "看板界面",
+    "ui-agent": "界面触发的 agent",
+    "document": "文档",
+    "ledger": "账本",
+    "migration": "迁移"
+  },
+  "linkTypes": {
+    "depends_on": "依赖",
+    "relates_to": "关联"
+  },
+  "fileRoles": {
+    "solution": "方案",
+    "plan": "Plan",
+    "feature": "特性文档",
+    "hotfix": "Hotfix 记录",
+    "review-log": "评审记录",
+    "document": "文档",
+    "evidence": "证据",
+    "test-report": "测试报告",
+    "screenshots": "截图集",
+    "asset": "素材"
+  },
+  "linkSources": {
+    "convention": "目录约定",
+    "link": "文档里的链接",
+    "explicit": "命令显式登记"
+  },
+  "testData": {
+    "temporary": "临时目录搭建",
+    "real": "真实工作区",
+    "none": "不涉及"
+  },
+  "production": {
+    "none": "不涉及",
+    "read-only": "只读",
+    "write": "会改动"
   },
   "hotfix": "Hotfix",
   "autoScroll": "自动滚动",
