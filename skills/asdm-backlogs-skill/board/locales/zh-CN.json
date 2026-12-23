@@ -349,6 +349,7 @@
   "usageNoTurns": "没有读到任何一轮的用量。",
   "usageUnread": "用量没有读到：{reason}",
   "usageTokens": "token {tokens}",
+  "tokenUnits": "4:万,7:千万,8:亿,11:千亿,12:万亿",
   "usageWorked": "工作时段 {time}",
   "usageModel": "模型调用 {time}",
   "usageDetail": "{turns} 轮、模型调用 {calls} 次；输入 {input}（缓存命中 {hit}、未命中 {miss}），输出 {output}（思考 {thinking}）",
