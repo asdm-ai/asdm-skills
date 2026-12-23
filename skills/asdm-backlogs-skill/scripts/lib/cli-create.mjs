@@ -70,11 +70,13 @@ function prefix(command) {
 /**
  * A slug as every command and the board accept it — lower-case letters,
  * digits and single hyphens, at most 64 characters long — or a usage error;
- * `command` names the command line in the message.
+ * `command` names the command line in the message and `field` what the value
+ * is to it: `--slug` by default, or the name of a repository `repo register`
+ * takes, which follows the same rule.
  */
-export function checkedSlug(slug, command) {
+export function checkedSlug(slug, command, field = '--slug') {
   if (!SLUG.test(slug) || slug.length > 64) {
-    throw usage(`${prefix(command)}--slug must be lower-case letters, digits and single hyphens, and at most 64 characters long: ${slug}`);
+    throw usage(`${prefix(command)}${field} must be lower-case letters, digits and single hyphens, and at most 64 characters long: ${slug}`);
   }
   return slug;
 }

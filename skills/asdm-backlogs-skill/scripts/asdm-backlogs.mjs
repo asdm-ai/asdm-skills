@@ -82,6 +82,9 @@ const COMMANDS = [
   { words: ['assign'], usage: 'assign REQnnn [--to <plan>] [--none]', description: 'Put a requirement into a plan, or out of every plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.assign) },
   { words: ['order'], usage: 'order REQnnn REQnnn …', description: 'Set the order of the requirements', load: () => import('./lib/cli-plan.mjs').then((module) => module.order) },
   { words: ['workspace', 'set'], usage: 'workspace set --name <name> [--description <text>]', description: 'Change the name and the description of the workspace', load: () => import('./lib/cli-plan.mjs').then((module) => module.workspaceSet) },
+  { words: ['repo', 'register'], usage: 'repo register <name> <url>', description: 'Register a repository in the manifest of the workspace and compile AGENTS.md again', load: () => import('./lib/cli-repo.mjs').then((module) => module.repoRegister) },
+  { words: ['repo', 'list'], usage: 'repo list', description: 'List the registered repositories and whether each is cloned', load: () => import('./lib/cli-repo.mjs').then((module) => module.repoList) },
+  { words: ['repo', 'clone'], usage: 'repo clone [<name>]', description: 'Clone a registered repository under repos/, or every one that is not cloned yet', load: () => import('./lib/cli-repo.mjs').then((module) => module.repoClone) },
   { words: ['board'], usage: 'board [--port <port>]', description: 'Start the local board of the personal mode and print its address', load: () => import('./lib/board/server.mjs').then((module) => module.board) },
 ];
 
