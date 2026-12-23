@@ -86,6 +86,7 @@ const COMMANDS = [
   { words: ['repo', 'list'], usage: 'repo list', description: 'List the registered repositories and whether each is cloned', load: () => import('./lib/cli-repo.mjs').then((module) => module.repoList) },
   { words: ['repo', 'clone'], usage: 'repo clone [<name>]', description: 'Clone a registered repository under repos/, or every one that is not cloned yet', load: () => import('./lib/cli-repo.mjs').then((module) => module.repoClone) },
   { words: ['board'], usage: 'board [--port <port>]', description: 'Start the local board of the personal mode and print its address', load: () => import('./lib/board/server.mjs').then((module) => module.board) },
+  { words: ['resume'], usage: 'resume (--req REQnnn | --code <code>) [--copy]', description: 'Write the prompt a new session takes up the execution of a requirement from', load: () => import('./lib/cli-resume.mjs').then((module) => module.resume) },
 ];
 
 const HELP_WIDTH = Math.max(...COMMANDS.map((command) => command.usage.length), '--version, -v'.length) + 3;
