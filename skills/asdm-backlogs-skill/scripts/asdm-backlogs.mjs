@@ -48,7 +48,7 @@ export function skillVersion() {
 // The commands of the skill by the words that name them. A module is loaded
 // when its command runs, so that `--version` and `--help` do not load node:sqlite.
 const COMMANDS = [
-  { words: ['init'], usage: 'init [--lang zh-CN | en-US]', description: 'Prepare the workspace for tracking and create its data directory', load: () => import('./lib/cli-init.mjs').then((module) => module.init) },
+  { words: ['init'], usage: 'init [--lang zh-CN | en-US] [--init-git]', description: 'Prepare the workspace for tracking and create its data directory', load: () => import('./lib/cli-init.mjs').then((module) => module.init) },
   { words: ['req', 'create'], usage: 'req create --slug <slug> --title <title>', description: 'Allocate the next requirement number and create its documents', load: () => import('./lib/cli-create.mjs').then((module) => module.reqCreate) },
   { words: ['req', 'reserve'], usage: 'req reserve <number> <slug>', description: 'Reserve a requirement number for a requirement that is to come', load: () => import('./lib/cli-create.mjs').then((module) => module.reqReserve) },
   { words: ['ft', 'create'], usage: 'ft create --req REQnnn --slug <slug> --title <title> [--after FTnn]', description: 'Allocate the next feature number of a requirement, or the next letter after a feature, and create its document', load: () => import('./lib/cli-create.mjs').then((module) => module.ftCreate) },
