@@ -1230,11 +1230,44 @@ function statButton(attributes, name, ...text) {
   return h('button', { type: 'button', class: 'with-icon stat-button', ...attributes }, svgIcon(ICONS[name]), ...text);
 }
 
-/** A number of tokens as a line states it: whole below a thousand, in thousands up to one decimal below a million, in millions above. */
+/**
+ * The units in which a number of tokens is shortened in the language of the
+ * page, from the largest down — each the size of the unit and its sign. The
+ * language states them in its text `tokenUnits` as a power of ten and the
+ * sign: `3:k,6:M,9:B,12:T` in English, `4:万,7:千万,8:亿,11:千亿,12:万亿`
+ * in Chinese. A language that states no units takes those of another; where
+ * no language states any, the count stays whole.
+ */
+function tokenUnits() {
+  return String(t('tokenUnits'))
+    .split(',')
+    .map((pair) => {
+      const [power, sign] = pair.split(':');
+      return [10 ** Number(power), sign];
+    })
+    .filter(([size, sign]) => Number.isInteger(size) && size > 0 && sign)
+    .sort((a, b) => b[0] - a[0]);
+}
+
+/**
+ * A number of tokens as a line states it in the language of the page: whole
+ * below the smallest unit, above in the largest unit it reaches with one
+ * decimal — `1.2M` in English, `1.3亿` in Chinese. A value that rounds up to
+ * the next unit is stated in that unit: 9 999 600 tokens are `1千万`, not
+ * `1000万`.
+ */
 function tokensText(count) {
-  if (count >= 1000000) return `${Math.round(count / 100000) / 10}M`;
-  if (count >= 1000) return `${Math.round(count / 100) / 10}k`;
-  return String(count);
+  const units = tokenUnits();
+  let index = units.findIndex(([size]) => count >= size);
+  if (index === -1) return String(count);
+  // The count is divided by a tenth of the unit, not multiplied by ten: the quotient of a whole count by a whole divisor is exact where it ends in `.5`, so the value rounds up exactly there.
+  const tenths = () => Math.round(count / (units[index][0] / 10)) / 10;
+  let value = tenths();
+  if (index > 0 && value * units[index][0] >= units[index - 1][0]) {
+    index -= 1;
+    value = tenths();
+  }
+  return `${value}${units[index][1]}`;
 }
 
 /** A length of time in the usage of a row as a line states it: in seconds while it is under a minute — a turn of a few calls is short —, then as every length of time on the page. */

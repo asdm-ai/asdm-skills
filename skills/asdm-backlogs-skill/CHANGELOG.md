@@ -6,6 +6,13 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Fixed / 修复
+
+- The board states a number of tokens in the units of the language of the page — on the statistics of the workspace and of a requirement, and on the line of an entry. In Chinese the units are `万`, `千万`, `亿`, `千亿` and `万亿`: `1.2万`, `123.5万`, `1.3千万`, `1.3亿`, `13.2亿`, so that the count can be taken in at a glance; before, the page showed `1318.6M` in Chinese as well. In English the units stay `k` and `M`, and a thousand million and a million million are stated in billions and in trillions — `1.3B` instead of `1318.6M`. A count that rounds up to the next unit is stated in that unit: `1千万`, not `1000万`. The exact counts in the description of the usage of an entry, the usage of every turn in the activity center and the CSV of `usage export` are not changed (REQ000 HOTFIX37).
+  看板按页面语言显示 token 的数量——工作区与需求的统计、条目行上都一样。中文的单位是 `万`、`千万`、`亿`、`千亿` 与 `万亿`：`1.2万`、`123.5万`、`1.3千万`、`1.3亿`、`13.2亿`，一眼就能读出实际的量；此前中文页面也显示 `1318.6M`。英文仍用 `k` 与 `M`，十亿与万亿改按十亿（`B`）与万亿（`T`）显示——`1318.6M` 显示为 `1.3B`。进位到上一级的数量按上一级的单位显示：显示 `1千万`，不显示 `1000万`。条目用量的说明里的精确数字、活动中心里每一轮的用量与 `usage export` 导出的 CSV 没有改动（REQ000 的 HOTFIX37）。
+
 ## [0.1.20261223-4] - 2026-12-23
 
 ### Added / 新增

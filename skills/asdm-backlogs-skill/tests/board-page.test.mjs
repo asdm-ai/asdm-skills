@@ -151,6 +151,14 @@ test('页面：a status is written only through the interface of the board — t
 const LOCALES = new URL('../board/locales/', import.meta.url);
 const readJson = (name) => JSON.parse(readFileSync(new URL(name, LOCALES), 'utf8'));
 
+/** How the page shortens a number of tokens with the texts of one language, as it reads them in the language of the page. */
+const tokensTextIn = (lang) => {
+  const words = readJson(`${lang}.json`);
+  const given = { t: (key) => words[key] ?? key };
+  given.tokenUnits = vm.runInNewContext(`(${partOf('function tokenUnits() {', '}')})`, given);
+  return vm.runInNewContext(`(${partOf('function tokensText(count) {', '}')})`, given);
+};
+
 /** The keys of a table of texts, the key of a nested table in front of its own: `planStatuses.planning`. */
 const keysOf = (value, prefix = '') =>
   Object.entries(value)
@@ -188,6 +196,31 @@ test('页面：the words of the two languages name the same things', () => {
       assert.deepEqual(placeholdersOf(text(other)).sort(), placeholdersOf(text(first)).sort(), `${key} does not take the same parameters in every language`);
     }
   }
+});
+
+test('页面：a number of tokens is shortened in the units of the language of the page — k, M, B and T in English; 万, 千万, 亿, 千亿 and 万亿 in Chinese', () => {
+  // Each language states its units in its text `tokenUnits` as a power of ten and its sign; the page takes the largest unit a count reaches and states the count in it with one decimal.
+  assert.equal(readJson('en-US.json').tokenUnits, '3:k,6:M,9:B,12:T');
+  assert.equal(readJson('zh-CN.json').tokenUnits, '4:万,7:千万,8:亿,11:千亿,12:万亿');
+  // English keeps its units — whole below a thousand, then thousands and millions with one decimal — and states a thousand million in billions and a million million in trillions: 1318.6M is 1.3B.
+  assert.deepEqual([999, 1000, 12345, 123456, 1234567, 12000000, 1318600000, 2400000000000].map(tokensTextIn('en-US')), ['999', '1k', '12.3k', '123.5k', '1.2M', '12M', '1.3B', '2.4T']);
+  // Chinese counts by 万 and by 亿: whole below 万, then 万 with up to three digits before the decimal point, 千万 with one digit, 亿 with up to three digits and 千亿 with one digit, 万亿 above — 1318.6M is 13.2亿.
+  assert.deepEqual([9999, 10000, 12345, 123456, 1234567, 13186000, 131860000, 1318600000, 131860000000, 2400000000000].map(tokensTextIn('zh-CN')), ['9999', '1万', '1.2万', '12.3万', '123.5万', '1.3千万', '1.3亿', '13.2亿', '1.3千亿', '2.4万亿']);
+  // A count that rounds up to the next unit is stated in that unit, exactly at the boundary: 999.96万 is 1千万 and 9.95千万 is 1亿, not 1000万 and 9.9千万; the same in English, where 999.96k is 1M.
+  assert.deepEqual([9999400, 9999600, 99499999, 99500000, 999960000000].map(tokensTextIn('zh-CN')), ['999.9万', '1千万', '9.9千万', '1亿', '1万亿']);
+  assert.deepEqual([999940, 999960, 999949999, 999950000].map(tokensTextIn('en-US')), ['999.9k', '1M', '999.9M', '1B']);
+  // The page itself takes the units of its own language — the same count is 13.2亿 on the Chinese page and 1.3B on the English one —, a language that states none shows the units of another, and where no language states any the count stays whole.
+  const given = { state: { lang: 'zh-CN' }, texts: { tables: new Map([['zh-CN', readJson('zh-CN.json')], ['en-US', readJson('en-US.json')]]) } };
+  for (const declaration of [partOf('function lookup(table, key) {', '}'), partOf('function fill(text, args = {}) {', '}'), partOf('function message(tables, lang, key, args) {', '}'), source.match(/^const t = .*$/m)[0], partOf('function tokenUnits() {', '}'), partOf('function tokensText(count) {', '}')]) vm.runInNewContext(declaration, given);
+  const pageTokens = (lang, count) => {
+    given.state.lang = lang;
+    return given.tokensText(count);
+  };
+  assert.deepEqual([['zh-CN', 1318600000], ['en-US', 1318600000], ['zh-CN', 1234], ['en-US', 1234], ['fr-FR', 1318600000]].map(([lang, count]) => pageTokens(lang, count)), ['13.2亿', '1.3B', '1234', '1.2k', '13.2亿']);
+  given.texts.tables = new Map([['zh-CN', { tokenUnits: 'x:万,3.5:千,,7' }]]);
+  assert.equal(pageTokens('zh-CN', 1318600000), '1318600000');
+  given.texts.tables = new Map();
+  assert.equal(pageTokens('zh-CN', 1318600000), '1318600000');
 });
 
 /** A part of the page as a function, with what it reads given to it. */
@@ -580,16 +613,15 @@ test('页面：the line of a row states, in the style of the statistics of tasks
   assert.deepEqual(usageRow({ code: 'TASK1.1', estimate: 0, worked: 0.5, usage }), ['usageTokens:3600 tokensusageWorked:30minusageModel:30min', 'usageDetail:1,3,3000,2800,200,600,120', ['usage-part', 'usage-part']]);
   // The time of the model calls is stated in seconds while it is under a minute, so that a short turn is not stated as no time at all.
   assert.equal(usageRow({ code: 'TASK1.1', estimate: 0, worked: 0.5, usage: { ...usage, modelMs: 21000 } })[0], 'usageTokens:3600 tokensusageWorked:30minusageModel:unitSeconds:21');
-  // The tokens are written compactly once there are many: thousands with one decimal, millions likewise.
-  const tokensText = vm.runInNewContext(`(${partOf('function tokensText(count) {', '}')})`, {});
-  assert.deepEqual([999, 1000, 12345, 123456, 1234567, 12000000].map(tokensText), ['999', '1k', '12.3k', '123.5k', '1.2M', '12M']);
+  // The tokens are written compactly once there are many, in the units of the language of the page — thousands and millions in English; the units of both languages have a check of their own.
+  assert.deepEqual([999, 1000, 12345, 123456, 1234567, 12000000].map(tokensTextIn('en-US')), ['999', '1k', '12.3k', '123.5k', '1.2M', '12M']);
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0.5 }), [['worked', 'worked:30min', null]]);
   // The usage stands on the row without a style written into it, and the words come from the files of both languages.
   const row = partOf('function trackingOf(entry, level) {', '}');
   assert.doesNotMatch(row, /style:/);
   for (const lang of ['zh-CN', 'en-US']) {
     const words = JSON.parse(readFileSync(new URL(`../board/locales/${lang}.json`, import.meta.url), 'utf8'));
-    for (const key of ['usageTokens', 'usageWorked', 'usageModel', 'usageDetail', 'statTokens', 'statTokensTitle']) assert.equal(typeof words[key], 'string', `${lang} has no ${key}`);
+    for (const key of ['usageTokens', 'tokenUnits', 'usageWorked', 'usageModel', 'usageDetail', 'statTokens', 'statTokensTitle']) assert.equal(typeof words[key], 'string', `${lang} has no ${key}`);
   }
   assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /^\.usage-cell \{/m);
   assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, ready: true, fileCount: 3 }), [
@@ -1059,7 +1091,8 @@ test('页面：the Hotfix entries of a requirement are one node that folds like 
 test('页面：the work on a requirement and on the workspace is stated as the hours the agents worked and the days since the first task was started; the list of the plan shows the progress by steps in a bar, with the hours and the duration beside it', () => {
   const context = {
     state: { backlogs: [], tree: { requirements: [] } },
-    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    // The units of the tokens are the ones the page reads from the texts of a language.
+    t: (key, args) => (key === 'tokenUnits' ? readJson('en-US.json')[key] : `${key}:${Object.values(args ?? {}).join(',')}`),
     h: fakeH,
     svgIcon: (icon) => ({ icon }),
     ICONS: new Proxy({}, { get: (_, name) => name }),
@@ -1069,6 +1102,7 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   for (const [name, signature] of [
     ['hoursText', 'const hoursText = '],
     ['daysText', 'function daysText(since, { now = Date.now() } = {}) {'],
+    ['tokenUnits', 'function tokenUnits() {'],
     ['tokensText', 'function tokensText(count) {'],
     ['workOf', 'function workOf(requirement) {'],
     ['workOfWorkspace', 'function workOfWorkspace() {'],
