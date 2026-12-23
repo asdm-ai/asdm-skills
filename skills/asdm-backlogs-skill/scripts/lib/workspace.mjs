@@ -74,12 +74,14 @@ export function writeSettings(file, settings) {
 /**
  * The root of the workspace a command runs in: the directory `cwd` or the
  * nearest one above it that holds the management area `.asdm`. A command
- * stops with a hint when there is none.
+ * stops with a hint when there is none; the hint names the two ways of
+ * getting a management area — a remote repository cloned as `.asdm`, or a
+ * directory made a repository by `init --init-git`.
  */
 export function requireWorkspaceRoot(cwd = process.cwd()) {
   const root = findWorkspaceRoot(cwd);
   if (root !== null) return root;
-  throw new CommandError(`no workspace root was found: there is no ${MANAGER} directory in or above ${resolve(cwd)}. Create the <product>-asdm repository and clone it as ${MANAGER} first.`);
+  throw new CommandError(`no workspace root was found: there is no ${MANAGER} directory in or above ${resolve(cwd)}. Two ways to get one: clone a remote management-area repository with git clone <remote-url> ${MANAGER} in the root of the workspace; or, when there is no such repository, create the ${MANAGER} directory there and run asdm-backlogs init --init-git to make it a Git repository.`);
 }
 
 /**

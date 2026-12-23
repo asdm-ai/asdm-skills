@@ -24,7 +24,7 @@ You are setting up asdm-backlogs-skill for me, step by step, and then teaching m
 
 1. Check that Node.js 22.13 or later is installed (node --version) and tell me what to do when it is missing.
 2. Install the skill for yourself: npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill -a <your agent> -y — then read the SKILL.md of the installed skill and follow its rules from now on. The command line of the skill is the entry script scripts/asdm-backlogs.mjs inside the installed directory; call it with Node.js and tell me its path.
-3. Ask me where the workspace root is — the directory that holds the management area .asdm, a Git repository of its own —, and which working language the documents should have: zh-CN or en-US. Offer to create the .asdm directory when there is none, and do so only with my consent.
+3. Ask me where the workspace root is — the directory that holds the management area .asdm, a Git repository of its own —, and which working language the documents should have: zh-CN or en-US. When there is no .asdm directory, ask me first whether I have a remote management-area repository (its name is best suffixed -asdm): when I have one, ask for its address and clone it as .asdm in the root of the workspace with git clone <remote-url> .asdm; when I do not, offer to create one — create the .asdm directory and run init --init-git to make it a Git repository — and do so only with my consent.
 4. In that directory run the command line with: init --lang <the language I chose>. Show me the output and explain what was created: the standard skeleton, the tracking store and the ledger under .asdm/workspace/.data/.
 5. Create the first requirement with me: ask me for a short slug in lower-case letters and a title, then run req create --slug <slug> --title "<title>" and show me the documents it made — the Solution, the Plan and the review log — and explain how a feature is added with ft create --req REQ001 --slug <slug> --title "<title>" and how its tasks and steps are written in the document.
 6. Run sync to register what the documents hold, then show me next and explain how work is done: next lists what can be started, status <code> doing claims an entry, status <step> done ticks a step and status <code> done completes the entry. Change a status only when I ask for it.
@@ -43,11 +43,13 @@ You are setting up asdm-backlogs-skill for me, step by step, and then teaching m
    alias asdm-backlogs='node .codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs'
    ```
 
-2. **Prepare the workspace once.** The workspace root is the directory that holds the management area `.asdm` — a Git repository of its own, named `-asdm` in the standard workspace; create it first when there is none. `init` completes the standard skeleton, takes the working language and creates the tracking store and the ledger under `.asdm/workspace/.data/`:
+2. **Prepare the workspace once.** The workspace root is the directory that holds the management area `.asdm` — a Git repository of its own in the standard workspace. There are two ways of getting the management area: with a remote management-area repository (its name is best suffixed `-asdm`), you give its address and clone it as `.asdm` in the root of the workspace with `git clone <remote-url> .asdm`; without one, create the `.asdm` directory and run `asdm-backlogs init --init-git` to make it a Git repository — nothing is committed and no remote is set. `init` completes the standard skeleton, takes the working language and creates the tracking store and the ledger under `.asdm/workspace/.data/`; it also checks whether `.asdm` is a Git repository of its own, and when it is not the rest is carried out as usual and the last line of the report says so:
 
    ```bash
    asdm-backlogs init --lang zh-CN
    ```
+
+   To register the repositories of the workspace afterwards, use `repo register` (see "Basic commands"); a fresh clone clones them under `repos/` by what is registered with `repo clone`.
 
 3. **Create the first requirement.** The number is allocated by the command; the Solution, the Plan and the review log are written from the templates in the working language:
 
@@ -73,7 +75,7 @@ You are setting up asdm-backlogs-skill for me, step by step, and then teaching m
    asdm-backlogs status TASK1.1 done
    ```
 
-6. **Watch while work goes on.** The board listens on port 5279 of this machine and prints its address, http://localhost:5279/ — opening it in a browser shows the board; no access token is needed:
+6. **Watch while work goes on.** The board listens on port 5279 of this machine by default and prints its address, http://localhost:5279/ — opening it in a browser shows the board; no access token is needed. With several workspaces at once, give each its own port with `board --port <port>`:
 
    ```bash
    asdm-backlogs board
@@ -102,14 +104,16 @@ A command is `asdm-backlogs <command> [arguments]`; `asdm-backlogs --help` lists
 
 | Group | Commands | What they do |
 |---|---|---|
-| The suite | `init`, `req create`, `req reserve`, `ft create`, `hotfix create`, `renumber` | Prepare the workspace; allocate the numbers and create the documents from the templates; keep a number for a requirement to come; insert a feature after another one (`ft create --after FT04` gives `FT04A`); create the Hotfix record of a requirement and append an entry; give a requirement whose number is in conflict a new number. |
+| The suite | `init [--init-git]`, `req create`, `req reserve`, `ft create`, `hotfix create`, `renumber` | Prepare the workspace — `init` checks whether the management area `.asdm` is a Git repository and says so in its report when it is not; `init --init-git` makes it a repository, without committing and without setting a remote —; allocate the numbers and create the documents from the templates; keep a number for a requirement to come; insert a feature after another one (`ft create --after FT04` gives `FT04A`); create the Hotfix record of a requirement and append an entry; give a requirement whose number is in conflict a new number. |
 | The tracking | `sync`, `check`, `list` | Bring the documents and the store in step and export the ledger; report the problems of the workspace without changing anything; list the entries with their status (`list --deleted` also lists the entries marked as deleted). |
 | The work | `next`, `status`, `work`, `estimate`, `schedule`, `review passed`, `show` | List the entries that can be started now; change the status — the store, the event, the document and the ledger together —; open and close a work session by hand and list the sessions; record the estimate in hours, the planned period and the time the review passed; state everything the tracking holds about an entry. |
 | The dependencies | `dep add`, `dep remove`, `dep list`, `dep import` | Keep the dependencies between entries; a circle is refused, and the line of dependencies of a feature document is written by the command. |
 | Removal | `remove <code> --yes`, `restore <code>` | Take an entry out of its documents on purpose and mark it as deleted; take the mark away. |
 | The files | `files <code>`, `attach <code> <path>`, `detach <code> <path>` | List the files linked to an entry; link or unlink a file that no convention covers. |
 | The plans and the workspace | `plan create`, `plan update`, `plan remove`, `assign`, `order`, `workspace set` | Create, change and remove a plan; put a requirement into a plan or out of every plan; set the order of the requirements; name the workspace. |
-| The board | `board` | Start the local board on port 5279 and print its address, `http://localhost:5279/`; the lines of the entries carry the actions, and "Activity" at the top opens the activity center. |
+| The board | `board [--port <port>]` | Start the local board and print its address, port 5279 by default — the environment variable `ASDM_BOARD_PORT` sets it as well; when the port is taken the board does not start and a port that is free on this machine is recommended; the lines of the entries carry the actions, and "Activity" at the top opens the activity center. |
+| The repositories | `repo register <name> <url>`, `repo list`, `repo clone [<name>]` | Register the repositories of the workspace in `.asdm/config.json` and compile `AGENTS.md` again — nothing is cloned; list the registered repositories and whether each is cloned; clone them under `repos/<name>/` by what is registered. |
+| Resuming | `resume (--req REQnnn \| --code <code>) [--copy]` | Write the prompt a new session is pasted into to go on from the point to resume from; with `--copy` it is put on the clipboard as well. |
 | The usage | `usage export` | Write the usage of the tokens and the hours of the agents as CSV to the standard output, by requirement, feature, task and step; `--req REQnnn` for one requirement. |
 
 The exit code is `0` when a command was carried out, `1` when it was refused or could not be — an unknown code, a rule of `status`, a conflict —, and `2` for a command line that is not well formed; the message says which.
@@ -242,6 +246,12 @@ The CSV is UTF-8 with a header, one line per requirement, feature, task and step
 
 **Concurrency and item locks.** A click submits the action at once, and you can go on with something else. Up to three assessments run at once and the commits go one at a time; up to two executions and drafts run at once, and one at a time in a feature. An entry a session waits or runs on is locked together with the entries above and under it: its line states the stage of the session and offers no action; it is unlocked as soon as the session is cancelled. At most twenty sessions wait in the queue. When the board starts again, the sessions that did not end are listed as interrupted.
 
+**A port of its own for every workspace.** The port of the board is unique on this machine: only one workspace can have its board on the default port 5279 at a time. When several workspaces use the board at once, give each its own port — `asdm-backlogs board --port 5282`, or the environment variable `ASDM_BOARD_PORT`; `--port` wins when both are given. The port has to be a whole number from 1 to 65535, else the command ends as a usage error. When the port is taken the board does not start: the error names the port that was to be used, says that the board of this workspace may be running already, detects a port that is free on this machine and recommends it with the command that starts the board. The recommended port is free on this machine at that moment only — the ports the workspaces agreed to keep for something else are not known to the command —; start the board on it once you have confirmed it, or name another port of your own.
+
+### Resuming in a new session with `resume`
+
+A new session need not be told by hand which documents to read and where to start. `asdm-backlogs resume --req REQnnn` writes the prompt to paste into the new session: the documents to read first — the Plan of the requirement, the feature document the point to resume from lies in, the conventions of the workspace and the description of the skill —, the point to resume from — the first step that is not checked of the first feature and task that are neither completed nor cancelled —, the working branch and directory the feature document states, the current baseline of the installed skill and the table structure of the store, the gates at which to stop — a merge, a release, an installation or a push is confirmed by the user first —, and the handover of the entry at that point. To resume from a particular entry, use `asdm-backlogs resume --code <code>`; with `--copy` the prompt is put on the clipboard as well. It only reads and changes nothing.
+
 ## 6. The rules an agent follows
 
 The rules are in the [`SKILL.md`](../../../skills/asdm-backlogs-skill/SKILL.md); the ones that matter most:
@@ -266,7 +276,8 @@ The rules are in the [`SKILL.md`](../../../skills/asdm-backlogs-skill/SKILL.md);
 - **`the tracking store has schema version 4; this version of the skill reads version 5`.** A newer version of the skill reads a store that was not upgraded yet: run `asdm-backlogs sync` once, which brings the store to the version it reads — an upgrade that cannot be undone, see the question before this one. The reverse message — a store of a newer version than the skill reads — means that an older copy of the skill opened an upgraded store: update it, in every clone of the workspace.
 - **`the tracking store is missing …; run asdm-backlogs init first`.** The workspace was not prepared, or the store of a new clone was not created: run `init`.
 - **`sync` ends with the code `1` and reports `Status conflicts` or `Code conflicts`.** A status changed on both sides, or a code is held by two records; decide the status by hand or give the requirement a new number with `renumber`.
-- **`Port 5279 is taken`.** The board of this workspace may be running already; stop it before starting it again.
+- **`Port 5279 is taken`.** The board of this workspace may be running already; stop it before starting it again. When it is really the board of another workspace that holds the port, the error recommends a port that is free on this machine with the command to start on it (`asdm-backlogs board --port <recommended port>`): confirm the port and start on it, or name a port of your own. With several workspaces at once, give the board of each its own port (`--port <port>` or the environment variable `ASDM_BOARD_PORT`).
+- **`init` says that `.asdm` is not a Git repository.** The tracking data and the documents are kept on this machine only, without a history. There are two ways of making it a repository: with a remote management-area repository (its name is best suffixed `-asdm`), clone it into the root of the workspace with `git clone <remote-url> .asdm`; without one, run `asdm-backlogs init --init-git`, which runs `git init` in `.asdm` — nothing is committed and no remote is set; those two are yours to decide. Being inside the repository of a project above does not count: the management area has to be a repository of its own.
 - **A work session is reported as open for more than a day.** The agent that worked on the entry may have been interrupted: `work stop <code>` closes the session.
 - **Where is a document opened on the board?** "Open document" hands the document to the application the system opens Markdown files with.
 - **Does the skill need a server?** No. The tracking store is a local SQLite file and the ledger is a text file in the repository; nothing is sent over the network.

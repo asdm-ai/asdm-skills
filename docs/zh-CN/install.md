@@ -32,6 +32,8 @@ npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -a codebuddy -y
 npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -g
 ```
 
+`-a`（`--agent`）用来指定 skill 装给哪个 agent。本集合的目标取值是 `codebuddy`；其余可以填的 agent 见安装包里的 `docs/agents.md`（`skills` 命令行的 `--help` 只列出这个选项，不列出取值）。
+
 ### 装到项目目录还是用户目录
 
 装到项目目录就归属于这个项目：副本放在项目里，项目根的 `skills-lock.json` 记下来源仓库、提交号和内容哈希，团队因此可以固定一个版本，并在另一个检出里用 `npx skills install` 还原。以 CodeBuddy 为 agent、安装工具用默认的复制方式时，副本在 `.codebuddy/skills/azure-devops-skill/`；换成别的 agent，安装工具打印的汇总里写着路径。不会建立任何链接。

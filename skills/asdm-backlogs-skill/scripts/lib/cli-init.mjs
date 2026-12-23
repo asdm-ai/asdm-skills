@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The init command: locating the workspace, completing its standard skeleton, choosing the working language and creating the data directory of the personal mode.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// The init command: locating the workspace, completing its standard skeleton, checking whether the management area is a Git repository of its own, choosing the working language and creating the data directory of the personal mode.
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { compileAgentsMd, ensureDataIgnored, ensureManifest } from './manifest.mjs';
-import { CommandError, parseOptions, usage } from './options.mjs';
+import { CommandError, usage } from './options.mjs';
 import { MEMORY_FILES, storePath, workspacePaths } from './paths.mjs';
 import { getMeta, newGuid, openDatabase, setMeta } from './schema.mjs';
 import { importLedger } from './ledger.mjs';
+import { parseArguments } from './tracking.mjs';
 import { defaultWorkspaceName, isLang, LANGS, readSettings, requireWorkspaceRoot, writeSettings } from './workspace.mjs';
 
 // The question for the working language is bilingual: the language is not known yet.
@@ -35,6 +37,10 @@ const TEXT = {
     conflicts: '冲突',
     ignored: '补上忽略规则',
     compiled: '重新生成',
+    repository: 'Git 仓库',
+    initialized: '已在 .asdm 初始化；没有提交，也没有设置远端',
+    notRepo: '提示：.asdm 本身不是 Git 仓库，跟踪数据与文档只保存在本机；运行 asdm-backlogs init --init-git 把它初始化成仓库，或者按工作区的做法接入远端的管理区仓库。',
+    noGit: '提示：没有找到 git 命令，无法检查 .asdm 是不是 Git 仓库，按不是仓库处理：跟踪数据与文档只保存在本机。安装 git 之后运行 asdm-backlogs init --init-git 把它初始化成仓库，或者按工作区的做法接入远端的管理区仓库。',
     memory: {
       'project.md': '# Project\n\n（这里记项目的共享记忆：产品与站点、仓库、管理区的概况。）\n',
       'conventions.md': '# Conventions\n\n（这里记工作区的执行约定：工具与路径、命令行写法、提交与拉取请求的做法。）\n',
@@ -58,6 +64,10 @@ const TEXT = {
     conflicts: 'in conflict',
     ignored: 'Ignore rules added',
     compiled: 'compiled again',
+    repository: 'Git repository',
+    initialized: 'initialized in .asdm; nothing is committed and no remote is set',
+    notRepo: 'Note: .asdm is not a Git repository of its own; the tracking data and the documents are kept on this machine only. Run asdm-backlogs init --init-git to make it a repository, or connect it to the remote management-area repository as the workspace does.',
+    noGit: 'Note: the git command was not found, so .asdm is taken for a directory that is not a Git repository: the tracking data and the documents are kept on this machine only. Install Git and run asdm-backlogs init --init-git to make it a repository, or connect it to the remote management-area repository as the workspace does.',
     memory: {
       'project.md': '# Project\n\n(The shared memory of the project goes here: the products and sites, the repositories and the management area.)\n',
       'conventions.md': '# Conventions\n\n(The conventions of the workspace go here: tools and paths, the command line, commits and pull requests.)\n',
@@ -143,14 +153,38 @@ export async function chooseLanguage(asked, { paths, stdin = process.stdin, stdo
 }
 
 /**
+ * Whether the management area is a Git repository of its own — the root of
+ * the repository is the `.asdm` directory itself, not a project above it that
+ * holds it —, and whether Git is there at all. Without Git, or when Git
+ * cannot tell, the area counts as not being one.
+ */
+export function managementAreaRepo(asdm) {
+  const told = spawnSync('git', ['-C', asdm, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  if (told.error) return { git: false, repo: false };
+  if (told.status !== 0) return { git: true, repo: false };
+  // Git names the real path of the repository; the management area is compared with it the same way.
+  return { git: true, repo: realpathSync(told.stdout.trim()) === realpathSync(asdm) };
+}
+
+/** Makes the management area a Git repository with `git init` — nothing is committed and no remote is set —, and returns whether it is one afterwards. */
+export function initManagementAreaGit(asdm) {
+  spawnSync('git', ['-C', asdm, 'init', '-q'], { stdio: 'ignore' });
+  return managementAreaRepo(asdm).repo;
+}
+
+/**
  * Prepares the workspace for tracking: completes the standard skeleton,
  * chooses the working language, creates the data directory with the store,
  * the settings and the ledger of the personal mode, makes sure the store
  * stays out of Git and compiles `AGENTS.md`. A ledger that exists is
  * imported into the store. Running the command again keeps what exists.
+ * The management area is checked for being a Git repository of its own: with
+ * `--init-git` it is made one when it is not; otherwise the report points out
+ * that the tracking data and the documents of an area that is not one are
+ * kept on this machine only.
  */
 export async function init({ args = [], cwd = process.cwd(), stdin = process.stdin, stdout = process.stdout } = {}) {
-  const options = parseOptions(args, ['lang'], 'init');
+  const { options } = parseArguments(args, { count: 0, flags: ['init-git'], values: ['lang'], command: 'init' });
   const root = requireWorkspaceRoot(cwd);
   const paths = workspacePaths(root);
   // The language comes first: the files of the skeleton are written in it.
@@ -158,8 +192,12 @@ export async function init({ args = [], cwd = process.cwd(), stdin = process.std
   const text = TEXT[lang];
   const completed = [];
 
-  // The standard skeleton.
-  for (const dir of [join(root, 'artifacts'), join(root, 'services'), paths.workspace, paths.backlogs, paths.memory]) {
+  // The management area as a Git repository of its own.
+  const area = managementAreaRepo(paths.asdm);
+  const initialized = options['init-git'] === true && !area.repo && initManagementAreaGit(paths.asdm);
+
+  // The standard skeleton: the directories of the root of the workspace and those of the management area.
+  for (const dir of [join(root, 'artifacts'), join(root, 'services'), join(root, 'repos'), join(root, 'worktrees'), paths.workspace, paths.backlogs, paths.memory]) {
     if (existsSync(dir)) continue;
     mkdirSync(dir, { recursive: true });
     completed.push(storePath(root, dir));
@@ -203,6 +241,8 @@ export async function init({ args = [], cwd = process.cwd(), stdin = process.std
   if (imported !== undefined) report.push(`${text.imported}${text.colon}${text.inserted} ${imported.inserted}${text.list}${text.updated} ${imported.updated}${text.list}${text.conflicts} ${imported.conflicts.length}`);
   if (ignored.length > 0) report.push(`${text.ignored}${text.colon}${ignored.length}`);
   report.push(`AGENTS.md${text.colon}${text.compiled}`);
+  if (initialized) report.push(`${text.repository}${text.colon}${text.initialized}`);
+  else if (!area.repo) report.push(area.git ? text.notRepo : text.noGit);
   stdout.write(`${report.join('\n')}\n`);
   return 0;
 }

@@ -6,6 +6,24 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Added / 新增
+
+- `asdm-backlogs repo register <name> <url>`, `asdm-backlogs repo list` and `asdm-backlogs repo clone [<name>]` keep the repositories of a workspace in its manifest: a repository is registered in the `repos` of `.asdm/config.json` — everything else in the file stays as it is — and `AGENTS.md` is compiled again; `repo list` names the registered repositories and whether each is cloned under `repos/`; `repo clone` clones by what is registered into `repos/<name>/` — the repository that is named, or every one that is not cloned yet —, skips a directory that is there, and ends by naming the repositories that could not be cloned (REQ000 FT04F).
+  `asdm-backlogs repo register <名称> <地址>`、`asdm-backlogs repo list` 与 `asdm-backlogs repo clone [<名称>]` 维护工作区登记在管理区配置里的仓库：`repo register` 把仓库写进 `.asdm/config.json` 的 `repos`（文件里其余内容不变）并重新生成 `AGENTS.md`；`repo list` 列出登记的仓库与它们是否已克隆到 `repos/` 下；`repo clone` 按登记的记录克隆到 `repos/<名称>/`——给出名称时只克隆这一个，不给名称时克隆全部尚未克隆的仓库——，目录已存在时跳过，结束时列出克隆失败的仓库（REQ000 的 FT04F）。
+- `asdm-backlogs resume (--req REQnnn | --code <code>) [--copy]` writes the prompt to paste into a new session so that it takes up the execution of a requirement: the documents to read first, the point to resume from — the first step that is not checked —, the working branch and directory the feature document states, the current baseline, the gates at which to stop, the first step and the handover of the entry at that point. With `--copy` the prompt is put on the clipboard as well. The command only reads (REQ000 FT04F).
+  `asdm-backlogs resume (--req REQnnn | --code <编号>) [--copy]` 输出可以直接粘贴到新会话的提示词，让它接续某个需求的执行：先读的文档、接续点（第一个没有勾选的步骤）、特性文档写明的工作分支与工作目录、当前基线、必须停下的关口、第一步，以及接续点所在条目的交接指令；带 `--copy` 时提示词同时进剪贴板。命令只读取（REQ000 的 FT04F）。
+- `asdm-backlogs init --init-git` makes the management area `.asdm` a Git repository with `git init` — nothing is committed and no remote is set —, and a repository that is there already is left as it is. `init` completes the skeleton with `repos/` and `worktrees/` under the root of the workspace, and checks whether `.asdm` is a Git repository of its own: when it is not, the rest is carried out as usual and the last line of the report says that the tracking data and the documents are kept on this machine only; without a `.asdm` directory the command names the two ways of getting one (REQ000 FT04F).
+  `asdm-backlogs init --init-git` 在管理区 `.asdm` 里执行 `git init` 把它初始化成 Git 仓库——不提交、不设置远端，已经是仓库时不做任何事。`init` 补齐骨架时建出工作区根目录下的 `repos/` 与 `worktrees/`，并检查 `.asdm` 本身是不是 Git 仓库：不是时其余步骤照常完成，报告的最后一行提示跟踪数据与文档只保存在本机；没有 `.asdm` 目录时报错说明管理区的两种建法（REQ000 的 FT04F）。
+
+### Changed / 变更
+
+- `asdm-backlogs board [--port <port>]` takes the port of the board from `--port`, then from the environment variable `ASDM_BOARD_PORT`, and uses 5279 when neither is given, so that several workspaces can each have a board of their own. A port that is not a whole number from 1 to 65535 is a usage error. When the port is taken the board does not start: the error names the port that was to be used, detects a port that is free on this machine and recommends it with the command that starts the board — the recommended port is given to the user to confirm (REQ000 FT04F).
+  `asdm-backlogs board [--port <端口>]` 的端口先取 `--port`，其次取环境变量 `ASDM_BOARD_PORT`，都没有时用 5279，几个工作区可以各有自己的看板。端口不是 1 至 65535 的整数时是用法错误。端口已被占用时看板不启动：报错写出实际使用的端口，检测本机可用的端口并连同启动命令一起推荐——推荐的端口交给用户确认（REQ000 的 FT04F）。
+- The installation page explains `-a` (`--agent`) of the `skills` command line: the value this collection is meant for is `codebuddy`, and the other values are listed in `docs/agents.md` of the installer package (REQ000 FT04F).
+  安装页说明了 `skills` 命令行的 `-a`（`--agent`）：本集合的取值是 `codebuddy`，其余取值见安装包里的 `docs/agents.md`（REQ000 的 FT04F）。
+
 ## [0.1.20261223-3] - 2026-12-23
 
 ### Changed / 变更

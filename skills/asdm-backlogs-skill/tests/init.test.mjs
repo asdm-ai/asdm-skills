@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
@@ -12,6 +13,16 @@ import { openWorkspace, workspaceOf } from '../scripts/lib/workspace.mjs';
 import { call, makeBareDirectory, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
 const DATA_FILES = ['backlogs.db', 'backlogs.jsonl', 'settings.json'];
+
+/** Whether Git is there; a test that needs it is skipped when it is not. */
+const NEEDS_GIT = spawnSync('git', ['--version']).error ? 'git is not available' : false;
+
+/** Makes the management area of a workspace a Git repository with one commit. */
+function gitArea(root) {
+  const area = join(root, '.asdm');
+  execFileSync('git', ['-C', area, 'init', '-q']);
+  return area;
+}
 
 /** The `meta` table of the store of a workspace, read only and closed again. */
 function metaOf(root) {
@@ -50,9 +61,11 @@ test('补齐：missing directories, memory files and the manifest are completed'
   t.after(remove);
   const result = await call(join(root, 'repos'), ['init', '--lang', 'zh-CN']);
   assert.equal(result.code, 0, result.stderr);
-  for (const entry of ['artifacts', 'services', '.asdm/workspace/backlogs', '.asdm/memory/project.md', '.asdm/memory/conventions.md', '.asdm/memory/lessons.md', '.asdm/config.json', ...DATA_FILES.map((file) => `.asdm/workspace/.data/${file}`)]) {
+  for (const entry of ['artifacts', 'services', 'repos', 'worktrees', '.asdm/workspace/backlogs', '.asdm/memory/project.md', '.asdm/memory/conventions.md', '.asdm/memory/lessons.md', '.asdm/config.json', ...DATA_FILES.map((file) => `.asdm/workspace/.data/${file}`)]) {
     assert.ok(existsSync(join(root, entry)), entry);
   }
+  // The line of what was completed names the two directories of the workspace root as well.
+  assert.match(result.stdout, /^补齐：artifacts、services、repos、worktrees、\.asdm\/workspace、/m);
   const manifest = readManifest(join(root, '.asdm', 'config.json'));
   assert.equal(manifest.kind, MANIFEST_KIND);
   assert.deepEqual(manifest.repos, []);
@@ -66,7 +79,9 @@ test('没有 .asdm：init stops with a hint and creates nothing', async (t) => {
   const result = await call(dir, ['init', '--lang', 'zh-CN']);
   assert.equal(result.code, 1);
   assert.match(result.stderr, /no \.asdm directory in or above/);
-  assert.match(result.stderr, /clone it as \.asdm/);
+  // The hint names the two ways of getting a management area.
+  assert.match(result.stderr, /git clone <remote-url> \.asdm/);
+  assert.match(result.stderr, /asdm-backlogs init --init-git/);
   assert.deepEqual(readdirSync(dir), []);
 });
 
@@ -156,13 +171,132 @@ test('重复运行：a second init keeps the identifier, the files that exist an
   const before = metaOf(root);
   const conventions = join(root, '.asdm', 'memory', 'conventions.md');
   writeFileSync(conventions, '# Conventions\n\nMy conventions.\n');
+  // The two directories of the workspace root are there; what was put into them stays.
+  mkdirSync(join(root, 'repos', 'demo'));
+  writeFileSync(join(root, 'worktrees', 'keep.txt'), 'kept\n');
   const gitignore = readFileSync(join(root, '.asdm', '.gitignore'), 'utf8');
   const second = await call(root, ['init']);
   assert.equal(second.code, 0, second.stderr);
   assert.match(second.stdout, /补齐：无/);
   assert.deepEqual(metaOf(root), before);
   assert.equal(readFileSync(conventions, 'utf8'), '# Conventions\n\nMy conventions.\n');
+  assert.ok(existsSync(join(root, 'repos', 'demo')));
+  assert.equal(readFileSync(join(root, 'worktrees', 'keep.txt'), 'utf8'), 'kept\n');
   assert.equal(readFileSync(join(root, '.asdm', '.gitignore'), 'utf8'), gitignore);
+});
+
+test('Git 仓库：a management area that is not a repository is pointed out and the rest is completed', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const result = await call(root, ['init', '--lang', 'zh-CN']);
+  assert.equal(result.code, 0, result.stderr);
+  // The note is the last line of the report and names the two ways of getting a repository.
+  const lines = result.stdout.trimEnd().split('\n');
+  assert.match(lines.at(-1), /^提示：\.asdm 本身不是 Git 仓库，跟踪数据与文档只保存在本机；.*asdm-backlogs init --init-git.*接入远端的管理区仓库。$/);
+  assert.equal(existsSync(join(root, '.asdm', '.git')), false);
+  // The rest of the command was carried out as before.
+  for (const entry of ['.asdm/workspace/.data/backlogs.db', '.asdm/workspace/.data/settings.json', '.asdm/workspace/.data/backlogs.jsonl', 'AGENTS.md']) {
+    assert.ok(existsSync(join(root, entry)), entry);
+  }
+  assert.match(result.stdout, /AGENTS\.md：重新生成/);
+  // The note is in English in a workspace of that language.
+  const english = await call(root, ['init', '--lang', 'en-US']);
+  assert.match(english.stdout, /^Note: \.asdm is not a Git repository of its own;.*asdm-backlogs init --init-git/m);
+});
+
+test('Git 仓库：a management area that is a repository of its own gets no note', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  gitArea(root);
+  const result = await call(root, ['init', '--lang', 'zh-CN']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /本身不是 Git 仓库|^提示：/m);
+  assert.match(result.stdout, /AGENTS\.md：重新生成\n$/);
+});
+
+test('Git 仓库：an area inside the repository of a project above it still gets the note', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  execFileSync('git', ['-C', root, 'init', '-q']);
+  const result = await call(root, ['init', '--lang', 'zh-CN']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /本身不是 Git 仓库/);
+  assert.equal(existsSync(join(root, '.asdm', '.git')), false);
+  assert.ok(existsSync(join(root, '.git')));
+});
+
+test('Git 仓库：--init-git makes the area a repository, after which there is no note', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const area = join(root, '.asdm');
+  assert.match((await call(root, ['init', '--lang', 'zh-CN'])).stdout, /本身不是 Git 仓库/);
+  const result = await call(root, ['init', '--init-git']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(existsSync(join(area, '.git')), true);
+  assert.match(result.stdout, /Git 仓库：已在 \.asdm 初始化；没有提交，也没有设置远端/);
+  assert.doesNotMatch(result.stdout, /本身不是 Git 仓库/);
+  // A run without the option says nothing about a repository any more, and nothing was committed and no remote was set.
+  const again = await call(root, ['init']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.doesNotMatch(again.stdout, /本身不是 Git 仓库|Git 仓库：/);
+  assert.equal(execFileSync('git', ['-C', area, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim(), realpathSync(area));
+  assert.equal(execFileSync('git', ['-C', area, 'remote'], { encoding: 'utf8' }), '');
+  assert.notEqual(spawnSync('git', ['-C', area, 'rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' }).status, 0);
+});
+
+test('Git 仓库：--init-git leaves an area that is a repository already as it is', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const area = gitArea(root);
+  execFileSync('git', ['-C', area, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'baseline']);
+  const gitDir = join(area, '.git');
+  const before = readdirSync(gitDir).sort();
+  const config = readFileSync(join(gitDir, 'config'), 'utf8');
+  const head = execFileSync('git', ['-C', area, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
+  const result = await call(root, ['init', '--lang', 'zh-CN', '--init-git']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /本身不是 Git 仓库|Git 仓库：/);
+  assert.deepEqual(readdirSync(gitDir).sort(), before);
+  assert.equal(readFileSync(join(gitDir, 'config'), 'utf8'), config);
+  assert.equal(execFileSync('git', ['-C', area, 'rev-parse', 'HEAD'], { encoding: 'utf8' }), head);
+});
+
+test('Git 仓库：an unknown option or a value given to --init-git ends with exit code 2', async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const unknown = await call(root, ['init', '--no-such-option']);
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.stderr, /asdm-backlogs init: unknown option: --no-such-option/);
+  assert.equal(existsSync(join(root, '.asdm', 'workspace')), false);
+  const valued = await call(root, ['init', '--init-git=yes']);
+  assert.equal(valued.code, 2);
+  assert.match(valued.stderr, /asdm-backlogs init: option --init-git takes no value/);
+  assert.equal(existsSync(join(root, '.asdm', 'workspace')), false);
+});
+
+test('Git 仓库：without Git the area is taken for not being a repository and the note says so', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  // Git is looked up along PATH only: an empty directory there leaves no Git to find.
+  const saved = process.env.PATH;
+  const empty = join(root, 'no-bin');
+  mkdirSync(empty);
+  process.env.PATH = empty;
+  try {
+    const result = await call(root, ['init', '--lang', 'zh-CN']);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /^提示：没有找到 git 命令，.*asdm-backlogs init --init-git.*接入远端的管理区仓库。$/m);
+    assert.doesNotMatch(result.stdout, /本身不是 Git 仓库/);
+    assert.equal(existsSync(join(root, '.asdm', 'workspace')), true);
+    // With --init-git there is nothing to make the area a repository with: the rest is completed and the note stays.
+    const again = await call(root, ['init', '--init-git']);
+    assert.equal(again.code, 0, again.stderr);
+    assert.match(again.stdout, /没有找到 git 命令/);
+    assert.doesNotMatch(again.stdout, /Git 仓库：/);
+    assert.equal(existsSync(join(root, '.asdm', '.git')), false);
+  } finally {
+    process.env.PATH = saved;
+  }
 });
 
 test('AGENTS.md：compiled from the memory files and the manifest', (t) => {

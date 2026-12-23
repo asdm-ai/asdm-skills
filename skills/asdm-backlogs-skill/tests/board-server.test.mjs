@@ -818,11 +818,17 @@ test('board 命令：the command prints the address of the board — with no tok
   } };
   await assert.rejects(board({ cwd: made.root, stdout: failing, port: 0, agentCheck: AGENT_OF_TESTS }), /the output could not be written/);
   assert.equal(failing.writes, 2);
-  // A port that is taken is refused with a message that names it.
+  // A port that is taken is refused with a message that names it — and the first port after it that is free on this machine, with the command that starts the board on it.
   const other = openWorkspace({ cwd: made.root });
   const holder = await startBoard(other, { port: 0, agentCheck: AGENT_OF_TESTS });
   try {
-    await assert.rejects(board({ cwd: made.root, stdout: { write: () => true }, port: holder.port, agentCheck: AGENT_OF_TESTS }), /端口 \d+ 已被占用/);
+    await assert.rejects(board({ cwd: made.root, stdout: { write: () => true }, port: holder.port, agentCheck: AGENT_OF_TESTS }), (error) => {
+      assert.equal(error.exitCode, 1);
+      const message = /^端口 \d+ 已被占用：这个工作区的看板可能已经在运行，先停掉它再启动；本机可用的端口有 (\d+)，确认后用 asdm-backlogs board --port \1 启动。$/.exec(error.message);
+      assert.ok(message, error.message);
+      assert.ok(Number(message[1]) > holder.port);
+      return true;
+    });
   } finally {
     await holder.close();
     other.close();

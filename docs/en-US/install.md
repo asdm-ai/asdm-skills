@@ -32,6 +32,8 @@ npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -a codebuddy -y
 npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -g
 ```
 
+`-a` (`--agent`) names the agent a skill is installed for. The value this collection is meant for is `codebuddy`; the other agents it takes are listed in `docs/agents.md` of the installer package — the `--help` of the `skills` command line names the option but not its values.
+
 ### Project directory or user directory
 
 A project installation belongs to one project: the copy sits inside the project and `skills-lock.json` at its root records the repository, the commit and a hash of the content, so a team can pin one version and restore it in another checkout with `npx skills install`. With CodeBuddy as the agent, and the installer in its default copy mode, the copy is in `.codebuddy/skills/azure-devops-skill/`; the summary the installer prints names the path for any other agent. No link is created.

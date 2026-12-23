@@ -48,7 +48,7 @@ export function skillVersion() {
 // The commands of the skill by the words that name them. A module is loaded
 // when its command runs, so that `--version` and `--help` do not load node:sqlite.
 const COMMANDS = [
-  { words: ['init'], usage: 'init [--lang zh-CN | en-US]', description: 'Prepare the workspace for tracking and create its data directory', load: () => import('./lib/cli-init.mjs').then((module) => module.init) },
+  { words: ['init'], usage: 'init [--lang zh-CN | en-US] [--init-git]', description: 'Prepare the workspace for tracking and create its data directory', load: () => import('./lib/cli-init.mjs').then((module) => module.init) },
   { words: ['req', 'create'], usage: 'req create --slug <slug> --title <title>', description: 'Allocate the next requirement number and create its documents', load: () => import('./lib/cli-create.mjs').then((module) => module.reqCreate) },
   { words: ['req', 'reserve'], usage: 'req reserve <number> <slug>', description: 'Reserve a requirement number for a requirement that is to come', load: () => import('./lib/cli-create.mjs').then((module) => module.reqReserve) },
   { words: ['ft', 'create'], usage: 'ft create --req REQnnn --slug <slug> --title <title> [--after FTnn]', description: 'Allocate the next feature number of a requirement, or the next letter after a feature, and create its document', load: () => import('./lib/cli-create.mjs').then((module) => module.ftCreate) },
@@ -82,7 +82,11 @@ const COMMANDS = [
   { words: ['assign'], usage: 'assign REQnnn [--to <plan>] [--none]', description: 'Put a requirement into a plan, or out of every plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.assign) },
   { words: ['order'], usage: 'order REQnnn REQnnn …', description: 'Set the order of the requirements', load: () => import('./lib/cli-plan.mjs').then((module) => module.order) },
   { words: ['workspace', 'set'], usage: 'workspace set --name <name> [--description <text>]', description: 'Change the name and the description of the workspace', load: () => import('./lib/cli-plan.mjs').then((module) => module.workspaceSet) },
-  { words: ['board'], usage: 'board', description: 'Start the local board of the personal mode and print its address', load: () => import('./lib/board/server.mjs').then((module) => module.board) },
+  { words: ['repo', 'register'], usage: 'repo register <name> <url>', description: 'Register a repository in the manifest of the workspace and compile AGENTS.md again', load: () => import('./lib/cli-repo.mjs').then((module) => module.repoRegister) },
+  { words: ['repo', 'list'], usage: 'repo list', description: 'List the registered repositories and whether each is cloned', load: () => import('./lib/cli-repo.mjs').then((module) => module.repoList) },
+  { words: ['repo', 'clone'], usage: 'repo clone [<name>]', description: 'Clone a registered repository under repos/, or every one that is not cloned yet', load: () => import('./lib/cli-repo.mjs').then((module) => module.repoClone) },
+  { words: ['board'], usage: 'board [--port <port>]', description: 'Start the local board of the personal mode and print its address', load: () => import('./lib/board/server.mjs').then((module) => module.board) },
+  { words: ['resume'], usage: 'resume (--req REQnnn | --code <code>) [--copy]', description: 'Write the prompt a new session takes up the execution of a requirement from', load: () => import('./lib/cli-resume.mjs').then((module) => module.resume) },
 ];
 
 const HELP_WIDTH = Math.max(...COMMANDS.map((command) => command.usage.length), '--version, -v'.length) + 3;
