@@ -6,8 +6,14 @@ title: "Login"
 status: "doing"
 review: "confirmed"
 reviewed_at: "2026-12-18"
+reviewed_by: "user"
+decision: "DECISION1"
 verified_at: "2026-12-18"
 depends_on: []
+summary: "Build the login page and verify it on the development server"
+deliverables:
+  - file: "FT01/artifacts/TASK1.1/TASK1.1-report.md"
+    summary: "The test record of building the page"
 baseline:
   repo: "asdm-account-2026"
   ref: "main"

@@ -318,3 +318,92 @@ test('the changes can be a function that works on a copy of the frontmatter', ()
   assert.equal(written, '---\nschema: 1\ndepends_on: []\nenv:\n  node: "24"\n---\n');
   assert.equal(updateDocument(text, (data) => ({ ...data, status: 'done' }), OPTIONS), '---\nschema: 1\nstatus: "done"\nenv:\n  node: "22"\n---\n');
 });
+
+test('without an order of its own a frontmatter is written in the four segments of the data dictionary', () => {
+  // Identity, status and review, ownership and plan, environment and dates: whatever order the fields were read in.
+  const text = [
+    '---',
+    'date: "2026-12-25"',
+    'summary: "文档即数据"',
+    'reviewed_revision: "' + 'a'.repeat(64) + '"',
+    'review: "confirmed"',
+    'owner: "Lei Xu"',
+    'baseline:',
+    '  repo: "asdm-skills"',
+    '  ref: "main"',
+    'reviewed_by: "user"',
+    'code: "FT04G"',
+    'deliverables:',
+    '  - summary: "测试基线"',
+    '    file: "FT04G/artifacts/TASK4G.1/TASK4G.1-baseline.txt"',
+    'title: "超级文档"',
+    'status: "doing"',
+    'reviewed_commit: "aef7e35"',
+    'schema: 1',
+    'decision: "DECISION64"',
+    'kind: "feature"',
+    'reviewed_at: "2026-12-25T10:30:00+08:00"',
+    'assignee: "agent"',
+    '---',
+    'body',
+  ].join('\n');
+  const expected = [
+    '---',
+    'schema: 1',
+    'kind: "feature"',
+    'code: "FT04G"',
+    'title: "超级文档"',
+    'status: "doing"',
+    'review: "confirmed"',
+    'reviewed_at: "2026-12-25T10:30:00+08:00"',
+    'reviewed_by: "user"',
+    'decision: "DECISION64"',
+    'reviewed_commit: "aef7e35"',
+    'reviewed_revision: "' + 'a'.repeat(64) + '"',
+    'owner: "Lei Xu"',
+    'assignee: "agent"',
+    'summary: "文档即数据"',
+    'deliverables:',
+    '  - file: "FT04G/artifacts/TASK4G.1/TASK4G.1-baseline.txt"',
+    '    summary: "测试基线"',
+    'baseline:',
+    '  ref: "main"',
+    '  repo: "asdm-skills"',
+    'date: "2026-12-25"',
+    '---',
+    'body',
+  ].join('\n');
+  const written = updateDocument(text, null);
+  assert.equal(written, expected);
+  assert.equal(updateDocument(written, null), written);
+  // The fields the dictionary does not know stay last, as they were read.
+  const withUnknown = updateDocument(text.replace('\n---\nbody', '\nfuture: "kept"\n---\nbody'), null);
+  assert.ok(withUnknown.includes('date: "2026-12-25"\nfuture: "kept"\n---\nbody'), withUnknown);
+});
+
+test('the fields of a review, of a decision and of the deliverables are written as they are read', () => {
+  const data = {
+    schema: 1,
+    kind: 'document',
+    code: 'REQ001',
+    title: '决策 69',
+    type: 'decision',
+    ruled_by: 'user',
+    quote: '全部按建议',
+    ruled_at: '2026-12-25',
+    decides: '评审通过绑定提交',
+    proposal: 'REQ000-Design-superdoc.md',
+    approves: [{ file: 'REQ000-Design-superdoc.md', commit: '8447a2b' }],
+    review_ref: 'review-log.md',
+    date: '2026-12-25',
+  };
+  const written = formatFrontmatter(data);
+  assert.equal(written, ['---', 'schema: 1', 'kind: "document"', 'code: "REQ001"', 'title: "决策 69"', 'type: "decision"', 'ruled_by: "user"', 'quote: "全部按建议"', 'ruled_at: "2026-12-25"', 'decides: "评审通过绑定提交"', 'proposal: "REQ000-Design-superdoc.md"', 'approves:', '  - commit: "8447a2b"', '    file: "REQ000-Design-superdoc.md"', 'review_ref: "review-log.md"', 'date: "2026-12-25"', '---', ''].join('\n'));
+  assert.deepEqual(parseDocument(`${written}body`).data, data);
+  // The two estimates are numbers; a time with its zone and a fingerprint stay texts.
+  const task = { schema: 1, kind: 'task', code: 'TASK4G.1', title: '建页', status: 'todo', review: 'confirmed', reviewed_at: '2026-12-25T10:30:00+08:00', reviewed_by: 'user', feature: 'FT04G', estimate_agent_hours: 1.5, estimate_human_hours: 0, reviewed_revision: 'b'.repeat(64) };
+  const read = parseDocument(formatFrontmatter(task)).data;
+  assert.deepEqual(read, task);
+  assert.equal(typeof read.estimate_agent_hours, 'number');
+  assert.equal(typeof read.reviewed_at, 'string');
+});

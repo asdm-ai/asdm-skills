@@ -361,20 +361,35 @@ export function locate(entry) {
 
 // ─── The layout of feature 4G: a frontmatter on every document ───
 // A feature is a directory named by its code. It holds the overview of the
-// feature — the document the suite had before, moved and not renamed — and
-// one document per task. A Hotfix entry is a document under `hotfix/`. The
-// code, the title and the status of an entry are in the frontmatter of its
-// document; the steps are in the body of the document of their task, or of
-// their Hotfix entry, as checkbox items:
+// feature and one document per task. A Hotfix entry is a document under
+// `hotfix/`. Every other Markdown document — at the top of the suite, under
+// `assets/`, `decisions/`, `hotfix/` or a feature, and under `artifacts/` — is
+// a document of the kind `document`; it carries the code of the requirement
+// or of the entry it belongs to, and a document under `decisions/` records a
+// decision. The code, the title and the status of an entry are in the
+// frontmatter of its document; the steps are in the body of the document of
+// their task, or of their Hotfix entry, as checkbox items:
 //
 //   - [ ] **STEP4D.2.1** (static · 建目录)：描述
-//     - verify: <the command or the check>
-//     - expect: <what tells that the step passed>
-//     - record: <what was measured>
+//     - verify:
+//         mkdir -p "$TB/ws/.asdm" && cd "$TB/ws"
+//     - expect:
+//         - `exit=0`
+//         - 目录已建出
+//     - assert:
+//         - test -d "$TB/ws/.asdm"
+//     - record:
+//         - 2026-12-25 10:30+08:00 · agent · 通过 · 按上面的命令执行，目录已建出
 //
 // The category in brackets is a code that does not depend on the language; a
 // step of a task must state one. The verification step of a Hotfix entry
-// (`**HOTFIX34.1**`) states none. The three parts are labelled by their codes.
+// (`**HOTFIX34.1**`) states none. The four parts are labelled by their codes.
+// A part is written either with its text on the line of its label, or with
+// the label on a line of its own and the content on the lines below, indented
+// deeper; a fenced code block inside a part is read as its content, a fenced
+// block outside every part is not read. Each item of a `record` that has the
+// form of a line of a log — the time, the operator, the conclusion and the
+// text — is read as such.
 
 /** The directory of a feature is named by its code. */
 const FEATURE_DIR = /^FT\d{2}[A-Z]?$/;
@@ -382,8 +397,55 @@ const FEATURE_DIR = /^FT\d{2}[A-Z]?$/;
 const ITEM_STEP = /^[-*]\s+\[( |x|X)\]\s+\*\*((?:STEP|HOTFIX)[0-9A-Z.]+)\*\*(.*)$/;
 // The label that follows the code: the category in brackets, then — after a middle dot — a title; the description follows the colon.
 const ITEM_LABEL = /^[（(]\s*([a-z][a-z0-9_-]*)(?:\s*[·|]\s*([^（）()]*?))?\s*[）)]\s*(?:[:：]\s*(.*))?$/;
-// A part of a step: an item indented under it, labelled `verify`, `expect` or `record`, with an optional note in brackets.
-const ITEM_PART = /^\s+[-*]\s+(verify|expect|record)\s*(?:[（(]([^（）()]*)[）)])?\s*[:：]\s*(.*)$/;
+// The labels of the four parts of a step.
+const PART_LABELS = ['verify', 'expect', 'assert', 'record'];
+const ASSERT = 'assert';
+const RECORD = 'record';
+// A part of a step: an item indented under the step with one of the four labels and an optional note in brackets; its text follows the colon, or it stands on the lines below.
+const ITEM_PART = new RegExp(String.raw`^\s+[-*]\s+(${PART_LABELS.join('|')})\s*(?:[（(]([^（）()]*)[）)])?\s*(?:[:：]\s*(.*))?$`);
+// The opening fence of a block of code, with the marker that closes it.
+const FENCE_MARK = /^\s*(`{3,}|~{3,})/;
+const LIST_ITEM = /^\s*[-*]\s+/;
+// A record in the form of a line of a log: the date and the time with its zone, the operator, the conclusion and the text, separated by middle dots.
+const RECORD_LINE = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s*·\s*(agent|user|tool)\s*·\s*([^·]*?)\s*·\s*(.*)$/;
+// What the record the tool captured states after its conclusion: the assertions that passed out of their number, the file of the evidence, the commit and whether the working tree was clean.
+const TOOL_RECORD = /^断言\s*(\d+)\s*\/\s*(\d+)；证据\s*(.+?)；提交\s*([0-9a-f]{7,40})；工作区\s*(干净|有未提交的改动)$/;
+
+/** The number of columns a line is indented by. */
+function indentOf(line) {
+  return line.length - line.trimStart().length;
+}
+
+/** The lines without the indentation they have in common; blank lines are left out. */
+function dedent(lines) {
+  const kept = lines.filter((line) => line.trim() !== '');
+  const common = kept.length === 0 ? 0 : Math.min(...kept.map(indentOf));
+  return kept.map((line) => line.slice(common));
+}
+
+/**
+ * Reads one item of a `record`: a line of a log gives the time, the operator
+ * — `agent`, `user` or `tool` — the conclusion and the text; the record the
+ * tool captured also gives the assertions, the file of the evidence, the
+ * commit and whether the working tree was clean. An item of any other form
+ * is kept as it was written, in `raw`.
+ */
+export function readRecord(item) {
+  const raw = item.trim();
+  const match = RECORD_LINE.exec(raw);
+  if (!match) return { raw };
+  const [, time, operator, conclusion, text] = match;
+  const record = { raw, time, operator, conclusion, text };
+  const captured = operator === 'tool' ? TOOL_RECORD.exec(text) : null;
+  if (captured) {
+    record.passed = Number(captured[1]);
+    record.total = Number(captured[2]);
+    record.evidence = captured[3].trim();
+    record.commit = captured[4];
+    record.clean = captured[5] === '干净';
+  }
+  return record;
+}
 
 /** The text of a step after its code: the category, the title and the description. */
 function readStepLabel(text, step) {
@@ -400,34 +462,67 @@ function readStepLabel(text, step) {
   step.description = cut ? cut[2].trim() || null : null;
 }
 
+/** Reads the parts of `step` once its lines are known: the text of each part, and its items when the content is a list. */
+function readParts(step) {
+  for (const part of [...step.parts.verify, ...step.parts.expect, ...step.parts.assert, ...step.parts.record]) {
+    // The content below the label loses the indentation it has in common; the fences of a block of code are not content.
+    const content = dedent(part.lines).filter((line) => !FENCE_MARK.test(line));
+    part.text = [part.first, ...content].filter((text) => text !== '').join('\n');
+    part.items = content.length > 0 && content.every((line) => LIST_ITEM.test(line)) ? content.map((line) => line.replace(LIST_ITEM, '').trim()) : null;
+    delete part.first;
+    delete part.lines;
+  }
+  const lines = (part) => (part.items ?? part.text.split('\n')).filter((text) => text.trim() !== '');
+  // The assertions of a step are the lines of its parts labelled `assert`; its records are the items of its parts labelled `record`.
+  step.assertions = step.parts[ASSERT].flatMap(lines);
+  step.records = step.parts[RECORD].flatMap((part) => lines(part).map(readRecord));
+}
+
 /**
  * Reads the steps in the body of the document of `owner` — a task or a Hotfix
- * entry — with the parts written under each. `firstLine` is the number of
- * lines that stand above `body` in the document, so that a step names the
- * line it is on in the document. Fenced code is not read. A step
- * that does not belong to `owner`, a step of a task without its category and
- * a verification step of a Hotfix entry with one are listed in `issues`.
+ * entry — with the parts written under each, the assertions and the records
+ * of every step. `firstLine` is the number of lines that stand above `body`
+ * in the document, so that a step names the line it is on in the document.
+ * Fenced code outside every part is not read. A step that does not belong to
+ * `owner`, a step of a task without its category and a verification step of
+ * a Hotfix entry with one are listed in `issues`.
  */
 export function parseSteps(body, { owner, path = null, hotfix = false, firstLine = 0 }) {
   const steps = [];
   const issues = [];
   let step = null;
   let lastPart = null;
-  let fenced = false;
+  // A block of fenced code outside every part is passed over; one that began inside a part is its content until the fence that closes it.
+  let outsideFence = false;
+  let partFence = null;
   body.split(/\r?\n/).forEach((line, index) => {
     // The number of the line in the document: `firstLine` lines stand above the body.
     const number = firstLine + index + 1;
-    if (FENCE.test(line)) {
-      fenced = !fenced;
+    const trimmed = line.trim();
+    if (partFence !== null) {
+      lastPart.lines.push(line);
+      if (trimmed.startsWith(partFence)) partFence = null;
       return;
     }
-    if (fenced) return;
+    if (outsideFence) {
+      if (FENCE_MARK.test(line)) outsideFence = false;
+      return;
+    }
+    // A fence indented under a step that has a part begins a block of code inside that part.
+    const mark = FENCE_MARK.exec(line);
+    if (mark !== null) {
+      if (step !== null && lastPart !== null && indentOf(line) > step.indent) {
+        partFence = mark[1];
+        lastPart.lines.push(line);
+      } else outsideFence = true;
+      return;
+    }
     const item = ITEM_STEP.exec(line);
     if (item) {
       // A line that is not indented ends the step above it, whether it is a step or not.
       step = null;
       lastPart = null;
-      const found = { kind: 'step', code: item[2], path, line: number, status: item[1] === ' ' ? 'todo' : 'done', category: null, title: null, description: null, parts: { verify: [], expect: [], record: [] }, seq: 0 };
+      const found = { kind: 'step', code: item[2], path, line: number, status: item[1] === ' ' ? 'todo' : 'done', category: null, title: null, description: null, parts: { verify: [], expect: [], assert: [], record: [] }, assertions: [], records: [], seq: 0, indent: indentOf(line) };
       readStepLabel(item[3], found);
       // The step of a task is written `STEP…`, the verification step of a Hotfix entry `HOTFIX<n>.<k>`; it belongs to `owner` when the code above it is the code of `owner`.
       const outside = { type: hotfix ? 'step-outside-hotfix' : 'step-outside-task', line: number, code: item[2], path, ...(hotfix ? { hotfix: owner } : { task: owner }) };
@@ -443,13 +538,15 @@ export function parseSteps(body, { owner, path = null, hotfix = false, firstLine
     if (step === null) return;
     const part = ITEM_PART.exec(line);
     if (part) {
-      lastPart = { label: part[1], note: part[2]?.trim() || null, text: part[3].trim(), line: number };
+      // The text on the line of the label, when there is one, is the first line of the part; the lines indented below it follow.
+      lastPart = { label: part[1], note: part[2]?.trim() || null, first: part[3]?.trim() || '', lines: [], line: number };
       step.parts[part[1]].push(lastPart);
       return;
     }
     // A line indented under a step continues its last part.
-    if (/^\s+\S/.test(line) && lastPart !== null) lastPart.text += `\n${line.trim()}`;
+    if (indentOf(line) > 0 && trimmed !== '' && lastPart !== null) lastPart.lines.push(line);
   });
+  for (const found of steps) readParts(found);
   return { steps, issues };
 }
 
@@ -490,14 +587,73 @@ function readEntry(path, kind, code) {
   return { entry, body: document.body, firstLine };
 }
 
-/** Reads the directory of the feature `code`: its overview and the documents of its tasks in the order of their codes, with their steps. */
+// The kinds of code a document can carry: the requirement, or the feature, the task or the Hotfix entry it belongs to.
+const DOCUMENT_CODE_LEVELS = ['req', 'ft', 'task', 'hotfix'];
+
+/**
+ * Reads a Markdown document that is not an entry. It must carry a frontmatter
+ * whose kind is `document` and whose code is that of the requirement or of an
+ * entry; a document under `decisions/` must record a decision, that is its
+ * `type` must be `decision`. A document without a frontmatter is reported as
+ * `document-without-frontmatter`, one whose kind, code or type is not what
+ * its place calls for as `document-kind`.
+ */
+function readDocument(path, { decision = false } = {}) {
+  const document = { kind: 'document', code: null, path, title: null, type: null, data: null, issues: [] };
+  let parsed;
+  try {
+    parsed = parseDocument(readFileSync(path, 'utf8'));
+  } catch (error) {
+    document.issues.push({ type: 'document-unreadable', path, message: error.message });
+    return document;
+  }
+  if (!parsed.hasFrontmatter) {
+    document.issues.push({ type: 'document-without-frontmatter', path });
+    return document;
+  }
+  const { data } = parsed;
+  document.data = data;
+  document.code = data.code ?? null;
+  document.title = data.title ?? null;
+  document.type = data.type ?? null;
+  if (data.kind !== 'document') document.issues.push({ type: 'document-kind', path, expected: 'document', found: data.kind ?? null });
+  else if (!DOCUMENT_CODE_LEVELS.includes(kindOfCode(data.code))) document.issues.push({ type: 'document-kind', path, expected: 'the code of the requirement or of an entry', found: data.code ?? null });
+  else if (decision && data.type !== 'decision') document.issues.push({ type: 'document-kind', path, expected: 'decision', found: data.type ?? null });
+  return document;
+}
+
+/** The files under `dir`, one below another, by their paths; names that start with a dot are passed over. */
+function filesUnder(dir) {
+  const found = [];
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return found;
+  }
+  for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (entry.name.startsWith('.')) continue;
+    const file = join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...filesUnder(file));
+    else found.push(file);
+  }
+  return found;
+}
+
+/** The Markdown documents under `dir`, one below another, by their paths. */
+function markdownUnder(dir) {
+  return filesUnder(dir).filter((file) => file.endsWith('.md'));
+}
+
+/** Reads the directory of the feature `code`: its overview, the documents of its tasks in the order of their codes with their steps, and the other Markdown documents in it and under its `artifacts/`. */
 function scanFeature(dir, path, code, reqCode) {
-  const feature = { kind: 'ft', code, path: null, dir, title: null, status: undefined, data: null, tasks: [], issues: [], files: { other: [] } };
+  const feature = { kind: 'ft', code, path: null, dir, title: null, status: undefined, data: null, tasks: [], documents: [], issues: [], files: { other: [] } };
   const names = readdirSync(dir).filter((name) => !name.startsWith('.')).sort();
   for (const name of names) {
     const file = join(dir, name);
     if (statSync(file).isDirectory()) {
       if (name !== 'artifacts') feature.issues.push({ type: 'unexpected-directory', path: file, code });
+      else feature.documents.push(...markdownUnder(file).map((path) => readDocument(path)));
       continue;
     }
     const kind = classifyFile(name);
@@ -526,26 +682,29 @@ function scanFeature(dir, path, code, reqCode) {
       task.issues.push(...read.issues);
       feature.issues.push(...task.issues);
       feature.tasks.push(task);
-    } else feature.files.other.push(name);
+    } else if (name.endsWith('.md')) feature.documents.push(readDocument(file));
+    else feature.files.other.push(name);
   }
   feature.tasks.sort((a, b) => compareCodes(a.code, b.code) || (a.path < b.path ? -1 : 1));
   for (const task of feature.tasks) task.seq = feature.tasks.indexOf(task) + 1;
   return feature;
 }
 
-/** Reads `hotfix/`: one document per Hotfix entry, in the order of their numbers, with their verification steps; the other documents there belong to the requirement. */
+/** Reads `hotfix/`: one document per Hotfix entry in the order of their numbers with their verification steps; the other Markdown documents there, and those under `hotfix/artifacts/`, belong to the requirement. */
 function scanHotfix(dir, path) {
-  const result = { entries: [], issues: [], documents: [] };
+  const result = { entries: [], documents: [], issues: [], others: [] };
   const names = readdirSync(dir).filter((name) => !name.startsWith('.')).sort();
   for (const name of names) {
     const file = join(dir, name);
     if (statSync(file).isDirectory()) {
       if (name !== 'artifacts') result.issues.push({ type: 'unexpected-directory', path: file });
+      else result.documents.push(...markdownUnder(file).map((path) => readDocument(path)));
       continue;
     }
     const kind = classifyFile(name);
     if (kind.type !== 'hotfix-entry') {
-      result.documents.push(name);
+      if (name.endsWith('.md')) result.documents.push(readDocument(file));
+      else result.others.push(name);
       continue;
     }
     if (result.entries.some((entry) => entry.code === kind.code)) {
@@ -568,16 +727,19 @@ function scanHotfix(dir, path) {
  * Reads the requirement suite in the directory `dir` on the layout of feature
  * 4G: its Plan, Solution and drafts by their names, a feature per directory
  * named by its code — its overview, its tasks with their steps —, one entry
- * per document under `hotfix/` with its verification steps, and everything
- * that could not be read in `issues`. The title and the status of the
- * requirement are those of its Plan. Paths are built from `dir` as it is
- * given. `tasks` and `steps` hold every task of the suite and every step of
- * a task; the verification steps of a Hotfix entry are held by the entry.
+ * per document under `hotfix/` with its verification steps, every other
+ * Markdown document as a document of the kind `document`, and everything that
+ * could not be read in `issues`. The title and the status of the requirement
+ * are those of its Plan. Paths are built from `dir` as it is given. `tasks`
+ * and `steps` hold every task of the suite and every step of a task; the
+ * verification steps of a Hotfix entry are held by the entry. `documents`
+ * holds the documents that are not entries, by their paths, each with the
+ * code of the requirement or of the entry it belongs to.
  */
 export function scanSuite(dir) {
   const name = basename(dir);
   const code = kindOfCode(name) === 'req' ? name : null;
-  const suite = { kind: 'req', code, path: dir, title: null, status: undefined, data: null, body: null, files: { plan: null, solution: null, drafts: [], other: [] }, features: [], tasks: [], steps: [], hotfixes: [], issues: [] };
+  const suite = { kind: 'req', code, path: dir, title: null, status: undefined, data: null, body: null, files: { plan: null, solution: null, drafts: [], other: [] }, features: [], tasks: [], steps: [], hotfixes: [], documents: [], issues: [] };
   if (!code) suite.issues.push({ type: 'directory-is-not-a-requirement', path: dir });
   let entries;
   try {
@@ -586,6 +748,9 @@ export function scanSuite(dir) {
     suite.issues.push({ type: 'directory-unreadable', path: dir, message: error.message });
     return suite;
   }
+  const documents = (paths, options) => {
+    for (const path of paths) suite.documents.push(readDocument(path, options));
+  };
   for (const found of entries) {
     if (found.name.startsWith('.')) continue;
     const path = join(dir, found.name);
@@ -594,17 +759,27 @@ export function scanSuite(dir) {
         const feature = scanFeature(path, path, found.name, code);
         suite.features.push(feature);
         suite.issues.push(...feature.issues);
+        suite.documents.push(...feature.documents);
       } else if (found.name === 'hotfix') {
         const read = scanHotfix(path, path);
         suite.hotfixes.push(...read.entries);
         suite.issues.push(...read.issues);
-        suite.files.other.push(...read.documents.map((document) => `hotfix/${document}`));
-      } else if (found.name !== 'assets' && found.name !== 'artifacts') suite.files.other.push(`${found.name}/`);
+        suite.documents.push(...read.documents);
+        suite.files.other.push(...read.others.map((other) => `hotfix/${other}`));
+      } else if (found.name === 'decisions') {
+        // Every Markdown document under `decisions/` records a decision; anything else there is listed.
+        documents(markdownUnder(path), { decision: true });
+        suite.files.other.push(...filesUnder(path).filter((file) => !file.endsWith('.md')).map((file) => `decisions/${file.slice(path.length + 1)}`));
+      }
+      else if (found.name === 'assets' || found.name === 'artifacts') documents(markdownUnder(path));
+      else suite.files.other.push(`${found.name}/`);
       continue;
     }
     const kind = classifyFile(found.name);
     if (kind.type === 'other') {
-      suite.files.other.push(found.name);
+      // Every Markdown document that is not an entry is a document of the kind `document`.
+      if (found.name.endsWith('.md')) suite.documents.push(readDocument(path));
+      else suite.files.other.push(found.name);
       continue;
     }
     if (code && kind.req !== null && kind.req !== code) suite.issues.push({ type: 'file-of-another-requirement', path, expected: code, found: kind.req });
@@ -631,5 +806,12 @@ export function scanSuite(dir) {
     suite.tasks.push(...feature.tasks);
     suite.steps.push(...feature.tasks.flatMap((task) => task.steps));
   }
+  suite.documents.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  for (const document of suite.documents) suite.issues.push(...document.issues);
   return suite;
+}
+
+/** The documents of a suite that carry the code of the entry `code` names, by their paths; the requirement itself is an entry. */
+export function documentsOf(suite, code) {
+  return (suite?.documents ?? []).filter((document) => document.code === code);
 }

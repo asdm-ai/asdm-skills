@@ -72,7 +72,9 @@ const HOTFIX_PREFIX = /^(HOTFIX[1-9]\d*(?:\.\d+)?)-/;
  * - under `hotfix/`, the document of an entry belongs to it and any other
  *   document to the requirement; `hotfix/artifacts/HOTFIX<n>/` holds the files
  *   of the entry as above;
- * - what lies under `artifacts/runtime/` belongs to the requirement.
+ * - what lies under `artifacts/runtime/` belongs to the requirement;
+ * - the documents under `decisions/` — the decisions that were ruled — belong to
+ *   the requirement.
  */
 export function conventionOf(db, suitePath, path) {
   if (!path.startsWith(`${suitePath}/`)) return null;
@@ -96,6 +98,7 @@ export function conventionOf(db, suitePath, path) {
     return null;
   }
   if (top === 'assets') return of(requirement, 'asset');
+  if (top === 'decisions') return of(requirement, 'document');
   if (top === 'artifacts' && parts.length >= 2) {
     if (second === 'runtime') return of(requirement, 'evidence');
     // The layout from before feature 4G.
@@ -167,8 +170,8 @@ function knownDirectory(suitePath, path) {
   const [top, second, third] = parts;
   const feature = (name) => FEATURE_DIR.test(name) && kindOfCode(name) === 'ft';
   // What lies under `assets/` belongs to the requirement, at any depth.
-  if (top === 'assets') return true;
-  if (parts.length === 1) return top === 'artifacts' || top === 'hotfix' || feature(top);
+  if (top === 'assets' || top === 'decisions') return true;
+  if (parts.length === 1) return top === 'artifacts' || top === 'decisions' || top === 'hotfix' || feature(top);
   // The layout from before feature 4G: the artifacts of a feature and of a Hotfix entry under `artifacts/`.
   if (top === 'artifacts' && parts.length === 2) return second === 'runtime' || feature(second) || HOTFIX_DIR.test(second);
   if (top === 'artifacts' && parts.length === 3 && feature(second)) return TASK_DIR.test(third);

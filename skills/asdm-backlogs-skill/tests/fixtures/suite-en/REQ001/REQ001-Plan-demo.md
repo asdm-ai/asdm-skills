@@ -6,6 +6,7 @@ title: "Demo"
 status: "todo"
 review: "confirmed"
 reviewed_at: "2026-12-18"
+reviewed_by: "user"
 ---
 
 # REQ001 Plan: Demo — the plan

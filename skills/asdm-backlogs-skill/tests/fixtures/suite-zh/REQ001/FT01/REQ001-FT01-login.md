@@ -6,8 +6,14 @@ title: "登录"
 status: "doing"
 review: "confirmed"
 reviewed_at: "2026-12-18"
+reviewed_by: "user"
+decision: "DECISION1"
 verified_at: "2026-12-18"
 depends_on: []
+summary: "做出登录页，并在开发服务器上核对"
+deliverables:
+  - file: "FT01/artifacts/TASK1.1/TASK1.1-report.md"
+    summary: "建页的测试记录"
 baseline:
   repo: "asdm-account-2026"
   ref: "main"

@@ -80,16 +80,42 @@
     "draft": "Draft",
     "feature": "Feature",
     "task": "Task",
-    "hotfix": "Hotfix entry"
+    "hotfix": "Hotfix entry",
+    "document": "Document"
   },
   "reviews": {
     "draft": "Draft",
     "pending": "Pending review",
     "confirmed": "Confirmed"
   },
+  "reviewers": {
+    "user": "User",
+    "agent": "Agent"
+  },
   "reporters": {
     "user": "User",
     "agent": "Agent"
+  },
+  "assignees": {
+    "agent": "Agent",
+    "user": "User",
+    "both": "User and agent"
+  },
+  "documentTypes": {
+    "reference": "Reference",
+    "design": "Design document",
+    "review-log": "Review log",
+    "test-report": "Test report",
+    "screenshots": "Screenshots",
+    "closing": "Closing record",
+    "record": "Record",
+    "decision": "Decision"
+  },
+  "rowTypes": {
+    "feature": "Feature",
+    "task": "Task",
+    "hotfix": "Hotfix",
+    "deliverable": "Deliverable"
   },
   "activity": {
     "idle": "Not started",
@@ -107,6 +133,7 @@
   "stepParts": {
     "verify": "Verification",
     "expect": "Expected output",
+    "assert": "Assertion",
     "record": "Recorded results"
   },
   "foundIn": {

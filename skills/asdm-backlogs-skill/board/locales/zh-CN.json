@@ -80,16 +80,42 @@
     "draft": "草稿",
     "feature": "特性",
     "task": "任务",
-    "hotfix": "Hotfix 条目"
+    "hotfix": "Hotfix 条目",
+    "document": "文档"
   },
   "reviews": {
     "draft": "草稿",
     "pending": "待评审",
     "confirmed": "已确认"
   },
+  "reviewers": {
+    "user": "用户",
+    "agent": "agent"
+  },
   "reporters": {
     "user": "用户",
     "agent": "agent"
+  },
+  "assignees": {
+    "agent": "agent",
+    "user": "人",
+    "both": "人与 agent"
+  },
+  "documentTypes": {
+    "reference": "参考资料",
+    "design": "设计文档",
+    "review-log": "评审记录",
+    "test-report": "测试报告",
+    "screenshots": "截图集",
+    "closing": "收口记录",
+    "record": "过程记录",
+    "decision": "决策"
+  },
+  "rowTypes": {
+    "feature": "特性",
+    "task": "任务",
+    "hotfix": "Hotfix",
+    "deliverable": "交付物"
   },
   "activity": {
     "idle": "未开始",
@@ -107,6 +133,7 @@
   "stepParts": {
     "verify": "验证动作",
     "expect": "期望输出",
+    "assert": "断言",
     "record": "实测记录"
   },
   "foundIn": {

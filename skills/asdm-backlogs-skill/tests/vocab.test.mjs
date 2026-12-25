@@ -135,7 +135,7 @@ test('取值表：the codes of each table are given to the check of a document b
   assert.deepEqual(vocab.step_category, [...STEP_CATEGORIES.map((entry) => entry.code), 'production']);
   assert.deepEqual(vocab.found_in, FOUND_IN.map((entry) => entry.code));
   // The validator of the frontmatter takes it as it is: a Hotfix entry found in a value of the workspace passes with it and is reported without it.
-  const entry = { schema: 1, kind: 'hotfix', code: 'HOTFIX1', title: 'A', status: 'todo', relates_to: [], date: '2026-12-23', found_in: 'on_the_phone', reported_by: 'user' };
+  const entry = { schema: 1, kind: 'hotfix', code: 'HOTFIX1', title: 'A', status: 'todo', review: 'draft', relates_to: [], date: '2026-12-23', found_in: 'on_the_phone', reported_by: 'user' };
   const added = vocabOf(addValue(undefined, 'found_in', { code: 'on_the_phone', texts: { 'zh-CN': '电话里', 'en-US': 'On the phone' } }));
   assert.deepEqual(validateFrontmatter('hotfix', entry, { vocab: added }), []);
   assert.deepEqual(validateFrontmatter('hotfix', entry, { vocab }).map((problem) => problem.field), ['found_in']);

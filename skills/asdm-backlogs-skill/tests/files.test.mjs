@@ -278,6 +278,7 @@ test('约定（新布局）：in the directory of a feature the overview belongs
   assert.deepEqual(conventionOf(suite, 'TASK1.1'), [
     ['FT01/TASK1.1-build-page.md', 'document', 'doc'],
     ['FT01/artifacts/TASK1.1/TASK1.1-evidence.txt', 'evidence', 'evidence'],
+    ['FT01/artifacts/TASK1.1/TASK1.1-report.md', 'evidence', 'report'],
     ['FT01/artifacts/TASK1.1/TASK1.1-shot.png', 'evidence', 'image'],
     ['FT01/artifacts/TASK1.1/notes.log', 'evidence', 'evidence'],
   ]);

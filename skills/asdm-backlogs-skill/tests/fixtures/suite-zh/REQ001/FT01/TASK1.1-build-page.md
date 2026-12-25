@@ -4,6 +4,10 @@ kind: "task"
 code: "TASK1.1"
 title: "建页"
 status: "todo"
+review: "confirmed"
+reviewed_at: "2026-12-18"
+reviewed_by: "user"
+decision: "DECISION1"
 feature: "FT01"
 estimate_hours: 4
 ---
