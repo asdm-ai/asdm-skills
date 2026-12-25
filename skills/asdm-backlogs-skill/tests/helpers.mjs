@@ -2,9 +2,10 @@
 // Copyright (c) 2026 asdm.ai
 // Shared helpers of the tests: whether node:sqlite is available, records for a store, a workspace in a temporary directory and a call of the command line.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { run } from '../scripts/asdm-backlogs.mjs';
 import { insertRow, newGuid, nowIso, openDatabase } from '../scripts/lib/schema.mjs';
 
@@ -151,28 +152,31 @@ export const HOTFIX_RECORD = `# REQ001 Hotfix 记录
 特性 4 的看板。
 `;
 
+// The sample suites of the new layout in the repository, by the working language.
+const SAMPLES = { 'zh-CN': 'fixtures/suite-zh/REQ001', 'en-US': 'fixtures/suite-en/REQ001' };
+
 /**
  * A workspace in a temporary directory, initialized in the working language
- * `lang`, with the requirement REQ001 — a feature document and a Hotfix
- * record written by hand — after a run of sync. Returns its root, the paths
- * of its documents and store, a way to run the command line there, and ways
- * to read the store; the directory goes away when the test ends.
+ * `lang`, with a copy of the sample requirement REQ001 of the new layout — a
+ * Plan, a Solution, a reference document, the feature FT01 with its overview
+ * and its two tasks, a Hotfix entry and a decision — after a run of sync.
+ * Returns its root, the paths of its documents and store, a way to run the
+ * command line there, and ways to read the store; the directory goes away
+ * when the test ends. `file(...)` names a document of the suite by its parts
+ * below the directory of the requirement.
  */
 export async function makeSuite(t, { lang = 'zh-CN' } = {}) {
   const made = makeWorkspace();
   t.after(made.remove);
   const run = (argv) => call(made.root, argv);
   assert.equal((await run(['init', '--lang', lang])).code, 0);
-  assert.equal((await run(['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
   const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
-  const feature = join(suite, 'REQ001-FT01-login.md');
-  const hotfix = join(suite, 'REQ001-Hotfix-demo.md');
-  writeFileSync(feature, FEATURE_DOC);
-  writeFileSync(hotfix, HOTFIX_RECORD);
+  cpSync(fileURLToPath(new URL(`./${SAMPLES[lang]}/`, import.meta.url)), suite, { recursive: true });
+  const file = (...parts) => join(suite, ...parts);
   const data = join(made.root, '.asdm', 'workspace', '.data');
   const store = join(data, 'backlogs.db');
   const ledger = join(data, 'backlogs.jsonl');
-  const read = (file) => readFileSync(file, 'utf8');
+  const read = (path) => readFileSync(path, 'utf8');
   const query = (fn) => {
     const db = openDatabase(store, { readOnly: true });
     try {
@@ -185,8 +189,13 @@ export async function makeSuite(t, { lang = 'zh-CN' } = {}) {
   return {
     root: made.root,
     suite,
-    feature,
-    hotfix,
+    file,
+    /** The documents of the sample: the Plan, the overview of the feature, the two tasks and the Hotfix entry. */
+    plan: file('REQ001-Plan-demo.md'),
+    feature: file('FT01', 'REQ001-FT01-login.md'),
+    task1: file('FT01', 'TASK1.1-build-page.md'),
+    task2: file('FT01', 'TASK1.2-integrate.md'),
+    hotfix: file('hotfix', 'HOTFIX1-narrow-columns.md'),
     store,
     ledger,
     run,
@@ -198,3 +207,4 @@ export async function makeSuite(t, { lang = 'zh-CN' } = {}) {
     query,
   };
 }
+
