@@ -12,6 +12,8 @@ The commands were run against real targets on **2026-12-16**: one sandbox projec
 | Azure DevOps Services (the cloud) | 16/16 | cleanup ok |
 | Azure DevOps Server | 16/16 | cleanup ok |
 
+**2026-12-25** A fix to the pipeline commands was verified on one project of Azure DevOps Services (the cloud): the counts of `pipeline test-summary` match the Tests tab of the run; `pipeline runs list --top` returns no more runs than stated; a list projection with `-o tsv` has no header; `pipeline timeline` names the stage and the job of every task, and `--stages` lists the stages that were skipped. The changes to the definition commands were verified on one temporary definition only: created with `--branch` and `--folder`, read, changed with `--branch`, read again and deleted; the IDs and revisions of every other definition of the project were the same before and after.
+
 ## What the matrix did on each target
 
 In this order:
@@ -38,5 +40,7 @@ In this order:
 - A server does not destroy a work item for good; `workitem delete --destroy` is refused there with an explanation.
 - On a server, a new pipeline must be authorized for its queue before its first run; `pipeline create` authorizes it.
 - A server has no pipeline artifacts. A pipeline that must run on both targets publishes a build artifact.
+- `pipeline list` reports neither the YAML path nor the default branch: the listing API does not carry them. Read one definition with `pipeline show --id` to see both.
+- The shape in which a server answers `pipeline test-summary` was not verified against a run that had test results; both shapes, the flat counts and the counts by outcome, are covered by the automated tests.
 
 See [cloud and server](cloud-vs-server.md) for the rules behind these limits.
