@@ -60,6 +60,19 @@ test('tsv prints an empty row for a null row of a list projection', () => {
   assert.equal(formatTsv([[1, 'a'], null]), '1\ta\n\n');
 });
 
+// The same holds for the table: the rows of a list projection stand alone, with no line of indexes.
+test('table prints a list of lists as aligned rows without a header', () => {
+  assert.equal(formatTable([[1, 'a'], [22, 'b']]), '1   a\n22  b\n');
+});
+
+test('table prints the rows of a list projection without a header', () => {
+  assert.equal(formatOutput(items, { output: 'table', query: '[].[id,name]' }), '1  alpha\n2  beta\n');
+});
+
+test('table prints an empty row for a null row of a list projection', () => {
+  assert.equal(formatTable([[1, 'a'], null]), '1  a\n\n');
+});
+
 test('an invalid query or output format is an argument error', () => {
   assert.equal(caught(() => formatOutput(items, { query: '[' })).exitCode, EXIT_CODES.invalidArguments);
   assert.equal(caught(() => formatOutput(items, { output: 'yaml' })).exitCode, EXIT_CODES.invalidArguments);
