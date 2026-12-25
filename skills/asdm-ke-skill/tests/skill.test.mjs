@@ -2,7 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -23,9 +23,10 @@ function frontMatter(text) {
 
 const body = () => skill.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
 
+// The paths are returned with forward slashes on every system, so that a test can match a directory by name.
 function filesUnder(directory) {
   return readdirSync(join(skillDir, directory)).flatMap((entry) => {
-    const path = join(directory, entry);
+    const path = join(directory, entry).split(sep).join('/');
     return statSync(join(skillDir, path)).isDirectory() ? filesUnder(path) : [path];
   });
 }
