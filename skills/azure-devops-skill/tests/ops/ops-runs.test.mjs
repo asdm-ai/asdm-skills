@@ -25,11 +25,15 @@ const run = {
   requestedFor: { displayName: 'Ada Lovelace' },
   _links: { web: { href: 'https://example.invalid/One/_build/results?buildId=55' } },
 };
-// A task record of the real timeline names its log under "log".
+// The records of a real timeline name their log under "log" and their parent under "parentId":
+// a task hangs below a job, the job below a phase, the phase below a stage.
 const tasks = [
-  { type: 'Stage', name: 'Build', result: 'succeeded' },
-  { type: 'Task', name: 'Checkout', state: 'completed', result: 'succeeded', startTime: '2026-01-16T01:00:06Z', finishTime: '2026-01-16T01:00:08Z', log: { id: 2, type: 'Container' }, issues: [] },
-  { type: 'Task', name: 'Test', state: 'completed', result: 'failed', log: { id: 3, type: 'Container' }, issues: [{ message: 'x' }, { message: 'y' }] },
+  { type: 'Stage', id: 's1', name: 'Build', state: 'completed', result: 'succeeded', startTime: '2026-01-16T01:00:05Z', finishTime: '2026-01-16T01:02:00Z', order: 1 },
+  { type: 'Stage', id: 's2', name: 'Publish', state: 'completed', result: 'skipped', order: 2 },
+  { type: 'Phase', id: 'p1', name: 'run', parentId: 's1', state: 'completed', result: 'succeeded' },
+  { type: 'Job', id: 'j1', name: 'run', parentId: 'p1', state: 'completed', result: 'succeeded' },
+  { type: 'Task', id: 't1', name: 'Checkout', parentId: 'j1', state: 'completed', result: 'succeeded', startTime: '2026-01-16T01:00:06Z', finishTime: '2026-01-16T01:00:08Z', log: { id: 2, type: 'Container' }, issues: [] },
+  { type: 'Task', id: 't2', name: 'Test', parentId: 'j1', state: 'completed', result: 'failed', log: { id: 3, type: 'Container' }, issues: [{ message: 'x' }, { message: 'y' }] },
 ];
 
 async function withServer(routes, run_) {
@@ -114,16 +118,34 @@ test('pipeline runs show reads one run', async () => {
   });
 });
 
-test('pipeline timeline lists the tasks with their result; --task keeps one', async () => {
+test('pipeline timeline lists the tasks with their stage, job and result; --task keeps one', async () => {
   await withServer([], async (server) => {
     const all = await ado(server, ['pipeline', 'timeline', '--project', 'One', '--id', '55']);
     assert.equal(all.code, 0);
     assert.deepEqual(all.json(), [
-      { name: 'Checkout', state: 'completed', result: 'succeeded', startTime: '2026-01-16T01:00:06Z', finishTime: '2026-01-16T01:00:08Z', logId: 2, issues: 0 },
-      { name: 'Test', state: 'completed', result: 'failed', startTime: null, finishTime: null, logId: 3, issues: 2 },
+      { name: 'Checkout', stage: 'Build', job: 'run', state: 'completed', result: 'succeeded', startTime: '2026-01-16T01:00:06Z', finishTime: '2026-01-16T01:00:08Z', logId: 2, issues: 0 },
+      { name: 'Test', stage: 'Build', job: 'run', state: 'completed', result: 'failed', startTime: null, finishTime: null, logId: 3, issues: 2 },
     ]);
     const one = await ado(server, ['pipeline', 'timeline', '--project', 'One', '--id', '55', '--task', 'test']);
     assert.deepEqual(one.json().map((task) => task.name), ['Test']);
+  });
+});
+
+test('pipeline timeline --stages lists the stages in the order of the timeline, with their result', async () => {
+  await withServer([], async (server) => {
+    const result = await ado(server, ['pipeline', 'timeline', '--project', 'One', '--id', '55', '--stages']);
+    assert.equal(result.code, 0);
+    assert.deepEqual(result.json(), [
+      { name: 'Build', state: 'completed', result: 'succeeded', startTime: '2026-01-16T01:00:05Z', finishTime: '2026-01-16T01:02:00Z' },
+      { name: 'Publish', state: 'completed', result: 'skipped', startTime: null, finishTime: null },
+    ]);
+  });
+});
+
+test('pipeline timeline reports no stage and no job for a task whose parent record is missing', async () => {
+  await withServer([['GET', /^\/One\/_apis\/build\/builds\/55\/timeline\?/, { records: [...tasks, { type: 'Task', id: 't3', name: 'Orphan', parentId: 'no-longer-there', state: 'completed', result: 'succeeded', log: { id: 4, type: 'Container' }, issues: [] }] }]], async (server) => {
+    const result = await ado(server, ['pipeline', 'timeline', '--project', 'One', '--id', '55', '--task', 'orphan']);
+    assert.deepEqual(result.json(), [{ name: 'Orphan', stage: null, job: null, state: 'completed', result: 'succeeded', startTime: null, finishTime: null, logId: 4, issues: 0 }]);
   });
 });
 
