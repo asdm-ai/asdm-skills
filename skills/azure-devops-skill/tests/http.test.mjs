@@ -107,6 +107,27 @@ test('list responses are followed across their continuation-token pages', async 
   });
 });
 
+// `$top` in the address is the number wanted in all: a list that answers in pages stops there.
+test('a list stops at $top when the first page already holds enough items', async () => {
+  await withServer((request) => new URL(request.url, 'http://x').searchParams.has('continuationToken')
+    ? { body: { value: [3] } }
+    : { headers: { 'x-ms-continuationtoken': 'page-2' }, body: { value: [1, 2] } }, async (server, target) => {
+    assert.deepEqual(await listAll(target, { url: server.url('/list?$top=2') }), [1, 2]);
+    assert.equal(server.requests.length, 1);
+  });
+});
+
+test('a list reads on until it holds $top items, and keeps no more', async () => {
+  await withServer((request) => {
+    const page = new URL(request.url, 'http://x').searchParams.get('continuationToken');
+    if (!page) return { headers: { 'x-ms-continuationtoken': 'page-2' }, body: { value: [1, 2] } };
+    return { body: { value: [3, 4] } };
+  }, async (server, target) => {
+    assert.deepEqual(await listAll(target, { url: server.url('/list?$top=3') }), [1, 2, 3]);
+    assert.equal(server.requests.length, 2);
+  });
+});
+
 test('the message of a JSON error is extracted with its type', () => {
   assert.equal(errorMessage(400, { message: 'Something is wrong.', typeName: 'Microsoft.TeamFoundation.Build.WebApi.BuildRequestValidationFailedException' }), 'HTTP 400: Something is wrong. (BuildRequestValidationFailedException)');
 });

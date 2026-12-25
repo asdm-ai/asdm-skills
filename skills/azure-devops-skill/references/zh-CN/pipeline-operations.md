@@ -20,7 +20,9 @@ asdm-ado pipeline create --name "App CI" --repo app --yaml-path /azure-pipelines
 
 1. 创建定义，不设分支筛选，让 YAML 里的 `trigger` 生效——定义上的分支筛选会覆盖它；
 2. 为流水线授权代理队列（`--queue` 是 `asdm-ado queue list` 列出的队列名称）；
-3. 在 `--branch`（默认是仓库的默认分支）上启动首次运行，除非给出 `--skip-first-run`。
+3. 在 `--branch`（默认是仓库的默认分支）上启动首次运行，除非给出 `--skip-first-run`。给出的 `--branch` 同时成为定义的缺省分支。
+
+`--folder` 把新定义建立在指定的目录里（默认是根目录）。定义建好之后要改缺省分支，用 `asdm-ado pipeline update --id <id> --branch <branch>`。`asdm-ado pipeline list` 不返回 YAML 文件路径与缺省分支——定义列表接口不提供它们，用 `asdm-ado pipeline show --id <id>` 读取单条定义。
 
 在服务器上，第二步必须在任何运行之前完成；授权前排队的运行会一直等待，需要重新触发。skill 在两端都会授权，所以不必分辨是哪一个目标。`asdm-ado pipeline authorize --id <id> --queue <queue>` 可以单独授权，`asdm-ado pipeline resource list` 显示已授权的资源。
 
@@ -47,7 +49,8 @@ asdm-ado pipeline run --name "App CI" --branch feature/x --parameter environment
 |---|---|
 | 某条流水线的运行，按分支或提交筛选 | `asdm-ado pipeline runs list --id 1 --branch main --top 5` |
 | 一次运行的结果与网页地址 | `asdm-ado pipeline runs show --id 55` |
-| 每个任务的状态与结果 | `asdm-ado pipeline timeline --id 55` |
+| 每个任务所属的阶段、作业及其状态与结果 | `asdm-ado pipeline timeline --id 55` |
+| 各个阶段及其结果，包括被跳过的阶段 | `asdm-ado pipeline timeline --id 55 --stages` |
 | 某个任务的日志 | `asdm-ado pipeline logs get --id 55 --task Checkout` |
 | 已发布的制品 | `asdm-ado pipeline artifacts --id 55` |
 | 把制品下载到磁盘 | `asdm-ado pipeline artifact download --id 55 --name drop --path ./drop` |

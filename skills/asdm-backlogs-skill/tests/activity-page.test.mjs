@@ -598,9 +598,12 @@ test('活动页：the history shows the sessions that ended today by default, an
   assert.deepEqual(groups.map((group) => [group.attrs['data-group'], byTestid(group, 'session-row').map((row) => row.attrs['data-session'])]), [['queued', []], ['running', ['s-run', 's-confirm']], ['ended', ['s-old']]]);
   assert.deepEqual([textOf(byTestid(view, 'activity-stat').find((stat) => stat.attrs['data-group'] === 'ended')), textOf(groups[2].children.find((child) => child.tag === 'h2'))], ['1已结束', '已结束 1']);
   // The day the address names is chosen among the days of the history, after today and yesterday; the other days that hold sessions are offered as well.
+  // Today and yesterday are read from the clock: a day the fixture names may be one of them and is then offered once, not twice.
+  const today = activity.dayText(Date.now());
+  const yesterday = activity.dayText(Date.now() - 24 * 60 * 60 * 1000);
   const offered = optionsOf(view, 'session-date');
   assert.deepEqual(offered.find(([, chosen]) => chosen), [earlier, true, earlier]);
-  assert.deepEqual(offered.map(([day]) => day), ['', activity.dayText(Date.now() - 24 * 60 * 60 * 1000), earlier]);
+  assert.deepEqual(offered.map(([day]) => day), ['', yesterday, ...thatDay.days.filter((day) => day !== today && day !== yesterday)]);
   // A day without a session that ended shows the group empty; the sessions that run and wait are still there.
   const bare = drawn({ filters: { date: '2026-12-19' }, sessions: { ...thatDay, date: '2026-12-19', groups: { ...thatDay.groups, ended: [] } } }).view;
   assert.deepEqual(byTestid(bare, 'session-group').map((group) => byTestid(group, 'session-row').length), [0, 2, 0]);

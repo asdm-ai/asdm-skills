@@ -20,7 +20,9 @@ What `pipeline create` does, in this order:
 
 1. creates the definition without a branch filter, so the `trigger` in the YAML applies — a branch filter on the definition would override it;
 2. authorizes the pipeline for the agent queue (`--queue` is the name of a queue from `asdm-ado queue list`);
-3. starts a first run on `--branch`, or on the default branch of the repository, unless `--skip-first-run` is given.
+3. starts a first run on `--branch`, or on the default branch of the repository, unless `--skip-first-run` is given. A `--branch` given is the default branch of the definition as well.
+
+`--folder` creates the definition in a folder other than the root. To change the default branch of a definition later, use `asdm-ado pipeline update --id <id> --branch <branch>`. `asdm-ado pipeline list` reports neither the YAML path nor the default branch — the listing API does not carry them; read one definition with `asdm-ado pipeline show --id <id>`.
 
 On a server the second step is required before any run; a run queued before the authorization stays waiting and has to be triggered again. The skill authorizes on both targets, so you do not have to ask which one it is. `asdm-ado pipeline authorize --id <id> --queue <queue>` does the authorization on its own, and `asdm-ado pipeline resource list` shows what is authorized.
 
@@ -47,7 +49,8 @@ asdm-ado pipeline run --name "App CI" --branch feature/x --parameter environment
 |---|---|
 | The runs of a pipeline, filtered by branch or commit | `asdm-ado pipeline runs list --id 1 --branch main --top 5` |
 | One run with its result and web address | `asdm-ado pipeline runs show --id 55` |
-| Every task with its state and result | `asdm-ado pipeline timeline --id 55` |
+| Every task with its stage, job, state and result | `asdm-ado pipeline timeline --id 55` |
+| Every stage with its result, the skipped ones included | `asdm-ado pipeline timeline --id 55 --stages` |
 | The log of one task | `asdm-ado pipeline logs get --id 55 --task Checkout` |
 | The published artifacts | `asdm-ado pipeline artifacts --id 55` |
 | An artifact on disk | `asdm-ado pipeline artifact download --id 55 --name drop --path ./drop` |

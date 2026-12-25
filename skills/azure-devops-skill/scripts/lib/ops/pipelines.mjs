@@ -9,15 +9,17 @@ import { encodeSegment } from '../core/urls.mjs';
 
 const PIPELINE_ID = { type: 'string', help: 'ID of the pipeline definition' };
 
-/** A pipeline definition as the commands report it; the YAML path is known after reading the definition itself. */
+/** A pipeline definition as the commands report it; the YAML path and the default branch are known after reading the definition itself. */
 export function describePipeline(definition) {
   return {
     id: definition.id,
     name: definition.name,
     yamlPath: definition.process?.yamlFilename ?? null,
-    queueName: definition.queueName ?? null,
+    queueName: definition.queueName ?? definition.queue?.name ?? null,
     folder: definition.path ?? null,
     revision: definition.revision ?? null,
+    // The default branch of the definition as a full reference, such as refs/heads/main.
+    defaultBranch: definition.repository?.defaultBranch ?? null,
     repository: definition.repository
       ? { name: definition.repository.name ?? null, type: definition.repository.type ?? null, id: definition.repository.id ?? null }
       : null,
@@ -187,36 +189,44 @@ function keepHiddenSecrets(variables = {}) {
 
 export const pipelineCreateCommand = command({
   name: 'pipeline create',
-  description: 'Creates a YAML pipeline, authorizes it for its agent queue and starts a first run unless --skip-first-run is given. The definition gets no branch filter of its own, so the triggers in the YAML apply.',
+  description: 'Creates a YAML pipeline, authorizes it for its agent queue and starts a first run unless --skip-first-run is given. A --branch given is the default branch of the definition as well. The definition gets no branch filter of its own, so the triggers in the YAML apply.',
   options: {
     name: { type: 'string', required: true, help: 'name of the new pipeline' },
     repo: { type: 'string', required: true, help: 'name or ID of the repository with the YAML file' },
     'yaml-path': { type: 'string', required: true, help: 'path of the YAML file, such as /azure-pipelines.yml' },
-    branch: { type: 'string', help: 'branch of the first run; default: the default branch of the repository' },
-    queue: { type: 'string', required: true, help: 'name of the agent queue, such as Azure Pipelines or Default' },
+    branch: { type: 'string', help: 'branch of the first run, which becomes the default branch of the definition; default: the default branch of the repository' },
+    queue: { type: 'string', required: true, help: 'name of the agent queue, such as Azure Pipelines or Default; list the queues of the project with asdm-ado queue list' },
+    folder: { type: 'string', help: 'folder to create the definition in, such as \\Release; default: the root folder' },
     'skip-first-run': { type: 'boolean', help: 'create the pipeline without starting a run' },
   },
   async run(client) {
     required(client.values, 'name', 'repo', 'yaml-path', 'queue');
-    const { name, repo } = client.values;
+    const { name, repo, branch, folder } = client.values;
     const project = client.project();
     const yamlPath = `/${String(client.values['yaml-path']).replace(/^\/+/, '')}`;
     const repository = (await client.api({ project, path: `_apis/git/repositories/${encodeSegment(repo)}` })).body;
     const queue = await findQueue(client, client.values.queue);
     // No "triggers" in the definition: a branch filter on the definition would override the triggers in the YAML.
     // The queue goes into the definition as its ID: a queueName alone is not taken over.
+    // A stated branch is the default branch of the definition too, as it is with az pipelines create.
     const created = await client.api({
       project,
       path: '_apis/build/definitions',
       method: 'POST',
-      body: { name, type: 2, queue: { id: queue.id }, process: { type: 2, yamlFilename: yamlPath }, repository: { id: repository.id, type: 'TfsGit' } },
+      body: {
+        name,
+        type: 2,
+        queue: { id: queue.id },
+        process: { type: 2, yamlFilename: yamlPath },
+        repository: { id: repository.id, type: 'TfsGit', ...(branch !== undefined ? { defaultBranch: client.refName(branch) } : {}) },
+        ...(folder !== undefined ? { path: folder } : {}),
+      },
     });
     const id = created.body?.id ?? null;
     await authorizeQueue(client, id, queue);
     const report = { ...describePipeline(created.body ?? {}), authorized: true, run: undefined };
     if (!client.values['skip-first-run']) {
-      const branch = client.values.branch ?? String(repository.defaultBranch ?? 'main').replace(/^refs\/heads\//, '');
-      const run = await queueRun(client, { definitionId: id, branch });
+      const run = await queueRun(client, { definitionId: id, branch: branch ?? String(repository.defaultBranch ?? 'main').replace(/^refs\/heads\//, '') });
       if (!run.dryRun) report.run = { id: run.body.id, webUrl: run.body._links?.web?.href ?? null };
     }
     if (!client.dryRun) client.print(report);
@@ -225,19 +235,20 @@ export const pipelineCreateCommand = command({
 
 export const pipelineUpdateCommand = command({
   name: 'pipeline update',
-  description: 'Changes the name, the YAML file, the agent queue or the folder of a pipeline.',
+  description: 'Changes the name, the YAML file, the agent queue, the folder or the default branch of a pipeline.',
   options: {
     id: { ...PIPELINE_ID, required: true },
     name: { type: 'string', help: 'new name' },
     'yaml-path': { type: 'string', help: 'new path of the YAML file' },
     queue: { type: 'string', help: 'new agent queue' },
     folder: { type: 'string', help: 'new folder, such as \\Release' },
+    branch: { type: 'string', help: 'new default branch of the definition' },
   },
   async run(client) {
     required(client.values, 'id');
-    const { name, queue, folder } = client.values;
+    const { name, queue, folder, branch } = client.values;
     const yamlPath = client.values['yaml-path'];
-    if (name === undefined && yamlPath === undefined && queue === undefined && folder === undefined) throw invalidArguments('nothing to update', 'Pass --name, --yaml-path, --queue or --folder.');
+    if (name === undefined && yamlPath === undefined && queue === undefined && folder === undefined && branch === undefined) throw invalidArguments('nothing to update', 'Pass --name, --yaml-path, --queue, --folder or --branch.');
     const id = client.numericId(client.values.id);
     const definition = { ...(await readPipeline(client, id)) };
     definition.variables = keepHiddenSecrets(definition.variables);
@@ -245,6 +256,7 @@ export const pipelineUpdateCommand = command({
     if (yamlPath !== undefined) definition.process = { ...(definition.process ?? { type: 2 }), yamlFilename: `/${String(yamlPath).replace(/^\/+/, '')}` };
     if (queue !== undefined) definition.queue = { id: (await findQueue(client, queue)).id };
     if (folder !== undefined) definition.path = folder;
+    if (branch !== undefined) definition.repository = { ...definition.repository, defaultBranch: client.refName(branch) };
     const saved = await client.api({ project: client.project(), path: `_apis/build/definitions/${id}`, method: 'PUT', body: definition });
     if (!saved.dryRun) client.print(describePipeline(saved.body));
   },

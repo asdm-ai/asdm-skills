@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires Node.js 20 or later, network access to Azure DevOps Services or Azure DevOps Server, and a personal access token (PAT).
 metadata:
   author: asdm-ai
-  version: "0.1.20261217-1"
+  version: "0.1.20261225-1"
 allowed-tools: Bash(node:*), Read
 ---
 
