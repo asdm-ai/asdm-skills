@@ -29,14 +29,23 @@ export function formatJson(result) {
   return `${JSON.stringify(result, null, 2)}\n`;
 }
 
-/** Tab-separated: the keys of the first object are the header line. */
+/** Whether a value is an object with keys. An array is the row of a list projection, not such an object. */
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Tab-separated: the keys of the first object are the header line; the rows of a list projection stand alone. */
 export function formatTsv(result) {
   const line = (value) => cell(value).replace(/[\t\r\n]+/g, ' ').trim();
   if (result === null || result === undefined) return '';
   if (!Array.isArray(result)) return `${line(result)}\n`;
   if (result.length === 0) return '';
-  if (result.some((item) => item !== null && typeof item === 'object')) {
-    const keys = Object.keys(result.find((item) => item !== null && typeof item === 'object') ?? {});
+  // A list projection (`[][a,b]`) has no keys to head its columns with: its rows go without a header.
+  if (result.some(Array.isArray) && !result.some(isRecord)) {
+    return `${result.map((item) => (Array.isArray(item) ? item.map(line).join('\t') : line(item))).join('\n')}\n`;
+  }
+  if (result.some(isRecord)) {
+    const keys = Object.keys(result.find(isRecord) ?? {});
     const rows = result.map((item) => keys.map((key) => line(item?.[key])).join('\t'));
     return [keys.join('\t'), ...rows].join('\n') + '\n';
   }

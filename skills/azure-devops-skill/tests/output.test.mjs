@@ -47,6 +47,19 @@ test('--query selects before formatting, with the syntax of az', () => {
   assert.equal(formatOutput(items, { output: 'tsv', query: '[].{id:id,n:name}' }), 'id\tn\n1\talpha\n2\tbeta\n');
 });
 
+// A list projection has no keys to head the columns with: its rows stand alone, with no line of indexes.
+test('tsv prints a list of lists as rows without a header', () => {
+  assert.equal(formatTsv([[1, 'a'], [2, 'b']]), '1\ta\n2\tb\n');
+});
+
+test('tsv prints the rows of a list projection without a header', () => {
+  assert.equal(formatOutput(items, { output: 'tsv', query: '[].[id,name]' }), '1\talpha\n2\tbeta\n');
+});
+
+test('tsv prints an empty row for a null row of a list projection', () => {
+  assert.equal(formatTsv([[1, 'a'], null]), '1\ta\n\n');
+});
+
 test('an invalid query or output format is an argument error', () => {
   assert.equal(caught(() => formatOutput(items, { query: '[' })).exitCode, EXIT_CODES.invalidArguments);
   assert.equal(caught(() => formatOutput(items, { output: 'yaml' })).exitCode, EXIT_CODES.invalidArguments);
