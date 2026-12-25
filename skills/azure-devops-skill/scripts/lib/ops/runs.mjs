@@ -175,6 +175,24 @@ export const pipelineArtifactsCommand = command({
   },
 });
 
+/** The outcome behind each count of the summary; skipped and not executed are both "notExecuted". */
+const COUNTED_OUTCOMES = { passedTests: 'passed', failedTests: 'failed', abortedTests: 'aborted', skippedTests: 'notExecuted', notExecutedTests: 'notExecuted' };
+
+/**
+ * The test counts of a run. A target reports the counts by outcome (the cloud does), the
+ * flat counts, or both: a flat count is kept when there is one, and a missing one is read
+ * from the outcome it stands for. What is counted in none of them — errors, timeouts and
+ * the like — is `otherTests`, so that the counts always add up to the total.
+ */
+function testCounts(analysis) {
+  const byOutcome = Object.entries(analysis.resultsByOutcome ?? {});
+  const ofOutcome = (outcome) => byOutcome.find(([name, entry]) => (entry?.outcome ?? name) === outcome)?.[1]?.count ?? 0;
+  const counts = {};
+  for (const [field, outcome] of Object.entries(COUNTED_OUTCOMES)) counts[field] = analysis[field] ?? ofOutcome(outcome);
+  const counted = counts.passedTests + counts.failedTests + counts.abortedTests + counts.skippedTests;
+  return { totalTests: analysis.totalTests ?? 0, ...counts, otherTests: Math.max(0, (analysis.totalTests ?? 0) - counted) };
+}
+
 export const pipelineTestSummaryCommand = command({
   name: 'pipeline test-summary',
   description: 'Summarizes the tests that ran in a pipeline run.',
@@ -188,15 +206,7 @@ export const pipelineTestSummaryCommand = command({
       query: { buildId: client.numericId(client.values.id) },
     });
     const analysis = result.body?.aggregatedResultsAnalysis ?? {};
-    client.print({
-      totalTests: analysis.totalTests ?? 0,
-      passedTests: analysis.passedTests ?? 0,
-      failedTests: analysis.failedTests ?? 0,
-      abortedTests: analysis.abortedTests ?? 0,
-      skippedTests: analysis.skippedTests ?? 0,
-      notExecutedTests: analysis.notExecutedTests ?? 0,
-      duration: analysis.duration ?? null,
-    });
+    client.print({ ...testCounts(analysis), duration: analysis.duration ?? null });
   },
 });
 

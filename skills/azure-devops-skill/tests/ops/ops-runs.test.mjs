@@ -176,7 +176,44 @@ test('pipeline test-summary uses the preview version and reports the counts of t
       abortedTests: 0,
       skippedTests: 1,
       notExecutedTests: 0,
+      otherTests: 0,
       duration: '00:00:05.12',
     });
+  });
+});
+
+// The counts by outcome alone: the shape the cloud answers with.
+const byOutcome = { Passed: { outcome: 'passed', count: 21 }, Failed: { outcome: 'failed', count: 2 }, NotExecuted: { outcome: 'notExecuted', count: 1 } };
+
+test('pipeline test-summary reads the counts from resultsByOutcome when the flat counts are absent', async () => {
+  await withServer([['GET', /^\/One\/_apis\/test\/ResultSummaryByBuild\?/, { aggregatedResultsAnalysis: { totalTests: 24, duration: '00:00:10', resultsByOutcome: byOutcome } }]], async (server) => {
+    const result = await ado(server, ['pipeline', 'test-summary', '--project', 'One', '--id', '55']);
+    assert.equal(result.code, 0);
+    assert.deepEqual(result.json(), {
+      totalTests: 24,
+      passedTests: 21,
+      failedTests: 2,
+      abortedTests: 0,
+      skippedTests: 1,
+      notExecutedTests: 1,
+      otherTests: 0,
+      duration: '00:00:10',
+    });
+  });
+});
+
+test('pipeline test-summary keeps the flat counts when a target reports both shapes', async () => {
+  await withServer([['GET', /^\/One\/_apis\/test\/ResultSummaryByBuild\?/, { aggregatedResultsAnalysis: { totalTests: 24, passedTests: 20, resultsByOutcome: byOutcome } }]], async (server) => {
+    const result = await ado(server, ['pipeline', 'test-summary', '--project', 'One', '--id', '55']);
+    assert.equal(result.json().passedTests, 20);
+    assert.equal(result.json().otherTests, 1);
+  });
+});
+
+test('pipeline test-summary counts every other outcome as otherTests', async () => {
+  await withServer([['GET', /^\/One\/_apis\/test\/ResultSummaryByBuild\?/, { aggregatedResultsAnalysis: { totalTests: 24, resultsByOutcome: { Passed: { outcome: 'passed', count: 21 }, Error: { outcome: 'error', count: 3 } } } }]], async (server) => {
+    const result = await ado(server, ['pipeline', 'test-summary', '--project', 'One', '--id', '55']);
+    assert.equal(result.json().passedTests, 21);
+    assert.equal(result.json().otherTests, 3);
   });
 });
