@@ -5,17 +5,21 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS, PLANNED_COMMANDS, usage } from '../scripts/lib/cli/main.mjs';
 import { skillVersion } from '../scripts/lib/core/skill-meta.mjs';
 import { isolatedEnv } from './helpers/fixtures.mjs';
 
 const entry = fileURLToPath(new URL('../scripts/asdm-ado.mjs', import.meta.url));
-const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
+// The entry looks for configuration files in the workspace above its working directory.
+// A directory outside every workspace and repository keeps that lookup away from real values,
+// wherever this repository happens to be checked out.
+const neutralCwd = mkdtempSync(join(tmpdir(), 'ado-test-cwd-'));
+after(() => rmSync(neutralCwd, { recursive: true, force: true }));
 
 function run(args, extraEnv = {}) {
-  return spawnSync(process.execPath, [entry, ...args], { encoding: 'utf8', cwd: repositoryRoot, env: isolatedEnv(extraEnv) });
+  return spawnSync(process.execPath, [entry, ...args], { encoding: 'utf8', cwd: neutralCwd, env: isolatedEnv(extraEnv) });
 }
 
 test('--version prints the version from SKILL.md', () => {
@@ -46,7 +50,7 @@ function links(t) {
 }
 
 function versionThrough(path) {
-  const result = spawnSync(process.execPath, [path, '--version'], { encoding: 'utf8', cwd: repositoryRoot, env: isolatedEnv() });
+  const result = spawnSync(process.execPath, [path, '--version'], { encoding: 'utf8', cwd: neutralCwd, env: isolatedEnv() });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), skillVersion());
 }
