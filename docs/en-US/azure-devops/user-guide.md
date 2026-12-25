@@ -173,13 +173,14 @@ asdm-ado pipeline create --name "App CI" --repo app --yaml-path /azure-pipelines
 asdm-ado pipeline run --id 3 --branch main --wait
 asdm-ado pipeline runs list --id 3 --top 5 --output table
 asdm-ado pipeline timeline --id 55
+asdm-ado pipeline timeline --id 55 --stages
 asdm-ado pipeline logs get --id 55 --task Checkout
 asdm-ado pipeline artifact download --id 55 --name drop --path ./drop
 asdm-ado pipeline cancel --id 55
 asdm-ado pipeline rerun --id 55
 ```
 
-`pipeline create` authorizes the new pipeline for its agent queue — a server requires that before a first run — and starts a first run unless `--skip-first-run` is given; `--queue` is the name of a queue from `asdm-ado queue list`. Variables, template parameters and reading a run: [pipeline operations](../../../skills/azure-devops-skill/references/en-US/pipeline-operations.md).
+`pipeline create` authorizes the new pipeline for its agent queue — a server requires that before a first run — and starts a first run unless `--skip-first-run` is given; `--queue` is the name of a queue from `asdm-ado queue list`; a `--branch` given is the default branch of the definition as well, and `--folder` is the folder to create it in. Variables, template parameters and reading a run: [pipeline operations](../../../skills/azure-devops-skill/references/en-US/pipeline-operations.md).
 
 ### Work items
 
@@ -228,9 +229,10 @@ asdm-ado pr update --id 123 --status completed --wait
 
 ### Why a pipeline run failed
 
-Read the timeline of a run, then the log of the step that failed; run it again or cancel it.
+Read the stages of a run (a skipped stage has no tasks), then its timeline, then the log of the step that failed; run it again or cancel it.
 
 ```bash
+asdm-ado pipeline timeline --id 55 --stages
 asdm-ado pipeline timeline --id 55
 asdm-ado pipeline logs get --id 55 --task Checkout
 asdm-ado pipeline cancel --id 55
@@ -256,7 +258,7 @@ The result goes to stdout and everything else to stderr. `--output` (or `ADO_OUT
 | Format | For |
 |---|---|
 | `json` (default) | The whole result with its field names, in a fixed order; for scripts and agents. |
-| `tsv` | Tab-separated values; a few columns to keep or to pass on. |
+| `tsv` | Tab-separated values; a few columns to keep or to pass on. A list projection such as `[].[id,name]` has no header. |
 | `table` | An aligned table, to read in a terminal. |
 
 `--query` filters and reshapes the result before it is formatted. It takes a JMESPath expression, the same syntax as the `--query` of `az`:
@@ -264,6 +266,7 @@ The result goes to stdout and everything else to stderr. `--output` (or `ADO_OUT
 ```bash
 asdm-ado pr list --repo app --query '[].{id:pullRequestId,title:title}' -o tsv
 asdm-ado pipeline runs list --id 3 --top 5 --query '[].{id:id,result:result}' -o tsv
+asdm-ado pipeline list --repo app --query "[?contains(name,'ci')].[id,name]" -o tsv
 ```
 
 Quote the expression so that the shell leaves its brackets alone.

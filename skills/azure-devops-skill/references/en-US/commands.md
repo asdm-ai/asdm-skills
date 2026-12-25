@@ -94,10 +94,10 @@ The pull request commands that take only `--id` find the repository of the pull 
 
 | Command | Options | What it does |
 |---|---|---|
-| `pipeline list` | `--repo NAME` | Lists the pipelines of the project, or of one repository. |
-| `pipeline show` | `--id ID` or `--name NAME` | Shows one pipeline with the path of its YAML file. |
-| `pipeline create` | `--name NAME`, `--repo NAME`, `--yaml-path PATH`, `--queue NAME`, `--branch BRANCH`, `--skip-first-run` | Creates a YAML pipeline, authorizes it for its agent queue and starts a first run on `--branch` unless `--skip-first-run` is given. |
-| `pipeline update` | `--id ID`, `--name NAME`, `--yaml-path PATH`, `--queue NAME`, `--folder PATH` | Changes a pipeline. |
+| `pipeline list` | `--repo NAME` | Lists the pipelines of the project, or of one repository. The listing API carries neither the YAML path nor the default branch: read them with `pipeline show`. |
+| `pipeline show` | `--id ID` or `--name NAME` | Shows one pipeline with the path of its YAML file, its default branch and its queue. |
+| `pipeline create` | `--name NAME`, `--repo NAME`, `--yaml-path PATH`, `--queue NAME`, `--branch BRANCH`, `--folder PATH`, `--skip-first-run` | Creates a YAML pipeline, authorizes it for its agent queue and starts a first run on `--branch` unless `--skip-first-run` is given. A `--branch` given is the default branch of the definition as well; `--queue` is the name of a queue from `queue list`. |
+| `pipeline update` | `--id ID`, `--name NAME`, `--yaml-path PATH`, `--queue NAME`, `--folder PATH`, `--branch BRANCH` | Changes the name, the YAML file, the queue, the folder or the default branch of a pipeline. |
 | `pipeline delete` | `--id ID` | Deletes a pipeline with its run history. |
 | `pipeline authorize` | `--id ID`, `--queue NAME` | Authorizes a pipeline for an agent queue. |
 | `pipeline resource list` | `--id ID` | Lists the resources a pipeline may use. |
@@ -105,17 +105,17 @@ The pull request commands that take only `--id` find the repository of the pull 
 | `pipeline variable set` | `--id ID`, `--name NAME`, `--value VALUE\|@env:NAME`, `--secret`, `--allow-override` | Sets a variable. The value of a secret is never printed back. |
 | `pipeline variable delete` | `--id ID`, `--name NAME` | Deletes a variable. |
 | `pipeline run` | `--id ID` or `--name NAME`, `--branch BRANCH`, `--commit SHA`, `--parameter NAME=VALUE` (repeat), `--variable NAME=VALUE` (repeat), `--wait` | Starts a run and reports its ID and web address. `--parameter` sets a template parameter, `--variable` a queue-time variable (which must be marked as overridable). `--wait` exits with `1` unless the run succeeds. |
-| `pipeline runs list` | `--id ID`, `--branch BRANCH`, `--commit SHA`, `--status STATUS`, `--result RESULT`, `--top N`, `--order ORDER` | Lists runs, newest first. |
+| `pipeline runs list` | `--id ID`, `--branch BRANCH`, `--commit SHA`, `--status STATUS`, `--result RESULT`, `--top N`, `--order ORDER` | Lists runs, newest first; `--top N` is the maximum number returned. |
 | `pipeline runs show` | `--id ID` | Shows one run. |
 | `pipeline wait` | `--id ID`, `--timeout SECONDS` | Waits until a run completes. Exit code `1` when it did not succeed, `5` on timeout. |
 | `pipeline cancel` | `--id ID`, `--wait` | Cancels a run. |
 | `pipeline rerun` | `--id ID`, `--wait` | Starts a new run of the same pipeline on the branch and the commit of an earlier one. |
-| `pipeline timeline` | `--id ID`, `--task NAME` | Lists the tasks of a run with their state and result. |
+| `pipeline timeline` | `--id ID`, `--task NAME`, `--stages` | Lists the tasks of a run with their stage, job, state and result; `--stages` lists the stages only. |
 | `pipeline logs list` | `--id ID` | Lists the logs of a run. |
 | `pipeline logs get` | `--id ID`, `--log NUMBER` or `--task NAME`, `--out FILE` | Reads one log; the text goes to stdout or to `--out`. |
 | `pipeline artifacts` | `--id ID`, `--name NAME` | Lists the published artifacts. |
 | `pipeline artifact download` | `--id ID`, `--name NAME`, `--path DIRECTORY` | Downloads an artifact and extracts it into a directory. |
-| `pipeline test-summary` | `--id ID` | Summarizes the tests of a run. |
+| `pipeline test-summary` | `--id ID` | Summarizes the tests of a run: the total and the counts of passed, failed, aborted, skipped and other outcomes. |
 
 ## Agent pools
 

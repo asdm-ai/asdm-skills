@@ -94,10 +94,10 @@
 
 | 命令 | 参数 | 作用 |
 |---|---|---|
-| `pipeline list` | `--repo NAME` | 列出项目的流水线，或某个仓库的流水线。 |
-| `pipeline show` | `--id ID` 或 `--name NAME` | 查看一条流水线及其 YAML 文件路径。 |
-| `pipeline create` | `--name NAME`、`--repo NAME`、`--yaml-path PATH`、`--queue NAME`、`--branch BRANCH`、`--skip-first-run` | 创建 YAML 流水线，为它的代理队列授权，并在 `--branch` 上启动首次运行（除非给出 `--skip-first-run`）。 |
-| `pipeline update` | `--id ID`、`--name NAME`、`--yaml-path PATH`、`--queue NAME`、`--folder PATH` | 修改流水线。 |
+| `pipeline list` | `--repo NAME` | 列出项目的流水线，或某个仓库的流水线。列表接口不提供 YAML 路径与缺省分支，要看它们用 `pipeline show`。 |
+| `pipeline show` | `--id ID` 或 `--name NAME` | 查看一条流水线及其 YAML 文件路径、缺省分支与队列。 |
+| `pipeline create` | `--name NAME`、`--repo NAME`、`--yaml-path PATH`、`--queue NAME`、`--branch BRANCH`、`--folder PATH`、`--skip-first-run` | 创建 YAML 流水线，为它的代理队列授权，并在 `--branch` 上启动首次运行（除非给出 `--skip-first-run`）。给出的 `--branch` 同时是定义的缺省分支；`--queue` 是 `queue list` 列出的队列名称。 |
+| `pipeline update` | `--id ID`、`--name NAME`、`--yaml-path PATH`、`--queue NAME`、`--folder PATH`、`--branch BRANCH` | 修改流水线的名称、YAML 文件、队列、目录或缺省分支。 |
 | `pipeline delete` | `--id ID` | 删除流水线及其运行历史。 |
 | `pipeline authorize` | `--id ID`、`--queue NAME` | 为流水线授权代理队列。 |
 | `pipeline resource list` | `--id ID` | 列出流水线可以使用的资源。 |
@@ -105,17 +105,17 @@
 | `pipeline variable set` | `--id ID`、`--name NAME`、`--value VALUE\|@env:NAME`、`--secret`、`--allow-override` | 写入一个变量。机密的取值不会被回显。 |
 | `pipeline variable delete` | `--id ID`、`--name NAME` | 删除一个变量。 |
 | `pipeline run` | `--id ID` 或 `--name NAME`、`--branch BRANCH`、`--commit SHA`、`--parameter NAME=VALUE`（可重复）、`--variable NAME=VALUE`（可重复）、`--wait` | 触发一次运行，返回编号与网页地址。`--parameter` 设模板参数，`--variable` 设排队时覆盖的变量（须标记为可在排队时设置）。带 `--wait` 时运行不成功以 `1` 结束。 |
-| `pipeline runs list` | `--id ID`、`--branch BRANCH`、`--commit SHA`、`--status STATUS`、`--result RESULT`、`--top N`、`--order ORDER` | 列出运行，最新的在前。 |
+| `pipeline runs list` | `--id ID`、`--branch BRANCH`、`--commit SHA`、`--status STATUS`、`--result RESULT`、`--top N`、`--order ORDER` | 列出运行，最新的在前；`--top N` 是返回数量的上限。 |
 | `pipeline runs show` | `--id ID` | 查看一次运行。 |
 | `pipeline wait` | `--id ID`、`--timeout SECONDS` | 等运行结束。运行未成功以 `1` 结束，超时为 `5`。 |
 | `pipeline cancel` | `--id ID`、`--wait` | 取消一次运行。 |
 | `pipeline rerun` | `--id ID`、`--wait` | 按先前一次运行的分支与提交重新触发一条流水线。 |
-| `pipeline timeline` | `--id ID`、`--task NAME` | 列出运行里的任务及其状态与结果。 |
+| `pipeline timeline` | `--id ID`、`--task NAME`、`--stages` | 列出运行里的任务及其所属的阶段、作业、状态与结果；`--stages` 只列阶段。 |
 | `pipeline logs list` | `--id ID` | 列出运行的日志。 |
 | `pipeline logs get` | `--id ID`、`--log NUMBER` 或 `--task NAME`、`--out FILE` | 读取一份日志；文本输出到标准输出或 `--out`。 |
 | `pipeline artifacts` | `--id ID`、`--name NAME` | 列出已发布的制品。 |
 | `pipeline artifact download` | `--id ID`、`--name NAME`、`--path DIRECTORY` | 下载制品并解压到目录。 |
-| `pipeline test-summary` | `--id ID` | 汇总一次运行的测试。 |
+| `pipeline test-summary` | `--id ID` | 汇总一次运行的测试：总数，以及通过、失败、中止、跳过与其他各项的数目。 |
 
 ## 代理池
 
