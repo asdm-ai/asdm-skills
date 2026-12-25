@@ -5,7 +5,7 @@
 
 English ｜ [中文](../zh-CN/install.md)
 
-The pages here apply to every skill of the repository. `--skill <name>` names a skill — `azure-devops-skill` or `asdm-backlogs-skill` —, and the path of a command line after the installation is written in the guide of each skill. Node.js 20 or later runs the skills that need nothing more; `asdm-backlogs-skill` needs Node.js 22.13 or later. The generic installer itself asks for Node.js 22.20 or later.
+The pages here apply to every skill of the repository. `--skill <name>` names a skill — `azure-devops-skill`, `asdm-backlogs-skill` or `asdm-ke-skill` —, and the path of a command line after the installation is written in the guide of each skill. Node.js 20 or later runs the skills that need nothing more; `asdm-backlogs-skill` needs Node.js 22.13 or later. The generic installer itself asks for Node.js 22.20 or later.
 ## 1. Install
 
 Four channels carry the same files. Choose by what your machine can reach.
@@ -27,6 +27,9 @@ npx skills add asdm-ai/asdm-skills --skill <skill>
 
 # Without a prompt, for one agent (codebuddy, claude-code, ...)
 npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -a codebuddy -y
+
+# A skill without a command line of its own: it guides the agent and needs the ke command line, installed separately (see its user guide)
+npx skills add asdm-ai/asdm-skills --skill asdm-ke-skill -a codebuddy -y
 
 # Into the user directory: available in every project
 npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -g
@@ -98,6 +101,8 @@ This guide writes `asdm-ado` for it. An alias saves typing:
 ```bash
 alias asdm-ado='node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs'   # adjust the path to your installation
 ```
+
+`asdm-ke-skill` has no command line of its own: it guides the agent, which runs the separately installed `ke` command line of ASDM KE. Its [user guide](asdm-ke/user-guide.md) tells how to get `ke` from the ASDM Account Center.
 
 ## 2. Versions and updates
 
