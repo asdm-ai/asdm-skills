@@ -54,9 +54,15 @@ async function withServer(routes, run_) {
 }
 
 test('pipeline runs list sends every filter and reports the fields of the runs', async () => {
-  await withServer([], async (server) => {
+  // The listing answers in pages, as the builds of a pipeline do; --top is the number wanted in all.
+  const pages = (received) => new URL(received.url, 'http://ado.invalid').searchParams.has('continuationToken')
+    ? { body: { value: [{ ...run, id: 57 }] } }
+    : { headers: { 'x-ms-continuationtoken': 'page-2' }, body: { value: [run, { ...run, id: 56, result: 'failed' }] } };
+  await withServer([['GET', /^\/One\/_apis\/build\/builds\?/, pages]], async (server) => {
     const result = await ado(server, ['pipeline', 'runs', 'list', '--project', 'One', '--id', '1', '--branch', 'main', '--commit', 'c9', '--status', 'completed', '--result', 'succeeded', '--top', '2', '--order', 'queueTimeDescending']);
     assert.equal(result.code, 0);
+    assert.equal(result.json().length, 2);
+    assert.equal(apiRequests(server).filter((request) => /^\/One\/_apis\/build\/builds\?/.test(request.url)).length, 1);
     assert.deepEqual(queryOf(apiRequests(server)[0].url), {
       definitions: '1',
       branchName: 'refs/heads/main',

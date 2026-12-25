@@ -197,9 +197,12 @@ export async function send(target, {
 /**
  * Sends GET requests and follows the continuation-token header of list
  * responses until the server has no more pages; resolves with the merged `value` arrays.
+ * A `$top` in the address is the number of items wanted in all, not the size of
+ * one page: the pages stop — and the result is cut — once that many are collected.
  */
 export async function listAll(target, { url, headers = {}, ...rest } = {}) {
   const values = [];
+  const top = Number(new URL(url).searchParams.get('$top')) || undefined;
   let pageUrl = url;
   for (;;) {
     const response = await send(target, { url: pageUrl, headers, ...rest });
@@ -208,6 +211,7 @@ export async function listAll(target, { url, headers = {}, ...rest } = {}) {
     } else if (response.body && typeof response.body === 'object' && Array.isArray(response.body.value)) {
       values.push(...response.body.value);
     }
+    if (top !== undefined && values.length >= top) return values.slice(0, top);
     const token = response.headers[CONTINUATION_HEADER];
     if (!token) return values;
     const next = new URL(pageUrl);
