@@ -259,7 +259,7 @@ The result goes to stdout and everything else to stderr. `--output` (or `ADO_OUT
 |---|---|
 | `json` (default) | The whole result with its field names, in a fixed order; for scripts and agents. |
 | `tsv` | Tab-separated values; a few columns to keep or to pass on. A list projection such as `[].[id,name]` has no header. |
-| `table` | An aligned table, to read in a terminal. |
+| `table` | An aligned table, to read in a terminal; a list projection has no header and no rule. |
 
 `--query` filters and reshapes the result before it is formatted. It takes a JMESPath expression, the same syntax as the `--query` of `az`:
 

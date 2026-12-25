@@ -12,7 +12,7 @@
 | Azure DevOps Services（云端） | 16/16 | cleanup ok |
 | Azure DevOps Server | 16/16 | cleanup ok |
 
-**2026-12-25** 在 Azure DevOps Services（云端）的一个项目上复核了流水线命令的一次修复：`pipeline test-summary` 的各项数目与这次运行的 Tests 页一致；`pipeline runs list --top` 返回的运行数不超过给出的数目；`-o tsv` 下的列表投影没有表头；`pipeline timeline` 为每个任务标出所属的阶段与作业，`--stages` 列出了被跳过的阶段。定义命令的改动只在一条临时定义上核对：带 `--branch` 与 `--folder` 建立、读取、用 `--branch` 修改缺省分支、再读取，随后删除；建立前后项目里其余定义的编号与修订号相同。
+**2026-12-25** 在 Azure DevOps Services（云端）的一个项目上复核了流水线命令的一次修复：`pipeline test-summary` 的各项数目与这次运行的 Tests 页一致；`pipeline runs list --top` 返回的运行数不超过给出的数目；`-o tsv` 与 `-o table` 下的列表投影没有表头；`pipeline timeline` 为每个任务标出所属的阶段与作业，`--stages` 列出了被跳过的阶段。定义命令的改动只在一条临时定义上核对：带 `--branch` 与 `--folder` 建立、读取、用 `--branch` 修改缺省分支、再读取，随后删除；建立前后项目里其余定义的编号与修订号相同。
 
 ## 实测脚本在每个目标上做了什么
 

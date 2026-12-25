@@ -12,7 +12,7 @@ The commands were run against real targets on **2026-12-16**: one sandbox projec
 | Azure DevOps Services (the cloud) | 16/16 | cleanup ok |
 | Azure DevOps Server | 16/16 | cleanup ok |
 
-**2026-12-25** A fix to the pipeline commands was verified on one project of Azure DevOps Services (the cloud): the counts of `pipeline test-summary` match the Tests tab of the run; `pipeline runs list --top` returns no more runs than stated; a list projection with `-o tsv` has no header; `pipeline timeline` names the stage and the job of every task, and `--stages` lists the stages that were skipped. The changes to the definition commands were verified on one temporary definition only: created with `--branch` and `--folder`, read, changed with `--branch`, read again and deleted; the IDs and revisions of every other definition of the project were the same before and after.
+**2026-12-25** A fix to the pipeline commands was verified on one project of Azure DevOps Services (the cloud): the counts of `pipeline test-summary` match the Tests tab of the run; `pipeline runs list --top` returns no more runs than stated; a list projection with `-o tsv` or `-o table` has no header; `pipeline timeline` names the stage and the job of every task, and `--stages` lists the stages that were skipped. The changes to the definition commands were verified on one temporary definition only: created with `--branch` and `--folder`, read, changed with `--branch`, read again and deleted; the IDs and revisions of every other definition of the project were the same before and after.
 
 ## What the matrix did on each target
 

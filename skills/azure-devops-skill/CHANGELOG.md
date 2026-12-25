@@ -16,6 +16,8 @@ Notable changes of `azure-devops-skill`. The format is based on [Keep a Changelo
   `pipeline runs list` 的 `--top N` 返回了全部运行，因为列表把每一页都读了回来。现在地址里的 `$top` 是这次列表的总数上限：收集够数就不再翻页，并把结果截到上限。
 - With `-o tsv`, a list projection such as `--query "[].[id,name]"` printed a line of indexes (`0<TAB>1`) ahead of the rows. The rows of a list projection now stand alone, without a header; a list of objects keeps its header.
   `-o tsv` 下，`--query "[].[id,name]"` 这样的列表投影在数据行之前多输出一行序号（`0<TAB>1`）。现在列表投影的数据行单独输出、没有表头；对象的列表仍有表头。
+- With `-o table`, a list projection printed a line of indexes (`0  1`) and a rule ahead of the rows. Its rows are now aligned and stand alone, without a header; a list of objects keeps its header.
+  `-o table` 下，列表投影在数据行之前多输出一行序号（`0  1`）与一行分隔线。现在列表投影的数据行按列对齐、单独输出，没有表头；对象的列表仍有表头。
 - The tests that start the command line, and the tests of `doctor`, read the configuration files of whatever workspace the repository was checked out in. They now run in a directory outside every workspace.
   启动命令行的用例与 `doctor` 的用例会读到仓库检出位置所在工作区的配置文件。现在它们在不在任何工作区里的目录中运行。
 

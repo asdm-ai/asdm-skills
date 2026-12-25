@@ -15,7 +15,7 @@ Commands print their result on stdout and everything else on stderr. This page e
 |---|---|
 | `json` (default) | The whole result with its field names, indented. Field order is fixed, so two results can be compared. |
 | `tsv` | Tab-separated: one value per line, or a header line with the keys of the first object followed by one line per object; a list projection such as `[].[id,name]` has no header, one line per row. Good for scripts and for storing a few columns. |
-| `table` | An aligned table with the keys as columns. Good for reading in a terminal. |
+| `table` | An aligned table with the keys as columns; a list projection such as `[].[id,name]` has no header and no rule, only its rows aligned by column. Good for reading in a terminal. |
 
 ## `--query`
 
