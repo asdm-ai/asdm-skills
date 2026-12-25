@@ -331,7 +331,7 @@ test('账本：the ledger holds one line per record of the store', { skip: NEEDS
   // A ledger of another clone holds a larger revision: its status was changed there and is now written to the document here.
   const task = items.find((record) => record.data.code === 'TASK1.2');
   const other = { ...task, rev: 3, data: { ...task.data, status: 'done', rev: 3 } };
-  writeFileSync(ledger, `${lines.map((line) => (JSON.parse(line).data.code === 'TASK1.2' ? JSON.stringify(other) : line)).join('\n')}\n`);
+  writeFileSync(ledger, `${lines.map((line) => (JSON.parse(line).table === 'item' && JSON.parse(line).data.code === 'TASK1.2' ? JSON.stringify(other) : line)).join('\n')}\n`);
   rmSync(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.db'));
   const fresh = await call(workspace.root, ['init']);
   assert.match(fresh.stdout, new RegExp(`导入账本：新增 ${lines.length}、更新 0、冲突 0`));

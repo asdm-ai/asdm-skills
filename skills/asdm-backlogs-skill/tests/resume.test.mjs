@@ -69,7 +69,7 @@ test('resume --req：the prompt names the seven parts and the point to resume fr
   // The branch is not stated in the document of the tests; the baseline names the version of the skill and the structure of the store.
   assert.match(result.stdout, /^- 特性文档的「环境汇总表」里没有写明/m);
   assert.match(result.stdout, /^- 已安装的 asdm-backlogs skill 版本：\d+\.\d+\.\d+/m);
-  assert.match(result.stdout, /^- 跟踪库的表结构版本：5$/m);
+  assert.match(result.stdout, /^- 跟踪库的表结构版本：6$/m);
   assert.match(result.stdout, /^- 合并、发布、安装、推送之前先停下，等用户确认之后再继续。$/m);
   assert.match(result.stdout, /^- 不用会升级跟踪库表结构的代码打开真实工作区。$/m);
   // The first step claims the task of the point; the handover is the one of the board for the step.

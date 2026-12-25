@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { compileAgentsMd, DATA_IGNORE_RULES, ensureDataIgnored, MANIFEST_KIND, missingDataRules, readManifest } from '../scripts/lib/manifest.mjs';
 import { findWorkspaceRoot, storePath, workspacePaths } from '../scripts/lib/paths.mjs';
-import { listRows, openDatabase } from '../scripts/lib/schema.mjs';
+import { listRows, openDatabase, setMeta } from '../scripts/lib/schema.mjs';
 import { openWorkspace, workspaceOf } from '../scripts/lib/workspace.mjs';
 import { call, makeBareDirectory, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
@@ -95,7 +95,7 @@ test('语言：the language is written to the store and to the settings', { skip
   assert.equal(meta.lang, 'en-US');
   assert.equal(meta.mode, 'personal');
   assert.match(meta.backlogs_id, /^[0-9a-f-]{36}$/);
-  assert.equal(meta.schema_version, '5');
+  assert.equal(meta.schema_version, '6');
   assert.deepEqual(JSON.parse(readFileSync(join(root, '.asdm', 'workspace', '.data', 'settings.json'), 'utf8')), { lang: 'en-US', workspace: { name: basename(root), description: '' } });
   // The directory the skill is initialized in is recorded in the local store, and the workspace is shown with the name saved for it and that directory.
   assert.equal(meta.workspace_root, resolve(root));
@@ -373,6 +373,29 @@ test('账本：a new ledger is empty and a ledger that exists is imported, not o
     db.close();
   }
   assert.equal(readFileSync(paths.ledger, 'utf8'), `${JSON.stringify(record)}\n`);
+});
+
+test('旧数据：init refuses a data directory that an earlier version of the skill made, and changes nothing', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, remove } = makeWorkspace();
+  t.after(remove);
+  const paths = workspacePaths(root);
+  assert.equal((await call(root, ['init', '--lang', 'zh-CN'])).code, 0);
+  // The store as version 5 of the skill left it.
+  const db = openDatabase(paths.store);
+  setMeta(db, 'schema_version', '5');
+  db.close();
+  const before = Object.fromEntries(DATA_FILES.map((name) => [name, readFileSync(join(paths.data, name), 'utf8')]));
+  const again = await call(root, ['init', '--lang', 'zh-CN']);
+  assert.equal(again.code, 1);
+  assert.match(again.stderr, /table structure version 5, and this version of the skill reads version 6 only; the data of an earlier version is not converted\. Create a new workspace, or delete the directory \.asdm\/workspace\/\.data\/ and run `asdm-backlogs init` again/);
+  assert.equal(again.stdout, '');
+  // Not a file of the data directory was written.
+  for (const name of DATA_FILES) assert.equal(readFileSync(join(paths.data, name), 'utf8'), before[name], name);
+  // A data directory that is not there yet is made.
+  const fresh = makeWorkspace();
+  t.after(fresh.remove);
+  assert.equal((await call(fresh.root, ['init', '--lang', 'zh-CN'])).code, 0);
+  assert.deepEqual(metaOf(fresh.root).schema_version, '6');
 });
 
 test('a store that cannot be read is reported, not created, when it is opened for reading only', { skip: NEEDS_SQLITE }, (t) => {
