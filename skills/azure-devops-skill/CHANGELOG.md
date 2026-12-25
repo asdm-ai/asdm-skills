@@ -6,7 +6,7 @@
 Notable changes of `azure-devops-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `azure-devops-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
-## [Unreleased / 未发布]
+## [0.1.20261225-1] - 2026-12-25
 
 ### Fixed / 修复
 
