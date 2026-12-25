@@ -2,17 +2,21 @@
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import test from 'node:test';
+import { after, test } from 'node:test';
 import { isolatedEnv, SENTINEL } from './helpers/fixtures.mjs';
 
 const entry = fileURLToPath(new URL('../scripts/asdm-ado.mjs', import.meta.url));
-const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
+// The entry looks for configuration files in the workspace above its working directory:
+// a directory outside every workspace and repository keeps that lookup away from real values.
+const neutralCwd = mkdtempSync(join(tmpdir(), 'ado-test-cwd-'));
+after(() => rmSync(neutralCwd, { recursive: true, force: true }));
 
 function run(args, extraEnv = {}) {
-  return spawnSync(process.execPath, [entry, ...args], { encoding: 'utf8', cwd: repositoryRoot, env: isolatedEnv(extraEnv) });
+  return spawnSync(process.execPath, [entry, ...args], { encoding: 'utf8', cwd: neutralCwd, env: isolatedEnv(extraEnv) });
 }
 
 test('env lists every variable with its source and never prints a value', () => {

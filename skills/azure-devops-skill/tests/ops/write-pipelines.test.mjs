@@ -51,6 +51,7 @@ async function withServer(routes, run) {
 }
 
 const writes = (server) => apiRequests(server).filter((request) => request.method !== 'GET');
+const creates = (server) => apiRequests(server).filter((request) => request.method === 'POST' && request.url.startsWith('/One/_apis/build/definitions'));
 
 test('pipeline create sends a YAML definition with no branch filter of its own', async () => {
   await withServer([], async (server) => {
@@ -95,9 +96,42 @@ test('pipeline create --branch names the branch of the first run, and the requir
   await withServer([], async (server) => {
     const result = await ado(server, ['pipeline', 'create', '--project', 'One', '--name', 'Deploy', '--repo', 'App', '--yaml-path', '/azure-pipelines.yml', '--queue', 'Default', '--branch', 'feature/x']);
     assert.equal(writes(server).at(-1).body.resources.repositories.self.refName, 'refs/heads/feature/x');
+    // The branch of the first run is the default branch of the definition as well.
+    assert.equal(creates(server)[0].body.repository.defaultBranch, 'refs/heads/feature/x');
     const missing = await ado(server, ['pipeline', 'create', '--project', 'One', '--name', 'Deploy', '--repo', 'App']);
     assert.equal(missing.code, EXIT_CODES.invalidArguments);
     assert.equal(writes(server).length, 3);
+  });
+});
+
+test('pipeline create --branch is the default branch of the definition even when no first run is started', async () => {
+  await withServer([], async (server) => {
+    const result = await ado(server, ['pipeline', 'create', '--project', 'One', '--name', 'Deploy', '--repo', 'App', '--yaml-path', '/azure-pipelines.yml', '--queue', 'Default', '--branch', 'feature/x', '--skip-first-run']);
+    assert.equal(result.code, 0);
+    assert.equal(creates(server)[0].body.repository.defaultBranch, 'refs/heads/feature/x');
+    assert.equal(apiRequests(server).some((request) => request.url.includes('/_apis/pipelines/')), false);
+  });
+});
+
+test('pipeline create puts the definition into --folder, and into no folder of its own otherwise', async () => {
+  await withServer([], async (server) => {
+    await ado(server, ['pipeline', 'create', '--project', 'One', '--name', 'Deploy', '--repo', 'App', '--yaml-path', '/azure-pipelines.yml', '--queue', 'Default', '--skip-first-run', '--folder', '\\Release']);
+    assert.equal(creates(server)[0].body.path, '\\Release');
+    await ado(server, ['pipeline', 'create', '--project', 'One', '--name', 'Deploy', '--repo', 'App', '--yaml-path', '/azure-pipelines.yml', '--queue', 'Default', '--skip-first-run']);
+    assert.equal(Object.hasOwn(creates(server)[1].body, 'path'), false);
+  });
+});
+
+test('pipeline update --branch changes the default branch of the definition and keeps everything else', async () => {
+  await withServer([], async (server) => {
+    const result = await ado(server, ['pipeline', 'update', '--project', 'One', '--id', '1', '--branch', 'feature/y']);
+    assert.equal(result.code, 0);
+    assert.equal(result.json().defaultBranch, 'refs/heads/feature/y');
+    const body = writes(server)[0].body;
+    assert.deepEqual(body.repository, { id: 'r1', name: 'App', type: 'TfsGit', defaultBranch: 'refs/heads/feature/y' });
+    assert.equal(body.name, 'CI');
+    assert.equal(body.path, '\\');
+    assert.deepEqual(body.variables, { BuildConfiguration: definition.variables.BuildConfiguration, Old: definition.variables.Old, Token: { isSecret: true } });
   });
 });
 

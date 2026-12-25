@@ -17,6 +17,21 @@ async function withServer(routes, run) {
   }
 }
 
+// `doctor` looks for the environment files from the working directory of the process:
+// a directory outside every workspace and repository keeps the real one out of the test,
+// wherever this repository happens to be checked out.
+async function outsideEveryWorkspace(run) {
+  const cwd = process.cwd();
+  const directory = tempDir();
+  process.chdir(directory);
+  try {
+    return await run();
+  } finally {
+    process.chdir(cwd);
+    removeDir(directory);
+  }
+}
+
 test('whoami reads the display name from the connection data of the target', async () => {
   await withServer([], async (server) => {
     const result = await ado(server, ['whoami']);
@@ -37,7 +52,7 @@ test('whoami reports the identity of the server target as well, and never prints
 });
 
 test('doctor reports four passing checks and exits with 0 when everything is in place', async () => {
-  await withServer([['GET', /^\/_apis\/projects\/Example\?/, { id: 'p1', name: 'Example' }]], async (server) => {
+  await outsideEveryWorkspace(() => withServer([['GET', /^\/_apis\/projects\/Example\?/, { id: 'p1', name: 'Example' }]], async (server) => {
     const result = await ado(server, ['doctor', '--project', 'Example']);
     assert.equal(result.code, 0);
     assert.deepEqual(result.json(), [
@@ -48,7 +63,7 @@ test('doctor reports four passing checks and exits with 0 when everything is in 
     ]);
     assert.equal(apiRequests(server).length, 1);
     assert.equal(apiRequests(server)[0].url, '/_apis/projects/Example?api-version=7.1');
-  });
+  }));
 });
 
 test('doctor without a project states that none was checked', async () => {
@@ -73,7 +88,7 @@ test('doctor exits with the code of the failed check when the project cannot be 
 });
 
 test('doctor exits with code 4 when the credentials are rejected, and marks what was not checked', async () => {
-  await withServer([['GET', /^\/_apis\/connectionData/, () => ({ status: 401, body: { message: 'The token has expired' } })]], async (server) => {
+  await outsideEveryWorkspace(() => withServer([['GET', /^\/_apis\/connectionData/, () => ({ status: 401, body: { message: 'The token has expired' } })]], async (server) => {
     const result = await ado(server, ['doctor', '--project', 'Example']);
     assert.equal(result.code, 4);
     assert.deepEqual(result.json().map(({ check, status }) => [check, status]), [
@@ -82,7 +97,7 @@ test('doctor exits with code 4 when the credentials are rejected, and marks what
       ['project', 'failed'],
       ['env-files', 'ok'],
     ]);
-  });
+  }));
 });
 
 test('the .env check is ok without the files, warns when they are exposed, and passes when git ignores them', () => {

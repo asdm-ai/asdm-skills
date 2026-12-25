@@ -40,10 +40,25 @@ export async function readBuild(client, id) {
   return result.body;
 }
 
+/** All the records of a run's timeline: stages, phases, jobs, checkpoints and tasks. */
+async function timelineRecords(client, id) {
+  const result = await client.api({ project: client.project(), path: `_apis/build/builds/${client.numericId(id)}/timeline` });
+  return result.body?.records ?? [];
+}
+
 /** The task records of a run's timeline. */
 async function taskRecords(client, id) {
-  const result = await client.api({ project: client.project(), path: `_apis/build/builds/${client.numericId(id)}/timeline` });
-  return (result.body?.records ?? []).filter((record) => record.type === 'Task');
+  return (await timelineRecords(client, id)).filter((record) => record.type === 'Task');
+}
+
+/** The name of the nearest ancestor of `record` of the given type; null when the chain of parents does not reach one. */
+function ancestorName(records, record, type) {
+  const byId = new Map(records.map((entry) => [entry.id, entry]));
+  for (let current = record; current?.parentId; ) {
+    current = byId.get(current.parentId);
+    if (current?.type === type) return current.name ?? null;
+  }
+  return null;
 }
 
 export const pipelineRunsListCommand = command({
@@ -90,25 +105,42 @@ export const pipelineRunsShowCommand = command({
 
 export const pipelineTimelineCommand = command({
   name: 'pipeline timeline',
-  description: 'Lists the tasks of a run with their state and result; --task keeps one task.',
+  description: 'Lists the tasks of a run with their stage, job, state and result; --task keeps one task; --stages lists the stages only.',
   options: {
     id: RUN_ID,
     task: { type: 'string', help: 'name of one task' },
+    stages: { type: 'boolean', help: 'list the stages of the run instead of its tasks' },
   },
   async run(client) {
     required(client.values, 'id');
-    const { task } = client.values;
-    const records = (await taskRecords(client, client.values.id))
-      .filter((record) => task === undefined || String(record.name ?? '').toLowerCase() === task.toLowerCase());
-    client.print(records.map((record) => ({
-      name: record.name ?? null,
-      state: record.state ?? null,
-      result: record.result ?? null,
-      startTime: record.startTime ?? null,
-      finishTime: record.finishTime ?? null,
-      logId: record.log?.id ?? null,
-      issues: Array.isArray(record.issues) ? record.issues.length : 0,
-    })));
+    const { task, stages } = client.values;
+    const records = await timelineRecords(client, client.values.id);
+    if (stages) {
+      // The stages in the order of the timeline; a stage that was skipped has no tasks to show it by.
+      const ordered = records.filter((record) => record.type === 'Stage')
+        .sort((first, second) => (first.order ?? 0) - (second.order ?? 0) || String(first.name ?? '').localeCompare(String(second.name ?? '')));
+      client.print(ordered.map((record) => ({
+        name: record.name ?? null,
+        state: record.state ?? null,
+        result: record.result ?? null,
+        startTime: record.startTime ?? null,
+        finishTime: record.finishTime ?? null,
+      })));
+      return;
+    }
+    client.print(records
+      .filter((record) => record.type === 'Task' && (task === undefined || String(record.name ?? '').toLowerCase() === task.toLowerCase()))
+      .map((record) => ({
+        name: record.name ?? null,
+        stage: ancestorName(records, record, 'Stage'),
+        job: ancestorName(records, record, 'Job'),
+        state: record.state ?? null,
+        result: record.result ?? null,
+        startTime: record.startTime ?? null,
+        finishTime: record.finishTime ?? null,
+        logId: record.log?.id ?? null,
+        issues: Array.isArray(record.issues) ? record.issues.length : 0,
+      })));
   },
 });
 
@@ -175,6 +207,24 @@ export const pipelineArtifactsCommand = command({
   },
 });
 
+/** The outcome behind each count of the summary; skipped and not executed are both "notExecuted". */
+const COUNTED_OUTCOMES = { passedTests: 'passed', failedTests: 'failed', abortedTests: 'aborted', skippedTests: 'notExecuted', notExecutedTests: 'notExecuted' };
+
+/**
+ * The test counts of a run. A target reports the counts by outcome (the cloud does), the
+ * flat counts, or both: a flat count is kept when there is one, and a missing one is read
+ * from the outcome it stands for. What is counted in none of them — errors, timeouts and
+ * the like — is `otherTests`, so that the counts always add up to the total.
+ */
+function testCounts(analysis) {
+  const byOutcome = Object.entries(analysis.resultsByOutcome ?? {});
+  const ofOutcome = (outcome) => byOutcome.find(([name, entry]) => (entry?.outcome ?? name) === outcome)?.[1]?.count ?? 0;
+  const counts = {};
+  for (const [field, outcome] of Object.entries(COUNTED_OUTCOMES)) counts[field] = analysis[field] ?? ofOutcome(outcome);
+  const counted = counts.passedTests + counts.failedTests + counts.abortedTests + counts.skippedTests;
+  return { totalTests: analysis.totalTests ?? 0, ...counts, otherTests: Math.max(0, (analysis.totalTests ?? 0) - counted) };
+}
+
 export const pipelineTestSummaryCommand = command({
   name: 'pipeline test-summary',
   description: 'Summarizes the tests that ran in a pipeline run.',
@@ -188,15 +238,7 @@ export const pipelineTestSummaryCommand = command({
       query: { buildId: client.numericId(client.values.id) },
     });
     const analysis = result.body?.aggregatedResultsAnalysis ?? {};
-    client.print({
-      totalTests: analysis.totalTests ?? 0,
-      passedTests: analysis.passedTests ?? 0,
-      failedTests: analysis.failedTests ?? 0,
-      abortedTests: analysis.abortedTests ?? 0,
-      skippedTests: analysis.skippedTests ?? 0,
-      notExecutedTests: analysis.notExecutedTests ?? 0,
-      duration: analysis.duration ?? null,
-    });
+    client.print({ ...testCounts(analysis), duration: analysis.duration ?? null });
   },
 });
 

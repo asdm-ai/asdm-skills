@@ -173,13 +173,14 @@ asdm-ado pipeline create --name "App CI" --repo app --yaml-path /azure-pipelines
 asdm-ado pipeline run --id 3 --branch main --wait
 asdm-ado pipeline runs list --id 3 --top 5 --output table
 asdm-ado pipeline timeline --id 55
+asdm-ado pipeline timeline --id 55 --stages
 asdm-ado pipeline logs get --id 55 --task Checkout
 asdm-ado pipeline artifact download --id 55 --name drop --path ./drop
 asdm-ado pipeline cancel --id 55
 asdm-ado pipeline rerun --id 55
 ```
 
-`pipeline create` 为新流水线授权代理队列（服务器上第一次运行前必须如此），并启动第一次运行，除非给了 `--skip-first-run`；`--queue` 是 `asdm-ado queue list` 里某个队列的名称。变量、模板参数和读取一次运行见[流水线操作](../../../skills/azure-devops-skill/references/zh-CN/pipeline-operations.md)。
+`pipeline create` 为新流水线授权代理队列（服务器上第一次运行前必须如此），并启动第一次运行，除非给了 `--skip-first-run`；`--queue` 是 `asdm-ado queue list` 里某个队列的名称；给出的 `--branch` 同时成为定义的缺省分支，`--folder` 指定建立的目录。变量、模板参数和读取一次运行见[流水线操作](../../../skills/azure-devops-skill/references/zh-CN/pipeline-operations.md)。
 
 ### 工作项
 
@@ -228,9 +229,10 @@ asdm-ado pr update --id 123 --status completed --wait
 
 ### 流水线的一次运行为什么失败
 
-先看这次运行的时间线，再看失败那一步的日志；然后重跑或取消。
+先看这次运行的各个阶段（被跳过的阶段下面没有任务），再看时间线，再看失败那一步的日志；然后重跑或取消。
 
 ```bash
+asdm-ado pipeline timeline --id 55 --stages
 asdm-ado pipeline timeline --id 55
 asdm-ado pipeline logs get --id 55 --task Checkout
 asdm-ado pipeline cancel --id 55
@@ -256,14 +258,15 @@ asdm-ado pipeline rerun --id 55
 | 格式 | 适用 |
 |---|---|
 | `json`（默认） | 带字段名的完整结果，顺序固定；给脚本和 agent。 |
-| `tsv` | 制表符分隔的值；只留几列，或往下传递。 |
-| `table` | 对齐的表格，便于在终端里阅读。 |
+| `tsv` | 制表符分隔的值；只留几列，或往下传递。列表投影（如 `[].[id,name]`）没有表头。 |
+| `table` | 对齐的表格，便于在终端里阅读；列表投影没有表头与分隔线。 |
 
 `--query` 在格式化之前对结果做筛选和重整。它接受 JMESPath 表达式，与 `az` 的 `--query` 语法相同：
 
 ```bash
 asdm-ado pr list --repo app --query '[].{id:pullRequestId,title:title}' -o tsv
 asdm-ado pipeline runs list --id 3 --top 5 --query '[].{id:id,result:result}' -o tsv
+asdm-ado pipeline list --repo app --query "[?contains(name,'ci')].[id,name]" -o tsv
 ```
 
 给表达式加上引号，免得 shell 动它的方括号。

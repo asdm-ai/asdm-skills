@@ -42,8 +42,8 @@ test('pipeline list reports the definitions of the project; --repo keeps the one
     assert.equal(all.code, 0);
     // The listing carries no repository, so the entries report none; `pipeline show` has it.
     assert.deepEqual(all.json(), [
-      { id: 1, name: 'CI', queueName: 'Azure Pipelines', folder: '\\', revision: 4, repository: null, url: 'https://example.invalid/One/_apis/build/definitions/1' },
-      { id: 2, name: 'Docs', queueName: null, folder: '\\', revision: null, repository: null, url: null },
+      { id: 1, name: 'CI', queueName: 'Azure Pipelines', folder: '\\', revision: 4, repository: null, defaultBranch: null, url: 'https://example.invalid/One/_apis/build/definitions/1' },
+      { id: 2, name: 'Docs', queueName: null, folder: '\\', revision: null, repository: null, defaultBranch: null, url: null },
     ]);
     assert.equal(Object.hasOwn(all.json()[0], 'yamlPath'), false);
     const ofRepository = await ado(server, ['pipeline', 'list', '--project', 'One', '--repo', 'App']);
@@ -80,6 +80,28 @@ test('pipeline show reads one definition with the path of its YAML file, by ID o
     const unknown = await ado(server, ['pipeline', 'show', '--project', 'One', '--name', 'Nope']);
     assert.equal(unknown.code, EXIT_CODES.operationFailed);
     assert.match(unknown.stderr, /0 pipelines are named "Nope"/);
+  });
+});
+
+test('pipeline show reports the default branch of the definition', async () => {
+  await withServer([['GET', /^\/One\/_apis\/build\/definitions\/1\?/, { ...detail, repository: { ...definition.repository, defaultBranch: 'refs/heads/main' } }]], async (server) => {
+    const result = await ado(server, ['pipeline', 'show', '--project', 'One', '--id', '1']);
+    assert.equal(result.code, 0);
+    assert.equal(result.json().defaultBranch, 'refs/heads/main');
+    assert.equal(result.json().queueName, 'Azure Pipelines');
+  });
+});
+
+test('pipeline show and pipeline list name the queue from the queue object when the definition carries no queueName', async () => {
+  const queue = { id: 9, name: 'Default' };
+  await withServer([
+    ['GET', /^\/One\/_apis\/build\/definitions\/1\?/, { ...detail, queueName: undefined, queue }],
+    ['GET', /^\/One\/_apis\/build\/definitions\?/, { value: [{ ...listing[0], queueName: undefined, queue }] }],
+  ], async (server) => {
+    const shown = await ado(server, ['pipeline', 'show', '--project', 'One', '--id', '1']);
+    assert.equal(shown.json().queueName, 'Default');
+    const listed = await ado(server, ['pipeline', 'list', '--project', 'One']);
+    assert.equal(listed.json()[0].queueName, 'Default');
   });
 });
 

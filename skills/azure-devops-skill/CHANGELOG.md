@@ -6,6 +6,32 @@
 Notable changes of `azure-devops-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `azure-devops-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased / 未发布]
+
+### Fixed / 修复
+
+- `pipeline test-summary` reported zero passed and failed tests on the cloud: the counts are now read from `resultsByOutcome` when the target does not report them as flat counts, so both shapes are handled, and the new `otherTests` counts the outcomes that are none of passed, failed, aborted or skipped.
+  `pipeline test-summary` 在云端报告通过、失败的测试数都是 0：目标没有以平面字段给出各项数目时，改从 `resultsByOutcome` 读取，两种返回形状都兼容；新增的 `otherTests` 是通过、失败、中止、跳过以外的结果的数目。
+- `--top N` of `pipeline runs list` returned every run because the listing read every page. A `$top` in the address of a list is now the number of items wanted in all: the pages stop, and the result is cut, once that many are collected.
+  `pipeline runs list` 的 `--top N` 返回了全部运行，因为列表把每一页都读了回来。现在地址里的 `$top` 是这次列表的总数上限：收集够数就不再翻页，并把结果截到上限。
+- With `-o tsv`, a list projection such as `--query "[].[id,name]"` printed a line of indexes (`0<TAB>1`) ahead of the rows. The rows of a list projection now stand alone, without a header; a list of objects keeps its header.
+  `-o tsv` 下，`--query "[].[id,name]"` 这样的列表投影在数据行之前多输出一行序号（`0<TAB>1`）。现在列表投影的数据行单独输出、没有表头；对象的列表仍有表头。
+- With `-o table`, a list projection printed a line of indexes (`0  1`) and a rule ahead of the rows. Its rows are now aligned and stand alone, without a header; a list of objects keeps its header.
+  `-o table` 下，列表投影在数据行之前多输出一行序号（`0  1`）与一行分隔线。现在列表投影的数据行按列对齐、单独输出，没有表头；对象的列表仍有表头。
+- The tests that start the command line, and the tests of `doctor`, read the configuration files of whatever workspace the repository was checked out in. They now run in a directory outside every workspace.
+  启动命令行的用例与 `doctor` 的用例会读到仓库检出位置所在工作区的配置文件。现在它们在不在任何工作区里的目录中运行。
+
+### Changed / 变更
+
+- `pipeline create --branch` is the default branch of the new definition as well, as it is with `az pipelines create`, also when `--skip-first-run` is given. The new `--folder` creates the definition in a folder other than the root.
+  `pipeline create --branch` 同时成为新定义的缺省分支（与 `az pipelines create` 一致），给出 `--skip-first-run` 时也一样。新增的 `--folder` 把定义建立在根目录以外的目录里。
+- `pipeline update --branch` changes the default branch of a definition.
+  `pipeline update --branch` 修改定义的缺省分支。
+- `pipeline show` and `pipeline list` report the default branch of a definition (`defaultBranch`) and the name of its queue also when the definition carries it under `queue` only.
+  `pipeline show` 与 `pipeline list` 返回定义的缺省分支（`defaultBranch`）；定义只在 `queue` 里给出队列名时，也报出队列名。
+- `pipeline timeline` names the stage and the job of every task (`stage`, `job`); `--stages` lists the stages alone with their state and result — a stage that was skipped has no tasks to show it by.
+  `pipeline timeline` 为每个任务标出所属的阶段与作业（`stage`、`job`）；`--stages` 只列出阶段及其状态与结果——被跳过的阶段下面没有任务，只有在这里看得到。
+
 ## [0.1.20261217-1] - 2026-12-17
 
 ### Changed / 变更
