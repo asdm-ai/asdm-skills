@@ -268,7 +268,8 @@ function indexSuite(ctx, suite) {
       insertRow(db, 'item', { id, kind: entry.kind, parent_id: parentId, root_id: rootId, req_code: suite.code, code: entry.code, path: storePath(root, entry.path), seq: order, status, estimate_agent_hours: entry.data?.estimate_agent_hours ?? null, estimate_human_hours: entry.data?.estimate_human_hours ?? null, planned_start_at: entry.data?.planned_start ?? null, planned_end_at: entry.data?.planned_end ?? null });
       report.registered[entry.kind] += 1;
       // What was created since the last run is recorded when the index knew the requirement already.
-      if (known) recordEvent(db, { entry: { reqCode: suite.code, code: entry.code }, kind: 'created', toStatus: status, actor: 'unknown', source: 'document' });
+      // The command that made the document records its creation itself; the index does not record it a second time.
+      if (known && db.prepare("SELECT 1 FROM event WHERE req_code = ? AND code = ? AND kind = 'created'").get(suite.code, entry.code) === undefined) recordEvent(db, { entry: { reqCode: suite.code, code: entry.code }, kind: 'created', toStatus: status, actor: 'unknown', source: 'document' });
     }
     ids.set(entry.code, id);
     seen.add(id);

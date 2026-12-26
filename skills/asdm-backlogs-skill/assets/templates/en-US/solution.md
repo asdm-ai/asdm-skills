@@ -1,10 +1,12 @@
-# {{REQ_CODE}} Solution: {{TITLE}}
-
-> **Status: ⏳ Not started**
-
-> Created on {{DATE}}; working language: {{LANG}}.
-
 ---
+schema: 1
+kind: "solution"
+code: "{{REQ_CODE}}"
+title: "{{TITLE}}"
+review: "draft"
+---
+
+# {{REQ_CODE}} Solution: {{TITLE}}
 
 ## References
 

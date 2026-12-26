@@ -84,7 +84,7 @@ export function remove({ args = [], cwd, stdout }) {
 function removeEntry(workspace, words, options, stdout) {
   const { db, lang } = workspace;
   // A reserved number is no entry of the index: it names no documents, and it is kept.
-  if (db.prepare("SELECT 1 FROM item WHERE kind = 'req' AND code = ? AND path LIKE 'reserved:%'").get(words[0])) throw new CommandError(TEXT[lang].reserved);
+  if (db.prepare('SELECT 1 FROM reservation WHERE req_code = ?').get(words[0]) !== undefined || db.prepare("SELECT 1 FROM item WHERE kind = 'req' AND code = ? AND path LIKE 'reserved:%'").get(words[0]) !== undefined) throw new CommandError(TEXT[lang].reserved);
   const item = resolveEntry(db, words[0], { req: options.req });
   if (options.yes !== true) throw new CommandError(TEXT[lang].confirm(item.code, TEXT[lang].what[item.kind]));
   // The documents lose the entry first; the deletion is recorded for the entry and for everything under it; the index follows when it is built again.

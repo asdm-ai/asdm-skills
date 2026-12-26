@@ -260,3 +260,20 @@ test('定位：the directory of artifacts of an entry is named by its code, rela
   assert.equal(archiveOf('REQ001'), null);
   assert.equal(archiveOf('not a code'), null);
 });
+
+test('paths：states the document and the directory of artifacts of an entry — a requirement by its Plan and its directory, a feature, a task and a Hotfix entry', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  for (const [code, doc, archive] of [
+    ['REQ001', `${SUITE}/REQ001-Plan-demo.md`, SUITE],
+    ['FT01', `${SUITE}/FT01/REQ001-FT01-login.md`, `${SUITE}/FT01/artifacts`],
+    ['TASK1.1', `${SUITE}/FT01/TASK1.1-build-page.md`, `${SUITE}/FT01/artifacts/TASK1.1`],
+    ['STEP1.1.1', `${SUITE}/FT01/TASK1.1-build-page.md`, `${SUITE}/FT01/artifacts/TASK1.1`],
+    ['HOTFIX1', `${SUITE}/hotfix/HOTFIX1-narrow-columns.md`, `${SUITE}/hotfix/artifacts/HOTFIX1`],
+  ]) {
+    const result = await call(suite.root, ['paths', code]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout, `DOC=${doc}\nARCHIVE=${archive}\n`, code);
+  }
+  assert.equal((await call(suite.root, ['paths', 'TASK9.9'])).code, 1);
+  assert.equal((await call(suite.root, ['paths'])).code, 2);
+});

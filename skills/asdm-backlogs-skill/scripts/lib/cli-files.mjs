@@ -2,12 +2,14 @@
 // Copyright (c) 2026 asdm.ai
 // The commands of the files linked to an entry: `files`, which lists them, and `attach` and `detach`, which link a file no convention covers to an entry or take the link away.
 import { existsSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { storePath } from './paths.mjs';
 import { CommandError } from './options.mjs';
 import { FILE_ROLES, FILE_TYPES } from './schema.mjs';
 import { filesOf } from './files.mjs';
-import { frontmatterOf, parseArguments, resolveEntry, writeFrontmatter } from './tracking.mjs';
+import { frontmatterOf, documentPathOf, parseArguments, resolveEntry, writeFrontmatter } from './tracking.mjs';
+import { archiveOf } from './paths.mjs';
+import { getRow } from './schema.mjs';
 import { syncWorkspace } from './cli-sync.mjs';
 import { openWorkspace } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
@@ -134,3 +136,21 @@ export const attach = (options) => link(options, false);
 
 /** `detach <code> <path> [--req REQnnn]`: takes such a registration away. */
 export const detach = (options) => link(options, true);
+
+/** `paths <code> [--req REQnnn]`: states where the documents and the artifacts of an entry are — two lines, `DOC=` with the document of the entry and `ARCHIVE=` with the directory of its artifacts, both relative to the root of the workspace. A step names the document and the directory of the task that holds it; a requirement names its Plan and its directory. */
+export function paths({ args = [], cwd, stdout }) {
+  const { words, options } = parseArguments(args, { count: 1, values: ['req'], command: 'paths' });
+  const workspace = openWorkspace({ cwd, readOnly: true });
+  try {
+    const item = resolveEntry(workspace.db, words[0], { req: options.req });
+    // The document of a requirement is its Plan; a step lies in the document of the entry that holds it.
+    const holder = item.kind === 'step' ? getRow(workspace.db, 'item', item.parent_id) : item;
+    const doc = item.kind === 'req' ? relative(workspace.root, documentPathOf(workspace, item)) : item.path;
+    const archive = archiveOf(holder.code);
+    const suite = item.kind === 'req' ? item.path : storePath(workspace.root, join(workspace.root, item.path.split('/').slice(0, 4).join('/')));
+    stdout.write(`DOC=${doc}\nARCHIVE=${archive === null ? suite : `${suite}/${archive}`}\n`);
+    return 0;
+  } finally {
+    workspace.close();
+  }
+}

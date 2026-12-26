@@ -368,7 +368,7 @@ test('用量：usage export writes a line for the requirement, each feature, tas
   assert.equal(all.stdout.includes('200,200,0,20'), false);
   // An English workspace writes the header and the levels in English.
   const english = await makeSuite(t, { lang: 'en-US' });
-  assert.match((await english.run(['usage', 'export'])).stdout, /^Code,Level,Turns,Model calls,Input tokens,of which cache hits,of which cache misses,Output tokens,of which reasoning,Credit,Agent estimate \(hours\),Human estimate \(hours\),Agent actual \(hours\),Human actual \(hours\)ons \(hours\),Model calls \(hours\)\n$/);
+  assert.match((await english.run(['usage', 'export'])).stdout, /^Code,Level,Turns,Model calls,Input tokens,of which cache hits,of which cache misses,Output tokens,of which reasoning,Credit,Agent estimate \(hours\),Human estimate \(hours\),Agent actual \(hours\),Human actual \(hours\)\n$/);
   // A requirement that is not registered is an error, and an option that is not known is a usage error.
   const missing = await made.run(['usage', 'export', '--req', 'REQ009']);
   assert.deepEqual([missing.code, missing.stdout], [1, '']);

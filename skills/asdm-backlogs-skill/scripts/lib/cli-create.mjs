@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The commands that allocate a number and create documents from the templates: req create, req reserve and ft create.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// The commands that allocate a number and create documents from the templates on the layout of feature 4G: req create, req reserve, ft create, task create and hotfix create.
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatCode, mustParseCode, nextFtNo, nextLetter, nextReqNo, parseCode } from './codes.mjs';
-import { classifyFile } from './docs.mjs';
+import { kindOfCode, nextLetter, parseCode } from './codes.mjs';
 import { CommandError, parseOptions, required, usage } from './options.mjs';
-import { isDirectory, storePath } from './paths.mjs';
-import { changeRow, insertRow, newGuid, transaction } from './schema.mjs';
-import { recordEvent } from './tracking.mjs';
+import { storePath } from './paths.mjs';
+import { deleteRow, getRow, insertRow, listRows, transaction } from './schema.mjs';
+import { checkedHours, parseArguments, recordEvent, resolveEntry } from './tracking.mjs';
+import { syncWorkspace } from './cli-sync.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
+
 
 /** The templates of the documents, one directory per working language. */
 const TEMPLATES = new URL('../../assets/templates/', import.meta.url);
@@ -22,26 +23,6 @@ export const RESERVED = 'reserved:';
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 // The texts of the messages in the working languages.
-const TEXT = {
-  'zh-CN': {
-    colon: '：',
-    period: '。',
-    created: '已创建',
-    usedReservation: '（用上预留的编号）',
-    reservedFor: '已预留给',
-    alreadyReserved: '此前已预留给',
-    planUpdated: 'Plan 的进度概要已随之更新。',
-  },
-  'en-US': {
-    colon: ': ',
-    period: '.',
-    created: 'Created',
-    usedReservation: ' (the reserved number was used)',
-    reservedFor: 'is reserved for',
-    alreadyReserved: 'was already reserved for',
-    planUpdated: 'The progress summary of the Plan was updated with it.',
-  },
-};
 
 /**
  * Renders the template `name` of a working language: every placeholder
@@ -102,254 +83,274 @@ function today() {
   return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
 }
 
-/** The requirement that a reservation made for a slug; `undefined` when there is none. */
-export function reservationFor(db, slug) {
-  return db.prepare("SELECT * FROM item WHERE kind = 'req' AND deleted_at IS NULL AND path = ?").get(`${RESERVED}${slug}`);
-}
 
-/** The requirement registered under a code; `undefined` when there is none that was not deleted. */
-export function requirementByCode(db, code) {
-  return db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL").get(code);
-}
-
-/** The slug a reservation was made for. */
-export function slugOfReservation(item) {
-  return item.path.slice(RESERVED.length);
-}
-
-/** Whether a requirement record is a reservation: its number is allocated and its documents are not created yet. */
+/** Whether an entry of the index is a reservation: its record names no documents. */
 export function isReservation(item) {
-  return item?.kind === 'req' && typeof item.path === 'string' && item.path.startsWith(RESERVED);
+  return typeof item?.path === 'string' && item.path.startsWith(RESERVED);
+}
+
+/** The requirement a code names in the index; `undefined` when the index holds none. */
+export function requirementByCode(db, code) {
+  return db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ?").get(code);
+}
+
+/** The slug a reservation of the index was made for. */
+export function slugOfReservation(item) {
+  return String(item.path).slice(RESERVED.length);
+}
+
+/** The number reserved for a slug, as the table of the reserved numbers states it; `undefined` when there is none. */
+function reservationFor(db, slug) {
+  const row = db.prepare('SELECT req_code FROM reservation WHERE slug = ?').get(slug);
+  return row === undefined ? undefined : parseCode(row.req_code).numbers[0];
+}
+
+/**
+ * The numbers a kind of entry took in a requirement — a requirement alone
+ * for `req`: what the index states, what the events of the history state
+ * was created or deleted, and what the table of the reserved numbers keeps.
+ * A number in the index or in the history was allocated and is not handed
+ * out twice; a reserved one is kept for what is to come and is passed over.
+ */
+function numbersTaken(db, kind, { reqCode, feature = null }) {
+  const [level, position] = { req: ['req', 0], ft: ['ft', 0], hotfix: ['hotfix', 0], task: ['task', 1] }[kind];
+  const featureNo = feature === null ? null : parseCode(feature).numbers[0];
+  const of = (row) => {
+    if (kindOfCode(row.code) !== level) return null;
+    const parsed = parseCode(row.code);
+    // A task is counted in its feature alone.
+    if (kind === 'task' && parsed.numbers[0] !== featureNo) return null;
+    return parsed.numbers[position];
+  };
+  const items = kind === 'req' ? db.prepare("SELECT code FROM item WHERE kind = 'req'").all() : db.prepare('SELECT code FROM item WHERE kind = ? AND req_code = ?').all(level, reqCode);
+  const events = kind === 'req' ? db.prepare("SELECT code FROM event WHERE kind IN ('created', 'deleted')").all() : db.prepare("SELECT code FROM event WHERE req_code = ? AND kind IN ('created', 'deleted')").all(reqCode);
+  const reserved = kind === 'req' ? db.prepare('SELECT req_code AS code FROM reservation').all() : [];
+  return new Set([...items, ...events, ...reserved].map(of).filter((number) => number !== null));
+}
+
+/** The next free number of a kind of entry: the smallest positive number that was not allocated and is not reserved. */
+function nextNumber(db, kind, scope) {
+  const taken = numbersTaken(db, kind, scope);
+  let number = 1;
+  while (taken.has(number)) number += 1;
+  return number;
+}
+
+/** The next number of a task in a feature; a task inserted after another one takes that task's number with the next letter after it. */
+function nextTaskNo(db, reqCode, ftCode, after = null) {
+  if (after === null) return { number: nextNumber(db, 'task', { reqCode, feature: ftCode }), letter: undefined };
+  const given = parseCode(after);
+  const letters = db.prepare("SELECT code FROM item WHERE kind = 'task' AND req_code = ? AND code LIKE ?").all(reqCode, `TASK${given.numbers[0]}.${given.numbers[1]}%`).map((row) => row.code);
+  return { number: given.numbers[1], letter: nextLetter(letters.map((code) => /\.(\d+)([A-Z]?)$/.exec(code)?.[2]).filter((letter) => letter !== undefined && letter !== '')) };
+}
+
+/** The name of the person who owns the workspace — the entries a command makes name them as their owner — as the settings state it; `null` when they do not. */
+export function ownerOf(workspace) {
+  const owner = workspace.settings.owner;
+  return typeof owner === 'string' && owner.trim() !== '' ? owner.trim() : null;
+}
+
+/** The two estimates as a command states them: numbers of hours of 0 or more, 0 when the command names none. */
+function estimatesOf(options, command) {
+  const hours = (value, what) => (value === undefined ? 0 : checkedHours(value, what));
+  const text = { 'zh-CN': { agent: 'agent 工时的预估', human: '人工时的预估' }, 'en-US': { agent: 'the estimate of the agent hours', human: 'the estimate of the human hours' } };
+  return { agent: hours(options.agent, text[command.lang]?.agent ?? 'the estimate of the agent hours'), human: hours(options.human, text[command.lang]?.human ?? 'the estimate of the human hours') };
+}
+
+/** The common values of the templates of a workspace. */
+function valuesOf(workspace, extra) {
+  return { DATE: today(), LANG: workspace.lang, OWNER: ownerOf(workspace) ?? 'TODO', ...extra };
+}
+
+/** Runs a command that creates something inside the lock of the workspace, keeps the workspace in step and writes the ledger. */
+function created(workspace, fn) {
+  return withWorkspaceLock(workspace.paths, () => {
+    const result = transaction(workspace.db, fn);
+    syncWorkspace(workspace);
+    writeLedger(workspace.paths, workspace.db);
+    return result;
+  }, { lang: workspace.lang });
 }
 
 /**
  * Creates a requirement on an open workspace: it allocates the next number
- * and creates its directory with the Solution, the Plan and the review log
- * from the templates, all in one transaction with the record of the tracking
- * store. A number that was reserved for the slug is used. Returns the code,
- * the directory, the files and whether a reservation was used; the ledger is
- * not written here.
+ * and creates its directory with the Plan, the Solution and the review log
+ * from the templates, each with its frontmatter. A number that was reserved
+ * for the slug is used. Returns the code, the directory and the files.
  */
 export function createRequirement(workspace, options) {
-  return withWorkspaceLock(workspace.paths, () => createRequirementLocked(workspace, options), { lang: workspace.lang });
-}
-
-/** What `createRequirement` does while it holds the lock of the workspace. */
-function createRequirementLocked(workspace, { slug, title }) {
-  const { root, paths, db, lang } = workspace;
-  return transaction(db, () => {
-    const reservation = reservationFor(db, slug);
-    const number = reservation ? parseCode(reservation.code).numbers[0] : nextReqNo(db);
-    const code = formatCode('req', [number]);
+  const { slug, title } = options;
+  const lang = workspace.lang;
+  const estimates = estimatesOf({ ...options, lang }, `req create`);
+  return created(workspace, () => {
+    const { paths, db, root } = workspace;
+    const reserved = reservationFor(db, slug);
+    const number = reserved ?? nextNumber(db, 'req', {});
+    const code = `REQ${String(number).padStart(3, '0')}`;
     const dir = join(paths.backlogs, code);
     if (existsSync(dir)) throw new CommandError(`${dir} already exists`);
-    const values = { REQ_CODE: code, SLUG: slug, TITLE: title, DATE: today(), LANG: lang };
+    const values = valuesOf(workspace, { REQ_CODE: code, SLUG: slug, TITLE: title, AGENT_HOURS: estimates.agent, HUMAN_HOURS: estimates.human });
     const files = [
-      [`${code}-Solution-${slug}.md`, 'solution'],
       [`${code}-Plan-${slug}.md`, 'plan'],
+      [`${code}-Solution-${slug}.md`, 'solution'],
       ['review-log.md', 'review-log'],
     ];
     mkdirSync(dir);
     try {
       for (const [file, template] of files) writeFileSync(join(dir, file), renderTemplate(lang, template, values));
-      const path = storePath(root, dir);
-      if (reservation) {
-        changeRow(db, 'item', reservation.id, { path, seq: number, status: 'todo', doc_status: 'todo' });
-      } else {
-        const id = newGuid();
-        insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code, path, seq: number, status: 'todo', doc_status: 'todo' });
-      }
-      // The requirement is created now, by the command line.
-      recordEvent(db, { entry: { reqCode: code, code }, kind: 'created', toStatus: 'todo' });
-      return { code, dir, files: files.map(([file]) => file), reservation: reservation !== undefined };
+      if (reserved !== undefined) deleteRow(db, 'reservation', `REQ${String(number).padStart(3, '0')}`);
+      // The requirement is created now, by the command line; the index takes it when it is built again.
+      recordEvent(db, { entry: { reqCode: code, code }, kind: 'created', toStatus: 'todo', actor: 'agent', source: 'cli', reason: reserved !== undefined ? 'the reserved number was used' : null });
+      return { code, dir, files: files.map(([file]) => file), reservation: reserved !== undefined };
     } catch (error) {
-      // Nothing of a requirement stays behind when its documents could not be written.
       rmSync(dir, { recursive: true, force: true });
       throw error;
     }
   });
 }
 
-/**
- * `req create --slug <slug> --title <title>`: allocates the next number of a
- * requirement and creates its directory with the Solution, the Plan and the
- * review log from the templates, all in one transaction with the record of
- * the tracking store. A number that was reserved for the slug is used.
- */
-export function reqCreate({ args, cwd, stdout }) {
-  const command = 'req create';
-  const options = parseOptions(args, ['slug', 'title'], command);
-  const slug = slugFrom(options, command);
-  const title = titleFrom(options, command);
+/** `req create --slug <slug> --title <title> [--agent <hours>] [--human <hours>]`: allocates the next number of a requirement and creates its directory with the Plan, the Solution and the review log. */
+export function reqCreate({ args = [], cwd, stdout }) {
+  const options = parseOptions(args, ['slug', 'title', 'agent', 'human'], 'req create');
+  const slug = slugFrom(options, 'req create');
+  const title = titleFrom(options, 'req create');
   const workspace = openWorkspace({ cwd });
   try {
-    const { root, paths, db, lang } = workspace;
-    // The documents and the store are created and the ledger exported inside the lock of the workspace.
-    const created = withWorkspaceLock(
-      paths,
-      () => {
-        const made = createRequirement(workspace, { slug, title });
-        writeLedger(paths, db);
-        return made;
-      },
-      { lang },
-    );
-    const text = TEXT[lang];
-    stdout.write(`${text.created} ${created.code}${text.colon}${storePath(root, created.dir)}${created.reservation ? text.usedReservation : ''}\n`);
-    for (const file of created.files) stdout.write(`- ${file}\n`);
+    const made = createRequirement(workspace, { slug, title, agent: options.agent, human: options.human });
+    const text = TEXT[workspace.lang];
+    stdout.write(`${text.created} ${made.code}${text.colon}${storePath(workspace.root, made.dir)}${made.reservation ? text.usedReservation : ''}\n`);
+    for (const file of made.files) stdout.write(`- ${file}\n`);
     return 0;
   } finally {
     workspace.close();
   }
 }
 
-/**
- * `req reserve <number> <slug>`: registers a number as reserved for the
- * requirement whose slug is given. Allocating a number skips the reserved
- * ones; a requirement created with the slug takes the number reserved for it.
- */
-export function reqReserve({ args, cwd, stdout }) {
-  const command = 'req reserve';
-  if (args.length !== 2) throw usage('req reserve takes a number and a slug: req reserve 001 alink-entry');
-  const [given, slug] = args;
-  const match = /^(?:REQ)?(\d{1,3})$/.exec(given);
-  if (!match || Number(match[1]) < 1) throw usage(`the number of a requirement is 1 or more, written as 001 or REQ001: ${given}`);
-  if (!SLUG.test(slug) || slug.length > 64) throw usage(`the slug must be lower-case letters, digits and single hyphens: ${slug}`);
-  const code = formatCode('req', [Number(match[1])]);
+/** `req reserve <number> <slug>`: keeps a requirement number for a requirement that is to come. */
+export function reqReserve({ args = [], cwd, stdout }) {
+  const { words } = parseArguments(args, { count: 2, command: 'req reserve' });
+  const slug = checkedSlug(words[1], 'req reserve');
+  const number = Number(words[0]);
+  if (!Number.isInteger(number) || number < 1 || number > 999) throw usage('asdm-backlogs req reserve: the number is a whole number from 1 to 999');
+  const code = `REQ${String(number).padStart(3, '0')}`;
   const workspace = openWorkspace({ cwd });
+  const text = TEXT[workspace.lang];
   try {
-    const { db, lang } = workspace;
-    // The reservation is written into the store and the ledger exported inside the lock of the workspace.
-    const held = withWorkspaceLock(
-      workspace.paths,
-      () => {
-        const outcome = transaction(db, () => {
-          const holder = requirementByCode(db, code);
-          if (holder) {
-            if (isReservation(holder) && slugOfReservation(holder) === slug) return 'same';
-            throw new CommandError(`${code} is taken by a requirement or is reserved for another slug: ${holder.path}`);
-          }
-          const id = newGuid();
-          insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code, path: `${RESERVED}${slug}`, seq: Number(match[1]), status: 'todo', doc_status: 'todo' });
-          return 'new';
-        });
-        writeLedger(workspace.paths, db);
-        return outcome;
-      },
-      { lang },
-    );
-    const text = TEXT[lang];
-    stdout.write(`${code} ${held === 'same' ? text.alreadyReserved : text.reservedFor} ${slug}${text.period}\n`);
-    return 0;
+    return withWorkspaceLock(workspace.paths, () => {
+      const { db } = workspace;
+      if (getRow(db, 'reservation', code) !== undefined) throw new CommandError(text.alreadyReserved(code, slugOfReservation({ path: `${RESERVED}${getRow(db, 'reservation', code).slug}` })));
+      if (requirementByCode(db, code) !== undefined) throw new CommandError(`${code} is a requirement of the workspace already`);
+      insertRow(db, 'reservation', { req_code: code, slug });
+      writeLedger(workspace.paths, db);
+      stdout.write(`${text.reservedFor} ${code}${text.colon}${slug}\n`);
+      return 0;
+    }, { lang: workspace.lang });
   } finally {
     workspace.close();
   }
 }
 
-/** The largest feature number among the requirement's feature documents that the tracking store may not know yet. */
-function largestFeatureNumber(dir, reqCode) {
-  return readdirSync(dir)
-    .map((file) => classifyFile(file))
-    .filter((kind) => kind.type === 'feature' && kind.req === reqCode)
-    .reduce((largest, kind) => Math.max(largest, parseCode(kind.code).numbers[0]), 0);
-}
-
-/** The feature codes of a requirement that the store holds or that lie in its directory, with the letters of the features of one number. */
-function featuresKnown(db, rootId, dir, reqCode) {
-  const codes = [
-    ...db.prepare("SELECT code FROM item WHERE kind = 'ft' AND root_id = ? AND deleted_at IS NULL").all(rootId).map((row) => row.code),
-    ...readdirSync(dir)
-      .map((file) => classifyFile(file))
-      .filter((kind) => kind.type === 'feature' && kind.req === reqCode)
-      .map((kind) => kind.code),
-  ];
-  return { codes, lettersOf: (number) => new Set(codes.map((code) => parseCode(code)).filter((code) => code && code.numbers[0] === number && code.letter).map((code) => code.letter)) };
-}
-
 /**
- * Creates a feature document of a requirement on an open workspace: it
- * allocates the next feature number inside the requirement — or, with `after`,
- * a letter after the number of the feature it is inserted after — and writes
- * the document from the template, in one transaction with the record of the
- * tracking store; a feature document the store does not know yet is taken
- * into account. Returns the code and the path; the ledger is not written here.
+ * Creates the overview of a feature in the directory of the feature — named
+ * by its code — with its frontmatter; the feature follows the one named
+ * with `after` when one is named, taking the next letter.
  */
-export function createFeature(workspace, options) {
-  return withWorkspaceLock(workspace.paths, () => createFeatureLocked(workspace, options), { lang: workspace.lang });
-}
-
-/** What `createFeature` does while it holds the lock of the workspace. */
-function createFeatureLocked(workspace, { req, slug, title, after = null }) {
-  const { root, paths, db, lang } = workspace;
-  return transaction(db, () => {
-    const requirement = requirementByCode(db, req);
-    if (!requirement) throw new CommandError(`${req} is not registered in the tracking store; run \`asdm-backlogs sync\` first`);
-    if (isReservation(requirement)) throw new CommandError(`${req} is reserved for "${slugOfReservation(requirement)}" and has no documents yet; create it with: req create --slug ${slugOfReservation(requirement)} --title <title>`);
-    const dir = join(root, requirement.path);
-    if (!isDirectory(dir)) throw new CommandError(`the directory of ${req} is missing: ${requirement.path}`);
-    let number;
-    let letter;
-    if (after === null) {
-      number = Math.max(nextFtNo(db, requirement.id), largestFeatureNumber(dir, req) + 1);
-    } else {
-      // An inserted feature does not change the numbers of the features around it: it takes the next letter after the feature it follows.
-      const known = featuresKnown(db, requirement.id, dir, req);
-      if (!known.codes.includes(after)) throw new CommandError(`there is no feature ${after} in ${req} to insert after`);
-      number = parseCode(after).numbers[0];
-      letter = nextLetter(known.lettersOf(number));
-    }
-    const ftCode = formatCode('ft', [number], { letter });
-    const file = `${req}-${ftCode}-${slug}.md`;
-    const path = join(dir, file);
-    if (existsSync(path)) throw new CommandError(`${path} already exists`);
-    // The number of the feature without padding, with the letter of an inserted feature.
-    const values = { REQ_CODE: req, FT_CODE: ftCode, FT_NO: `${number}${letter ?? ''}`, SLUG: slug, TITLE: title, DATE: today(), LANG: lang };
-    writeFileSync(path, renderTemplate(lang, 'feature', values));
-    insertRow(db, 'item', { id: newGuid(), kind: 'ft', parent_id: requirement.id, root_id: requirement.id, code: ftCode, path: storePath(root, path), seq: number, status: 'todo', doc_status: 'todo' });
-    return { code: ftCode, path };
+export function createFeature(workspace, { req, slug, title, after = null, agent, human }) {
+  const lang = workspace.lang;
+  const estimates = estimatesOf({ agent, human, lang }, 'ft create');
+  return created(workspace, () => {
+    const { paths, db, root } = workspace;
+    const requirement = resolveEntry(db, req);
+    const number = after === null ? nextNumber(db, 'ft', { reqCode: req }) : parseCode(after).numbers[0];
+    const letter = after === null ? '' : nextLetter(db.prepare("SELECT code FROM item WHERE kind = 'ft' AND req_code = ? AND code LIKE ?").all(req, `FT${String(number).padStart(2, '0')}%`).map((row) => /\.?\d+([A-Z]?)$/.exec(row.code)?.[1] ?? '').filter((found) => found !== ''));
+    const code = `FT${String(number).padStart(2, '0')}${letter}`;
+    const dir = join(paths.backlogs, req, code);
+    if (existsSync(dir)) throw new CommandError(`${dir} already exists`);
+    const values = valuesOf(workspace, { REQ_CODE: req, FT_NO: String(number), FT_CODE: code, TITLE: title, AGENT_HOURS: estimates.agent, HUMAN_HOURS: estimates.human, ASSIGNEE: 'agent' });
+    mkdirSync(dir, { recursive: true });
+    const file = `${req}-${code}-${slug}.md`;
+    writeFileSync(join(dir, file), renderTemplate(lang, 'feature', values));
+    recordEvent(db, { entry: { reqCode: req, code }, kind: 'created', toStatus: 'todo', actor: 'agent', source: 'cli' });
+    return { code, dir, files: [file] };
   });
 }
 
-/**
- * `ft create --req REQnnn --slug <slug> --title <title> [--after FTnn]`:
- * allocates the next feature number inside the requirement — or, with
- * `--after`, the next letter after the feature it is inserted after
- * (`FT04A` follows `FT04`) — and creates its feature document from the
- * template, in one transaction with the record of the tracking store. A
- * feature document that is not registered yet is taken into account.
- */
-export async function ftCreate({ args, cwd, stdout }) {
-  const command = 'ft create';
-  const options = parseOptions(args, ['req', 'slug', 'title', 'after'], command);
-  const code = mustParseCode(required(options, 'req', command));
-  if (code.kind !== 'req') throw usage('--req takes the code of a requirement, for example REQ001');
-  const reqCode = formatCode('req', code.numbers);
-  let after = null;
-  if (options.after !== undefined) {
-    const feature = mustParseCode(options.after.trim());
-    if (feature.kind !== 'ft') throw usage('--after takes the code of a feature, for example FT04');
-    after = formatCode('ft', feature.numbers, { letter: feature.letter });
-  }
-  const slug = slugFrom(options, command);
-  const title = titleFrom(options, command);
-  // The run of sync that follows registers the new document, places its rows in the progress summary of the Plan — an inserted feature between the one it follows and the next one — and exports the ledger. It is loaded here so that the two modules do not depend on each other at load time, and before the lock of the workspace is taken: nothing awaits inside a locked section.
-  const { hasProblems, problemLines, syncWorkspace } = await import('./cli-sync.mjs');
+/** `ft create --req REQnnn --slug <slug> --title <title> [--after FTnn] [--agent <hours>] [--human <hours>]`: allocates the next feature number of a requirement — or the next letter after a feature — and creates its overview. */
+export function ftCreate({ args = [], cwd, stdout }) {
+  const options = parseOptions(args, ['req', 'slug', 'title', 'after', 'agent', 'human'], 'ft create');
+  const req = required(options, 'req', 'ft create');
+  const slug = slugFrom(options, 'ft create');
+  const title = titleFrom(options, 'ft create');
   const workspace = openWorkspace({ cwd });
   try {
-    const { root, paths, db, lang } = workspace;
-    // The document and its record are created, and the sync that follows runs, inside the lock of the workspace.
-    const { created, report } = withWorkspaceLock(
-      paths,
-      () => {
-        const made = createFeature(workspace, { req: reqCode, slug, title, after });
-        return { created: made, report: syncWorkspace(workspace) };
-      },
-      { lang },
-    );
-    const text = TEXT[lang];
-    stdout.write([`${text.created} ${created.code}${text.colon}${storePath(root, created.path)}`, text.planUpdated, ...problemLines(report, lang)].join('\n') + '\n');
-    return hasProblems(report) ? 1 : 0;
+    const made = createFeature(workspace, { req, slug, title, after: options.after ?? null, agent: options.agent, human: options.human });
+    const text = TEXT[workspace.lang];
+    stdout.write(`${text.created} ${made.code}${text.colon}${storePath(workspace.root, join(made.dir, made.files[0]))}\n`);
+    return 0;
   } finally {
     workspace.close();
   }
 }
+
+/**
+ * Creates the document of a task in the directory of its feature with its
+ * frontmatter; a task inserted after another one takes the next letter
+ * after that task's number, and so do its steps.
+ */
+export function createTask(workspace, { feature, slug, title, after = null, assignee = 'agent', agent, human, req }) {
+  const lang = workspace.lang;
+  const estimates = estimatesOf({ agent, human, lang }, 'task create');
+  return created(workspace, () => {
+    const { paths, db, root } = workspace;
+    const parent = resolveEntry(db, feature, { req });
+    const reqCode = parent.req_code;
+    if (after !== null && resolveEntry(db, after, { req: reqCode }) === undefined) throw new CommandError(`${after} is not in the index of the tracking store; run \`asdm-backlogs sync\` first`);
+    const next = nextTaskNo(db, reqCode, feature, after);
+    const code = `TASK${parseCode(feature).numbers[0]}.${next.number}${next.letter ?? ''}`;
+    const dir = join(paths.backlogs, reqCode, feature);
+    const file = `${code}-${slug}.md`;
+    if (existsSync(join(dir, file))) throw new CommandError(`${join(dir, file)} already exists`);
+    const values = valuesOf(workspace, { REQ_CODE: reqCode, FT_CODE: feature, TASK_CODE: code, STEP_PREFIX: `${parseCode(feature).numbers[0]}.${next.number}${next.letter ?? ''}`, TITLE: title, AGENT_HOURS: estimates.agent, HUMAN_HOURS: estimates.human, ASSIGNEE: assignee });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, file), renderTemplate(lang, 'task', values));
+    recordEvent(db, { entry: { reqCode: reqCode, code }, kind: 'created', toStatus: 'todo', actor: 'agent', source: 'cli' });
+    return { code, dir, files: [file] };
+  });
+}
+
+/** `task create --feature <code> --slug <slug> --title <title> [--after <task>] [--assignee <agent|user|both>] [--agent <hours>] [--human <hours>]`: creates the document of a task of a feature. */
+export function taskCreate({ args = [], cwd, stdout }) {
+  const options = parseOptions(args, ['feature', 'slug', 'title', 'after', 'assignee', 'agent', 'human', 'req'], 'task create');
+  const feature = required(options, 'feature', 'task create');
+  const slug = slugFrom(options, 'task create');
+  const title = titleFrom(options, 'task create');
+  const assignee = options.assignee ?? 'agent';
+  if (!['agent', 'user', 'both'].includes(assignee)) throw usage('asdm-backlogs task create: --assignee is agent, user or both');
+  const workspace = openWorkspace({ cwd });
+  try {
+    const made = createTask(workspace, { feature, slug, title, after: options.after ?? null, assignee, agent: options.agent, human: options.human, req: options.req });
+    const text = TEXT[workspace.lang];
+    stdout.write(`${text.created} ${made.code}${text.colon}${storePath(workspace.root, join(made.dir, made.files[0]))}\n`);
+    return 0;
+  } finally {
+    workspace.close();
+  }
+}
+
+// The texts of the commands in the working languages.
+const TEXT = {
+  'zh-CN': {
+    colon: '：',
+    created: '已创建',
+    usedReservation: '（使用了预留的编号）',
+    reservedFor: '已预留给',
+    alreadyReserved: (code, slug) => `${code} was already reserved for ${slug}`,
+  },
+  'en-US': {
+    colon: ': ',
+    created: 'Created',
+    usedReservation: ' (the reserved number was used)',
+    reservedFor: 'is reserved for',
+    alreadyReserved: (code, slug) => `${code} was already reserved for ${slug}`,
+  },
+};

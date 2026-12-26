@@ -1,11 +1,32 @@
+---
+schema: 1
+kind: "feature"
+code: "{{FT_CODE}}"
+title: "{{TITLE}}"
+status: "todo"
+review: "draft"
+depends_on: []
+owner: "{{OWNER}}"
+assignee: "{{ASSIGNEE}}"
+deliverables: []
+estimate_agent_hours: {{AGENT_HOURS}}
+estimate_human_hours: {{HUMAN_HOURS}}
+baseline:
+  repo: "TODO"
+  ref: "main"
+branch: "TODO"
+env:
+  node: "22.13"
+env_min:
+  node: "22.13"
+env_checked_on: "{{DATE}}"
+test_data: temporary
+production: none
+---
+
 # {{REQ_CODE}} Feature {{FT_NO}}: {{TITLE}}
 
-> **Status: ⏳ Not started**
-
-> **Depends on**: none
-> **Branch and archive**: (the working branch; the evidence goes to `artifacts/{{FT_CODE}}/`.)
-
----
+> This overview states the preconditions, the rules of execution and the known pitfalls of the environment; the tasks are documents of their own in the directory of the feature (`{{REQ_CODE}}/{{FT_CODE}}/`), made with `task create`. Evidence lies under `{{FT_CODE}}/artifacts/TASK<n.n>/`.
 
 ## Preconditions
 
@@ -13,81 +34,44 @@
 
 | Aspect | Used in this round | State | Purpose |
 |---|---|---|---|
-| Code baseline | | ⬜ To be checked | |
-| Working branch | | ⬜ To be created | |
-| Runtime | | ⬜ To be checked | |
-| Processes and ports | | — | |
-| Artifact directory | `$ARCHIVE` = `.asdm/workspace/backlogs/{{REQ_CODE}}/artifacts/{{FT_CODE}}` | ⬜ To be created | The evidence |
-| External dependencies | | — | |
+| Code baseline | the `baseline` of the frontmatter | to check | |
+| Working branch | the `branch` of the frontmatter | to create | |
+| Runtime | the `env` of the frontmatter | to check | |
+| Processes and ports | the `ports` of the frontmatter | — | |
+| Artifacts | `FT<nn>/artifacts/` (`paths <code>` gives the path) | to create | evidence |
+| External services | the `external` of the frontmatter | — | |
 
-### Precondition checklist
+### Preconditions one by one
 
-| Precondition | Criterion | Current state |
+| Precondition | Criterion | State |
 |---|---|---|
 
-### Gates
+### Gates of the preconditions
 
-| Kind of step | Preconditions needed |
+| Category of step | Groups of preconditions it needs |
 |---|---|
 
-### Known pitfalls
+### Known pitfalls of the environment
 
-## Background
-
-## Design
+## Outline of the design
 
 ## Tasks
 
-### Rules (global)
+### Rules of execution
 
-1. Steps are mandatory — run them and record the actual output; tick a step once it has passed and add the recorded results below it.
-2. Tasks run in the order of their numbers; the next task does not start before every step of the current one has passed and is ticked.
-3. Every step is followed by an executable verification action and its expected output.
-4. Status: the status line of a task reads `⬜ Not started` until it runs and `✅ Done` once every step has passed; the status line below the title of the feature changes only after the feature is closed.
-5. Run `asdm-backlogs sync` after each task; the progress summary of the Plan follows.
+1. Every step is carried out: run its verification and record what it actually output; tick it with `asdm-backlogs status <step> done` and add the recorded results under it — one on a line, in the form of a log.
+2. The tasks are executed in the order of their numbers; the next task does not start before every step of the current one passed and is ticked.
+3. Every step is accepted: it has a verification and an expected output; a step written anew uses the block form (the label on a line of its own) and may state assertions.
+4. A status is changed by a command only: the status of a task is in the frontmatter of its own document and is changed with `asdm-backlogs status`, never by hand.
+5. At the wrap-up of a task its deliverables are registered in its `deliverables` and it is stated in one sentence in `summary`; run `asdm-backlogs sync` after every task.
 
-Values for the start of every step:
-
-```sh
-ROOT=<the root of the workspace>; cd "$ROOT"; R=.asdm/workspace/backlogs/{{REQ_CODE}}; ARCHIVE="$R/artifacts/{{FT_CODE}}"
-```
-
-### TASK{{FT_NO}}.1: <Title of the task>
-
-**Status: ⬜ Not started**
-
-> <One sentence on what the task is for.>
-
-#### Changes
-
-**New files**:
-
-**Changed files**:
-
-#### Deliverables
-
-#### Steps
-
-- [ ] **STEP{{FT_NO}}.1.1** (static · <Title of the step>): <What is to be done.>
-  - Verification: <An executable command or check>
-  - Expected output: <A result that can be judged>
-- [ ] **STEP{{FT_NO}}.1.2** (UI · exempt): This task has no user interface; its interface is carried by <feature document and step>.
-  - Verification: `grep -c -E '^### TASK<n\.n>:' "$ROOT/$R/<feature document>"`
-  - Expected output: `1`
-
-## End-to-end checklist
+## Checklist of the end-to-end verification
 
 | Scenario | Expected | Task |
 |---|---|---|
-| <Scenario> | <Expected> | TASK{{FT_NO}}.1 |
+| <scenario> | <expected> | <task code> |
 
-## Risks
+## Risks and their mitigation
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-
-## Estimates
-
-| Task | Estimate |
-|---|---|
-| TASK{{FT_NO}}.1 <Title of the task> | <Estimate> |

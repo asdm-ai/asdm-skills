@@ -28,7 +28,8 @@ const TEXT = {
     scheduleCleared: (code) => `${code}：已清除计划时间`,
     scheduleNamed: 'name a day with --start or --end, written as YYYY-MM-DD, or clear the period with --clear',
     scheduleOrder: 'the planned period cannot end before it begins',
-    reviewed: (code, at, by) => `${code}：评审通过（${at}，${by === 'user' ? '人已确认' : 'agent 的结论'}）`,
+    reviewed: (code, at, by) => `${code}：评审通过（${at}，${by === 'user' ? 'agent 代记人的确认' : 'agent 的结论'}）`,
+    recorded: (code, at, decision, commit, revision) => `${code}：评审通过（${at}，agent 代记人的确认：${decision}；提交 ${commit}；指纹 ${revision.slice(0, 12)}）`,
     decisionNeedsQuote: '--decision comes with --quote "<the words of the person>"',
     quoteNeedsDecision: '--quote is given with --decision <decision>',
     noDecision: (reference) => `${reference} is not a decision the workspace records`,
@@ -78,7 +79,8 @@ const TEXT = {
     scheduleCleared: (code) => `${code}: the planned period was cleared`,
     scheduleNamed: 'name a day with --start or --end, written as YYYY-MM-DD, or clear the period with --clear',
     scheduleOrder: 'the planned period cannot end before it begins',
-    reviewed: (code, at, by) => `${code}: review passed (${at}, ${by === 'user' ? 'confirmed by a person' : 'the conclusion of an agent'})`,
+    reviewed: (code, at, by) => `${code}: review passed (${at}, ${by === 'user' ? 'recorded for the person by an agent' : 'the conclusion of an agent'})`,
+    recorded: (code, at, decision, commit, revision) => `${code}: review passed (${at}, recorded for the person by an agent: ${decision}; commit ${commit}; fingerprint ${revision.slice(0, 12)})`,
     decisionNeedsQuote: '--decision comes with --quote "<the words of the person>"',
     quoteNeedsDecision: '--quote is given with --decision <decision>',
     noDecision: (reference) => `${reference} is not a decision the workspace records`,
@@ -218,7 +220,7 @@ export function reviewPassed({ args = [], cwd, stdout, env = process.env }) {
         syncWorkspace(workspace);
         return 0;
       }, { lang });
-      stdout.write(`${text.reviewed(item.code, at, 'user')}\n`);
+      stdout.write(`${text.recorded(item.code, at, options.decision, commit, planRevisionOf(written))}\n`);
       return 0;
     }
     withWorkspaceLock(workspace.paths, () => {
