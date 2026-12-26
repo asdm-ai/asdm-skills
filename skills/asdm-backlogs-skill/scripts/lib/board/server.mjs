@@ -4,14 +4,13 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { homedir } from 'node:os';
 import { extname, isAbsolute, join, sep } from 'node:path';
 import { assignRequirement, backlogOf, checkedName, createPlanOn, listBacklogs, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
-import { titlesOf } from '../cli-inspect.mjs';
 import { hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
 import { compareCodes, compareItems, kindOfCode, parentCode } from '../codes.mjs';
-import { parseSteps } from '../docs.mjs';
-import { parseDocument } from '../frontmatter.mjs';
+import { scanSuite } from '../docs.mjs';
 import { activityOf, documentPathOf, frontmatterOf, hoursOf, hoursTotalOf, workedMs } from '../tracking.mjs';
 import { drift } from '../revision.mjs';
 import { handoverOf } from '../handover.mjs';
@@ -29,7 +28,7 @@ import { titlesOf as titlesOfDocuments } from '../cli-inspect.mjs';
 import { commitStatus, createSessions, executionWork, interruptSessions, SessionError, sessionView, sessionsOf, statusWork } from '../sessions.mjs';
 import { openWorkspace, agentSettings, updateWorkspace, workspaceOf } from '../workspace.mjs';
 import { checkAgent, unavailableByHandshake } from '../agent.mjs';
-import { addTotals, sessionUsage, usageReader, usageTotals } from '../usage.mjs';
+import { addTotals, recordDirOf, sessionUsage, usageReader, usageTotals } from '../usage.mjs';
 import { watchWorkspace } from './watch.mjs';
 
 /** The port of the board when neither `--port` nor the environment variable `ASDM_BOARD_PORT` names one; it is the port the conventions of a workspace name by default. */
@@ -298,19 +297,38 @@ function fingerprintOf(paths) {
 function keepInStep(ctx) {
   const now = Date.now();
   const fresh = ctx.fresh;
-  if (fresh !== undefined && fresh.fingerprint === fingerprintOf(ctx.workspace.paths) && now - fresh.at < USAGE_REFRESH_MS) return fresh.report;
+  const documents = fingerprintOf(ctx.workspace.paths);
+  if (fresh !== undefined && fresh.documents === documents) {
+    // The record files of the conversations are the only thing that may have changed: their usage is read again at the latest after `USAGE_REFRESH_MS`, and only when one of them changed.
+    if (now - fresh.at < USAGE_REFRESH_MS || fresh.records === recordsStateOf(ctx.workspace)) return fresh.report;
+  }
   const report = syncWorkspace(ctx.workspace);
   ctx.syncs = (ctx.syncs ?? 0) + 1;
   // The sync writes the ledger when its content changed: the state is taken after it.
-  ctx.fresh = { fingerprint: fingerprintOf(ctx.workspace.paths), at: now, report };
+  ctx.fresh = { documents: fingerprintOf(ctx.workspace.paths), records: recordsStateOf(ctx.workspace), at: now, report };
   return report;
+}
+
+/** The state of the record files of the conversations of the workspace — their size and their time of modification —, as a text that changes when one of them grows; an empty text when there are none. */
+function recordsStateOf(workspace) {
+  const directory = recordDirOf(workspace.root, { home: workspace.usageHome ?? homedir() });
+  if (directory === null || !existsSync(directory)) return '';
+  const parts = [];
+  for (const name of readdirSync(directory).filter((entry) => entry.endsWith('.jsonl')).sort()) {
+    try {
+      const stats = statSync(join(directory, name));
+      parts.push(`${name}:${stats.size}:${stats.mtimeMs}`);
+    } catch {
+      // A record file that went away while it was read holds nothing to read.
+    }
+  }
+  return parts.join('\n');
 }
 
 /** `GET /api/tree`: the requirements with their features, tasks and steps, their Hotfix entries with the verification steps, the plan each requirement is in and its progress, after the workspace was kept in step; the problems the run found go along. */
 function tree(ctx) {
   const { db, root, paths, lang } = ctx.workspace;
   const report = keepInStep(ctx);
-  const titles = titlesOf(paths, root);
   const plans = new Map();
   for (const requirement of db.prepare("SELECT * FROM item WHERE kind = 'req'").all()) {
     const plan = planPathOf(root, requirement);
@@ -318,36 +336,44 @@ function tree(ctx) {
   }
   // Whether a session of the board is executing an entry now, by the identifier of the entry in the index.
   const executing = new Set(db.prepare("SELECT item_id FROM session WHERE status = 'running' AND stage = 'executing'").all().map((row) => row.item_id));
-  // The records of the steps of a task or of a Hotfix entry, read once from its document: the time, the operator, the conclusion and the text of each.
-  const recordsMemo = new Map();
-  const recordsOf = (holder, step) => {
-    if (!recordsMemo.has(holder.id)) {
-      try {
-        const text = readFileSync(join(root, holder.path), 'utf8');
-        const document = parseDocument(text);
-        const firstLine = text.slice(0, text.length - document.body.length).split(/\r\n|\n|\r/).length - 1;
-        recordsMemo.set(holder.id, new Map(parseSteps(document.body, { owner: holder.code, path: holder.path, firstLine }).steps.map((found) => [found.code, found.records])));
-      } catch {
-        recordsMemo.set(holder.id, new Map());
+  // The documents of the workspace are read once for the tree: out of one reading of each requirement suite come the title of every entry — by the path of its document and its code —, the frontmatter of every entry — by its requirement and its code —, and the records of every step — the time, the operator, the conclusion and the text of each.
+  const titles = new Map();
+  const frontmatters = new Map();
+  const recorded = new Map();
+  let directories = [];
+  try {
+    directories = readdirSync(paths.backlogs, { withFileTypes: true }).filter((found) => found.isDirectory() && kindOfCode(found.name) === 'req').map((found) => found.name);
+  } catch {
+    directories = [];
+  }
+  for (const name of directories) {
+    const suite = scanSuite(join(paths.backlogs, name));
+    const take = (entry, requirement) => {
+      if (entry.path) titles.set(`${storePath(root, entry.path)}|${entry.code}`, entry.data?.title ?? entry.title ?? entry.description ?? null);
+      frontmatters.set(`${requirement}|${entry.code}`, entry.data ?? null);
+    };
+    take({ ...suite, data: suite.data, title: suite.title }, name);
+    const stepsOf = (holder) => {
+      for (const step of holder.steps) {
+        take(step, name);
+        recorded.set(`${name}|${holder.code}|${step.code}`, step.records ?? []);
+      }
+    };
+    for (const feature of suite.features) {
+      take(feature, name);
+      for (const task of feature.tasks) {
+        take(task, name);
+        stepsOf(task);
       }
     }
-    return recordsMemo.get(holder.id).get(step.code) ?? [];
-  };
-  const workspace = ctx.workspace;
-  // The frontmatter of a document is read once: the steps of a task or of a Hotfix entry share the document of the entry that holds them.
-  const documents = new Map();
-  const propertiesOf = (item) => {
-    const file = documentPathOf(workspace, item);
-    if (documents.has(file)) return documents.get(file);
-    let data;
-    try {
-      data = frontmatterOf(workspace, item);
-    } catch {
-      data = null;
+    for (const entry of suite.hotfixes) {
+      take(entry, name);
+      stepsOf(entry);
     }
-    documents.set(file, data);
-    return data;
-  };
+  }
+  const recordsOf = (holder, step) => recorded.get(`${holder.req_code}|${holder.code}|${step.code}`) ?? [];
+  const propertiesOf = (item) => frontmatters.get(`${item.req_code}|${item.code}`) ?? null;
+  const workspace = ctx.workspace;
   const changedOf = (item, data) => (data !== null && data.review === 'confirmed' && data.reviewed_by === 'user' ? drift(documentPathOf(workspace, item)) !== null : false);
   const children = new Map();
   for (const item of listRows(db, 'item')) {
@@ -486,7 +512,7 @@ function nextOf(workspace) {
   const { db, root, paths } = workspace;
   const plans = listBacklogs(db);
   return {
-    next: readyEntries(db, { plans, titles: titlesOf(paths, root) }).map((entry) => ({ code: entry.code, title: entry.title, plan: entry.plan?.name ?? null, estimate: entry.estimate, depends: entry.depends.map((other) => other.code) })),
+    next: readyEntries(db, { plans, titles: titlesOfDocuments(paths, root) }).map((entry) => ({ code: entry.code, title: entry.title, plan: entry.plan?.name ?? null, estimate: entry.estimate, depends: entry.depends.map((other) => other.code) })),
     // A session that is open, with the time it began, the hours since then, who works, where it came from, the session it belongs to and what happened to the entry last; a session open for more than a day is pointed out.
     work: db
       .prepare("SELECT work_log.*, item.code, item.req_code FROM work_log JOIN item ON item.req_code = work_log.req_code AND item.code = work_log.code WHERE work_log.ended_at IS NULL ORDER BY work_log.started_at")
@@ -1282,7 +1308,13 @@ function createBoard(workspace, { openDocument, agentCheck = checkAgent, session
     },
     handle: (req, res) => handle(ctx, req, res),
     /** Tells the pages that are open of a change of the files of the workspace. */
-    notify: () => notify(ctx),
+    notify: () => {
+      // The sync of the board writes the ledger when its content changed, and the watcher tells of that write as of a change: the files are compared with the state after the last sync, and the pages are told only when something else changed.
+      if (ctx.fresh !== undefined && fingerprintOf(ctx.workspace.paths) === ctx.fresh.documents) return;
+      notify(ctx);
+    },
+    /** Keeps the workspace in step as a read of the page does — the board runs it once before it answers the first read. */
+    sync: () => keepInStep(ctx),
     /** How many times the board synced the workspace since it started. */
     syncs: () => ctx.syncs ?? 0,
     /** How many channels of the page are open. */
@@ -1363,6 +1395,8 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
     connections: board.connections,
     /** How many times the board synced the workspace since it started. */
     syncs: board.syncs,
+    /** Keeps the workspace in step as a read of the page does. */
+    sync: board.sync,
     /** Settled once the check of the agent command line ended. */
     agentChecked: board.agentChecked,
     /** States that the agent command line is not available after its handshake failed. */
@@ -1484,14 +1518,20 @@ export async function board({ args = [], cwd, stdout, port, env = process.env, a
       if (error?.code === 'EADDRINUSE') throw new CommandError(text.portTaken(chosen, await freePortFrom(chosen + 1)));
       throw error;
     }
+    // The workspace is kept in step before the first read — the run goes through the board, so that the first read finds the workspace in step and does not sync again —, and what the run found is stated with the address.
+    let lines = [];
+    // A run that fails does not keep the board from starting: the failure is stated, and the first read runs the sync again.
+    try {
+      lines = problemLines(running.sync(), lang);
+    } catch (error) {
+      lines = [error.message];
+    }
     stdout.write(`${text.board}：${running.url}\n${text.workspace}：${root}\n${text.listens(`${BOARD_HOST}:${running.port}`)}\n`);
     if (ignored.length > 0) stdout.write(text.ignored(storePath(root, paths.gitignore), ignored.length));
+    if (lines.length > 0) stdout.write(`${lines.join('\n')}\n`);
     // Whether the agent command line is there: a word once the check ended.
     const agent = await running.agentChecked;
     stdout.write(`${agent.available === true ? text.agentThere(agent) : text.agentMissing(agent)}\n`);
-    // The workspace is kept in step before the first read, and what the run found is stated here.
-    const lines = problemLines(syncWorkspace(workspace), lang);
-    if (lines.length > 0) stdout.write(`${lines.join('\n')}\n`);
     await new Promise((resolve) => {
       const stop = () => {
         for (const signal of STOP_SIGNALS) process.off(signal, stop);
