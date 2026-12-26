@@ -261,3 +261,16 @@ test('数据目录：sync makes a store that is missing, with the language of th
     db.close();
   }
 });
+
+test('进度概要：the progress summary the sync writes into a Plan states its headings and its words in the working language of the workspace — English in a workspace that works in English', { skip: NEEDS_SQLITE }, async (t) => {
+  const made = makeWorkspace();
+  t.after(() => made.remove());
+  assert.equal((await call(made.root, ['init', '--lang', 'en-US'])).code, 0);
+  assert.equal((await call(made.root, ['req', 'create', '--slug', 'demo', '--title', 'Demo'])).code, 0);
+  assert.equal((await call(made.root, ['ft', 'create', '--req', 'REQ001', '--slug', 'demo', '--title', 'Demo feature'])).code, 0);
+  const plan = readFileSync(join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), 'utf8');
+  const table = plan.slice(plan.indexOf('<!-- backlogs:progress:start -->'), plan.indexOf('<!-- backlogs:progress:end -->'));
+  // The headings and every word of the table are English: no Chinese stands in a workspace that works in English.
+  assert.match(table, /\| Type \| Code \| Title \| Status \| Review \| Summary \|/);
+  assert.equal(/\p{Script=Han}/u.test(table), false, table);
+});
