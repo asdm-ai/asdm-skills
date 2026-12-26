@@ -3532,9 +3532,23 @@ input[type='checkbox'] {
   color: var(--blocked);
 }
 
-/* ---- The recorded results of a step, below its line: one line for each, in the order of its time */
-.records {
+/* ---- The recorded results of a step: above the document of its entry when the document is opened for the step, one line for each in the order of its time. The list of a requirement shows the title of a step alone */
+.step-records {
+  margin: 0 0 12px;
+  padding: 8px 12px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.step-records-title {
   margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.records {
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -3544,7 +3558,7 @@ input[type='checkbox'] {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 8px;
-  margin: 2px 0 2px 22px;
+  margin: 2px 0;
   padding: 2px 8px;
   border-left: 2px solid var(--border);
   color: var(--text-2);

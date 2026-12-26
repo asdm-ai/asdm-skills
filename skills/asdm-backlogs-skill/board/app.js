@@ -1161,7 +1161,6 @@ function row(entry, level, children = []) {
     // A title too long for the line is cut off with an ellipsis; its whole text is the tip of the title.
     h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), level === 'step' ? null : reviewMark(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')), stats, open),
     // The recorded results of a step stand below its line, one after the other in the order of their time.
-    level === 'step' && entry.records?.length > 0 ? recordsOf(entry) : null,
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
 }
@@ -1188,9 +1187,11 @@ function passedWord(conclusion) {
 }
 
 /**
- * The recorded results of a step as they were written under it, one line
- * for each in the order of its time: when, by whom — an agent, a person or
- * the tool that captured it —, with what conclusion and what was written.
+ * The recorded results of a step as they were written under it — above the
+ * document of the entry that holds the step when it is opened for the step —,
+ * one line for each in the order of its time: when, by whom — an agent, a
+ * person or the tool that captured it —, with what conclusion and what was
+ * written.
  * The record the tool captured also states its assertions, its evidence,
  * its commit and whether the working tree was clean; a record in any other
  * form is shown as it was written.
@@ -2380,8 +2381,40 @@ function documentPane() {
       ),
     ),
     properties ? propertiesPanel(properties) : null,
+    stepRecords(doc.code),
     article,
   );
+}
+
+/**
+ * The recorded results of a step, above the document of the entry that
+ * holds it, when that document is opened for the step: the list of a
+ * requirement shows the title of a step alone — the results are read where
+ * the step is.
+ */
+function stepRecords(code) {
+  // The document is opened for a step in one of two ways: from the tree of the reading view, which names the step; or from the list of the requirement, which opens the document of the entry that holds the step at the line of the step.
+  const step = stepOf(selected(), code) ?? stepAtLine(selected(), code, state.doc?.line);
+  if (!step || !step.records || step.records.length === 0) return null;
+  return h('section', { class: 'step-records', 'data-testid': 'step-records', 'data-step': step.code }, h('h3', { class: 'step-records-title' }, t('recordsTitle', { code: step.code })), recordsOf(step));
+}
+
+/** The step a code names in a requirement — under a task or under a Hotfix entry —, or `null` when it names no step of it. */
+function stepOf(requirement, code) {
+  if (!requirement || !code) return null;
+  return holdersOf(requirement).flatMap((holder) => holder.steps ?? []).find((step) => step.code === code) ?? null;
+}
+
+/** The step that lies at a line of the document of the entry a code names — a task or a Hotfix entry —, or `null`: the document was opened at that line for the step. */
+function stepAtLine(requirement, code, line) {
+  if (!requirement || !code || line === undefined || line === null) return null;
+  const holder = holdersOf(requirement).find((entry) => entry.code === code);
+  return holder ? (holder.steps ?? []).find((step) => step.line === line) ?? null : null;
+}
+
+/** The entries of a requirement that hold steps: its tasks and its Hotfix entries. */
+function holdersOf(requirement) {
+  return [...requirement.features.flatMap((feature) => feature.tasks), ...(requirement.hotfixes ?? [])];
 }
 
 /**

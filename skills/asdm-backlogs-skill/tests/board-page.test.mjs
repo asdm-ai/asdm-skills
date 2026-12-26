@@ -865,13 +865,15 @@ test('页面：a row is one line — what the tracking holds about the entry and
     foldButton: () => null,
     stepState: () => null,
     statusLabel: () => ({ tag: 'span', attrs: { class: 'status' }, children: ['status'] }),
-    // The mark of the review is the one of the page; the recorded results of a step are drawn by their own function, tried apart.
+    // The mark of the review is the one of the page.
     reviewMark: vm.runInNewContext(`(${partOf('function reviewMark(entry) {', '}')})`, { h: fakeH, t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`, wordOf: (key, code) => code, svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }) }),
-    recordsOf: (step) => ({ tag: 'ol', attrs: { 'data-testid': 'records' }, children: [] }),
     trackingOf: (entry) => (entry.code.startsWith('STEP') ? [] : [{ tag: 'span', attrs: { 'data-testid': 'wait-for' }, children: ['waitFor:FT05'] }]),
     showDocument: () => {},
   };
   const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = []) {', '}')})`, context);
+  // The row of a step states its line alone, whatever results were recorded under it in its document.
+  const stepRow = row({ code: 'STEP6.1.1', title: '建页', path: '.asdm/REQ001/FT06/TASK6.1-build.md', status: 'todo', records: [{ raw: '2026-12-26 18:33+08:00 · agent · 通过 · 输出 0' }] }, 'step', []);
+  assert.equal(allOf(stepRow).some((element) => element.attrs?.['data-testid'] === 'records'), false);
   const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', []);
   const [foldSpace, status, code, title, stats] = feature.children[0].children;
   assert.equal(foldSpace.attrs.class, 'fold-space');
@@ -950,7 +952,7 @@ test('页面：the tree at the left of the document shows the entries or the fil
 
 test('页面：the document stands alone — the list of the files beside it is gone, and so is the list of the files under a row', () => {
   assert.doesNotMatch(source, /browser-split|is-browsing|fileList\(|file-list/);
-  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc: { path: 'a.md', kind: 'markdown', text: '' } }, shownText: vm.runInNewContext(`(${partOf('function shownText(doc) {', '}')})`, {}), renderMarkdown: () => ({ tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'ft', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
+  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc: { path: 'a.md', kind: 'markdown', text: '' } }, stepRecords: () => null, shownText: vm.runInNewContext(`(${partOf('function shownText(doc) {', '}')})`, {}), renderMarkdown: () => ({ tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'ft', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
   assert.deepEqual(pane.children.map((child) => child.tag), ['header', 'article']);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   assert.doesNotMatch(style, /browser-split|is-browsing|\.file-list/);
@@ -1791,7 +1793,7 @@ test('页面：a document is shown without its frontmatter — for an entry the 
   // The pane renders the text without the frontmatter and keeps the number of lines it took.
   const doc = { path: 'a.md', kind: 'markdown', text: file, code: 'TASK1.1' };
   let rendered = null;
-  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc, properties: new Map() }, shownText, renderMarkdown: (text) => (rendered = text, { tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'task', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
+  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc, properties: new Map() }, stepRecords: () => null, shownText, renderMarkdown: (text) => (rendered = text, { tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'task', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
   assert.equal(pane.children.length, 2);
   assert.equal(rendered.startsWith('---'), false);
   assert.equal(doc.offset, 5);
@@ -1826,7 +1828,7 @@ test('页面：a document whose text is still on its way takes the room of its p
   const shownText = vm.runInNewContext(`(${partOf('function shownText(doc) {', '}')})`, {});
   const paneOf = (doc, docRoom) => {
     let rendered = null;
-    const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc, docRoom, properties: new Map() }, shownText, renderMarkdown: (text) => (rendered = text, { tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'task', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
+    const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc, docRoom, properties: new Map() }, stepRecords: () => null, shownText, renderMarkdown: (text) => (rendered = text, { tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'task', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
     return { cls: pane.attrs.class, rendered };
   };
   assert.equal(paneOf({ path: 'a.md', kind: 'markdown', code: 'TASK1.1' }, 2400).cls, 'doc-pane is-loading');
@@ -1856,4 +1858,24 @@ test('页面：the list of a requirement never grows wider than the page — a l
   assert.match(style, /\.item-row \.row-stats \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*flex-wrap: wrap;/);
   // The button that opens the document of a row for the keyboard is placed absolutely: it lies in its row, so that it is scrolled and clipped with the list, and does not stretch the page beyond its viewport.
   assert.match(style, /^\.item-row \{\n  position: relative;/m);
+});
+
+test('页面：the recorded results of a step stand above the document of the entry that holds the step once it is opened for the step — a step without results, an entry that is no step and a code the requirement does not hold state none', () => {
+  const page = pageOf('zh-CN');
+  const records = [{ raw: '2026-12-26 18:33+08:00 · agent · 通过 · 按验证动作依次得到 0、1、0' }];
+  const step = { code: 'STEP1.1.1', status: 'todo', path: '.asdm/REQ001/FT01/TASK1.1-build-page.md', line: 19, records };
+  const requirement = { code: 'REQ001', features: [{ code: 'FT01', tasks: [{ code: 'TASK1.1', steps: [step] }] }], hotfixes: [] };
+  // Above the document opened for the step, the results of the step are stated; a step without results, an entry that is no step, and a code the requirement does not hold state none.
+  const context = { ...page, state: {}, selected: () => requirement, recordsOf: (entry) => ({ tag: 'ol', attrs: { 'data-records-of': entry.code }, children: [] }) };
+  Object.assign(context, vm.runInNewContext(`(() => { ${partOf('function holdersOf(requirement) {', '}')}\n${partOf('function stepOf(requirement, code) {', '}')}\n${partOf('function stepAtLine(requirement, code, line) {', '}')}\nreturn { stepOf, stepAtLine, holdersOf }; })()`, {}));
+  const stepRecords = vm.runInNewContext(`(${partOf('function stepRecords(code) {', '}')})`, context);
+  const section = stepRecords('STEP1.1.1');
+  assert.deepEqual([section.tag, section.attrs['data-testid'], section.children[0].tag, textOf(section.children[0]), section.children[1].attrs['data-records-of']], ['section', 'step-records', 'h3', 'STEP1.1.1 的实测记录', 'STEP1.1.1']);
+  // Opened from the list of the requirement, the document of the task is opened at the line of the step: the results of the step at that line are stated.
+  const atLine = vm.runInNewContext(`(${partOf('function stepRecords(code) {', '}')})`, { ...context, state: { doc: { line: 19 } } });
+  assert.equal(atLine('TASK1.1')?.attrs['data-testid'], 'step-records');
+  assert.equal(vm.runInNewContext(`(${partOf('function stepRecords(code) {', '}')})`, { ...context, state: { doc: { line: 1 } } })('TASK1.1'), null);
+  assert.equal(stepRecords('TASK1.1'), null);
+  assert.equal(stepRecords('STEP9.9.9'), null);
+  assert.equal(vm.runInNewContext(`(${partOf('function stepRecords(code) {', '}')})`, { ...context, selected: () => ({ ...requirement, features: [{ code: 'FT01', tasks: [{ code: 'TASK1.1', steps: [{ code: 'STEP1.1.1', records: [] }] }] }] }) })('STEP1.1.1'), null);
 });
