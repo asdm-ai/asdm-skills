@@ -3423,3 +3423,198 @@ input[type='checkbox'] {
 .diff-item.is-refused {
   color: var(--failure);
 }
+
+/* ---- The properties of an entry: above its document in the reading view, what the frontmatter states and what the service reads from it */
+.properties {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.properties.is-changed {
+  border-color: var(--blocked);
+}
+
+.properties.is-failed {
+  color: var(--failure);
+}
+
+.properties-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.properties-head .code {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--text-2);
+}
+
+.properties-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+}
+
+.property-name {
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.property-value {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.property-value.is-warning {
+  color: var(--blocked);
+  font-weight: 600;
+}
+
+.hours-group {
+  display: inline-flex;
+  gap: 6px;
+  margin-right: 12px;
+  white-space: nowrap;
+}
+
+.hours-pair {
+  color: var(--text-2);
+}
+
+.properties-children {
+  margin: 6px 0 0;
+  color: var(--text-2);
+}
+
+/* ---- The mark of the review on the line of an entry: confirmed with a tick, a draft or a pending review with a letter, and a warning when the document changed after the review passed */
+.review-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-2);
+}
+
+.review-mark.is-confirmed {
+  color: var(--done);
+}
+
+.review-mark.is-pending .review-dot,
+.review-mark.is-draft .review-dot {
+  display: inline-block;
+  min-width: 14px;
+  padding: 0 3px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+}
+
+.review-mark .review-warning {
+  color: var(--blocked);
+}
+
+/* ---- The recorded results of a step, below its line: one line for each, in the order of its time */
+.records {
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 2px 0 2px 22px;
+  padding: 2px 8px;
+  border-left: 2px solid var(--border);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.record.is-raw {
+  border-left-style: dotted;
+}
+
+.record-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.record-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.record-conclusion.is-passed {
+  color: var(--done);
+}
+
+.record-captured {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.record-commit {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.record-dirty {
+  color: var(--blocked);
+}
+
+/* ---- How an entry in progress is being worked on: active moves, working and stale stand still */
+.activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--doing);
+}
+
+.activity.is-working {
+  color: var(--text-2);
+}
+
+.activity.is-stale {
+  color: var(--blocked);
+}
+
+.activity .activity-icon {
+  display: inline-flex;
+}
+
+.activity.is-active .activity-icon > svg {
+  animation: activity-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes activity-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+/* A user who asks for less motion gets the same information without the movement: the active entry is highlighted and stands still. */
+@media (prefers-reduced-motion: reduce) {
+  .activity.is-active .activity-icon > svg {
+    animation: none;
+  }
+
+  .activity.is-active {
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--doing-soft);
+  }
+}

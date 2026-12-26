@@ -564,13 +564,19 @@ test('页面：the line of a row states, in the style of the statistics of tasks
     ICONS: new Proxy({}, { get: (_, name) => name }),
     hoursText: (hours) => String(Math.round(hours * 10) / 10),
     durationText: (hours) => (hours >= 1 ? `${Math.round(hours * 10) / 10}h` : `${Math.round(hours * 60)}min`),
-    workTimer: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'work-timer', 'data-started': entry.workStartedAt }, children: [] }),
     readyMark: (entry) => ({ tag: 'span', attrs: { 'data-testid': 'ready-mark', 'data-code': entry.code }, children: [] }),
+    // The mark of the activity is the one of the page, with what it reads from the sessions and the texts of the page held still.
+    HOUR_MS: 60 * 60 * 1000,
+    sessionMarks: () => new Map(),
+    stageWord: (stage) => stage,
+    momentText: (iso) => iso ?? '',
+    wordOf: (key, code) => code,
     copyHandover: (entry) => copied.push(entry.code),
     actionsOf: () => [],
     toggleIn: (set, key) => (set.has(key) ? set.delete(key) : set.add(key)),
     render: () => {},
   };
+  context.activityMark = vm.runInNewContext(`(${partOf('function activityMark(entry) {', '}')})`, context);
   context.statButton = vm.runInNewContext(`(${partOf('function statButton(attributes, name, ...text) {', '}')})`, context);
   const trackingOf = vm.runInNewContext(`(${partOf('function trackingOf(entry, level) {', '}')})`, context);
   // What comes out of the other realm is compared as plain data.
@@ -595,9 +601,11 @@ test('页面：the line of a row states, in the style of the statistics of tasks
   assert.deepEqual(of(waiting), [['wait-for', 'waitFor:TASK1.1', 'false']]);
   state.waitOpen.add('TASK2.1');
   assert.deepEqual(of(waiting), [['wait-for', 'waitFor:TASK1.1 ← STEP1.1.1', 'true']]);
-  // A work session that is open is stated with the time it began, and the files are counted in words; their number leads to the reading view.
-  assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, workStartedAt: '2026-12-20T01:00:00.000Z', fileCount: 2 }), [
-    ['work-timer', '', '2026-12-20T01:00:00.000Z'],
+  // A work session that is open is stated with the activity of the entry — the word of the state and the time the session began —, and the files are counted in words; their number leads to the reading view.
+  // An entry in progress offers its handover as well, as an entry that can be started does.
+  assert.deepEqual(of({ code: 'TASK1.1', estimate: 0, worked: 0, activity: { activity: 'working', startedAt: '2026-12-20T01:00:00.000Z', lastActivityAt: '2026-12-20T01:30:00.000Z', actor: 'human', running: false }, fileCount: 2 }), [
+    ['activity', 'activity.working:activityActor:human', null],
+    ['copy-handover', 'copyHandover:', null],
     ['file-count', 'files:2', null],
   ]);
   // An entry with usage states its tokens with the two ways of counting the hours of an agent, each named — the work sessions and the model calls —; the description states how much of the input came from the cache and how much of the output was reasoning. The time worked stands alone only when there is no usage.
@@ -854,6 +862,9 @@ test('页面：a row is one line — what the tracking holds about the entry and
     foldButton: () => null,
     stepState: () => null,
     statusLabel: () => ({ tag: 'span', attrs: { class: 'status' }, children: ['status'] }),
+    // The mark of the review is the one of the page; the recorded results of a step are drawn by their own function, tried apart.
+    reviewMark: vm.runInNewContext(`(${partOf('function reviewMark(entry) {', '}')})`, { h: fakeH, t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`, wordOf: (key, code) => code, svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }) }),
+    recordsOf: (step) => ({ tag: 'ol', attrs: { 'data-testid': 'records' }, children: [] }),
     trackingOf: (entry) => (entry.code.startsWith('STEP') ? [] : [{ tag: 'span', attrs: { 'data-testid': 'wait-for' }, children: ['waitFor:FT05'] }]),
     showDocument: () => {},
   };
@@ -861,6 +872,8 @@ test('页面：a row is one line — what the tracking holds about the entry and
   const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', []);
   const [foldSpace, status, code, title, stats] = feature.children[0].children;
   assert.equal(foldSpace.attrs.class, 'fold-space');
+  // The mark of the review stands beside the status when the document states a review; this entry states none, so its line goes on with its code.
+  assert.equal(feature.children[0].children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
   assert.deepEqual([status.attrs.class, textOf(code), title.attrs.title, textOf(title)], ['status', 'FT06', '中心工作区的工具集、配置脱敏与命令', '中心工作区的工具集、配置脱敏与命令']);
   assert.equal(stats.attrs['data-testid'], 'row-stats');
   assert.equal(stats.attrs.class, 'progress-text row-stats');
@@ -1228,6 +1241,9 @@ test('页面：the button of the toolbar counts the entries that can be started 
     render: () => calls.push('render'),
     copyHandover: (entry) => calls.push(`copy:${entry.code}`),
     startSelected: () => calls.push('start-selected'),
+    // An entry of the list states its activity as the tree does; no entry of this tree is in progress.
+    entryByCode: () => undefined,
+    activityMark: () => null,
   };
   context.statButton = vm.runInNewContext(`(${partOf('function statButton(attributes, name, ...text) {', '}')})`, context);
   context.toggleNext = vm.runInNewContext(`(${partOf('function toggleNext(code, ticked) {', '}')})`, { ...context, main: { querySelector: () => null } });
@@ -1518,4 +1534,209 @@ test('页面：the type and the size of a file are stated as the service states 
   const sizeText = vm.runInNewContext(`(${partOf('function sizeText(size) {', '}')})`, context);
   assert.deepEqual(['REQ001-Plan-a.md', 'artifacts/FT01/test-report-1.md', 'x/TASK1.1-evidence.txt', 'x/run.log', 'x/a.json', 'x/a.csv', 'x/shot.png', 'x/logo.svg', 'x/archive.zip'].map(fileTypeOf), ['doc', 'report', 'evidence', 'evidence', 'evidence', 'evidence', 'image', 'image', 'other']);
   assert.deepEqual([0, 1023, 1024, 300000, 5 * 1024 * 1024].map(sizeText), ['0 B', '1023 B', '1 KB', '293 KB', '5 MB']);
+});
+
+// ---- The properties of an entry, the mark of its review, the recorded results of a step and the activity of an entry in progress (feature 4G)
+
+/** The texts of the two languages as the page reads them, for the checks that want the words the page really states. */
+const TEXTS = new Map(
+  ['zh-CN', 'en-US'].map((code) => [code, JSON.parse(readFileSync(new URL(`../board/locales/${code}.json`, import.meta.url), 'utf8'))]),
+);
+
+/** The parts of the page that state a text — `message`, `fill`, `lookup` and `t` — bound to the language `lang`, as the page states them. */
+function textsOf(lang) {
+  const context = { tables: TEXTS, state: { lang } };
+  for (const name of ['lookup', 'fill', 'message']) context[name] = vm.runInNewContext(`(${partOf(`function ${name}(`, '}')})`, context);
+  context.t = vm.runInNewContext(`(${statedLine('const t = ')})`, { message: context.message, texts: { tables: TEXTS }, state: { lang } });
+  context.wordOf = vm.runInNewContext(`(${partOf('function wordOf(key, code) {', '}')})`, { texts: { tables: TEXTS }, lookup: context.lookup, state: { lang } });
+  return context;
+}
+
+/** What the functions of the activity, the review and the properties need from the page, with the words of `lang` and no session of the board. */
+function pageOf(lang, extra = {}) {
+  const texts = textsOf(lang);
+  const icons = vm.runInNewContext(`(${stated('const ICONS = ', '};')})`, {});
+  return {
+    h: fakeH,
+    t: texts.t,
+    wordOf: texts.wordOf,
+    lookup: texts.lookup,
+    texts: { tables: TEXTS },
+    svgIcon: (shapes) => ({ icon: Object.keys(icons).find((name) => icons[name] === shapes) ?? 'none' }),
+    ICONS: icons,
+    durationText: (hours) => (hours >= 1 ? `${Math.round(hours * 10) / 10}h` : `${Math.round(hours * 60)}min`),
+    hoursText: (hours) => String(Math.round(hours * 10) / 10),
+    momentText: (iso) => (iso ? `<${iso}>` : ''),
+    HOUR_MS: 60 * 60 * 1000,
+    sessionMarks: () => new Map(),
+    stageWord: (stage) => `stage:${stage}`,
+    statusWord: (status) => status,
+    ...extra,
+  };
+}
+
+/** What a drawn element states for a test id: the element with that test id, and its text. */
+const withTestid = (node, testid) => allOf(node).find((element) => element.attrs?.['data-testid'] === testid);
+
+test('页面：the properties of an entry stand above its document — the status, the review with its time and who passed it, the decision, whether the document changed since, the note, the owner, the assignee and the description — with the words of the language of the page and the codes as they are written', () => {
+  const properties = {
+    code: 'TASK1.1',
+    kind: 'task',
+    title: '建页',
+    path: '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md',
+    frontmatter: { code: 'TASK1.1', title: '建页', owner: 'Lei Xu' },
+    status: 'doing',
+    statusText: '🔶 进行中',
+    review: 'confirmed',
+    reviewedAt: '2026-12-19T10:00:00.000Z',
+    reviewedBy: 'user',
+    decision: 'DECISION1',
+    changed: false,
+    reviewNote: null,
+    owner: 'Lei Xu',
+    assignee: 'agent',
+    summary: '建出登录页。',
+    depends: ['TASK1.2', 'FT02'],
+    relatesTo: [],
+    planned: { start: '2026-12-21', end: '2026-12-23', from: 'entry' },
+    environment: { baseline: { repo: 'asdm-skills', ref: 'main' }, branch: 'feat/login', env: { node: '22.13' }, env_min: null, env_checked_on: null, ports: '5173', test_data: 'temporary', external: null, production: 'none' },
+    hours: { agent: { estimate: 2, actual: 1.5 }, human: { estimate: 0.5, actual: null } },
+    children: { total: 2, done: 1 },
+  };
+  for (const [lang, words] of [
+    ['zh-CN', ['状态', '🔶 进行中', '评审状态', '已确认', '评审通过时间', '<2026-12-19T10:00:00.000Z>', '评审通过者', '用户', '依据的决策', 'DECISION1', '评审通过后被改动', '否', '责任人', 'Lei Xu', '执行方', 'agent', '说明', '建出登录页。', '工时（预估 / 实际）', 'agent 工时预估: 2h实际: 1.5h人工时预估: 30min实际: —', '依赖', 'TASK1.2, FT02', '计划日期', '2026-12-21 – 2026-12-23', '环境信息', 'asdm-skills @ main; feat/login; node 22.13; 5173; 临时目录搭建; 不涉及']],
+    ['en-US', ['Status', '🔶 进行中', 'Review', 'Confirmed', 'Review passed on', '<2026-12-19T10:00:00.000Z>', 'Passed by', 'User', 'Rests on decision', 'DECISION1', 'Changed after the review passed', 'no', 'Owner', 'Lei Xu', 'Assignee', 'Agent', 'Description', '建出登录页。', 'Hours (estimate / actual)', 'Agent hoursestimate: 2hactual: 1.5hHuman hoursestimate: 30minactual: —', 'Depends on', 'TASK1.2, FT02', 'Planned', '2026-12-21 – 2026-12-23', 'Environment', 'asdm-skills @ main; feat/login; node 22.13; 5173; Temporary directory; None']],
+  ]) {
+    const panel = vm.runInNewContext(`(${partOf('function propertiesPanel(properties) {', '}')})`, pageOf(lang))(properties);
+    assert.equal(panel.attrs['data-testid'], 'properties');
+    assert.equal(panel.attrs['data-code'], 'TASK1.1');
+    // Every property is a pair of a name and its value; the order of the names is the order of the panel.
+    const pairs = panel.children[1].children;
+    const rows = pairs.filter((_, index) => index % 2 === 0).map((name, index) => [textOf(name), textOf(pairs[index * 2 + 1])]);
+    assert.deepEqual(rows.map(([name]) => name), words.filter((_, index) => index % 2 === 0), lang);
+    assert.deepEqual(rows.map(([, value]) => value), words.filter((_, index) => index % 2 === 1), lang);
+    // Below the properties: how many of the entries below this one are completed.
+    assert.equal(textOf(panel.children.at(-1)), lang === 'zh-CN' ? '下级条目：已完成 1 / 2' : 'Entries below: 1 of 2 completed');
+    // The word of a reviewer the texts have no word for is the code as it is written.
+    const other = { ...properties, reviewedBy: 'tool', assignee: 'both', reviewNote: '第二条', environment: { baseline: null, branch: null, env: null, ports: null, test_data: null, external: null, production: 'write' } };
+    const rowsOf = (drawn) => { const list = drawn.children[1].children; return list.filter((_, index) => index % 2 === 0).map((name, index) => [textOf(name), textOf(list[index * 2 + 1])]); };
+    const noted = rowsOf(vm.runInNewContext(`(${partOf('function propertiesPanel(properties) {', '}')})`, pageOf(lang))(other));
+    assert.deepEqual([noted.find(([name]) => name === words[6])?.[1], noted.find(([name]) => name === words[14])?.[1], noted.find(([name]) => name === words[24])?.[1]], ['tool', lang === 'zh-CN' ? '人与 agent' : 'User and agent', lang === 'zh-CN' ? '会改动' : 'Writes']);
+    assert.ok(noted.some(([name, value]) => value === '第二条'));
+  }
+});
+
+test('页面：the properties state the four hours — the estimate and the actual time of an agent and of a person — each when it is known, and nothing of what the document does not state', () => {
+  const propertiesPanel = vm.runInNewContext(`(${partOf('function propertiesPanel(properties) {', '}')})`, pageOf('zh-CN'));
+  const panel = propertiesPanel({ code: 'TASK1.1', kind: 'task', status: 'todo', review: 'draft', hours: { agent: { estimate: 2, actual: 1.5 }, human: { estimate: 0.5, actual: null } }, depends: [], planned: { start: null, end: null }, environment: {}, children: { total: 0, done: 0 } });
+  const [agent, human] = ['hours-agent', 'hours-human'].map((testid) => textOf(withTestid(panel, testid)));
+  assert.deepEqual([agent, human], ['agent 工时预估: 2h实际: 1.5h', '人工时预估: 30min实际: —']);
+  const names = panel.children[1].children.filter((_, index) => index % 2 === 0).map(textOf);
+  // A draft was passed by nobody, rests on no decision and changed after no review; a task with no dependency, period or environment states none of them.
+  for (const absent of ['评审通过时间', '评审通过者', '依据的决策', '评审通过后被改动', '评审意见', '依赖', '计划日期', '环境信息']) assert.equal(names.includes(absent), false, absent);
+  // The properties that cannot be read say so, and nothing more.
+  const failed = propertiesPanel({ code: 'TASK1.1', error: 'HTTP 500' });
+  assert.deepEqual([failed.attrs['data-testid'], failed.attrs.class, textOf(failed)], ['properties', 'properties is-failed', '没有完成：HTTP 500']);
+});
+
+test('页面：the line of an entry carries the mark of its review — a tick for a confirmed document, a letter for a draft or a pending one — and a warning beside it when the document changed after the review passed', () => {
+  const reviewMark = vm.runInNewContext(`(${partOf('function reviewMark(entry) {', '}')})`, pageOf('zh-CN'));
+  assert.equal(reviewMark({ code: 'TASK1.1', review: null }), null);
+  const confirmed = reviewMark({ code: 'TASK1.1', review: 'confirmed', changed: false });
+  assert.deepEqual([confirmed.attrs['data-testid'], confirmed.attrs['data-review'], confirmed.attrs['data-changed'], confirmed.attrs.class, confirmed.attrs.title, confirmed.children[0].icon, confirmed.children.length], ['review-mark', 'confirmed', 'false', 'review-mark is-confirmed', '已确认', 'check', 1]);
+  const changed = reviewMark({ code: 'TASK1.1', review: 'confirmed', changed: true });
+  assert.deepEqual([changed.attrs.class, changed.attrs['data-changed'], changed.attrs['aria-label'], textOf(changed.children[0]), changed.children[1].children[0].icon], ['review-mark is-confirmed is-changed', 'true', '已确认 — 评审通过后被改动', '', 'warning']);
+  for (const [review, letter] of [['draft', '草'], ['pending', '评']]) {
+    const mark = reviewMark({ code: 'TASK1.1', review, changed: false });
+    assert.deepEqual([mark.attrs.class, mark.attrs['data-review'], textOf(mark), mark.attrs.title], [`review-mark is-${review}`, review, letter, review === 'draft' ? '草稿' : '待评审']);
+  }
+  const english = vm.runInNewContext(`(${partOf('function reviewMark(entry) {', '}')})`, pageOf('en-US'))({ code: 'TASK1.1', review: 'pending', changed: true });
+  assert.deepEqual([textOf(english.children[0]), english.attrs['aria-label']], ['R', 'Pending review — changed after the review passed']);
+});
+
+test('页面：the recorded results of a step stand below its line one after the other in the order of their time; the one the tool captured states its assertions, its evidence, its commit and the state of the working tree, and one of any other form is stated as it was written', () => {
+  const recordsOf = vm.runInNewContext(`(${partOf('function recordsOf(step) {', '}')})`, { ...pageOf('zh-CN'), passedWord: vm.runInNewContext(`(${partOf('function passedWord(conclusion) {', '}')})`, { texts: { tables: TEXTS }, lookup: textsOf('zh-CN').lookup }) });
+  const records = [
+    { raw: '2026-12-25 10:30+08:00 · agent · 通过 · 按上面的命令执行，输出 `1`', time: '2026-12-25 10:30+08:00', operator: 'agent', conclusion: '通过', text: '按上面的命令执行，输出 `1`' },
+    { raw: '2026-12-25 11:20+08:00 · tool · 通过 · 断言 2/2；证据 TASK1.1-verify.log；提交 0f825b2；工作区 干净', time: '2026-12-25 11:20+08:00', operator: 'tool', conclusion: '通过', text: '断言 2/2；证据 TASK1.1-verify.log；提交 0f825b2；工作区 干净', passed: 2, total: 2, evidence: 'TASK1.1-verify.log', commit: '0f825b2', clean: true },
+    { raw: '随手记了一句' },
+  ];
+  // The results come as the document holds them — in the order in which they were written.
+  const list = recordsOf({ code: 'STEP1.1.1', records });
+  assert.deepEqual([list.tag, list.attrs['data-testid'], list.attrs['data-records-of'], list.attrs['aria-label']], ['ol', 'records', 'STEP1.1.1', 'STEP1.1.1 的实测记录']);
+  assert.deepEqual(list.children.map((item) => [item.attrs['data-testid'], item.attrs['data-operator'], item.attrs.class, textOf(withTestid(item, 'record-captured') ?? { children: [] })]), [
+    ['record', 'agent', 'record', ''],
+    ['record', 'tool', 'record', '断言 2/2TASK1.1-verify.log0f825b2工作区干净'],
+    ['record', 'text', 'record is-raw', ''],
+  ]);
+  assert.deepEqual(textOf(list.children[1]), ['2026-12-25 11:20+08:00', '工具', '通过', '断言 2/2；证据 TASK1.1-verify.log；提交 0f825b2；工作区 干净', '断言 2/2', 'TASK1.1-verify.log', '0f825b2', '工作区干净'].join(''));
+  // A conclusion that is not a pass is told apart by its look; a record in any other form is kept as it was written.
+  assert.deepEqual([allOf(list.children[1]).find((element) => element.attrs?.class === 'record-conclusion is-passed') !== undefined, textOf(list.children[2])], [true, '随手记了一句']);
+  const failed = recordsOf({ code: 'STEP1.1.1', records: [{ raw: '2026-12-25 09:00+08:00 · user · 未通过 · 还差一步', time: '2026-12-25 09:00+08:00', operator: 'user', conclusion: '未通过', text: '还差一步' }] });
+  assert.deepEqual([textOf(failed.children[0]), allOf(failed.children[0]).find((element) => element.attrs?.class === 'record-conclusion is-other') !== undefined], ['2026-12-25 09:00+08:00人未通过还差一步', true]);
+  // A dirty working tree is pointed out.
+  const dirty = recordsOf({ code: 'STEP1.1.1', records: [{ ...records[1], clean: false, passed: 1 }] });
+  assert.ok(allOf(dirty).some((element) => element.attrs?.class === 'record-dirty' && textOf(element) === '工作区有未提交的改动'));
+});
+
+test('页面：an entry in progress states how it is being worked on — active with a moving icon, the stage of the session and the time used; working with a still mark, the time used and who works; stale with a warning and the moment of the last activity; an entry with no work session states nothing', () => {
+  const mark = (entry, lang = 'zh-CN', marks = new Map()) => vm.runInNewContext(`(${partOf('function activityMark(entry) {', '}')})`, pageOf(lang, { sessionMarks: () => marks }))(entry);
+  assert.equal(mark({ code: 'TASK1.1', activity: { activity: 'idle', startedAt: null, lastActivityAt: null, actor: null, running: false } }), null);
+  assert.equal(mark({ code: 'TASK1.1' }), null);
+  const startedAt = '2026-12-20T01:00:00.000Z';
+  // Active by a command: the word of the state and the time used since the session began; no stage, for no session of the board runs.
+  const active = mark({ code: 'TASK1.1', activity: { activity: 'active', startedAt, lastActivityAt: startedAt, actor: 'human', running: false } });
+  assert.deepEqual([active.attrs['data-testid'], active.attrs['data-activity'], active.attrs.class, textOf(active), active.children[0].children[0].icon, withTestid(active, 'work-timer').attrs['data-started']], ['activity', 'active', 'activity is-active', '活跃', 'activity', startedAt]);
+  // Every icon the mark draws is one the page has.
+  for (const state of ['active', 'working', 'stale']) assert.equal(typeof allOf(mark({ code: 'TASK1.1', activity: { activity: state, startedAt, lastActivityAt: startedAt, actor: 'human', running: false } })).find((element) => element.attrs?.class === 'activity-icon')?.children[0].icon, 'string', state);
+  // Active by a session of the board that executes the entry: the stage of the session is stated as well.
+  const running = mark({ code: 'TASK1.1', activity: { activity: 'active', startedAt, lastActivityAt: startedAt, actor: 'agent', running: true } }, 'zh-CN', new Map([['TASK1.1', { locked: true, stage: 'executing', sessionId: 's-1' }]]));
+  assert.deepEqual([running.attrs.class, textOf(running), running.attrs['aria-label']], ['activity is-active is-running', '活跃stage:executing', '活跃 — stage:executing']);
+  // Working: a still mark, the time used and who works.
+  const working = mark({ code: 'TASK1.1', activity: { activity: 'working', startedAt, lastActivityAt: '2026-12-20T01:30:00.000Z', actor: 'human', running: false } });
+  assert.deepEqual([working.attrs.class, textOf(working), working.children[0].children[0].icon, withTestid(working, 'work-timer').attrs['data-started'], allOf(working).some((element) => element.attrs?.['data-testid'] === 'last-activity'), allOf(working).find((element) => element.attrs?.class === 'activity-actor')?.attrs['data-actor']], ['activity is-working', '进行中人', 'clock', startedAt, false, 'human']);
+  // Stale: a warning with the moment of the last activity, and who works; no timer, for nothing goes on.
+  const stale = mark({ code: 'TASK1.1', activity: { activity: 'stale', startedAt, lastActivityAt: '2026-12-20T01:30:00.000Z', actor: 'agent', running: false } });
+  assert.deepEqual([stale.attrs.class, textOf(stale), stale.children[0].children[0].icon, withTestid(stale, 'last-activity').attrs['data-at'], withTestid(stale, 'work-timer')], ['activity is-stale', '可能已停止上次活动 <2026-12-20T01:30:00.000Z>agent', 'warning', '2026-12-20T01:30:00.000Z', undefined]);
+  const english = mark({ code: 'TASK1.1', activity: { activity: 'stale', startedAt, lastActivityAt: '2026-12-20T01:30:00.000Z', actor: 'human', running: false } }, 'en-US');
+  assert.equal(textOf(english), 'Stale?last activity <2026-12-20T01:30:00.000Z>user'.replace('Stale?', TEXTS.get('en-US').activity.stale));
+});
+
+test('页面：what the channel tells of the activity of the entries is taken as it comes — the entries it names state their activity, every other entry of the tree is idle — and the tree is drawn again at once', () => {
+  const drawn = [];
+  const task = { code: 'TASK1.1', activity: { activity: 'idle' } };
+  const other = { code: 'TASK1.2', activity: { activity: 'working', startedAt: '2026-12-20T01:00:00.000Z' } };
+  const hotfix = { code: 'HOTFIX1', steps: [{ code: 'HOTFIX1.1', activity: { activity: 'active' } }] };
+  const state = { tree: { requirements: [{ code: 'REQ001', features: [{ code: 'FT01', tasks: [task, other] }], hotfixes: [hotfix] }] }, scrollMode: 'auto' };
+  const applyActivity = vm.runInNewContext(`(${partOf('function applyActivity(entries) {', '}')})`, { state, render: () => drawn.push(Date.now()) });
+  applyActivity([{ code: 'TASK1.1', activity: 'active', startedAt: '2026-12-26T10:00:00.000Z', lastActivityAt: '2026-12-26T10:00:00.000Z', actor: 'agent', running: true }]);
+  assert.deepEqual(plain([task.activity.activity, other.activity, hotfix.activity.activity, hotfix.steps[0].activity.activity, state.scrollMode, drawn.length]), ['active', { activity: 'idle', lastActivityAt: null, startedAt: null, actor: null, running: false }, 'idle', 'idle', 'keep', 1]);
+  // The channel that tells of nothing in progress leaves every entry idle.
+  applyActivity([]);
+  assert.equal(task.activity.activity, 'idle');
+  assert.equal(drawn.length, 2);
+  // What the channel carries is read from its data line.
+  const dataOf = vm.runInNewContext(`(${partOf('function dataOf(message) {', '}')})`, {});
+  assert.deepEqual([dataOf('event: activity\ndata: {"activities":3,"entries":[{"code":"TASK1.1"}]}\n\n'), dataOf('event: change\ndata: not json\n\n'), dataOf('event: ready\n\n')].map(plain), [{ activities: 3, entries: [{ code: 'TASK1.1' }] }, null, null]);
+});
+
+test('页面：the handover of a task that is shown as text names two documents — the overview of its feature and the document of the task —, the overview first', () => {
+  const text = { textContent: '' };
+  const panel = { hidden: true, querySelector: () => text };
+  const handover = '请完成条目 TASK1.1「建页」。\n\n所在的文档（先读概览，再读任务文档）：\n- 概览：.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md（相对工作区根目录）——前置条件、执行规则与已知环境坑都在这里，先读它。\n- 任务文档：.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md（相对工作区根目录）。';
+  vm.runInNewContext(`(${partOf('function showHandover() {', '}')})`, { handoverPanel: () => panel, state: { handover: { code: 'TASK1.1', text: handover } } })();
+  assert.deepEqual([panel.hidden, text.textContent.split('\n').filter((line) => line.startsWith('- '))], [false, ['- 概览：.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md（相对工作区根目录）——前置条件、执行规则与已知环境坑都在这里，先读它。', '- 任务文档：.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md（相对工作区根目录）。']]);
+});
+
+test('页面：the styles of the four states of an entry in progress live in the style sheet alone — the active icon moves, the others stand still — and a user who asks for less motion gets a still highlight', () => {
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.match(style, /\.activity\.is-active \.activity-icon > svg\s*\{\s*animation: activity-pulse/);
+  for (const still of ['.activity.is-working', '.activity.is-stale']) assert.equal(new RegExp(`${still.replace('.', '\\.')}[^{]*\\{[^}]*animation`).test(style), false, still);
+  // The animation is written nowhere but in the style sheet.
+  assert.equal(/animation\s*:/.test(source), false, 'the script of the page writes an animation');
+  assert.equal(/@keyframes activity-pulse/.test(style), true);
+  // Less motion: the icon stands still and the active entry is highlighted instead.
+  const reduced = style.slice(style.indexOf('@media (prefers-reduced-motion: reduce) {', style.indexOf('activity-pulse')));
+  assert.match(reduced.slice(0, 400), /\.activity\.is-active \.activity-icon > svg\s*\{\s*animation: none;/);
+  assert.match(reduced.slice(0, 400), /\.activity\.is-active\s*\{[^}]*background: var\(--doing-soft\)/);
 });

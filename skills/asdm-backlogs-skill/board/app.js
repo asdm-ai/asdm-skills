@@ -66,6 +66,8 @@ const state = {
   foldMode: 'done',
   // The document shown at the right of the tree of the entries: its path, the entry it was opened for, the line to show first, and its text once it was read.
   doc: null,
+  // The properties of the entries whose documents were opened in the reading view, by code, as the service states them; read again when the workspace changes.
+  properties: new Map(),
   // The entry whose page is open — a feature, a task or a Hotfix entry — by its code; `null` on the list page of a requirement and on the plan page.
   page: null,
   objectUrls: [],
@@ -246,6 +248,8 @@ async function api(path, { method = 'GET', body } = {}) {
 /** Reads the settings — with the workspace and whether the agent command line is there —, the tree of the entries, the plans, the sessions of the activity center — those that ended on the day of the history — and the entries in progress from outside the board anew. */
 async function load() {
   const day = state.activity.date === null ? '' : `?date=${encodeURIComponent(state.activity.date)}`;
+  // What changed in the workspace may have changed the properties of an entry: they are read again when a document is opened.
+  state.properties.clear();
   const [settings, tree, backlogs, sessions, outside] = await Promise.all([api('/settings'), api('/tree'), api('/backlogs'), api(`/sessions${day}`), api('/outside')]);
   state.workspaceLang = settings.lang ?? null;
   state.workspace = settings.workspace;
@@ -353,6 +357,9 @@ function requirementRow(requirement, index, list) {
     {
       class: `item-row level-req${requirement.reserved ? ' is-reserved' : ''}`,
       'data-testid': 'req-row',
+      // The code of the requirement, as every row of an entry carries it.
+      'data-code': requirement.code,
+      'data-activity': requirement.activity?.activity ?? 'idle',
       'data-req': requirement.code,
       'data-status': requirement.status,
       tabindex: '0',
@@ -1133,6 +1140,10 @@ function row(entry, level, children = []) {
       'data-code': entry.code,
       'data-level': level,
       'data-status': entry.status,
+      // How the entry is being worked on — idle, active, working or stale — as the service states it; the page draws the entry tree and the list of what is next by it.
+      'data-activity': entry.activity?.activity ?? 'idle',
+      // The review of the entry as its document states it: a draft, pending, or confirmed — and changed after the review passed.
+      'data-review': entry.review ?? null,
       // Whether the entry can be started now: the page marks the first entry that can.
       'data-ready': String(entry.ready === true),
       // Only a click on the line of the entry itself opens its document: not a click on one of its controls, nor one on an entry below it.
@@ -1144,9 +1155,130 @@ function row(entry, level, children = []) {
       },
     },
     // A title too long for the line is cut off with an ellipsis; its whole text is the tip of the title.
-    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')), stats, open),
+    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), level === 'step' ? null : reviewMark(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')), stats, open),
+    // The recorded results of a step stand below its line, one after the other in the order of their time.
+    level === 'step' && entry.records?.length > 0 ? recordsOf(entry) : null,
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
+}
+
+/**
+ * The mark of the review of an entry on its line: whether its document is a
+ * draft, waits for a review or was confirmed — and, beside it, a warning
+ * when the document changed after the review passed (Plan decision 69). The
+ * word of the state is the tip of the mark.
+ */
+function reviewMark(entry) {
+  if (entry.review === undefined || entry.review === null) return null;
+  return h(
+    'span',
+    { class: `review-mark is-${entry.review}${entry.changed ? ' is-changed' : ''}`, 'data-testid': 'review-mark', 'data-review': entry.review, 'data-changed': String(entry.changed === true), role: 'img', 'aria-label': `${wordOf(`reviewStates.${entry.review}`, entry.review)}${entry.changed ? ` — ${t('changedAfterReview')}` : ''}`, title: `${wordOf(`reviewStates.${entry.review}`, entry.review)}${entry.changed ? ` — ${t('changedAfterReview')}` : ''}` },
+    entry.review === 'confirmed' ? svgIcon(ICONS.check) : h('span', { class: 'review-dot', 'aria-hidden': 'true' }, entry.review === 'pending' ? t('reviewMark.pending') : t('reviewMark.draft')),
+    entry.changed ? h('span', { class: 'review-warning', 'aria-hidden': 'true' }, svgIcon(ICONS.warning)) : null,
+  );
+}
+
+/** Whether a conclusion of a recorded result is the word for a passed one in a language of the page — the tool writes it in the working language of the workspace. */
+function passedWord(conclusion) {
+  return [...texts.tables.values()].some((table) => lookup(table, 'recordConclusions.passed') === conclusion);
+}
+
+/**
+ * The recorded results of a step as they were written under it, one line
+ * for each in the order of its time: when, by whom — an agent, a person or
+ * the tool that captured it —, with what conclusion and what was written.
+ * The record the tool captured also states its assertions, its evidence,
+ * its commit and whether the working tree was clean; a record in any other
+ * form is shown as it was written.
+ */
+function recordsOf(step) {
+  // The records stand in the document in the order in which they were written, which is the order of their time.
+  const records = step.records;
+  return h(
+    'ol',
+    { class: 'records', 'data-testid': 'records', 'data-records-of': step.code, 'aria-label': t('recordsTitle', { code: step.code }) },
+    records.map((record) => {
+      const line = record.operator === undefined ? [record.raw] : [h('span', { class: 'record-time' }, record.time), h('span', { class: 'record-operator' }, wordOf(`recordOperators.${record.operator}`, record.operator)), h('span', { class: `record-conclusion${passedWord(record.conclusion) ? ' is-passed' : ' is-other'}`, 'data-conclusion': record.conclusion }, record.conclusion), h('span', { class: 'record-text' }, record.text)];
+      const captured = record.passed === undefined ? null : h('span', { class: 'record-captured', 'data-testid': 'record-captured' }, t('recordAssertions', { passed: record.passed, total: record.total }), h('span', { class: 'record-evidence' }, record.evidence), record.commit ? h('span', { class: 'record-commit' }, record.commit) : null, h('span', { class: record.clean ? 'record-clean' : 'record-dirty' }, record.clean ? t('recordClean') : t('recordDirty')));
+      return h('li', { class: `record${record.operator === undefined ? ' is-raw' : ''}`, 'data-testid': 'record', 'data-operator': record.operator ?? 'text' }, h('span', { class: 'record-line' }, ...line), captured);
+    }),
+  );
+}
+
+/**
+ * How an entry in progress is being worked on (Plan decision 64 ①), from the
+ * activity the service states: `active` — an agent session executes it now,
+ * or a command touched it within the last fifteen minutes — a moving icon
+ * with the stage of the session and the time used; `working` — the work
+ * session is open and nothing happened for a while, less than two hours —
+ * a still mark with the time used and who works; `stale` — nothing happened
+ * for two hours or more — a still warning with the time of the last
+ * activity. An entry with no open work session states nothing: the page
+ * shows it by its status alone. The time used is drawn again now and then.
+ */
+function activityMark(entry) {
+  const activity = entry.activity?.activity;
+  if (activity === undefined || activity === 'idle') return null;
+  const elapsed = (Date.now() - new Date(entry.activity.startedAt).getTime()) / HOUR_MS;
+  const mark = sessionMarks().get(entry.code);
+  const stage = entry.activity.running && mark?.stage ? stageWord(mark.stage) : null;
+  const parts = [
+    h('span', { class: 'activity-icon', 'aria-hidden': 'true' }, svgIcon(activity === 'active' ? ICONS.activity : activity === 'stale' ? ICONS.warning : ICONS.clock)),
+    h('span', { class: 'activity-word' }, t(`activity.${activity}`)),
+    stage,
+    // The time used since the work session began, for an entry that is being worked on; the moment of the last activity, for one that was left alone.
+    activity === 'stale'
+      ? h('span', { class: 'with-icon', 'data-testid': 'last-activity', 'data-at': entry.activity.lastActivityAt ?? entry.activity.startedAt }, svgIcon(ICONS.clock), t('lastActivity', { time: momentText(entry.activity.lastActivityAt ?? entry.activity.startedAt) }))
+      : h('span', { class: 'with-icon is-working', 'data-testid': 'work-timer', 'data-started': entry.activity.startedAt }),
+    entry.activity.actor && activity !== 'active' ? h('span', { class: 'activity-actor', 'data-actor': entry.activity.actor }, t('activityActor', { actor: wordOf(`actors.${entry.activity.actor}`, entry.activity.actor) })) : null,
+  ].filter(Boolean);
+  return h('span', { class: `activity is-${activity}${entry.activity.running ? ' is-running' : ''}`, 'data-testid': 'activity', 'data-activity': activity, role: 'img', 'aria-label': `${t(`activity.${activity}`)}${stage ? ` — ${stage}` : ''}` }, ...parts);
+}
+
+/** The word the texts of the page have for a code — `reviewStates.confirmed`, `testData.temporary` —, in the language of the page or in that of another; the code as it is written when no language has one. */
+function wordOf(key, code) {
+  // The language of the page first, then any other: a code is never shown where a language has a word for it.
+  for (const lang of [state.lang, ...texts.tables.keys()]) {
+    const value = lookup(texts.tables.get(lang) ?? {}, key);
+    if (typeof value === 'string') return value;
+  }
+  return String(code);
+}
+
+/** A moment as the page states it — its date and its time in the language of the page; a text that is no moment is stated as it is. */
+function momentText(iso) {
+  if (iso === undefined || iso === null || iso === '') return '';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? String(iso) : date.toLocaleString(state.lang ?? undefined, { dateStyle: 'short', timeStyle: 'short' });
+}
+
+/** An entry of the tree by its code — in the entries below a requirement as well; `undefined` when the tree holds none. */
+function entryByCode(code) {
+  for (const requirement of state.tree?.requirements ?? []) {
+    const found = findEntry(requirement, code);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * Takes what the channel told of the activity of the entries: every entry
+ * named states its activity as told, and every other entry of the tree is
+ * idle. The page is drawn again at once — the tree needs no polling.
+ */
+function applyActivity(entries) {
+  // What the channel told of an entry, by its code: its activity without the code the message names it by.
+  const told = new Map((entries ?? []).map(({ code, ...activity }) => [code, activity]));
+  const seen = new Set();
+  const visit = (entry) => {
+    if (!entry || typeof entry !== 'object' || seen.has(entry)) return;
+    seen.add(entry);
+    for (const value of Array.isArray(entry) ? entry : Object.values(entry)) if (value && typeof value === 'object') visit(value);
+    if (!Array.isArray(entry) && typeof entry.code === 'string') entry.activity = told.get(entry.code) ?? { activity: 'idle', lastActivityAt: null, startedAt: null, actor: null, running: false };
+  };
+  visit(state.tree?.requirements);
+  state.scrollMode = 'keep';
+  render();
 }
 
 /** An hour, and a day, in milliseconds. */
@@ -1317,7 +1449,9 @@ function trackingOf(entry, level) {
     const difference = entry.worked - entry.estimate;
     parts.push(h('span', { class: 'with-icon', 'data-testid': 'deviation' }, t('deviation', { time: `${difference >= 0 ? '+' : '-'}${durationText(Math.abs(difference))}` })));
   }
-  if (entry.workStartedAt) parts.push(workTimer(entry));
+  // An entry in progress states how it is being worked on; the time used is drawn again now and then.
+  const activity = activityMark(entry);
+  if (activity) parts.push(activity);
   // What an entry waits for is stated for a task, a feature or a Hotfix entry; a step takes the state of its task and states nothing of its own.
   if (entry.waiting?.length > 0 && level !== 'step') {
     // The entry waits for the first of the chain; the whole chain takes the place of the first on request.
@@ -1328,6 +1462,9 @@ function trackingOf(entry, level) {
   }
   if (entry.ready) {
     parts.push(readyMark(entry));
+    parts.push(statButton({ 'data-testid': 'copy-handover', onclick: (event) => { event.stopPropagation(); copyHandover(entry); } }, 'copy', t('copyHandover')));
+  } else if (activity) {
+    // An entry that is being worked on can be handed over as well — to another agent, or to go on with it elsewhere.
     parts.push(statButton({ 'data-testid': 'copy-handover', onclick: (event) => { event.stopPropagation(); copyHandover(entry); } }, 'copy', t('copyHandover')));
   }
   parts.push(...actionsOf(entry, level));
@@ -1537,10 +1674,12 @@ function nextMenu(entries, requirement) {
             group.entries.map((entry) =>
               h(
                 'li',
-                { class: 'next-entry', 'data-testid': 'next-entry', 'data-code': entry.code },
+                { class: 'next-entry', 'data-testid': 'next-entry', 'data-code': entry.code, 'data-activity': entryByCode(entry.code)?.activity?.activity ?? 'idle' },
                 h('input', { type: 'checkbox', class: 'next-select', 'data-testid': 'next-select', 'data-code': entry.code, 'aria-label': t('nextSelect', { code: entry.code }), checked: state.nextSelected.has(entry.code), onclick: (event) => event.stopPropagation(), onchange: (event) => toggleNext(entry.code, event.target.checked) }),
                 h('span', { class: 'code' }, entry.code),
                 h('span', { class: 'title' }, entry.title ?? t('noTitle')),
+                // An entry of the list that is in progress states how it is being worked on, as the tree does.
+                activityMark(entryByCode(entry.code) ?? {}),
                 statButton({ 'data-testid': 'copy-handover', onclick: (event) => { event.stopPropagation(); copyHandover(entry); } }, 'copy', t('copyHandover')),
               ),
             ),
@@ -2180,6 +2319,8 @@ function documentPane() {
   // The picture of the entry whose document is shown — a feature, a task, a Hotfix entry; a document that is not the page of an entry has the picture of a file.
   const icon = levelIcon(doc.code);
   const article = h('article', { class: `doc-body is-${kind}`, 'data-testid': 'doc-body' }, body);
+  // The document of an entry opens with the properties of the entry above it; while they are read, or for a document that is no entry's, nothing stands there.
+  const properties = doc.code ? state.properties.get(doc.code) ?? null : null;
   return h(
     'section',
     { class: 'doc-pane', 'data-testid': 'doc-pane', 'data-path': doc.path },
@@ -2195,7 +2336,58 @@ function documentPane() {
         docTool('close-doc', 'close', 'closeDoc', (event) => (isEcho(event) ? undefined : backToList())),
       ),
     ),
+    properties ? propertiesPanel(properties) : null,
     article,
+  );
+}
+
+/**
+ * The properties of an entry above its document: what the frontmatter of
+ * its document states and what the service reads from it (Plan decisions 69
+ * and 70) — its status, its review with the time it passed, who passed it,
+ * the decision it rests on and whether the document changed since, the note
+ * of the review, who owns the entry and who executes it, its description,
+ * the four hours — the estimate and the actual time of an agent and of a
+ * person —, what it depends on, its planned period and its environment.
+ * A value that has a word in the language of the page is stated with it;
+ * any other is stated as it is written. A property the document does not
+ * state is left out.
+ */
+function propertiesPanel(properties) {
+  if (properties.error) return h('section', { class: 'properties is-failed', 'data-testid': 'properties', 'data-code': properties.code }, h('p', { class: 'properties-failed' }, t('failed', { message: properties.error })));
+  const frontmatter = properties.frontmatter ?? {};
+  const hours = properties.hours ?? {};
+  const hour = (value) => (typeof value === 'number' ? durationText(value) : null);
+  const yesNo = (value) => (value ? t('yes') : t('no'));
+  const list = (codes) => (Array.isArray(codes) && codes.length > 0 ? codes.join(', ') : null);
+  const environment = properties.environment ?? {};
+  // A property of the environment: its code as it is written, or its word when the page has one.
+  const said = (group, value) => (value === null || value === undefined ? null : wordOf(`${group}.${value}`, value));
+  const baseline = environment.baseline ? [environment.baseline.repo, environment.baseline.ref].filter(Boolean).join(' @ ') : null;
+  const rows = [
+    // The status with its word — the service states it with the words of the working language; a Hotfix entry has its own.
+    ['status', t('properties.status'), properties.status ? properties.statusText ?? properties.status : null],
+    ['feature', t('properties.feature'), frontmatter.feature ?? null],
+    ['review', t('properties.review'), properties.review ? wordOf(`reviewStates.${properties.review}`, properties.review) : null],
+    ['reviewed-at', t('properties.reviewedAt'), momentText(properties.reviewedAt) || null],
+    ['reviewed-by', t('properties.reviewedBy'), properties.reviewedBy ? wordOf(`reviewers.${properties.reviewedBy}`, properties.reviewedBy) : null],
+    ['decision', t('properties.decision'), properties.decision ?? null],
+    ['changed', t('properties.changed'), typeof properties.changed === 'boolean' ? yesNo(properties.changed) : null],
+    ['review-note', t('properties.reviewNote'), properties.reviewNote ?? null],
+    ['owner', t('properties.owner'), properties.owner ?? frontmatter.owner ?? null],
+    ['assignee', t('properties.assignee'), properties.assignee ? wordOf(`assignees.${properties.assignee}`, properties.assignee) : null],
+    ['summary', t('properties.summary'), properties.summary ?? frontmatter.summary ?? null],
+    ['hours', t('properties.hours'), hours.agent || hours.human ? [h('span', { class: 'hours-group', 'data-testid': 'hours-agent' }, t('properties.hoursAgent'), h('span', { class: 'hours-pair' }, t('properties.estimate'), ': ', hour(hours.agent?.estimate) ?? t('none')), h('span', { class: 'hours-pair' }, t('properties.actual'), ': ', hour(hours.agent?.actual) ?? t('none'))), h('span', { class: 'hours-group', 'data-testid': 'hours-human' }, t('properties.hoursHuman'), h('span', { class: 'hours-pair' }, t('properties.estimate'), ': ', hour(hours.human?.estimate) ?? t('none')), h('span', { class: 'hours-pair' }, t('properties.actual'), ': ', hour(hours.human?.actual) ?? t('none')))] : null],
+    ['depends', t('properties.depends'), list(properties.depends)],
+    ['planned', t('properties.planned'), properties.planned?.start || properties.planned?.end ? `${properties.planned.start ?? '…'} – ${properties.planned.end ?? '…'}` : null],
+    ['environment', t('properties.environment'), [baseline, environment.branch, environment.env && typeof environment.env === 'object' ? Object.entries(environment.env).map(([name, version]) => `${name} ${version}`).join(', ') : environment.env, environment.ports, said('testData', environment.test_data), environment.external, said('production', environment.production)].filter(Boolean).join('; ') || null],
+  ];
+  return h(
+    'section',
+    { class: `properties${properties.changed ? ' is-changed' : ''}`, 'data-testid': 'properties', 'data-code': properties.code, 'data-kind': properties.kind, 'aria-label': t('propertiesTitle', { code: properties.code }) },
+    h('header', { class: 'properties-head' }, svgIcon(ICONS.tag), h('span', { class: 'code' }, properties.code), t('propertiesTitle', { code: properties.title ?? '' })),
+    h('dl', { class: 'properties-list' }, rows.filter(([, , value]) => value !== null && value !== undefined && value !== false).flatMap(([name, label, value]) => [h('dt', { class: `property-name property-${name}` }, label), h('dd', { class: `property-value property-${name}${name === 'changed' && properties.changed ? ' is-warning' : ''}`, 'data-testid': `property-${name}` }, value)])),
+    h('p', { class: 'properties-children' }, t('propertiesChildren', { done: properties.children?.done ?? 0, total: properties.children?.total ?? 0 })),
   );
 }
 
@@ -2499,7 +2691,20 @@ function putDocument(entry) {
     state.outlineAt = undefined;
   }
   state.doc = { path: entry.path, line: entry.line ?? 1, code: entry.code, locate: true, ...(known ? { text: state.doc.text } : {}) };
+  // The document of an entry opens with the properties of the entry beside it; they are read once and read again when the workspace changes.
+  if (!state.properties.has(entry.code)) loadProperties(entry.code);
   return known;
+}
+
+/** Reads the properties of an entry — its frontmatter and what the service reads from it — for the panel of the reading view; a panel that cannot be read says so. */
+async function loadProperties(code) {
+  try {
+    const properties = await api(`/properties?code=${encodeURIComponent(code)}`);
+    state.properties.set(code, properties);
+  } catch (error) {
+    state.properties.set(code, { code, error: error.message });
+  }
+  if (state.doc?.code === code) render();
 }
 
 /** Reads a document for the reading view — its kind, its text and what is cut off —, and a PDF as the file itself; the view states when the document cannot be read. */
@@ -3235,6 +3440,19 @@ function eventOf(message) {
   return null;
 }
 
+/** What a message of the channel carries, as the object its data line states; `null` when it carries nothing that can be read. */
+function dataOf(message) {
+  for (const line of message.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    try {
+      return JSON.parse(line.slice(5).trim());
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 function setLive(status) {
   state.live.status = status;
   // Stated on the page as well, so that a test of the page can tell how the channel stands.
@@ -3278,9 +3496,10 @@ async function connectEvents() {
       while ((end = buffer.indexOf('\n\n')) !== -1) {
         const message = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
-        // A change of the workspace, or of a session of the activity center, reads everything anew.
+        // A change of the workspace, or of a session of the activity center, reads everything anew; a change of the activity of the entries is taken as it comes, and the tree is drawn again at once.
         const event = eventOf(message);
         if (event === 'change' || event === 'session') refresh();
+        if (event === 'activity') applyActivity(dataOf(message)?.entries);
       }
     }
     throw new Error('the channel was closed');

@@ -510,5 +510,60 @@
   "concurrency": "Concurrency",
   "concurrencyEvaluating": "assessing {count}/{limit}",
   "concurrencyExecuting": "executing {count}/{limit}",
-  "concurrencyCommitting": "committing {count}"
+  "concurrencyCommitting": "committing {count}",
+  "propertiesTitle": "Properties of {code}",
+  "properties": {
+    "status": "Status",
+    "feature": "Feature",
+    "review": "Review",
+    "reviewedAt": "Review passed on",
+    "reviewedBy": "Passed by",
+    "decision": "Rests on decision",
+    "changed": "Changed after the review passed",
+    "reviewNote": "Review note",
+    "owner": "Owner",
+    "assignee": "Assignee",
+    "summary": "Description",
+    "hours": "Hours (estimate / actual)",
+    "hoursAgent": "Agent hours",
+    "hoursHuman": "Human hours",
+    "estimate": "estimate",
+    "actual": "actual",
+    "depends": "Depends on",
+    "planned": "Planned",
+    "environment": "Environment"
+  },
+  "propertiesChildren": "Entries below: {done} of {total} completed",
+  "reviewStates": {
+    "draft": "Draft",
+    "pending": "Pending review",
+    "confirmed": "Confirmed"
+  },
+  "reviewMark": {
+    "draft": "D",
+    "pending": "R"
+  },
+  "changedAfterReview": "changed after the review passed",
+  "recordsTitle": "Recorded results of {code}",
+  "recordOperators": {
+    "agent": "agent",
+    "user": "user",
+    "tool": "tool"
+  },
+  "recordAssertions": "assertions {passed}/{total}",
+  "recordClean": "working tree clean",
+  "recordDirty": "uncommitted changes",
+  "activityActor": "{actor}",
+  "lastActivity": "last activity {time}",
+  "yes": "yes",
+  "no": "no",
+  "none": "—",
+  "actors": {
+    "agent": "agent",
+    "human": "user"
+  },
+  "recordConclusions": {
+    "passed": "passed",
+    "failed": "failed"
+  }
 }

@@ -510,5 +510,60 @@
   "concurrency": "并发",
   "concurrencyEvaluating": "评估 {count}/{limit}",
   "concurrencyExecuting": "执行 {count}/{limit}",
-  "concurrencyCommitting": "写入 {count}"
+  "concurrencyCommitting": "写入 {count}",
+  "propertiesTitle": "{code} 的属性",
+  "properties": {
+    "status": "状态",
+    "feature": "所属特性",
+    "review": "评审状态",
+    "reviewedAt": "评审通过时间",
+    "reviewedBy": "评审通过者",
+    "decision": "依据的决策",
+    "changed": "评审通过后被改动",
+    "reviewNote": "评审意见",
+    "owner": "责任人",
+    "assignee": "执行方",
+    "summary": "说明",
+    "hours": "工时（预估 / 实际）",
+    "hoursAgent": "agent 工时",
+    "hoursHuman": "人工时",
+    "estimate": "预估",
+    "actual": "实际",
+    "depends": "依赖",
+    "planned": "计划日期",
+    "environment": "环境信息"
+  },
+  "propertiesChildren": "下级条目：已完成 {done} / {total}",
+  "reviewStates": {
+    "draft": "草稿",
+    "pending": "待评审",
+    "confirmed": "已确认"
+  },
+  "reviewMark": {
+    "draft": "草",
+    "pending": "评"
+  },
+  "changedAfterReview": "评审通过后被改动",
+  "recordsTitle": "{code} 的实测记录",
+  "recordOperators": {
+    "agent": "agent",
+    "user": "人",
+    "tool": "工具"
+  },
+  "recordAssertions": "断言 {passed}/{total}",
+  "recordClean": "工作区干净",
+  "recordDirty": "工作区有未提交的改动",
+  "activityActor": "{actor}",
+  "lastActivity": "上次活动 {time}",
+  "yes": "是",
+  "no": "否",
+  "none": "—",
+  "actors": {
+    "agent": "agent",
+    "human": "人"
+  },
+  "recordConclusions": {
+    "passed": "通过",
+    "failed": "未通过"
+  }
 }

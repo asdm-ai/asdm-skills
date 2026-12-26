@@ -618,6 +618,8 @@ function properties(ctx, url) {
     path: file,
     frontmatter: data,
     status: item.status,
+    // The status with its word in the working language — a Hotfix entry states its status with its own words.
+    statusText: `${symbolOf(item.status, { todoSymbol: item.kind === 'req' || item.kind === 'ft' ? TODO_SYMBOL : '⬜' })} ${wordsOf(item.status, lang, { kind: item.kind })}`,
     review: data.review ?? null,
     reviewText: reviewTexts[data.review] ?? data.review ?? null,
     reviewedAt: data.reviewed_at ?? null,
