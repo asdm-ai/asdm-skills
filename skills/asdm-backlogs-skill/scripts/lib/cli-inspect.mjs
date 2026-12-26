@@ -1,316 +1,279 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The commands that read alone: check, which reports the problems of a workspace without changing anything, and list, which lists the entries with their status.
+// The `check` command: it reads the workspace and reports what is wrong with the documents against the data dictionary and the rules of the layout, and what is only worth a notice; it changes nothing. And the `list` command, which lists the entries of the index.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { assignBacklog, createBacklog, listBacklogs } from './backlogs.mjs';
-import { isReservation, requirementByCode, slugOfReservation } from './cli-create.mjs';
-import { childItem, ISSUE_LINES, missingOf } from './cli-sync.mjs';
-import { compareItems, formatCode, kindOfCode, mustParseCode } from './codes.mjs';
+import { ISSUE_LINES } from './cli-sync.mjs';
+import { scanSuite } from './docs.mjs';
+import { fieldsOutOfOrder, validateFrontmatter } from './dictionary.mjs';
+import { parseDocument } from './frontmatter.mjs';
 import { expectedFiles } from './files.mjs';
-import { scanLegacySuite, statusFromWords } from './docs.mjs';
-import { CommandError, parseOptions, usage } from './options.mjs';
+import { drift } from './revision.mjs';
+import { SUPPORTED_SCHEMA } from './frontmatter.mjs';
+import { kindOfCode } from './codes.mjs';
 import { storePath } from './paths.mjs';
-import { planStatus, writeProgress } from './progress.mjs';
+import { listRows } from './schema.mjs';
+import { OPEN_SESSION_LIMIT_MS, clock, parseArguments as parse } from './tracking.mjs';
+import { codesOf, readVocab } from './vocab.mjs';
 import { parseLedger } from './ledger.mjs';
-import { decideSync, symbolOf, TODO_SYMBOL, wordsOf } from './status.mjs';
-import { displayTime, OPEN_SESSION_LIMIT_MS, parseArguments } from './tracking.mjs';
 import { openWorkspace } from './workspace.mjs';
-
-export const STATUS_KEYS = Object.freeze(['todo', 'doing', 'done', 'blocked', 'cancelled']);
 
 // The texts of the reports in the working languages.
 const TEXT = {
   'zh-CN': {
-    list: '、',
-    conflicts: '状态冲突',
-    codes: '编号冲突',
-    missing: '文件缺失',
-    issues: '文档问题',
-    openSessions: '未关闭的工作时段',
-    openSession: (code, at) => `${code}：开始于 ${at}，已经超过 24 小时没有结束；用 asdm-backlogs work stop ${code} 结束它`,
-    clean: '没有发现问题。',
-    pending: (status, plans, deleted, ledger) => `待同步（运行 sync 处理）：状态 ${status} 处、进度概要 ${plans} 份、删除标记 ${deleted} 个、账本记录 ${ledger} 条`,
-    deleted: '（已删除）',
-    conflict: (item, document, store) => `${item.code}：文档里是 ${document}，跟踪库里是 ${store}`,
-    missingLine: (item) => `${item.path}：${item.codes.join('、')}（共 ${item.codes.length} 个条目${item.reason === 'entry' ? '，文档里已经没有' : ''}）`,
-    reserved: (slug) => `（预留给 ${slug}）`,
-    inPlan: (name) => `  （${name}）`,
-    noDocument: '（文档缺失）',
-    total: (counts) => `共 ${counts.req + counts.ft + counts.task + counts.step + counts.hotfix} 个条目：需求 ${counts.req}、特性 ${counts.ft}、任务 ${counts.task}、步骤 ${counts.step}${counts.hotfix > 0 ? `、Hotfix ${counts.hotfix}` : ''}。`,
-    unknownStatus: '状态可以是 todo、doing、done、blocked、cancelled，或工作语言里的状态文字',
-    unknownRequirement: (code) => `${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`,
-    usageUnread: '用量读取失败（只是提示，不算问题；记录文件还在的，下次运行 sync 会重试）',
-    usageUnreadLine: (file, reason) => `${file}：${reason}`,
+    notices: (count) => `提示（${count}）`,
+    problems: (count) => `问题（${count}）`,
+    none: '没有发现问题。',
+    frontmatter: (path, code, field, message) => `${path}：${code} 的 frontmatter 里 ${field} 不符合数据字典：${message}`,
+    reference: (path, code, field, target) => `${path}：${code} 的 ${field} 引用了 ${target}，文档里没有这个条目`,
+    stepPart: (path, line, code, part) => `${path} 第 ${line} 行：${code} 没有${part === 'expect' ? '期望输出（expect）' : '验证动作（verify）'}`,
+    evidence: (path, line, code, file) => `${path} 第 ${line} 行：${code} 引用的证据文件 ${file} 不存在`,
+    category: (path, line, code, category) => `${path} 第 ${line} 行：${code} 的类别 ${category} 不在取值表 step_category 里`,
+    gate: (code, why) => `${code} 已开始执行，但${why}`,
+    notConfirmed: '评审状态不是「已确认」或评审通过者不是人',
+    notVerified: '没有实现前验证的日期（verified_at）',
+    schema: (path, version) => `${path}：schema ${version} 高于本 skill 支持的 ${SUPPORTED_SCHEMA}，文档只读不写`,
+    deliverable: (path, code, file) => `${path}：${code} 的交付物 ${file} 不存在`,
+    fieldOrder: (path, code, field, after) => `${path}：${code} 的 frontmatter 字段顺序不对：${field} 应排在 ${after} 之前`,
+    record: (path, code, raw) => `${path}：${code} 的实测记录不是日志的格式，保留为文字：${raw}`,
+    drift: (path, commit) => `${path}：评审通过后被改动（评审通过时的提交 ${commit ?? '未知'}）`,
+    unverified: (code) => `${code} 带断言，还没有工具捕获的实测记录：运行 asdm-backlogs verify ${code}`,
+    forced: (code, at, reason) => `${code}：${at} 放行执行，理由「${reason}」`,
+    decision: (path, what) => `${path}：决策文档${what}`,
+    noFixed: '缺固定各项', quoteEmpty: '的原话（quote）为空', notUser: '的 ruled_by 不是 user', approvesMissing: (file) => `批准的文件 ${file} 不存在`,
+    estimate: (code) => `${code} 没有写 agent 工时与人工时的预估（estimate_agent_hours、estimate_human_hours）`,
+    fileUnattributed: (path) => `${path}：无法归属的文件或目录，不在目录约定覆盖的范围内；用 asdm-backlogs attach 登记`,
+    linkBroken: (document, target) => `${document}：指向 ${target} 的链接没有可以打开的文件`,
+    lfs: (path) => `${path}：Git LFS 对象还没有下载，文件是指针文本`,
+    openSession: (code, since) => `${code} 有一个未关闭的工作时段，开始于 ${since}`,
+    usageFailed: (file, message) => `${file}：会话记录读取失败，下次运行 sync 会重试：${message}`,
+    ledgerUnreadable: (message) => `账本无法读取：${message}`,
+    planWithoutMarkers: (path) => `${path}：没有进度概要的两个标记，进度概要没有生成`,
   },
   'en-US': {
-    list: ', ',
-    conflicts: 'Status conflicts',
-    codes: 'Code conflicts',
-    missing: 'Missing files',
-    issues: 'Document issues',
-    openSessions: 'Work sessions still open',
-    openSession: (code, at) => `${code}: open since ${at} for more than 24 hours; close it with asdm-backlogs work stop ${code}`,
-    clean: 'No problems were found.',
-    pending: (status, plans, deleted, ledger) => `Waiting for a run of sync: ${status} statuses, ${plans} progress summaries, ${deleted} entries to be marked as deleted, ${ledger} records of the ledger`,
-    deleted: ' (deleted)',
-    conflict: (item, document, store) => `${item.code}: the document says ${document}, the store says ${store}`,
-    missingLine: (item) => `${item.path}: ${item.codes.join(', ')} (${item.codes.length} entries${item.reason === 'entry' ? ' that are no longer in the document' : ''})`,
-    reserved: (slug) => ` (reserved for ${slug})`,
-    inPlan: (name) => `  (${name})`,
-    noDocument: ' (document missing)',
-    total: (counts) => `${counts.req + counts.ft + counts.task + counts.step + counts.hotfix} entries: ${counts.req} requirements, ${counts.ft} features, ${counts.task} tasks, ${counts.step} steps${counts.hotfix > 0 ? `, ${counts.hotfix} Hotfix entries` : ''}.`,
-    unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
-    unknownRequirement: (code) => `${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`,
-    usageUnread: 'Usage that could not be read (a notice, not a problem; the next run of sync reads a record file that is still there again)',
-    usageUnreadLine: (file, reason) => `${file}: ${reason}`,
+    notices: (count) => `Notices (${count})`,
+    problems: (count) => `Problems (${count})`,
+    none: 'No problems found.',
+    frontmatter: (path, code, field, message) => `${path}: the field ${field} of the frontmatter of ${code} does not follow the data dictionary: ${message}`,
+    reference: (path, code, field, target) => `${path}: the ${field} of ${code} names ${target}, which no document states`,
+    stepPart: (path, line, code, part) => `${path}, line ${line}: ${code} states no ${part === 'expect' ? 'expected output (expect)' : 'verification (verify)'}`,
+    evidence: (path, line, code, file) => `${path}, line ${line}: the evidence ${file} that ${code} names does not exist`,
+    category: (path, line, code, category) => `${path}, line ${line}: the category ${category} of ${code} is not in the table step_category`,
+    gate: (code, why) => `${code} is being executed, but ${why}`,
+    notConfirmed: 'its review is not confirmed by a person',
+    notVerified: 'the date of the verification before the implementation is missing (verified_at)',
+    schema: (path, version) => `${path}: schema ${version} is higher than ${SUPPORTED_SCHEMA}, which this skill supports; the document is read but not written`,
+    deliverable: (path, code, file) => `${path}: the deliverable ${file} of ${code} does not exist`,
+    fieldOrder: (path, code, field, after) => `${path}: the fields of the frontmatter of ${code} are out of order: ${field} belongs before ${after}`,
+    record: (path, code, raw) => `${path}: a recorded result of ${code} is not in the form of a log and is kept as text: ${raw}`,
+    drift: (path, commit) => `${path}: changed after its review passed (approved in commit ${commit ?? 'unknown'})`,
+    unverified: (code) => `${code} states assertions and has no record the tool captured yet: run asdm-backlogs verify ${code}`,
+    forced: (code, at, reason) => `${code}: carried through on ${at} with the reason "${reason}"`,
+    decision: (path, what) => `${path}: the decision document ${what}`,
+    noFixed: 'lacks its fixed items', quoteEmpty: 'has an empty quote', notUser: 'is not ruled by the user (ruled_by is not user)', approvesMissing: (file) => `approves a file that does not exist: ${file}`,
+    estimate: (code) => `${code} states no estimate of the agent hours and of the human hours (estimate_agent_hours, estimate_human_hours)`,
+    fileUnattributed: (path) => `${path}: a file or directory that no convention covers; link it with asdm-backlogs attach`,
+    linkBroken: (document, target) => `${document}: the link to ${target} reaches no file`,
+    lfs: (path) => `${path}: its Git LFS object was not downloaded; the file is the pointer`,
+    openSession: (code, since) => `${code} has a work session open since ${since}`,
+    usageFailed: (file, message) => `${file}: the record of the conversation could not be read; the next sync reads it again: ${message}`,
+    ledgerUnreadable: (message) => `the ledger cannot be read: ${message}`,
+    planWithoutMarkers: (path) => `${path}: it has no markers of the progress summary, so none was written`,
   },
 };
 
-/** The lines of one group of a report: its title with the count and one line per entry; nothing when the group is empty. */
-function group(title, entries) {
-  return entries.length === 0 ? [] : [`${title}（${entries.length}）`, ...entries.map((entry) => `- ${entry}`)];
-}
-
-/**
- * The status of an entry as a line of a report states it. A requirement and
- * a feature that has not started are marked `⏳`, as their documents mark
- * them; a status that cannot be read is shown as a dash.
- */
-function statusLabel(status, lang, kind = 'task') {
-  if (status === undefined || status === null) return '—';
-  return `${symbolOf(status, { todoSymbol: kind === 'req' || kind === 'ft' ? TODO_SYMBOL : '⬜' })} ${wordsOf(status, lang, { kind })}`;
-}
-
-/** The requirement directories under `backlogs/` with the suite each one holds; anything else there is reported. */
-export function suitesOf(paths, root, issues) {
-  let entries = [];
+/** The requirement suites of the workspace as the parser reads them, by the code of their requirement. */
+export function suitesOf(paths, root) {
+  const suites = new Map();
+  let names;
   try {
-    entries = readdirSync(paths.backlogs, { withFileTypes: true });
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    names = readdirSync(paths.backlogs, { withFileTypes: true }).filter((found) => found.isDirectory() && kindOfCode(found.name) === 'req').map((found) => found.name);
+  } catch {
+    names = [];
   }
-  const suites = [];
-  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    const path = join(paths.backlogs, entry.name);
-    if (entry.isDirectory() && kindOfCode(entry.name) === 'req') suites.push(scanLegacySuite(path));
-    else issues.push({ type: 'unrecognized', path: storePath(root, path) });
-  }
+  for (const name of names) suites.set(name, scanSuite(join(paths.backlogs, name)));
   return suites;
 }
 
-/** The status a filter names: one of the five, or its word in the working language. */
-function statusOf(value, lang) {
-  const status = STATUS_KEYS.includes(value) ? value : statusFromWords(value);
-  if (status === undefined) throw usage(`${TEXT[lang].unknownStatus}: ${value}`);
-  return status;
-}
-
-/**
- * `check`: reports, without changing anything, the problems of the
- * workspace — issues of the documents, entries that could not be read in
- * the documents of their requirement, codes that appear twice or that the
- * ledger holds for another record, work sessions open for more than a day,
- * files and directories that no convention covers, links in documents that
- * reach no file, Git LFS objects that were not downloaded and statuses that
- * changed on both sides. The usage of turns that could not be read from
- * the record files of the command line is stated as a notice apart — it
- * makes no problem. What a run of `sync` would settle
- * — including the entries it would mark as deleted — is counted apart.
- * Returns the exit code 1 when there is a problem.
- */
-export function check({ args = [], cwd, stdout }) {
-  parseOptions(args, [], 'check');
-  const workspace = openWorkspace({ cwd, readOnly: true });
-  const { db, root, paths, lang } = workspace;
-  const text = TEXT[lang];
-  const report = { missing: [], codes: [], conflicts: [], issues: [], sessions: [], usage: [], stale: 0, pending: 0, deleted: 0, ledger: 0 };
-  const seen = new Set();
-  try {
-    // The ledger against the store.
-    if (existsSync(paths.ledger)) {
-      let records;
-      try {
-        records = parseLedger(readFileSync(paths.ledger, 'utf8')).records;
-      } catch (error) {
-        report.issues.push({ type: 'ledger-unreadable', message: error.message });
-      }
-      for (const record of records ?? []) {
-        if (record.table === 'item' && record.data.kind === 'req') {
-          const holder = requirementByCode(db, record.data.code);
-          if (holder && holder.id !== record.data.id) {
-            report.codes.push({ type: 'code-taken', code: record.data.code, id: record.data.id });
-            continue;
-          }
-        }
-        if (record.table === 'item' && !db.prepare('SELECT id FROM item WHERE id = ?').get(record.data.id)) report.ledger += 1;
-      }
-    }
-    // The documents against the store.
-    const compare = (item, document) => {
-      const decision = decideSync(document, item.doc_status, item.status);
-      if (decision === 'conflict') report.conflicts.push({ code: item.code, document, store: item.status });
-      else if (decision !== 'none') report.pending += 1;
-    };
-    const suites = suitesOf(paths, root, report.issues);
-    for (const suite of suites) {
-      // The files of the suite: what no convention covers, the links that reach no file and the Git LFS objects that were not downloaded.
-      const owner = requirementByCode(db, suite.code);
-      if (owner && !isReservation(owner)) {
-        const scanned = expectedFiles(db, root, storePath(root, suite.path));
-        for (const path of scanned.unattributed) report.issues.push({ type: 'file-unattributed', path });
-        for (const broken of scanned.broken) report.issues.push({ type: 'link-broken', document: broken.path, target: broken.target });
-        for (const path of scanned.pointers) report.issues.push({ type: 'lfs-pointer', path });
-      }
-      for (const issue of suite.issues) {
-        if (issue.type === 'duplicate-feature') report.codes.push({ type: 'code-duplicate', path: storePath(root, issue.path), code: issue.code });
-        else report.issues.push({ ...issue, path: storePath(root, issue.path ?? suite.path) });
-      }
-      const requirement = requirementByCode(db, suite.code);
-      if (!requirement || isReservation(requirement)) continue;
-      seen.add(requirement.id);
-      const plan = suite.files.plan === null ? undefined : readFileSync(join(suite.path, suite.files.plan), 'utf8');
-      if (plan !== undefined) compare(requirement, planStatus(plan).status);
-      const unreadable = new Set(suite.issues.filter((issue) => issue.type === 'unknown-status').map((issue) => issue.code));
-      const duplicated = new Set(suite.issues.filter((issue) => issue.type === 'duplicate-feature').map((issue) => issue.path));
-      const duplicatedCodes = new Set(suite.issues.filter((issue) => issue.type === 'duplicate-feature').map((issue) => issue.code));
-      const visit = (code, status, path) => {
-        const item = childItem(db, requirement.id, code);
-        if (!item) return;
-        seen.add(item.id);
-        compare(item, unreadable.has(code) ? undefined : status);
-        // A code that appears twice is a conflict of its own; which document holds it is not a change waiting for sync.
-        if (path !== undefined && !duplicatedCodes.has(code) && item.path !== storePath(root, path)) report.pending += 1;
-        return item;
-      };
-      for (const feature of suite.features) {
-        // A feature document whose code appears twice is a conflict of its own; its entries are not a change waiting for sync.
-        if (duplicated.has(feature.path)) continue;
-        const disputed = duplicatedCodes.has(feature.code);
-        if (!visit(feature.code, feature.status, disputed ? undefined : feature.path)) continue;
-        for (const task of feature.tasks) {
-          if (!visit(task.code, task.status, disputed ? undefined : feature.path)) continue;
-          for (const step of task.steps) visit(step.code, step.status, disputed ? undefined : feature.path);
-        }
-      }
-      // The Hotfix record of the requirement against the store.
-      for (const entry of suite.hotfix?.entries ?? []) {
-        if (!visit(entry.code, entry.status, entry.path)) continue;
-        for (const step of entry.steps) visit(step.code, step.status, step.path);
-      }
-      // The progress summary against the feature documents and the Hotfix record.
-      if (plan !== undefined) {
-        const features = suite.features.filter((feature) => !duplicated.has(feature.path)).map((feature) => ({ ...feature, lines: readFileSync(feature.path, 'utf8').split(/\r?\n/) }));
-        const updated = writeProgress(plan, features, { lang, hotfix: suite.hotfix === null ? null : { file: suite.files.hotfix, entries: suite.hotfix.entries } });
-        if (updated === null) report.issues.push({ type: 'no-markers', path: storePath(root, join(suite.path, suite.files.plan)) });
-        else if (updated !== plan) report.stale += 1;
-      }
-    }
-    // What the documents hold no longer is not a problem: a run of sync marks it as deleted. What could not be read is reported.
-    const gone = missingOf({ db, root, seen, suites });
-    report.missing.push(...gone.reported);
-    report.deleted = gone.markable.length;
-    // A work session that has been open for more than a day was left behind — the agent that worked on it may have been interrupted.
-    const now = Date.now();
-    report.sessions.push(...db.prepare('SELECT work_log.started_at, item.code FROM work_log JOIN item ON item.id = work_log.item_id WHERE work_log.ended_at IS NULL AND item.deleted_at IS NULL ORDER BY work_log.started_at').all().filter((session) => now - new Date(session.started_at).getTime() > OPEN_SESSION_LIMIT_MS));
-    // The usage of a turn that could not be read was skipped and is stated here: it is a notice, not a problem — the rest of the workspace is not held up by it, and the check of a session the board verified does not fail for it.
-    report.usage = db.prepare('SELECT agent_session_id, file, failed FROM usage_progress WHERE failed IS NOT NULL ORDER BY read_at, agent_session_id').all();
-
-    const problems = report.conflicts.length + report.codes.length + report.missing.length + report.issues.length + report.sessions.length;
-    const lines = [
-      ...group(text.conflicts, report.conflicts.map((item) => text.conflict(item, statusLabel(item.document, lang), statusLabel(item.store, lang)))),
-      ...group(text.codes, report.codes.map((item) => ISSUE_LINES[lang][item.type](item))),
-      ...group(text.missing, report.missing.map((item) => text.missingLine(item))),
-      ...group(text.issues, report.issues.map((item) => ISSUE_LINES[lang][item.type](item))),
-      ...group(text.openSessions, report.sessions.map((item) => text.openSession(item.code, displayTime(item.started_at)))),
-    ];
-    if (lines.length === 0) lines.push(text.clean);
-    if (report.usage.length > 0) lines.push(...group(text.usageUnread, report.usage.map((item) => text.usageUnreadLine(item.file ?? item.agent_session_id, item.failed))));
-    lines.push(text.pending(report.pending, report.stale, report.deleted, report.ledger));
-    stdout.write(`${lines.join('\n')}\n`);
-    return problems > 0 ? 1 : 0;
-  } finally {
-    workspace.close();
-  }
-}
-
-/**
- * The titles of the entries from the documents — the store holds none — by
- * the path of the document and the code, as `list` and the board look them up.
- */
+/** The titles of the entries of the documents of the workspace, by the path of their document and their code. */
 export function titlesOf(paths, root) {
   const titles = new Map();
-  for (const suite of suitesOf(paths, root, [])) {
-    titles.set(`${storePath(root, suite.path)}|${suite.code}`, suite.title);
+  for (const suite of suitesOf(paths, root).values()) {
+    const titled = (entry) => {
+      if (entry.path) titles.set(`${storePath(root, entry.path)}|${entry.code}`, entry.data?.title ?? entry.title ?? null);
+    };
+    titled({ ...suite, data: suite.data, title: suite.title });
     for (const feature of suite.features) {
-      titles.set(`${storePath(root, feature.path)}|${feature.code}`, feature.title);
+      titled(feature);
       for (const task of feature.tasks) {
-        titles.set(`${storePath(root, feature.path)}|${task.code}`, task.title);
-        for (const step of task.steps) titles.set(`${storePath(root, feature.path)}|${step.code}`, step.title);
+        titled(task);
+        for (const step of task.steps) titled(step);
       }
     }
-    for (const entry of suite.hotfix?.entries ?? []) {
-      titles.set(`${storePath(root, entry.path)}|${entry.code}`, entry.title);
-      for (const step of entry.steps) titles.set(`${storePath(root, step.path)}|${step.code}`, step.title);
+    for (const entry of suite.hotfixes) {
+      titled(entry);
+      for (const step of entry.steps) titled(step);
     }
   }
   return titles;
 }
 
+/** A path of an evidence file that a step names: below an `artifacts/` directory, with an extension. */
+const EVIDENCE = /(?:^|[\s"'`(])((?:FT\d{2}[A-Z]?\/|hotfix\/)?artifacts\/[A-Za-z0-9._/-]+\.[A-Za-z0-9]+)/g;
+
 /**
- * `list [--req REQnnn] [--status <status>]`: lists the entries of the
- * tracking store by level with their status and the title from their
- * document; a requirement that is reserved is listed with its slug, and one
- * that is in a plan with the name of the plan in brackets. With `--req` only
- * the entries of that requirement are listed; with `--status` only the
- * entries in that status; with `--deleted` the entries that were marked as
- * deleted are listed as well, each marked as such. The last line states the
- * counts.
+ * What is wrong with the documents of the workspace and what is worth a
+ * notice: `problems` stop nothing but have to be looked at, `notices` are
+ * pointed out only. Nothing is changed.
  */
-export function list({ args = [], cwd, stdout }) {
-  const { options } = parseArguments(args, { count: 0, flags: ['deleted'], values: ['req', 'status'], command: 'list' });
-  const workspace = openWorkspace({ cwd, readOnly: true });
+export function inspect(workspace) {
   const { db, root, paths, lang } = workspace;
-  const text = TEXT[lang];
-  try {
-    let requirement;
-    if (options.req !== undefined) {
-      const code = mustParseCode(options.req);
-      if (code.kind !== 'req') throw usage('--req takes the code of a requirement, for example REQ001');
-      requirement = requirementByCode(db, formatCode('req', code.numbers));
-      if (!requirement) throw new CommandError(TEXT[lang].unknownRequirement(formatCode('req', code.numbers)));
+  const text = TEXT[lang] ?? TEXT['en-US'];
+  const problems = [];
+  const notices = [];
+  const problem = (type, line) => problems.push({ type, line });
+  const notice = (type, line) => notices.push({ type, line });
+  const vocab = readVocab(paths.settings);
+  const categories = new Set(codesOf(vocab, 'step_category'));
+  const tables = { found_in: codesOf(vocab, 'found_in'), step_category: codesOf(vocab, 'step_category') };
+  const shown = (path) => storePath(root, path);
+  for (const suite of suitesOf(paths, root).values()) {
+    // What the parser could not read.
+    for (const issue of suite.issues) {
+      const line = ISSUE_LINES[lang][issue.type];
+      if (line) problem(issue.type, line({ ...issue, path: shown(issue.path ?? suite.path) }));
+      else problem(issue.type, `${shown(issue.path ?? suite.path)}: ${issue.type}`);
     }
-    const status = options.status === undefined ? undefined : statusOf(options.status.trim(), lang);
-
-    // The titles come from the documents: the store holds none. The plan a requirement is in is held by the store.
-    const titles = titlesOf(paths, root);
-    const planOf = new Map();
-    for (const plan of listBacklogs(db)) for (const code of plan.items) planOf.set(code, plan.name);
-
-    // The entries that were marked as deleted are left out unless they are asked for.
-    const items = options.deleted === true ? db.prepare('SELECT * FROM item').all() : db.prepare('SELECT * FROM item WHERE deleted_at IS NULL').all();
-    const children = new Map();
-    for (const item of items) {
-      if (!children.has(item.parent_id)) children.set(item.parent_id, []);
-      children.get(item.parent_id).push(item);
-    }
-    // The features of a requirement come first, then its Hotfix entries; inside each group by their code, whatever sequence number they were registered with.
-    for (const group of children.values()) group.sort((a, b) => (a.kind === 'hotfix') - (b.kind === 'hotfix') || compareItems(a, b));
-    const counts = { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 };
-    const lines = [];
-    const walk = (item, depth) => {
-      const wanted = (requirement === undefined || item.root_id === requirement.id) && (status === undefined || item.status === status);
-      if (wanted) {
-        counts[item.kind] += 1;
-        const title = isReservation(item) ? text.reserved(slugOfReservation(item)) : titles.get(`${item.path}|${item.code}`) ?? text.noDocument;
-        const plan = item.kind === 'req' && !isReservation(item) ? planOf.get(item.code) : undefined;
-        lines.push(`${'  '.repeat(depth)}${item.code}  ${title}  ${statusLabel(item.status, lang, item.kind)}${plan === undefined ? '' : text.inPlan(plan)}${item.deleted_at === null ? '' : text.deleted}`);
+    const codes = new Set([suite.code, ...suite.features.map((feature) => feature.code), ...suite.tasks.map((task) => task.code), ...suite.hotfixes.map((entry) => entry.code)]);
+    const entries = [suite, ...suite.features, ...suite.tasks, ...suite.hotfixes].filter((entry) => entry.data !== null && entry.data !== undefined);
+    for (const entry of entries) {
+      const path = shown(entry.path ?? suite.path);
+      const data = entry.data;
+      const kind = { req: 'requirement', ft: 'feature', task: 'task', hotfix: 'hotfix' }[entry.kind];
+      // The frontmatter follows the data dictionary, field by field.
+      if (kind !== undefined) for (const found of validateFrontmatter(kind, data, { vocab: tables })) problem('frontmatter', text.frontmatter(path, entry.code, found.field, found.message));
+      // The fields stand in the order of the four segments.
+      for (const found of fieldsOutOfOrder(Object.keys(data))) problem('field-order', text.fieldOrder(path, entry.code, found.field, found.after));
+      // Every code the frontmatter names is an entry of the documents.
+      for (const field of ['depends_on', 'relates_to', 'feature']) {
+        for (const target of Array.isArray(data[field]) ? data[field] : typeof data[field] === 'string' ? [data[field]] : []) if (!codes.has(target)) problem('reference', text.reference(path, entry.code, field, target));
       }
-      for (const child of children.get(item.id) ?? []) walk(child, depth + 1);
-    };
-    for (const item of children.get(null) ?? []) walk(item, 0);
-    lines.push(text.total(counts));
+      // A document of a newer schema is read but not written.
+      if (typeof data.schema === 'number' && data.schema > SUPPORTED_SCHEMA) notice('schema', text.schema(path, data.schema));
+      // Every deliverable is a file of the requirement directory.
+      for (const item of Array.isArray(data.deliverables) ? data.deliverables : []) if (typeof item?.file === 'string' && !existsSync(join(suite.path, item.file))) problem('deliverable', text.deliverable(path, entry.code, item.file));
+      // Changed after the review passed.
+      // The document of a requirement is its Plan.
+      const file = entry.kind === 'req' ? (suite.files.plan === null ? null : join(suite.path, suite.files.plan)) : entry.path;
+      if (kind !== undefined && data.review === 'confirmed' && data.reviewed_by === 'user' && file !== null) {
+        const changed = drift(file);
+        if (changed !== null) problem('drift', text.drift(path, changed.reviewedCommit));
+      }
+      // A requirement, a feature or a task states the two estimates.
+      if (['req', 'ft', 'task'].includes(entry.kind) && (data.estimate_agent_hours === undefined || data.estimate_human_hours === undefined)) notice('estimate', text.estimate(entry.code));
+    }
+    for (const document of suite.documents) {
+      const path = shown(document.path);
+      if (document.data !== null && document.data !== undefined && document.data.type === 'decision') {
+        const data = document.data;
+        const lacking = ['ruled_by', 'quote', 'ruled_at', 'decides', 'proposal', 'approves'].filter((field) => data[field] === undefined || data[field] === null);
+        if (lacking.length > 0) problem('decision', text.decision(path, text.noFixed));
+        if (typeof data.quote === 'string' && data.quote.trim() === '') problem('decision', text.decision(path, text.quoteEmpty));
+        if (data.ruled_by !== undefined && data.ruled_by !== 'user') problem('decision', text.decision(path, text.notUser));
+        for (const item of Array.isArray(data.approves) ? data.approves : []) if (typeof item?.file === 'string' && !existsSync(join(suite.path, item.file))) problem('decision', text.decision(path, text.approvesMissing(item.file)));
+      }
+      // A document belongs to an entry that exists, unless it belongs to the requirement.
+      if (document.data !== null && document.data !== undefined && document.code !== suite.code && !codes.has(document.code)) problem('reference', text.reference(path, document.code, 'code', document.code));
+    }
+    // The steps.
+    const steps = [...suite.tasks.flatMap((task) => task.steps.map((step) => ({ step, path: shown(task.path), hotfix: false }))), ...suite.hotfixes.flatMap((entry) => entry.steps.map((step) => ({ step, path: shown(entry.path), hotfix: true })))];
+    for (const { step, path, hotfix } of steps) {
+      // Every step states what tells that it passed; the verification step of a Hotfix entry may state its verification in its description alone.
+      if (step.parts.expect.length === 0) problem('step-part', text.stepPart(path, step.line, step.code, 'expect'));
+      if (!hotfix && step.parts.verify.length === 0) problem('step-part', text.stepPart(path, step.line, step.code, 'verify'));
+      if (step.category !== null && !categories.has(step.category)) problem('category', text.category(path, step.line, step.code, step.category));
+      for (const part of [...step.parts.verify, ...step.parts.expect, ...step.parts.assert]) {
+        for (const match of part.text.matchAll(EVIDENCE)) if (!existsSync(join(suite.path, match[1]))) problem('evidence', text.evidence(path, step.line, step.code, match[1]));
+      }
+      for (const record of step.records) if (record.operator === undefined) notice('record', text.record(path, step.code, record.raw));
+      if (step.assertions.length > 0 && !step.records.some((record) => record.operator === 'tool')) notice('unverified', text.unverified(step.code));
+    }
+    // A feature that is being executed needs the confirmation of a person and the verification before the implementation.
+    for (const feature of suite.features) {
+      const started = feature.status === 'doing' || feature.tasks.some((task) => task.status === 'doing' || task.steps.some((step) => step.status === 'done'));
+      if (!started || feature.data === null) continue;
+      if (feature.data.review !== 'confirmed' || feature.data.reviewed_by !== 'user') notice('gate', text.gate(feature.code, text.notConfirmed));
+      if (feature.data.verified_at === undefined) notice('gate', text.gate(feature.code, text.notVerified));
+    }
+    // The files of the suite.
+    const files = expectedFiles(db, root, storePath(root, suite.path));
+    for (const path of files.unattributed) problem('file-unattributed', text.fileUnattributed(shown(path)));
+    for (const broken of files.broken) problem('link-broken', text.linkBroken(shown(broken.path), broken.target));
+    for (const path of files.pointers) notice('lfs', text.lfs(shown(path)));
+    if (suite.files.plan !== null && !readFileSync(join(suite.path, suite.files.plan), 'utf8').includes('<!-- backlogs:progress:start -->')) problem('no-markers', text.planWithoutMarkers(shown(join(suite.path, suite.files.plan))));
+  }
+  // The history: executions carried through, and work sessions open for more than a day.
+  for (const event of listRows(db, 'event')) {
+    if (event.kind === 'status' && event.reason !== null && event.reason !== '' && /(?:DECISION\d+|#\d+)/.test(event.reason)) notice('forced', text.forced(event.code, event.at, event.reason));
+  }
+  for (const session of listRows(db, 'work_log')) {
+    if (session.ended_at !== null) continue;
+    if (Date.parse(clock()) - Date.parse(session.started_at) > OPEN_SESSION_LIMIT_MS) notice('open-session', text.openSession(session.code, session.started_at));
+  }
+  for (const note of listRows(db, 'usage_progress')) if (note.failed !== null) notice('usage-failed', text.usageFailed(note.file ?? note.agent_session_id, note.failed));
+  // The ledger.
+  if (existsSync(paths.ledger)) {
+    try {
+      parseLedger(readFileSync(paths.ledger, 'utf8'));
+    } catch (error) {
+      problem('ledger-unreadable', text.ledgerUnreadable(error.message));
+    }
+  }
+  return { problems, notices };
+}
+
+/** `check`: reports the problems of the workspace and what is worth a notice; nothing is changed. Returns 1 when there is a problem. */
+export function check({ args = [], cwd, stdout }) {
+  parse(args, { count: 0, command: 'check' });
+  const workspace = openWorkspace({ cwd, readOnly: true });
+  try {
+    const text = TEXT[workspace.lang] ?? TEXT['en-US'];
+    const report = inspect(workspace);
+    const lines = [];
+    if (report.notices.length > 0) lines.push(text.notices(report.notices.length), ...report.notices.map((entry) => `- ${entry.line}`));
+    lines.push(report.problems.length === 0 ? text.none : text.problems(report.problems.length));
+    if (report.problems.length > 0) lines.push(...report.problems.map((entry) => `- ${entry.line}`));
     stdout.write(`${lines.join('\n')}\n`);
+    return report.problems.length === 0 ? 0 : 1;
+  } finally {
+    workspace.close();
+  }
+}
+
+/** `list [--req REQnnn] [--status <status>]`: lists the entries of the index by level — a requirement, its features with their tasks and steps, and its Hotfix entries with their verification steps — with their title and status; the last line states the counts. */
+export function list({ args = [], cwd, stdout }) {
+  const { options } = parse(args, { count: 0, values: ['req', 'status'], command: 'list' });
+  const workspace = openWorkspace({ cwd, readOnly: true });
+  const { db, lang, paths, root } = workspace;
+  try {
+    const words = { 'zh-CN': { req: '需求', ft: '特性', task: '任务', step: '步骤', hotfix: 'Hotfix' }, 'en-US': { req: 'requirements', ft: 'features', task: 'tasks', step: 'steps', hotfix: 'Hotfix entries' } }[lang] ?? {};
+    const statuses = { 'zh-CN': { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' }, 'en-US': { todo: 'Not started', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' } }[lang] ?? {};
+    const symbols = { todo: '⬜', doing: '🔶', done: '✅', blocked: '⛔', cancelled: '⊘' };
+    const depth = { req: 0, ft: 1, hotfix: 1, task: 2, step: 3 };
+    const titles = titlesOf(paths, root);
+    const items = db.prepare('SELECT * FROM item ORDER BY rowid').all().filter((item) => item.req_code !== null && !String(item.path).startsWith('reserved:') && (options.req === undefined || item.req_code === options.req) && (options.status === undefined || item.status === options.status));
+    const counts = {};
+    const planOf = new Map(db.prepare('SELECT backlog_item.req_code, backlog.name FROM backlog_item JOIN backlog ON backlog.id = backlog_item.backlog_id WHERE backlog_item.removed_at IS NULL').all().map((row) => [row.req_code, row.name]));
+    for (const item of items) {
+      const title = titles.get(`${item.path}|${item.code}`) ?? (lang === 'en-US' ? '(no document)' : '（文档缺失）');
+      // A requirement that has not started shows the second symbol for todo, and the plan it is in.
+      const symbol = item.kind === 'req' && item.status === 'todo' ? '⏳' : symbols[item.status] ?? '';
+      const plan = item.kind === 'req' && planOf.has(item.code) ? (lang === 'en-US' ? `  (${planOf.get(item.code)})` : `  （${planOf.get(item.code)}）`) : '';
+      stdout.write(`${'  '.repeat(depth[item.kind] ?? 0)}${item.code}  ${title}  ${symbol} ${statuses[item.status] ?? item.status}${plan}\n`);
+      counts[item.kind] = (counts[item.kind] ?? 0) + 1;
+    }
+    const total = lang === 'en-US' ? `${items.length} entries` : `共 ${items.length} 个条目`;
+    stdout.write(`${total}${lang === 'en-US' ? ': ' : '：'}${Object.entries(counts).map(([kind, count]) => `${words[kind] ?? kind} ${count}`).join(lang === 'en-US' ? ', ' : '、')}${lang === 'en-US' ? '' : '。'}\n`);
     return 0;
   } finally {
     workspace.close();

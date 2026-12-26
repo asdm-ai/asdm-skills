@@ -58,7 +58,7 @@ test('计划：assign puts a requirement into a plan and out of it, and order se
   const into = await suite.run(['assign', 'REQ001', '--to', '迭代 1']);
   assert.equal(into.stdout, 'REQ001 已排入「迭代 1」\n');
   // The listing names the plan of the requirement.
-  assert.equal((await suite.run(['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始  （迭代 1）');
+  assert.equal((await suite.run(['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示需求  ⏳ 待开始  （迭代 1）');
   assert.equal((await suite.run(['assign', 'REQ002', '--to', plan(suite, '迭代 1').id])).stdout, 'REQ002 已排入「迭代 1」\n');
   // What is refused: a plan that does not exist, a code that is no requirement, a requirement that is not registered, and a command line that names neither a plan nor --none.
   assert.equal((await suite.run(['assign', 'REQ001', '--to', 'no-such-plan'])).code, 1);
@@ -69,7 +69,7 @@ test('计划：assign puts a requirement into a plan and out of it, and order se
   assert.equal((await suite.run(['assign'])).code, 2);
   const out = await suite.run(['assign', 'REQ001', '--none']);
   assert.equal(out.stdout, 'REQ001 已移出计划\n');
-  assert.equal((await suite.run(['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始');
+  assert.equal((await suite.run(['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示需求  ⏳ 待开始');
   // The order of the requirements — the priority of the moment — is the one the codes name.
   const ordered = await suite.run(['order', 'REQ002', 'REQ001']);
   assert.equal(ordered.stdout, '需求的顺序：REQ002、REQ001\n');

@@ -87,19 +87,24 @@ function render(text) {
   return renderMarkdown(text).children;
 }
 
-/** A feature as `writeProgress` reads it: its document with the status lines, the lines they stand on, and its tasks. */
-const feature = {
-  code: 'FT01',
-  title: '工作区标准化',
-  path: 'REQ000-FT01-workspace-standard.md',
-  statusLine: 3,
-  lines: ['# REQ000 特性 1：工作区标准化', '', '**状态：✅ 已完成（2026-12-18）**', '', '### TASK1.1: 先改工具再移目录', '', '**状态：⬜ 待执行**'].join('\n').split('\n'),
-  tasks: [{ code: 'TASK1.1', title: '先改工具再移目录', statusLine: 7 }],
+/** A requirement suite as `writeProgress` reads it: a feature with its overview and a task with its document, their status, review and title in their frontmatter. */
+const suite = {
+  path: '.asdm/workspace/backlogs/REQ000',
+  features: [
+    {
+      code: 'FT01',
+      path: '.asdm/workspace/backlogs/REQ000/FT01/REQ000-FT01-workspace-standard.md',
+      status: 'done',
+      data: { title: '工作区标准化', review: 'confirmed' },
+      tasks: [{ code: 'TASK1.1', path: '.asdm/workspace/backlogs/REQ000/FT01/TASK1.1-tools-first.md', status: 'todo', data: { title: '先改工具再移目录', review: 'draft' }, steps: [{ status: 'todo' }, { status: 'todo' }] }],
+    },
+  ],
+  hotfixes: [],
 };
 
 test('页面：the progress summary of a Plan is a table on the page — the marker directly above it shows nothing', () => {
-  // What the command line writes into a Plan: the opening marker, then the table at once, then a blank line and the closing marker.
-  const plan = writeProgress(['# REQ000 Plan', '', '> **状态：🔶 执行中**', '', PROGRESS_START, PROGRESS_END, '', '执行顺序：特性 1 → 2。'].join('\n'), [feature]);
+  // What the command line writes into a Plan: the opening marker, then the table at once, then the closing marker.
+  const plan = writeProgress(['# REQ000 Plan', '', '> 执行顺序：特性 1 → 2。', '', PROGRESS_START, PROGRESS_END, '', '其余正文。'].join('\n'), suite, { lang: 'zh-CN' });
   const blocks = render(plan);
   assert.deepEqual(blocks.map((block) => block.tag), ['H1', 'BLOCKQUOTE', 'TABLE', 'P']);
   const [table] = blocks.filter((block) => block.tag === 'TABLE');
@@ -107,14 +112,14 @@ test('页面：the progress summary of a Plan is a table on the page — the mar
   assert.equal(table.dataset.line, '6');
   const rows = table.querySelectorAll('tr');
   assert.equal(rows.length, 3);
-  assert.deepEqual(rows[0].children.map((cell) => cell.textContent), ['特性', '任务', '状态']);
+  assert.deepEqual(rows[0].children.map((cell) => cell.textContent), ['类型', '编号', '标题', '状态', '评审', '说明']);
   assert.equal(rows[1].dataset.line, '8');
-  const [link, title, status] = rows[1].children;
-  assert.equal(link.querySelectorAll('a')[0]?.textContent, 'FT01');
-  assert.equal(link.querySelectorAll('a')[0]?.href, './REQ000-FT01-workspace-standard.md');
-  assert.equal(title.textContent, '工作区标准化');
-  assert.match(status.textContent, /^✅ 已完成/);
-  assert.deepEqual(rows[2].children.map((cell) => cell.textContent), ['', 'TASK1.1: 先改工具再移目录', '⬜ 待执行']);
+  const [type, code, title, status, review, summary] = rows[1].children;
+  assert.deepEqual([type.textContent, code.textContent, status.textContent, review.textContent, summary.textContent], ['特性', 'FT01', '✅ 已完成', '已确认', '已完成任务 0/1']);
+  // The title of an entry opens its own document.
+  assert.equal(title.querySelectorAll('a')[0]?.textContent, '工作区标准化');
+  assert.equal(title.querySelectorAll('a')[0]?.href, 'FT01/REQ000-FT01-workspace-standard.md');
+  assert.deepEqual([...rows[2].children].map((cell) => cell.textContent), ['任务', 'TASK1.1', '先改工具再移目录', '⬜ 待开始', '草稿', '已完成步骤 0/2']);
   // The two markers are comments: nothing of them reaches the page.
   assert.doesNotMatch(blocks.map((block) => block.textContent).join('\n'), /backlogs:progress/);
 });

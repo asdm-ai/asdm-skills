@@ -17,8 +17,5 @@ The plan of the demo: one feature, two tasks and one Hotfix entry, for tests and
 
 ## Progress
 
-| Feature | Task | Status |
-|---|---|---|
-| **FT01** | **Login** | 🔶 In progress |
-| | TASK1.1: Build the page | ⬜ Not started |
-| | TASK1.2: Integrate | 🔶 In progress |
+<!-- backlogs:progress:start -->
+<!-- backlogs:progress:end -->

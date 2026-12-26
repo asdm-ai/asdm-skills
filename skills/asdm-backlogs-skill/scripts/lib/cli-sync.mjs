@@ -16,6 +16,7 @@ import { MEMORY_FILES, storePath } from './paths.mjs';
 import { entryId, getRow, insertRow, listRows, newGuid, transaction } from './schema.mjs';
 import { changeStatus, recordEvent } from './tracking.mjs';
 import { collectUsage } from './usage.mjs';
+import { writeProgress } from './progress.mjs';
 import { codesOf, readVocab } from './vocab.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
@@ -169,7 +170,7 @@ const DOCUMENT_KIND = { req: 'requirement', ft: 'feature', task: 'task', hotfix:
 
 /** The report of one run of the command. */
 function newReport() {
-  return { ledger: undefined, index: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, codes: [], issues: [], warnings: [], files: { added: 0, restored: 0, changed: 0, deleted: 0 }, agents: false, usage: null };
+  return { ledger: undefined, index: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, registered: { req: 0, ft: 0, task: 0, step: 0, hotfix: 0 }, adopted: 0, plans: 0, codes: [], issues: [], warnings: [], files: { added: 0, restored: 0, changed: 0, deleted: 0 }, agents: false, usage: null };
 }
 
 /**
@@ -311,6 +312,33 @@ function indexSuite(ctx, suite) {
 }
 
 /**
+ * Writes the progress summary of the Plan of a suite between its two
+ * markers — two tables of six columns out of the frontmatter of the
+ * documents —, when the Plan holds the markers and the summary differs from
+ * what it states. Nothing else in the Plan changes.
+ */
+function writeSummary(ctx, suite) {
+  const { root, report, lang } = ctx;
+  const plan = suite.files.plan === null ? null : join(suite.path, suite.files.plan);
+  if (plan === null || !existsSync(plan)) return;
+  const text = readFileSync(plan, 'utf8');
+  let updated;
+  try {
+    updated = writeProgress(text, suite, { lang });
+  } catch (error) {
+    report.issues.push({ type: 'progress-unwritable', path: storePath(root, plan), message: error.message });
+    return;
+  }
+  if (updated === null) {
+    report.issues.push({ type: 'no-markers', path: storePath(root, plan) });
+    return;
+  }
+  if (updated === text) return;
+  writeFileSync(plan, updated);
+  report.plans += 1;
+}
+
+/**
  * Checks the documents of a suite against the data dictionary; every problem
  * is an issue of the report that names the document and the field.
  */
@@ -380,6 +408,7 @@ function syncLocked(workspace) {
       }
       checkSuite(ctx, suite);
       indexSuite(ctx, suite);
+      writeSummary(ctx, suite);
       visited.add(suite.code);
     }
     // A requirement whose directory is gone leaves the index with its entries; a reserved number names no directory and stays.
@@ -427,7 +456,7 @@ export function reportLines(report, lang) {
   lines.push(`${text.index}${text.colon}${counted(report.index)}`);
   lines.push(`${text.registered}${text.colon}${counted(report.registered)}`);
   lines.push(`${text.adopted} ${report.adopted}${report.adopted > 0 ? `；${text.handEdited(report.adopted)}` : ''}`);
-  lines.push(`${text.plans}${text.colon}${text.none}`);
+  lines.push(`${text.plans}${text.colon}${report.plans === 0 ? text.none : text.planUpdated(report.plans)}`);
   lines.push(`${text.agents}${text.colon}${report.agents ? text.regenerated : text.upToDate}`);
   lines.push(...problemLines(report, lang));
   if (Object.values(report.files).some((count) => count > 0)) lines.push(`${text.files}${text.colon}${text.filesChanged(report.files)}`);

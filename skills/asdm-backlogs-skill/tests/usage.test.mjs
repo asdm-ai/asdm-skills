@@ -275,6 +275,8 @@ test('用量：sync collects the turns of the record files of the workspace from
 
 test('用量：a record file that cannot be read is skipped when sync runs and noted for the check; the next run reads it again, and a note whose record file is gone is dropped', { skip: NEEDS_SQLITE }, async (t) => {
   const made = await makeSuite(t);
+  // The review of the sample's documents is the conclusion of an agent: the check has no problem to report beside the notice.
+  for (const file of [made.plan, made.feature, made.task1, made.task2, made.hotfix]) writeFileSync(file, readFileSync(file, 'utf8').replace('reviewed_by: "user"', 'reviewed_by: "agent"'));
   const workspace = openWorkspace({ cwd: made.root });
   t.after(() => workspace.close());
   const { db } = workspace;
@@ -293,7 +295,8 @@ test('用量：a record file that cannot be read is skipped when sync runs and n
   // The check states the failure as a notice: it is no problem, and the exit code says the workspace is fine.
   const checked = await made.run(['check']);
   assert.equal(checked.code, 0);
-  assert.match(checked.stdout, /^没有发现问题。\n用量读取失败（只是提示，不算问题；记录文件还在的，下次运行 sync 会重试）（1）\n- .*fixture-session-1\.jsonl：.*is not JSON.*\n待同步/m);
+  assert.equal(checked.code, 0);
+  assert.match(checked.stdout, /^提示（\d+）\n(?:- .*\n)*- .*fixture-session-1\.jsonl：会话记录读取失败，下次运行 sync 会重试：.*is not JSON.*\n(?:- .*\n)*没有发现问题。\n$/m);
   // The record file is repaired: the next run reads it from its beginning and the note goes away.
   recordFor('usage-one-call.jsonl', dir, made.root);
   // The other file did not grow and is not looked at again.
