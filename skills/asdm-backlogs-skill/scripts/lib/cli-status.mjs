@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { refusalText } from './actions.mjs';
+import { parentCode } from './codes.mjs';
 import { statusFromWords } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { STEP_STATUSES, STATUSES, symbolOf, TODO_SYMBOL, wordsOf, writeStatus } from './status.mjs';
@@ -30,6 +31,7 @@ const TEXT = {
     requirement: 'a requirement takes the status of its Plan; change the status line of the Plan instead',
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
     stepStatus: 'a step is either todo or done',
+    stepClaimed: (code, claim) => `${code} 是步骤，只有待开始和已完成两种状态；要开始做它，先认领它所在的条目：asdm-backlogs status ${claim} doing`,
     missingDocument: (path) => `the document at ${path} is missing; run \`asdm-backlogs sync\` first`,
     started: (code, at) => `${code}：开始计时（${at}）`,
     stopped: (code, at, time) => `${code}：结束计时（${at}），这一段 ${time}`,
@@ -54,6 +56,7 @@ const TEXT = {
     requirement: 'a requirement takes the status of its Plan; change the status line of the Plan instead',
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
     stepStatus: 'a step is either todo or done',
+    stepClaimed: (code, claim) => `${code} is a step, which is either todo or done; to start on it, claim the entry that holds it: asdm-backlogs status ${claim} doing`,
     missingDocument: (path) => `the document at ${path} is missing; run \`asdm-backlogs sync\` first`,
     started: (code, at) => `${code}: work session opened (${at})`,
     stopped: (code, at, time) => `${code}: work session closed (${at}), ${time} in this session`,
@@ -68,7 +71,8 @@ const TEXT = {
 /** The status a word names — one of the five, or its word in the working language — for an entry of a kind; a step only takes `todo` and `done`. */
 export function statusNamed(word, lang, kind = 'task') {
   const allowed = kind === 'step' ? STEP_STATUSES : STATUSES;
-  const status = allowed.includes(word) ? word : statusFromWords(word);
+  // A word is the code of a status — `doing` — or the word of a status in the working language; a step takes `todo` and `done` only.
+  const status = STATUSES.includes(word) ? word : statusFromWords(word);
   if (status === undefined || !allowed.includes(status)) throw new CommandError(kind === 'step' && STATUSES.includes(status) ? TEXT[lang].stepStatus : `${TEXT[lang].unknownStatus}: ${word}`, 2);
   return status;
 }
@@ -136,6 +140,8 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
   const text = TEXT[lang];
   const item = resolveEntry(db, code, { req });
   if (item.kind === 'req') throw new CommandError(text.requirement);
+  // A step has no status of its own beyond todo and done: to start on it, the entry that holds it is claimed, and the message says so.
+  if (item.kind === 'step' && !STEP_STATUSES.includes(statusNamed(word, lang, 'task'))) throw new CommandError(text.stepClaimed(item.code, parentCode(item.code)), 2);
   const status = statusNamed(word, lang, item.kind);
   if (force && (reason === undefined || reason.trim() === '')) throw new CommandError(text.forceNeedsReason, 2);
   const label = statusLabel(status, lang, item.kind);

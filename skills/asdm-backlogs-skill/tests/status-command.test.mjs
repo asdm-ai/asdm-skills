@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { setStatusOf, status } from '../scripts/lib/cli-status.mjs';
 import { CommandError } from '../scripts/lib/options.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
-import { collector, FEATURE_DOC, makeSuite, NEEDS_SQLITE } from './helpers.mjs';
+import { call, collector, FEATURE_DOC, makeSuite, NEEDS_SQLITE } from './helpers.mjs';
 
 /** The lines of a document that differ between two texts. */
 function changedLines(before, after) {
@@ -65,6 +65,29 @@ test('status：the status of a feature, a task, a step and a Hotfix entry is wri
   const back = await suite.run(['status', 'STEP1.1.1', 'todo']);
   assert.equal(back.stdout, 'STEP1.1.1：✅ 已完成 → ⬜ 待开始\n');
   assert.match(suite.read(suite.feature), /^- \[ \] \*\*STEP1\.1\.1\*\*/m);
+});
+
+test('status：a step takes todo and done only — a work status on a step names the entry that is to be claimed instead, and nothing changes', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const before = snapshotOf(suite);
+  // The claim of a step is the claim of the entry that holds it: a task for the step of a task, the Hotfix entry for its verification step.
+  for (const [code, claim] of [['STEP1.1.1', 'TASK1.1'], ['HOTFIX1.1', 'HOTFIX1']]) {
+    for (const word of ['doing', '进行中', 'blocked', 'cancelled']) {
+      const result = await call(suite.root, ['status', code, word]);
+      assert.equal(result.code, 2, result.stderr);
+      assert.ok(result.stderr.includes(`asdm-backlogs: ${code} 是步骤，只有待开始和已完成两种状态；要开始做它，先认领它所在的条目：asdm-backlogs status ${claim} doing`), result.stderr);
+    }
+  }
+  // A word that names no status at all is reported as such.
+  const unknown = await call(suite.root, ['status', 'STEP1.1.1', 'paused']);
+  assert.equal(unknown.code, 2);
+  assert.ok(unknown.stderr.includes('a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language: paused'), unknown.stderr);
+  assert.deepEqual(snapshotOf(suite), before);
+  // An English workspace states it in English.
+  const english = await makeSuite(t, { lang: 'en-US' });
+  const result = await call(english.root, ['status', 'STEP1.1.1', 'doing']);
+  assert.equal(result.code, 2);
+  assert.ok(result.stderr.includes('asdm-backlogs: STEP1.1.1 is a step, which is either todo or done; to start on it, claim the entry that holds it: asdm-backlogs status TASK1.1 doing'), result.stderr);
 });
 
 test('status：only the line of the entry changes in the document', { skip: NEEDS_SQLITE }, async (t) => {

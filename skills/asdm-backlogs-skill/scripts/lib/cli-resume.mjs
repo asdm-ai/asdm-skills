@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { skillDir, skillVersion } from '../asdm-backlogs.mjs';
 import { titlesOf } from './cli-inspect.mjs';
 import { statusLabel } from './cli-status.mjs';
-import { compareCodes, featureCode } from './codes.mjs';
+import { compareCodes, featureCode, kindOfCode, parentCode } from './codes.mjs';
 import { findSuiteEntry, scanLegacySuite } from './docs.mjs';
 import { handoverOf } from './handover.mjs';
 import { CommandError, usage } from './options.mjs';
@@ -244,7 +244,8 @@ export function resume({ args = [], cwd, stdout, stderr = process.stderr, copy =
       stepState,
       branch,
       baseline: { version: skillVersion(), schema: getMeta(db, 'schema_version') },
-      handover: handoverOf(lang, { code: point.code, title: titles.get(`${point.path}|${point.code}`) ?? null, path: point.path }),
+      // A step is claimed through the entry that holds it: a step itself is either todo or done.
+      handover: handoverOf(lang, { code: point.code, title: titles.get(`${point.path}|${point.code}`) ?? null, path: point.path, claim: kindOfCode(point.code) === 'step' ? parentCode(point.code) : point.code }),
       conventions: storePath(root, join(paths.memory, 'conventions.md')),
       skill: storePath(root, join(skillDir, 'SKILL.md')),
       claim: (task ?? feature ?? point).code,

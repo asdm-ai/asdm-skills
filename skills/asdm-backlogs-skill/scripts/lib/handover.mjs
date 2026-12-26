@@ -4,16 +4,16 @@
 
 /** The templates of the handover in the working languages: the entry — its code, its title when it has one and the document it lies in —, the way of working and the commands, with what is specific to the entry filled in. */
 const TEXT = {
-  'zh-CN': ({ code, title, path }) =>
+  'zh-CN': ({ code, title, path, claim }) =>
     [
       `请完成条目 ${code}${title ? `「${title}」` : ''}。`,
       '',
       `所在的文档：${path}（相对工作区根目录）。`,
       '',
-      '开始之前，先认领这个条目：',
+      claim === code ? '开始之前，先认领这个条目：' : `开始之前，先认领它所在的条目 ${claim}（步骤本身只有待开始和已完成两种状态）：`,
       '',
       '```sh',
-      `asdm-backlogs status ${code} doing`,
+      `asdm-backlogs status ${claim} doing`,
       '```',
       '',
       '工作方式：',
@@ -28,16 +28,16 @@ const TEXT = {
       'asdm-backlogs sync',
       '```',
     ].join('\n'),
-  'en-US': ({ code, title, path }) =>
+  'en-US': ({ code, title, path, claim }) =>
     [
       `Please carry out the entry ${code}${title ? ` "${title}"` : ''}.`,
       '',
       `It lies in the document ${path} (relative to the root of the workspace).`,
       '',
-      'Before you begin, claim the entry:',
+      claim === code ? 'Before you begin, claim the entry:' : `Before you begin, claim the entry ${claim} that holds it (a step itself is either todo or done):`,
       '',
       '```sh',
-      `asdm-backlogs status ${code} doing`,
+      `asdm-backlogs status ${claim} doing`,
       '```',
       '',
       'How to work:',
@@ -58,9 +58,12 @@ const TEXT = {
  * The handover for an entry in the working language `lang` — Chinese when
  * the language is not known: `code` names the entry, `title` is its title or
  * `null`, and `path` the document it lies in, relative to the root of the
- * workspace.
+ * workspace. `claim` names the entry that is to be claimed before the work —
+ * the entry itself, or the entry that holds it when the entry is a step: a
+ * step has no status of its own beyond todo and done, so the work on it
+ * begins with the claim of the task or of the Hotfix entry it belongs to.
  */
-export function handoverOf(lang, { code, title = null, path }) {
+export function handoverOf(lang, { code, title = null, path, claim = code }) {
   const make = TEXT[lang] ?? TEXT['zh-CN'];
-  return make({ code, title, path });
+  return make({ code, title, path, claim });
 }

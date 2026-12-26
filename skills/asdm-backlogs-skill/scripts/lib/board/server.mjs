@@ -9,7 +9,7 @@ import { assignRequirement, backlogOf, checkedName, createPlanOn, listBacklogs, 
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
 import { suitesOf, titlesOf } from '../cli-inspect.mjs';
 import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
-import { compareItems, kindOfCode } from '../codes.mjs';
+import { compareItems, kindOfCode, parentCode } from '../codes.mjs';
 import { findSuiteEntry, scanLegacySuite } from '../docs.mjs';
 import { handoverOf } from '../handover.mjs';
 import { ensureDataIgnored } from '../manifest.mjs';
@@ -517,7 +517,8 @@ function handover(ctx, url) {
   }
   if (item.kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
   const title = titlesOfDocuments(paths, root).get(`${item.path}|${item.code}`) ?? null;
-  return { code: item.code, title, path: item.path, text: handoverOf(lang, { code: item.code, title, path: item.path }) };
+  // A step is claimed through the entry that holds it: a step itself is either todo or done.
+  return { code: item.code, title, path: item.path, text: handoverOf(lang, { code: item.code, title, path: item.path, claim: item.kind === 'step' ? parentCode(item.code) : item.code }) };
 }
 
 /** The requirement a call names, after the workspace was kept in step; one that is not registered cannot be addressed. */

@@ -441,6 +441,18 @@ export function sync({ args = [], cwd, stdout }) {
   }
 }
 
+/**
+ * The entries of the store that the documents hold no longer. On the layout
+ * of feature 4G the index holds nothing the documents do not state: an entry
+ * that left its documents leaves the index when it is built again, so there
+ * is nothing to mark as deleted and nothing to report. The callers that
+ * still ask — `check` and `list`, until STEP4G.5.1 writes them on the new
+ * layout — get empty lists.
+ */
+export function missingOf() {
+  return { markable: [], reported: [] };
+}
+
 /** The lines of one group of the report: its title with the count and one line per entry; nothing when the group is empty. */
 function group(title, entries) {
   return entries.length === 0 ? [] : [`${title}（${entries.length}）`, ...entries.map((entry) => `- ${entry}`)];
