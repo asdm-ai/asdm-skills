@@ -144,7 +144,7 @@ test('页面：a status is written only through the interface of the board — t
   const writes = [...source.matchAll(/api\('(\/[a-z/-]+)'/g)].map((match) => match[1]);
   assert.ok(writes.includes('/actions'), 'the page triggers actions through the interface');
   for (const call of writes) assert.ok(!/\/doc|\/files/.test(call), `the page writes to ${call}`);
-  assert.match(source, /api\('\/actions', \{ method: 'POST', body: \{ action, code: entry\.code \} \}\)/);
+  assert.match(source, /api\('\/actions', \{ method: 'POST', body: \{ action, code: entry\.code, \.\.\.entryScope\(\) \} \}\)/);
 });
 
 /** The texts of the page: a file per language under `board/locales/`, named by the code of the language, and the list of the languages. */
@@ -747,6 +747,7 @@ test('页面：copying the handover of an entry reads it from the interface, put
     showHandover: () => calls.push(['shown', state.handover]),
     navigator: { clipboard: { writeText: async (text) => calls.push(['clipboard', text]) } },
   };
+  context.entryQuery = vm.runInNewContext(`(${statedLine('const entryQuery = ')})`, context);
   const copyHandover = vm.runInNewContext(`(${partOf('async function copyHandover(entry) {', '}')})`, context);
   await copyHandover({ code: 'TASK1.1' });
   // What comes out of the other realm is compared as plain data.
@@ -803,6 +804,7 @@ test('页面：starting the ticked entries asks the board for each of them in tu
     applyPending: () => calls.push('pending'),
     t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
   };
+  context.entryScope = vm.runInNewContext(`(${statedLine('const entryScope = ')})`, context);
   const startSelected = vm.runInNewContext(`(${partOf('async function startSelected() {', '}')})`, context);
   await startSelected();
   const asked = calls.filter((call) => Array.isArray(call) && call[0] === '/actions').map(([path, body]) => [path, body.action, body.code, body.batch]);
@@ -827,9 +829,10 @@ test('页面：starting the ticked entries asks the board for each of them in tu
 
 test('页面：an action is asked of the board with the action and the entry, and the message says whether it was carried out at once or handed to an agent', async () => {
   const calls = [];
-  const context = { perform: (write, message) => [write, message], api: async (path, options) => calls.push([path, options.body]), t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}` };
+  const context = { state: {}, perform: (write, message) => [write, message], api: async (path, options) => calls.push([path, options.body]), t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}` };
   context.NAMED = vm.runInNewContext(`(${statedLine('const NAMED = ')})`, {});
   context.actionName = vm.runInNewContext(`(${statedLine('const actionName = ')})`, context);
+  context.entryScope = vm.runInNewContext(`(${statedLine('const entryScope = ')})`, context);
   const triggerAction = vm.runInNewContext(`(${statedLine('const triggerAction = ')})`, context);
   const [write, message] = triggerAction('complete', { code: 'TASK1.1' });
   await write();
@@ -1776,4 +1779,23 @@ test('页面：the document of an entry is shown without its frontmatter — the
   assert.equal(pane.children.length, 2);
   assert.equal(rendered.startsWith('---'), false);
   assert.equal(doc.offset, 5);
+});
+
+test('页面：a request that names an entry by its code names the requirement the page shows as well — the codes of the entries repeat from one requirement to the next —, in the handover, in the properties and in an action', async () => {
+  const naming = (selected) => vm.runInNewContext(`(() => { const entryQuery = ${statedLine('const entryQuery = ')};\nconst entryScope = ${statedLine('const entryScope = ')};\nreturn { entryQuery, entryScope }; })()`, { state: { selected }, encodeURIComponent });
+  // The page shows a requirement: its code goes along; on the page of the plans, which shows none, the code alone goes.
+  assert.equal(naming('REQ000').entryQuery('FT03'), 'code=FT03&req=REQ000');
+  assert.deepEqual(plain(naming('REQ000').entryScope()), { req: 'REQ000' });
+  assert.equal(naming(null).entryQuery('FT03'), 'code=FT03');
+  assert.deepEqual(plain(naming(null).entryScope()), {});
+  // The handover, the properties and an action are asked with it.
+  const calls = [];
+  const context = { state: { selected: 'REQ003', properties: new Map() }, api: async (path, options) => (calls.push([path, options?.body]), { text: 'HANDOVER', frontmatter: {} }), toast: () => {}, t: (key) => key, showHandover: () => {}, navigator: { clipboard: { writeText: async () => {} } } };
+  context.entryQuery = vm.runInNewContext(`(${statedLine('const entryQuery = ')})`, context);
+  context.entryScope = vm.runInNewContext(`(${statedLine('const entryScope = ')})`, context);
+  await vm.runInNewContext(`(${partOf('async function copyHandover(entry) {', '}')})`, context)({ code: 'FT03' });
+  await vm.runInNewContext(`(${partOf('async function loadProperties(code) {', '}')})`, context)('FT03');
+  const [write] = vm.runInNewContext(`(${statedLine('const triggerAction = ')})`, { ...context, perform: (task) => [task], NAMED: vm.runInNewContext(`(${statedLine('const NAMED = ')})`, {}), actionName: vm.runInNewContext(`(${statedLine('const actionName = ')})`, context) })('complete', { code: 'FT03' });
+  await write();
+  assert.deepEqual(plain(calls), [['/handover?code=FT03&req=REQ003', null], ['/properties?code=FT03&req=REQ003', null], ['/actions', { action: 'complete', code: 'FT03', req: 'REQ003' }]]);
 });

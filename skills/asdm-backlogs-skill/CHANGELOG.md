@@ -35,6 +35,9 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   看板在读取之前只在自上次同步后工作区的文件有变化时才同步（文档、证据、账本、设置）；页面之外的会话的用量最晚十秒后更新。条目树对每份文档只读一次，条目的工时、工作时长与预估由下级条目自底向上只汇总一次。在开发这个版本的工作区上，打开一个条目从约 4 秒降到百分之几秒，读取条目树从约 3 秒降到 1 秒以内（REQ000 的 FT04G）。
 - `check` reads a label of a step that states nothing — no text on its line and no content below — as no part, so a step whose expected output was lost is reported; before, the label alone counted as the part. The file the tool captured for a record of a step has to be in the directory of artifacts of its entry, and a record whose commit is `none` — the management area is no Git repository — is read as one the tool captured. The paths written in the parts of a step are no longer read as references to evidence: a verification command, an expected output and a record may name files under `artifacts/` of another workspace, a temporary copy where a command creates them; the links of a document and the deliverables of an entry are checked as before.
   `check` 把单独成行、下面没有内容的子项标签当作没有这一项，期望输出丢失的步骤因此会被报告；此前只凭标签就算有这一项。工具捕获的实测记录所记的证据文件须在所属条目的 artifacts 目录里；提交号是 `none`（管理区不是 Git 仓库）的记录也读作工具记录。步骤各部分里写出的路径不再当作证据引用——验证命令、期望输出与实测记录都可能提到别的工作区（比如临时副本）`artifacts/` 下的文件，命令在那里创建它们；文档里的链接与条目的交付物照旧检查（REQ000 的 FT04G）。
+- The page names the requirement it shows when it asks for the handover, the properties or an action of an entry. The codes of the entries repeat from one requirement to the next — FT03 is a feature of REQ000 and of REQ003 —, so the request by the code alone was refused for the second workspace that held more than one requirement, and the properties of the entry stayed unread.
+  页面在请求条目的交接指令、属性或动作时带上页面所示的需求。条目的编号在各个需求里重复（FT03 在 REQ000 与 REQ003 里各是一个特性），工作区里有不止一个需求之后，只按编号发出的请求会被拒绝，条目的属性显示为「没有完成」（REQ000 的 FT04G）。
+
 ## [0.1.20261223-5] - 2026-12-23
 
 ### Fixed / 修复

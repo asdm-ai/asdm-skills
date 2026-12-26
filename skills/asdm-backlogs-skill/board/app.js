@@ -1317,11 +1317,16 @@ function updateWorkTimers() {
   }
 }
 
+/** The code of an entry as a request names it, with the requirement the page shows when it shows one: the codes of the entries repeat from one requirement to the next — FT03 is the code of a feature of REQ000 and of a feature of REQ003 —, so a code alone may name several entries. */
+const entryQuery = (code) => `code=${encodeURIComponent(code)}${state.selected ? `&req=${encodeURIComponent(state.selected)}` : ''}`;
+/** The requirement the page shows, as a request that names an entry by its code states it. */
+const entryScope = () => (state.selected ? { req: state.selected } : {});
+
 /** Copies the handover of an entry to the clipboard, for the user to give it to their own agent; the text is shown on the page as well, to be checked or copied by hand when the tab may not write to the clipboard. */
 async function copyHandover(entry) {
   let text;
   try {
-    ({ text } = await api(`/handover?code=${encodeURIComponent(entry.code)}`));
+    ({ text } = await api(`/handover?${entryQuery(entry.code)}`));
   } catch (error) {
     toast(t('failed', { message: error.message }), { failure: true });
     return;
@@ -1554,7 +1559,7 @@ function actionsOf(entry, level) {
 }
 
 /** Asks the board for a status action on an entry: one the board can carry out at once is done when the answer comes, any other starts a session an agent assesses. Either way a message says so, and the page is not covered by a dialog. */
-const triggerAction = (action, entry) => perform(() => api('/actions', { method: 'POST', body: { action, code: entry.code } }), (answer) => (answer.direct ? t('actionDone', { action: actionName(action), code: entry.code }) : t('actionSubmitted', { action: actionName(action), code: entry.code })));
+const triggerAction = (action, entry) => perform(() => api('/actions', { method: 'POST', body: { action, code: entry.code, ...entryScope() } }), (answer) => (answer.direct ? t('actionDone', { action: actionName(action), code: entry.code }) : t('actionSubmitted', { action: actionName(action), code: entry.code })));
 
 /** How the page names an action in a message: the actions of the list of actions by their name, and the two the page asks for under another name — the analysis an agent is asked for, and the analysis of dependencies. */
 const NAMED = { analyze: 'analyze', 'analyze-deps': 'analyze-dependencies', align: 'align-progress' };
@@ -1578,7 +1583,7 @@ async function startSelected() {
   try {
     for (const code of codes) {
       try {
-        await api('/actions', { method: 'POST', body: { action: 'start', code, batch } });
+        await api('/actions', { method: 'POST', body: { action: 'start', code, batch, ...entryScope() } });
       } catch {
         notStarted.push(code);
       }
@@ -2715,7 +2720,7 @@ function putDocument(entry) {
 /** Reads the properties of an entry — its frontmatter and what the service reads from it — for the panel of the reading view; a panel that cannot be read says so. */
 async function loadProperties(code) {
   try {
-    const properties = await api(`/properties?code=${encodeURIComponent(code)}`);
+    const properties = await api(`/properties?${entryQuery(code)}`);
     state.properties.set(code, properties);
   } catch (error) {
     state.properties.set(code, { code, error: error.message });
