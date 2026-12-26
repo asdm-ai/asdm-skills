@@ -30,6 +30,13 @@ function digestsOf(dir, base = dir, found = new Map()) {
   return found;
 }
 
+/** The line of a report that starts with `start`. */
+const lineOf = (report, start) => {
+  const found = report.find((line) => line.startsWith(start));
+  assert.notEqual(found, undefined, `${start}… is not in the report:\n${report.join('\n')}`);
+  return found;
+};
+
 /** Rewrites a document of the suite with the text `change` returns for the text it had. */
 function edit(path, change) {
   writeFileSync(path, change(readFileSync(path, 'utf8')));
@@ -60,8 +67,10 @@ test('索引：the documents of a suite are the index of the store — every ent
     assert.equal(byCode.get(code).parent_id, byCode.get(parent).id, code);
     assert.equal(byCode.get(code).root_id, byCode.get('REQ001').id, code);
   }
-  // The report states the index and what was added; nothing was read from a document by hand.
-  assert.deepEqual((await lines(workspace)).slice(0, 4), ['导入账本：新增 0、更新 0、冲突 0', INDEX_LINE, '登记：需求 0、特性 0、任务 0、步骤 0、Hotfix 条目 0', '采用文档 0']);
+  // The report states the index and what was added; nothing was read from a document by hand. A ledger is imported only when it holds records, and a suite that was indexed from nothing has no history yet.
+  const report = await lines(workspace);
+  assert.deepEqual(report.slice(0, 3), [INDEX_LINE, '登记：需求 0、特性 0、任务 0、步骤 0、Hotfix 条目 0', '采用文档 0']);
+  assert.equal(report.some((line) => line.startsWith('导入账本')), false);
   // A first run records no event: the index was built from nothing, and the recording starts with the next change.
   assert.deepEqual(workspace.rows('event'), []);
 });
@@ -83,7 +92,10 @@ test('重建：the index can be built again — a store that was deleted is made
   assert.deepEqual(workspace.rows('event').map((row) => [row.kind, row.code, row.to_status]), [['status', 'TASK1.1', 'doing']]);
   const indexed = workspace.rows('item').map((row) => [row.kind, row.code, row.status]);
   rmSync(workspace.store);
-  assert.equal((await lines(workspace))[1], INDEX_LINE);
+  // The history came back from the ledger before the index was built again.
+  const report = await lines(workspace);
+  assert.equal(lineOf(report, '导入账本：'), '导入账本：新增 2、更新 0、两边都保留 0');
+  assert.equal(lineOf(report, '索引：'), INDEX_LINE);
   assert.deepEqual(workspace.rows('item').map((row) => [row.kind, row.code, row.status]).sort(), indexed.sort());
   // The history was imported from the ledger: the event is there again and names its entry.
   assert.deepEqual(workspace.rows('event').map((row) => [row.kind, row.code, row.to_status, row.req_code]), [['status', 'TASK1.1', 'doing', 'REQ001']]);
@@ -94,8 +106,12 @@ test('手改：a status that was changed in a document by hand is recorded as re
   const workspace = await makeSuite(t);
   edit(workspace.task1, (text) => text.replace('status: "todo"', 'status: "doing"'));
   const report = await lines(workspace);
-  assert.equal(report[2], '登记：需求 0、特性 0、任务 0、步骤 0、Hotfix 条目 0');
-  assert.equal(report[3], '采用文档 1；手改的状态 1 处已采用；下次请用 asdm-backlogs status 改状态');
+  assert.equal(lineOf(report, '登记：'), '登记：需求 0、特性 0、任务 0、步骤 0、Hotfix 条目 0');
+  assert.equal(lineOf(report, '采用文档'), '采用文档 1；手改的状态 1 处已采用；下次请用 asdm-backlogs status 改状态');
+  // The event and the work session of the change are in the ledger now, by the codes of the entry.
+  const records = readFileSync(workspace.ledger, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line));
+  assert.deepEqual(records.map((record) => [record.format, record.table, record.data.code]), [[1, 'event', 'TASK1.1'], [1, 'work_log', 'TASK1.1']]);
+  assert.ok(records.every((record) => !('item_id' in record.data) && !('rev' in record.data)));
   const [event] = workspace.rows('event');
   assert.deepEqual([event.kind, event.code, event.from_status, event.to_status, event.actor, event.source, event.req_code], ['status', 'TASK1.1', 'todo', 'doing', 'unknown', 'document', 'REQ001']);
   assert.equal(event.item_id, workspace.item('TASK1.1').id);
@@ -106,7 +122,7 @@ test('手改：a status that was changed in a document by hand is recorded as re
   // A ticked box is a status that was changed by hand as well, and a requirement follows the status of its Plan.
   edit(workspace.task1, (text) => text.replace('- [ ] **STEP1.1.1**', '- [x] **STEP1.1.1**'));
   edit(workspace.plan, (text) => text.replace('status: "todo"', 'status: "doing"'));
-  assert.equal((await lines(workspace))[3], '采用文档 2；手改的状态 2 处已采用；下次请用 asdm-backlogs status 改状态');
+  assert.equal(lineOf(await lines(workspace), '采用文档'), '采用文档 2；手改的状态 2 处已采用；下次请用 asdm-backlogs status 改状态');
   assert.deepEqual(workspace.rows('event').map((row) => [row.code, row.to_status]), [['TASK1.1', 'doing'], ['REQ001', 'doing'], ['STEP1.1.1', 'done']]);
 });
 
@@ -114,8 +130,8 @@ test('记录：an entry the documents hold that the index did not know is record
   const workspace = await makeSuite(t);
   writeFileSync(workspace.file('FT01', 'TASK1.3-closing.md'), THIRD_TASK);
   const report = await lines(workspace);
-  assert.equal(report[1], '索引：需求 1、特性 1、任务 3、步骤 5、Hotfix 条目 1');
-  assert.equal(report[2], '登记：需求 0、特性 0、任务 1、步骤 1、Hotfix 条目 0');
+  assert.equal(lineOf(report, '索引：'), '索引：需求 1、特性 1、任务 3、步骤 5、Hotfix 条目 1');
+  assert.equal(lineOf(report, '登记：'), '登记：需求 0、特性 0、任务 1、步骤 1、Hotfix 条目 0');
   assert.deepEqual(workspace.rows('event').map((row) => [row.kind, row.code, row.actor, row.source]), [
     ['created', 'TASK1.3', 'unknown', 'document'],
     ['created', 'STEP1.3.1', 'unknown', 'document'],
@@ -132,7 +148,7 @@ test('删除：an entry that left the documents leaves the index, and its histor
   rmSync(workspace.file('FT01', 'TASK1.3-closing.md'));
   rmSync(workspace.task1);
   const report = await lines(workspace);
-  assert.equal(report[1], '索引：需求 1、特性 1、任务 1、步骤 2、Hotfix 条目 1');
+  assert.equal(lineOf(report, '索引：'), '索引：需求 1、特性 1、任务 1、步骤 2、Hotfix 条目 1');
   assert.deepEqual(workspace.rows('item').map((row) => row.code), ['REQ001', 'FT01', 'TASK1.2', 'STEP1.2.1', 'STEP1.2.2', 'HOTFIX1', 'HOTFIX1.1', 'HOTFIX1.2']);
   // Nothing is marked as deleted: the history keeps what happened and names the entries that left by their codes.
   assert.ok(workspace.rows('item').every((row) => row.deleted_at === null));
@@ -181,26 +197,29 @@ test('检查：a document whose frontmatter does not follow the data dictionary 
   assert.ok(again.stdout.includes('REQ001-FT02-stray.md：这是旧布局里的文件'), again.stdout);
 });
 
-test('账本：the ledger holds one line per record of the store, and a ledger of another clone is imported', { skip: NEEDS_SQLITE }, async (t) => {
+test('账本：the ledger holds the history by the codes of the entries and not the index; a record of the ledger that differs is written over the store', { skip: NEEDS_SQLITE }, async (t) => {
   const workspace = await makeSuite(t);
-  const linesOf = () => readFileSync(workspace.ledger, 'utf8').split('\n').filter((line) => line !== '');
-  const records = linesOf().map((line) => JSON.parse(line));
-  assert.equal(records.filter((record) => record.table === 'item').length, workspace.rows('item').length);
-  // A ledger of another clone holds a larger revision of a record of the index.
-  const task = records.find((record) => record.table === 'item' && record.data.code === 'TASK1.2');
-  const other = { ...task, rev: 3, data: { ...task.data, status: 'done', rev: 3 } };
-  writeFileSync(workspace.ledger, `${linesOf().map((line) => (JSON.parse(line) === task ? JSON.stringify(other) : line)).join('\n')}\n`);
+  // Until something happened there is nothing to travel: the index is built out of the documents.
+  assert.equal(readFileSync(workspace.ledger, 'utf8'), '');
+  edit(workspace.task1, (text) => text.replace('status: "todo"', 'status: "doing"'));
+  await lines(workspace);
+  const records = readFileSync(workspace.ledger, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line));
+  assert.deepEqual(records.map((record) => [record.format, record.table, record.data.req_code, record.data.code]), [[1, 'event', 'REQ001', 'TASK1.1'], [1, 'work_log', 'REQ001', 'TASK1.1']]);
+  // Another clone ended the work session: its record is written over the open one here.
+  const work = records.find((record) => record.table === 'work_log').data;
+  writeFileSync(workspace.ledger, `${readFileSync(workspace.ledger, 'utf8').trimEnd().split('\n').map((line) => (JSON.parse(line).table === 'work_log' ? JSON.stringify({ format: 1, table: 'work_log', data: { ...work, ended_at: '2026-12-26T02:00:00.000Z' } }) : line)).join('\n')}\n`);
   rmSync(workspace.store);
   const again = await workspace.run(['sync']);
   assert.equal(again.code, 0, again.stderr);
-  assert.match(again.stdout, /^导入账本：新增 \d+、更新 0、冲突 0$/m);
-  // The index is built out of the documents: the status they state is what the index holds, whatever the ledger said.
-  assert.equal(workspace.item('TASK1.2').status, 'doing');
+  assert.ok(again.stdout.includes('导入账本：新增 2、更新 0、两边都保留 0'), again.stdout);
+  assert.equal(workspace.rows('work_log')[0].ended_at, '2026-12-26T02:00:00.000Z');
+  // The index is built out of the documents: the status they state is what the index holds.
+  assert.equal(workspace.item('TASK1.1').status, 'doing');
 });
 
 test('英文：an English workspace reports in English', { skip: NEEDS_SQLITE }, async (t) => {
   const report = await lines(await makeSuite(t, { lang: 'en-US' }));
-  assert.deepEqual(report.slice(0, 3), ['Ledger imported: inserted 0, updated 0, in conflict 0', 'Index: 1 requirements, 1 features, 2 tasks, 4 steps, 1 Hotfix entries', 'Registered: 0 requirements, 0 features, 0 tasks, 0 steps, 0 Hotfix entries']);
+  assert.deepEqual(report.slice(0, 3), ['Index: 1 requirements, 1 features, 2 tasks, 4 steps, 1 Hotfix entries', 'Registered: 0 requirements, 0 features, 0 tasks, 0 steps, 0 Hotfix entries', 'Status changes taken from the documents 0']);
 });
 
 test('预留：a number that was reserved and whose documents appeared becomes the requirement itself', { skip: NEEDS_SQLITE }, async (t) => {
@@ -212,7 +231,7 @@ test('预留：a number that was reserved and whose documents appeared becomes t
   cpSync(SAMPLE, join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001'), { recursive: true });
   const result = await run(['sync']);
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /^索引：需求 1、特性 1、任务 2、步骤 4、Hotfix 条目 1$/m);
+  assert.equal(lineOf(result.stdout.trimEnd().split('\n'), '索引：'), INDEX_LINE);
   const db = openDatabase(join(made.root, '.asdm', 'workspace', '.data', 'backlogs.db'), { readOnly: true });
   try {
     const requirement = db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = 'REQ001'").get();
@@ -234,7 +253,7 @@ test('目录：a directory of the backlogs that is not a requirement is reported
 test('数据目录：sync makes a store that is missing, with the language of the settings', { skip: NEEDS_SQLITE }, async (t) => {
   const workspace = await makeSuite(t);
   rmSync(workspace.store);
-  assert.equal((await lines(workspace))[1], INDEX_LINE);
+  assert.equal(lineOf(await lines(workspace), '索引：'), INDEX_LINE);
   const db = openDatabase(workspace.store, { readOnly: true });
   try {
     assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'lang'").get().value, 'zh-CN');

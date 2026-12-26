@@ -27,6 +27,8 @@ export function addItem(db, { kind = 'req', code, id = newGuid(), rootId = null,
     kind,
     parent_id: parentId,
     root_id: kind === 'req' ? id : rootId,
+    // Every entry of the index names its requirement; a child takes the code of the requirement it was added to.
+    req_code: kind === 'req' ? code : db.prepare('SELECT code FROM item WHERE id = ?').get(rootId)?.code ?? null,
     code,
     path,
     seq: 1,

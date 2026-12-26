@@ -173,16 +173,16 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
   let carried = refusal !== null;
   if (item.status === status) {
     // In progress once more while nobody works on the entry: a work session opens for the one who claims it.
-    openWork(db, item.id, { at, actor, source, sessionId });
-    recordEvent(db, { itemId: item.id, kind: 'work', at, actor, source, sessionId });
+    openWork(db, item, { at, actor, source, sessionId });
+    recordEvent(db, { entry: item, kind: 'work', at, actor, source, sessionId });
   } else {
     // The check of the claim is made inside the transaction of the store: an entry claimed while this command was on its way is not set in progress again.
-    const changed = changeStatus(db, item, status, { at, actor, source, sessionId, reason: stated, docStatus: status });
+    const changed = changeStatus(db, item, status, { at, actor, source, sessionId, reason: stated });
     if (changed === null) {
       // Only a caller that does not hold the lock of the workspace gets here: the rule is refused unless the status is carried through.
       if (!force) throw new CommandError(text.refused(item.code, label, refusalText('claimed', lang), text.carry));
-      openWork(db, item.id, { at, actor, source, sessionId });
-      recordEvent(db, { itemId: item.id, kind: 'work', at, actor, source, sessionId });
+      openWork(db, item, { at, actor, source, sessionId });
+      recordEvent(db, { entry: item, kind: 'work', at, actor, source, sessionId });
       carried = true;
     }
   }
@@ -253,12 +253,12 @@ function work({ action, args = [], cwd, stdout }) {
       const { words, options } = parseArguments(rest, { count: 1, values: ['note', 'req'], command: `work ${action}` });
       const item = resolveEntry(db, words[0], { req: options.req });
       const at = clock();
-      const open = openSessions(db, item.id);
+      const open = openSessions(db, item);
       if (action === 'start') {
         if (open.length > 0) throw new CommandError(text.openAlready(item.code, displayTime(open[0].started_at)));
         const note = options.note ?? '';
-        openWork(db, item.id, { at, note });
-        recordEvent(db, { itemId: item.id, kind: 'work', at, reason: note === '' ? null : note });
+        openWork(db, item, { at, note });
+        recordEvent(db, { entry: item, kind: 'work', at, reason: note === '' ? null : note });
         writeLedger(paths, db);
         stdout.write(`${text.started(item.code, displayTime(at))}\n`);
         return 0;
@@ -268,8 +268,8 @@ function work({ action, args = [], cwd, stdout }) {
         return 0;
       }
       const ms = open.reduce((sum, session) => sum + Math.max(0, new Date(at).getTime() - new Date(session.started_at).getTime()), 0);
-      closeWork(db, item.id, { at });
-      recordEvent(db, { itemId: item.id, kind: 'work', at, reason: options.note ?? null });
+      closeWork(db, item, { at });
+      recordEvent(db, { entry: item, kind: 'work', at, reason: options.note ?? null });
       writeLedger(paths, db);
       stdout.write(`${text.stopped(item.code, displayTime(at), durationLabel(ms, lang))}\n`);
       return 0;

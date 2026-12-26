@@ -617,7 +617,7 @@ export function exportUsage(workspace, { req = null, lang = workspace.lang } = {
     memo.set(item.id, sum);
     return sum;
   };
-  const workedOf = (item) => (children.get(item.id) ?? []).reduce((sum, child) => sum + workedOf(child), workedMs(db, item.id));
+  const workedOf = (item) => (children.get(item.id) ?? []).reduce((sum, child) => sum + workedOf(child), workedMs(db, item));
   const line = (item) => {
     const usage = usageOf(item);
     return [item.code, text.levels[item.kind], usage.turns, usage.calls, usage.inputTokens, usage.cacheHitTokens, usage.cacheMissTokens, usage.outputTokens, usage.thinkingTokens, usage.credit ?? '', hours(workedOf(item)), hours(usage.modelMs)].map(csvCell).join(',');

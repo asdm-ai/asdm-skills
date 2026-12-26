@@ -31,8 +31,7 @@ try {
  * rewritten one after another — the window of STEP4G.3.2 to STEP4G.7.2 —, the
  * columns they read are still there: the identifier of an entry in the index
  * (`item_id`), the status a document stated at the last run (`doc_status`),
- * the order among siblings (`seq`), the revision number (`rev`) and the mark
- * of deletion (`deleted_at`). Each column goes with the step that rewrites the
+ * the order among siblings (`seq`) and the mark of deletion (`deleted_at`). Each column goes with the step that rewrites the
  * last caller that reads it; nothing of them is left when the window closes.
  */
 export const SCHEMA_VERSION = 6;
@@ -82,14 +81,17 @@ export const FILE_SOURCES = ['convention', 'link', 'explicit'];
 /** The sources of a usage record of a turn: an agent the page set to work, or the command line — a conversation nobody started from the page. */
 export const USAGE_SOURCES = ['ui-agent', 'cli'];
 
-/** The tables that hold records with a revision number, sorted by name; the ledger exports them in this order. The usage of the turns of a conversation is among them: it is the base data for judging how work is done, and everyone who shares a workspace is to see it. */
-export const RECORD_TABLES = ['backlog', 'backlog_item', 'event', 'item', 'item_file', 'link', 'reservation', 'usage', 'work_log'];
+/** The tables of the index: the entries, the files linked to them and their links. Every run of `sync` builds them again out of the documents; they can be emptied at any time, and they do not travel with the ledger. */
+export const INDEX_TABLES = ['item', 'item_file', 'link'];
 
-/** The tables whose records carry no revision number: they stay in the local store of the personal mode and do not travel with the ledger. The sessions the board starts are among them, and so is how far the records of a conversation were read for their usage. */
+/** The tables of the history, in the order the ledger exports them: the plans and which requirements they hold, the events, the reserved numbers, the usage of the turns of a conversation and the work sessions. A record is appended and never has a revision number; the usage of the turns is among them because it is the base data for judging how work is done, and everyone who shares a workspace is to see it. */
+export const RECORD_TABLES = ['backlog', 'backlog_item', 'event', 'reservation', 'usage', 'work_log'];
+
+/** The tables that stay in the local store of the personal mode and do not travel with the ledger. The sessions the board starts are among them, and so is how far the records of a conversation were read for their usage. */
 export const LOCAL_TABLES = ['session', 'usage_progress'];
 
 /** Every table of the store. */
-export const TABLES = ['meta', ...RECORD_TABLES, ...LOCAL_TABLES];
+export const TABLES = ['meta', ...INDEX_TABLES, ...RECORD_TABLES, ...LOCAL_TABLES];
 
 /** The statuses of a session the board starts: it waits in the queue, it runs, or it has ended. */
 export const SESSION_STATUSES = ['queued', 'running', 'ended'];
@@ -118,12 +120,12 @@ const ITEM_COLUMNS = `
   kind       TEXT NOT NULL CHECK (kind IN ('req', 'ft', 'task', 'step', 'hotfix')),
   parent_id  TEXT REFERENCES item (id),
   root_id    TEXT NOT NULL REFERENCES item (id),
+  req_code   TEXT,
   code       TEXT NOT NULL,
   path       TEXT NOT NULL,
   seq        INTEGER,
   status     TEXT NOT NULL CHECK (status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
   doc_status TEXT CHECK (doc_status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
-  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
   deleted_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -139,7 +141,6 @@ const BACKLOG_COLUMNS = `
   starts_on   TEXT,
   ends_on     TEXT,
   status      TEXT NOT NULL CHECK (status IN ('planning', 'active', 'closed')),
-  rev         INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL,
   deleted_at  TEXT
@@ -168,8 +169,7 @@ CREATE TABLE IF NOT EXISTS backlog_item (
   req_code   TEXT,
   item_id    TEXT REFERENCES item (id),
   added_at   TEXT NOT NULL,
-  removed_at TEXT,
-  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1)
+  removed_at TEXT
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS backlog_item_open
@@ -187,7 +187,6 @@ CREATE TABLE IF NOT EXISTS link (
   from_id    TEXT NOT NULL REFERENCES item (id),
   to_id      TEXT NOT NULL REFERENCES item (id),
   type       TEXT NOT NULL CHECK (type IN ('depends_on', 'relates_to')),
-  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
   created_at TEXT NOT NULL,
   PRIMARY KEY (from_id, to_id, type)
 );
@@ -207,8 +206,7 @@ CREATE TABLE IF NOT EXISTS event (
   actor       TEXT NOT NULL CHECK (actor IN ('agent', 'human', 'unknown')),
   source      TEXT NOT NULL CHECK (source IN ('cli', 'board', 'ui-agent', 'document', 'ledger', 'migration')),
   session_id  TEXT,
-  reason      TEXT,
-  rev         INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1)
+  reason      TEXT
 );
 
 CREATE INDEX IF NOT EXISTS event_entry ON event (req_code, code);
@@ -227,7 +225,6 @@ CREATE TABLE IF NOT EXISTS work_log (
   ended_at         TEXT,
   last_activity_at TEXT,
   note             TEXT NOT NULL DEFAULT '',
-  rev              INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
   session_id       TEXT
 );
 
@@ -244,7 +241,6 @@ CREATE TABLE IF NOT EXISTS item_file (
   role       TEXT NOT NULL CHECK (role IN ('solution', 'plan', 'feature', 'hotfix', 'review-log', 'document', 'evidence', 'test-report', 'screenshots', 'asset')),
   source     TEXT NOT NULL CHECK (source IN ('convention', 'link', 'explicit')),
   referrer   TEXT NOT NULL DEFAULT '',
-  rev        INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   deleted_at TEXT
@@ -299,7 +295,6 @@ CREATE TABLE IF NOT EXISTS usage (
   model_ms          INTEGER NOT NULL DEFAULT 0 CHECK (model_ms >= 0),
   source            TEXT NOT NULL CHECK (source IN ('ui-agent', 'cli')),
   complete          INTEGER NOT NULL DEFAULT 1 CHECK (complete IN (0, 1)),
-  rev               INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
   created_at        TEXT NOT NULL,
   updated_at        TEXT NOT NULL
 );
@@ -536,9 +531,8 @@ function columnsFor(db, table, row) {
 }
 
 /**
- * Inserts a row. Only the columns the table has are written; a revision number
- * (`rev`) and the times of a record default to their first values. Returns the row
- * as it is stored.
+ * Inserts a row. Only the columns the table has are written; the times of a
+ * record default to when it is made. Returns the row as it is stored.
  */
 export function insertRow(db, table, row) {
   const columns = columnsFor(db, table, row);
@@ -546,12 +540,11 @@ export function insertRow(db, table, row) {
   for (const name of columns) {
     if (row[name] !== undefined) data[name] = row[name] ?? null;
   }
-  if (columns.includes('rev') && data.rev === undefined) data.rev = 1;
   // A record of a history table that names an entry by its identifier in the index names it by its codes as well: the code of the requirement and the code of the entry.
   if (columns.includes('req_code') && data.req_code === undefined && data.code === undefined && data.item_id !== undefined && data.item_id !== null) {
-    const entry = db.prepare('SELECT item.code, root.code AS root_code FROM item LEFT JOIN item AS root ON root.id = item.root_id WHERE item.id = ?').get(data.item_id);
+    const entry = db.prepare('SELECT item.code, item.req_code, root.code AS root_code FROM item LEFT JOIN item AS root ON root.id = item.root_id WHERE item.id = ?').get(data.item_id);
     if (entry !== undefined) {
-      data.req_code = entry.root_code ?? entry.code;
+      data.req_code = entry.req_code ?? entry.root_code ?? entry.code;
       if (columns.includes('code')) data.code = entry.code;
     }
   }
@@ -572,9 +565,8 @@ function assertRow(db, table, identity, before) {
 }
 
 /**
- * Changes a row as one change: the given columns are set, the revision number
- * goes up by one and the update time is written. Returns the row as it is
- * stored afterwards.
+ * Changes a row as one change: the given columns are set and the update time
+ * is written. Returns the row as it is stored afterwards.
  */
 export function changeRow(db, table, key, changes) {
   const columns = columnsFor(db, table, changes);
@@ -585,7 +577,6 @@ export function changeRow(db, table, key, changes) {
   for (const name of columns) {
     if (changes[name] !== undefined) data[name] = changes[name] ?? null;
   }
-  if (columns.includes('rev')) data.rev = before.rev + 1;
   if (columns.includes('updated_at')) data.updated_at = nowIso();
   const names = Object.keys(data);
   db.prepare(`UPDATE ${table} SET ${names.map((name) => `${name} = ?`).join(', ')} WHERE ${whereOf(identity)}`).run(...names.map((name) => data[name]), ...identity.values);

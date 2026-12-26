@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { changeRow, columnsOf, entryId, getMeta, getRow, insertRow, listRows, LOCAL_TABLES, newGuid, nowIso, openDatabase, readMeta, RECORD_TABLES, setMeta, TABLES, transaction } from '../scripts/lib/schema.mjs';
+import { changeRow, columnsOf, entryId, getMeta, getRow, insertRow, listRows, LOCAL_TABLES, newGuid, nowIso, openDatabase, readMeta, RECORD_TABLES, INDEX_TABLES, setMeta, TABLES, transaction } from '../scripts/lib/schema.mjs';
 import { addBacklog, addItem, assign, link, NEEDS_SQLITE, openStore } from './helpers.mjs';
 
 // The indexes of the store, by name.
@@ -20,8 +20,9 @@ test('the tables and their indexes are created', { skip: NEEDS_SQLITE }, () => {
   assert.deepEqual(tables, [...TABLES].sort());
   assert.deepEqual([...TABLES].sort(), ['backlog', 'backlog_item', 'event', 'item', 'item_file', 'link', 'meta', 'reservation', 'session', 'usage', 'usage_progress', 'work_log']);
   assert.equal(TABLES.length, 12);
-  // The tables whose records carry a revision number travel with the ledger; the sessions the board starts and the reading progress of the usage carry none.
-  assert.equal(RECORD_TABLES.length + LOCAL_TABLES.length + 1, TABLES.length);
+  // The tables of the history travel with the ledger; the index is built again out of the documents, and the sessions the board starts and the reading progress of the usage stay in the store.
+  assert.equal(RECORD_TABLES.length + INDEX_TABLES.length + LOCAL_TABLES.length + 1, TABLES.length);
+  assert.deepEqual(INDEX_TABLES, ['item', 'item_file', 'link']);
   assert.deepEqual(LOCAL_TABLES, ['session', 'usage_progress']);
   assert.deepEqual(indexesOf(db), INDEXES);
   assert.equal(readMeta(db).schema_version, '6');
@@ -58,19 +59,17 @@ test('a requirement has at most one open record in one backlog', { skip: NEEDS_S
 test('a soft-deleted record frees its code', { skip: NEEDS_SQLITE }, () => {
   const db = openStore();
   const req = addItem(db, { code: 'REQ001' });
-  const removed = changeRow(db, 'item', req.id, { deleted_at: '2026-12-31T00:00:00.000Z' });
-  assert.equal(removed.rev, 2);
+  changeRow(db, 'item', req.id, { deleted_at: '2026-12-31T00:00:00.000Z' });
   addItem(db, { code: 'REQ001' });
 });
 
-test('a change bumps the revision and writes the update time', { skip: NEEDS_SQLITE }, () => {
+test('a change writes the update time; no table keeps a revision number — the ledger is appended and never revised', { skip: NEEDS_SQLITE }, () => {
   const db = openStore();
+  for (const table of TABLES) assert.equal(columnsOf(db, table).includes('rev'), false, table);
   const req = addItem(db, { code: 'REQ001' });
-  assert.equal(req.rev, 1);
   assert.equal(req.created_at, req.updated_at);
   const before = new Date(req.updated_at).getTime();
   const changed = changeRow(db, 'item', req.id, { status: 'doing' });
-  assert.equal(changed.rev, 2);
   assert.equal(changed.status, 'doing');
   assert.ok(new Date(changed.updated_at).getTime() >= before);
   assert.equal(changed.created_at, req.created_at);
@@ -94,7 +93,7 @@ test('an unknown kind, status, type or link type is rejected', { skip: NEEDS_SQL
   assert.throws(() => addBacklog(db, { name: 'Sprint 1', kind: 'milestone' }), /backlog has no column kind/);
   assert.throws(() => addBacklog(db, { name: 'Sprint 2', status: 'open' }), /CHECK constraint failed/);
   assert.throws(() => link(db, req.id, req.id, { type: 'blocks' }), /CHECK constraint failed/);
-  assert.throws(() => addItem(db, { code: 'REQ004', rev: 0 }), /CHECK constraint failed/);
+  assert.throws(() => addItem(db, { code: 'REQ004', rev: 0 }), /item has no column rev/);
 });
 
 test('a record cannot name a parent that does not exist', { skip: NEEDS_SQLITE }, () => {

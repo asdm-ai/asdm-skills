@@ -257,7 +257,7 @@ function tree(ctx) {
   };
   const tracking = (item) => {
     const waiting = waitingFor(db, item).filter((other) => other.status !== 'done' && other.status !== 'cancelled');
-    const open = openSessions(db, item.id);
+    const open = openSessions(db, item);
     const planned = plannedOf(db, item);
     return {
       estimate: estimateOf(db, item),

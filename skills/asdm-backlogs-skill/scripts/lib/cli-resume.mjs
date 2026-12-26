@@ -131,7 +131,7 @@ export function copyToClipboard(text, { platform = process.platform, commands = 
 const isOpen = (item) => item.status !== 'done' && item.status !== 'cancelled';
 
 /** The children of `item` that are not deleted, in the order of their codes. */
-const childrenSorted = (db, item) => childrenOf(db, item.id).sort((a, b) => compareCodes(a.code, b.code));
+const childrenSorted = (db, item) => childrenOf(db, item).sort((a, b) => compareCodes(a.code, b.code));
 
 /** The first child of `item` that is neither completed nor cancelled; `undefined` when there is none. */
 const firstOpenChild = (db, item) => childrenSorted(db, item).find((child) => isOpen(child));

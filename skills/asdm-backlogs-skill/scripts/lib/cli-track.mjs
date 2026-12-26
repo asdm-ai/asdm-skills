@@ -96,7 +96,7 @@ function record(workspace, item, kind, changes, line) {
   const { db, paths } = workspace;
   transaction(db, () => {
     changeRow(db, 'item', item.id, changes);
-    recordEvent(db, { itemId: item.id, kind });
+    recordEvent(db, { entry: item, kind });
   });
   writeLedger(paths, db);
   return line;
@@ -206,7 +206,7 @@ export function show({ args = [], cwd, stdout }) {
       // The files linked to the entry, by their type; a line with a dash when there is none.
       ...(linked.length === 0 ? [`${text.files}${text.noFiles}`] : [text.files, ...fileLines(linked, lang)]),
       text.events,
-      ...eventsOf(db, item.id).map((event) => text.event(displayTime(event.at), text.kinds[event.kind] ?? event.kind, event.kind === 'status' ? `${statusLabel(event.from_status, lang, item.kind)} → ${statusLabel(event.to_status, lang, item.kind)}` : '', text.actors[event.actor] ?? event.actor, text.sources[event.source] ?? event.source, event.reason)),
+      ...eventsOf(db, item).map((event) => text.event(displayTime(event.at), text.kinds[event.kind] ?? event.kind, event.kind === 'status' ? `${statusLabel(event.from_status, lang, item.kind)} → ${statusLabel(event.to_status, lang, item.kind)}` : '', text.actors[event.actor] ?? event.actor, text.sources[event.source] ?? event.source, event.reason)),
     ];
     stdout.write(`${lines.join('\n')}\n`);
     return 0;

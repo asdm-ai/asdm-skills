@@ -1031,8 +1031,8 @@ const said = (status, lang, kind = 'task') => `${wordsOf(status, lang, { kind })
  */
 export function factsOf(db, root, item, { action, titles = new Map() } = {}) {
   const named = (other) => ({ code: other.code, kind: other.kind, status: other.status });
-  const open = openSessions(db, item.id).sort((one, other) => (one.started_at < other.started_at ? -1 : 1))[0];
-  const children = action === 'complete' || action === 'align-progress' ? childrenOf(db, item.id) : [];
+  const open = openSessions(db, item).sort((one, other) => (one.started_at < other.started_at ? -1 : 1))[0];
+  const children = action === 'complete' || action === 'align-progress' ? childrenOf(db, item) : [];
   return {
     code: item.code,
     kind: item.kind,
@@ -1507,7 +1507,10 @@ export function recordFileOf(cwd, agentSessionId, { home = homedir() } = {}) {
 
 /** Ends the work sessions of an entry that belong to the session `sessionId` — the ones an agent that executed or drafted held — at `at`; a work session someone else opened stays open. Returns how many ended. */
 function closeWorkOf(db, itemId, sessionId, at = nowIso()) {
-  const open = openSessions(db, itemId).filter((work) => work.session_id === sessionId);
+  // The identifier in the index names the entry while this caller holds one; the work sessions are read by the codes of the entry.
+  const entry = db.prepare('SELECT * FROM item WHERE id = ?').get(itemId);
+  if (entry === undefined) return 0;
+  const open = openSessions(db, entry).filter((work) => work.session_id === sessionId);
   for (const work of open) changeRow(db, 'work_log', work.id, { ended_at: at < work.started_at ? work.started_at : at });
   return open.length;
 }
@@ -1740,15 +1743,15 @@ export function executionWork(workspace, { env = process.env, start = startAgent
         } catch (error) {
           if (!(error instanceof CommandError) || error.exitCode === 2) throw error;
           // The rule of the command refused the claim — the entry is claimed by someone else, for example: the session ends as refused with what the rule stated, and a person can carry it through with a reason.
-          const open = openSessions(db, item.id)[0];
+          const open = openSessions(db, item)[0];
           progress({ conclusion: { conclusion: 'do_not_execute', reason: error.message, suggestion: '', proposal: null, at: nowIso() }, claim: { refused: true, forced, by: open ? { since: open.started_at, actor: open.actor, source: open.source, sessionId: open.session_id } : null } });
           return { outcome: 'rejected', message: error.message };
         }
         progress({ claim: { refused: false, forced } });
       } else {
         // A draft writes no status; the work session of the agent opens all the same, so that the hours on the entry are the agent's.
-        openWork(db, item.id, { ...FROM_EXECUTING, sessionId: session.id });
-        recordEvent(db, { itemId: item.id, kind: 'work', ...FROM_EXECUTING, sessionId: session.id });
+        openWork(db, item, { ...FROM_EXECUTING, sessionId: session.id });
+        recordEvent(db, { entry: item, kind: 'work', ...FROM_EXECUTING, sessionId: session.id });
       }
       // The process gets the session in its environment: every command the agent runs itself records it.
       agent = await start({ cwd: root, settings, readOnly: false, keepSession: true, sessionId: session.id, env, onUpdate: follow });
@@ -1797,7 +1800,7 @@ export function executionWork(workspace, { env = process.env, start = startAgent
       if (agent !== null) await agent.end().catch(() => {});
       const at = nowIso();
       const workSessionsClosed = closeWorkOf(db, item.id, session.id, at);
-      if (workSessionsClosed > 0) recordEvent(db, { itemId: item.id, kind: 'work', at, ...FROM_EXECUTING, sessionId: session.id });
+      if (workSessionsClosed > 0) recordEvent(db, { entry: item, kind: 'work', at, ...FROM_EXECUTING, sessionId: session.id });
       // The workspace is kept in step with what the agent wrote, and checked.
       syncWorkspace(workspace);
       report = checkedWorkspace(workspace, check);

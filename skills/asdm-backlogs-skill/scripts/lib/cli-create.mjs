@@ -160,7 +160,7 @@ function createRequirementLocked(workspace, { slug, title }) {
         insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code, path, seq: number, status: 'todo', doc_status: 'todo' });
       }
       // The requirement is created now, by the command line.
-      recordEvent(db, { itemId: db.prepare('SELECT id FROM item WHERE kind = ? AND code = ? AND deleted_at IS NULL').get('req', code).id, kind: 'created', toStatus: 'todo' });
+      recordEvent(db, { entry: { reqCode: code, code }, kind: 'created', toStatus: 'todo' });
       return { code, dir, files: files.map(([file]) => file), reservation: reservation !== undefined };
     } catch (error) {
       // Nothing of a requirement stays behind when its documents could not be written.

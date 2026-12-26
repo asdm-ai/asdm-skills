@@ -9,7 +9,7 @@ import { compileAgentsMd, ensureDataIgnored, ensureManifest } from './manifest.m
 import { CommandError, usage } from './options.mjs';
 import { MEMORY_FILES, storePath, workspacePaths } from './paths.mjs';
 import { getMeta, newGuid, openDatabase, setMeta } from './schema.mjs';
-import { importLedger } from './ledger.mjs';
+import { importLedger, parseLedger } from './ledger.mjs';
 import { parseArguments } from './tracking.mjs';
 import { defaultWorkspaceName, isLang, LANGS, readSettings, requireWorkspaceRoot, writeSettings } from './workspace.mjs';
 
@@ -34,7 +34,7 @@ const TEXT = {
     imported: '导入账本',
     inserted: '新增',
     updated: '更新',
-    conflicts: '冲突',
+    both: '两边都保留',
     ignored: '补上忽略规则',
     compiled: '重新生成',
     repository: 'Git 仓库',
@@ -61,7 +61,7 @@ const TEXT = {
     imported: 'Ledger imported',
     inserted: 'inserted',
     updated: 'updated',
-    conflicts: 'in conflict',
+    both: 'kept from both sides',
     ignored: 'Ignore rules added',
     compiled: 'compiled again',
     repository: 'Git repository',
@@ -194,6 +194,17 @@ export function initManagementAreaGit(asdm) {
  * all is reported where it is opened for writing.
  */
 function refuseOldData(paths) {
+  // A ledger of a format this version does not read is refused as well, before anything is written.
+  if (existsSync(paths.ledger)) {
+    const ledger = readFileSync(paths.ledger, 'utf8');
+    if (ledger.trim() !== '') {
+      try {
+        parseLedger(ledger);
+      } catch (error) {
+        throw new CommandError(error.message);
+      }
+    }
+  }
   if (!existsSync(paths.store)) return;
   let db;
   try {
@@ -261,7 +272,7 @@ export async function init({ args = [], cwd = process.cwd(), stdin = process.std
     `${text.data}${text.colon}${storePath(root, paths.data)}`,
     `${text.language}${text.colon}${lang}${text.semicolon}${text.mode}${text.colon}${text.personal}`,
   ];
-  if (imported !== undefined) report.push(`${text.imported}${text.colon}${text.inserted} ${imported.inserted}${text.list}${text.updated} ${imported.updated}${text.list}${text.conflicts} ${imported.conflicts.length}`);
+  if (imported !== undefined) report.push(`${text.imported}${text.colon}${text.inserted} ${imported.inserted}${text.list}${text.updated} ${imported.updated}${text.list}${text.both} ${imported.both}`);
   if (ignored.length > 0) report.push(`${text.ignored}${text.colon}${ignored.length}`);
   report.push(`AGENTS.md${text.colon}${text.compiled}`);
   if (initialized) report.push(`${text.repository}${text.colon}${text.initialized}`);

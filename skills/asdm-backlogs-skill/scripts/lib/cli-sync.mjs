@@ -44,7 +44,7 @@ export const ISSUE_LINES = {
     unrecognized: (issue) => `${issue.path}：不是需求目录，已忽略`,
     'step-outside-hotfix': (issue) => `${issue.path} 第 ${issue.line} 行：${issue.code} 不在 Hotfix 条目里${issue.hotfix ? `（它写在了 ${issue.hotfix} 里，却编着别的条目的号）` : '（这一行之前没有条目）'}`,
     'hotfix-sections': (issue) => `${issue.path} 第 ${issue.line} 行：${issue.code} 缺少「${issue.missing.join('、')}」${issue.missing.length > 1 ? '这几节' : '这一节'}`,
-    'ledger-conflict': (conflict) => `账本里 ${conflict.code ?? conflict.id} 的修订号 ${conflict.rev} 与跟踪库里的记录不一致，这条记录没有导入`,
+    'ledger-conflict': (conflict) => `账本里 ${conflict.code ?? conflict.id} 的这条记录指向跟踪库里没有的记录，没有导入`,
     'code-taken': (conflict) => `${conflict.code} 的编号已被另一条记录占用，账本里的这条记录没有导入（标识 ${conflict.id}）`,
     'ledger-unreadable': (issue) => `账本无法读取：${issue.message}`,
     'file-unattributed': (issue) => `${issue.path}：无法归属的文件或目录，不在目录约定覆盖的范围内；用 asdm-backlogs attach 登记`,
@@ -73,7 +73,7 @@ export const ISSUE_LINES = {
     unrecognized: (issue) => `${issue.path}: not a requirement directory; left out`,
     'step-outside-hotfix': (issue) => `${issue.path}, line ${issue.line}: ${issue.code} is not a verification step where it stands${issue.hotfix ? ` (it lies inside ${issue.hotfix} but names another entry)` : ' (no entry precedes this line)'}`,
     'hotfix-sections': (issue) => `${issue.path}, line ${issue.line}: ${issue.code} lacks the section(s) ${issue.missing.join(', ')}`,
-    'ledger-conflict': (conflict) => `revision ${conflict.rev} of ${conflict.code ?? conflict.id} in the ledger differs from the record in the store, so the record was not imported`,
+    'ledger-conflict': (conflict) => `${conflict.code ?? conflict.id} in the ledger names a record that is not in the store, so the record was not imported`,
     'code-taken': (conflict) => `${conflict.code} is taken by another record, so this record of the ledger was not imported (identifier ${conflict.id})`,
     'ledger-unreadable': (issue) => `the ledger cannot be read: ${issue.message}`,
     'file-unattributed': (issue) => `${issue.path}: a file or directory that no convention covers; link it with asdm-backlogs attach`,
@@ -90,6 +90,8 @@ const TEXT = {
     ledger: '导入账本',
     inserted: '新增',
     updated: '更新',
+    both: (count) => `两边都保留 ${count}`,
+    markers: (count) => `（账本里有 ${count} 处合并冲突，两边都已读入）`,
     registered: '登记',
     index: '索引',
     kinds: { req: '需求', ft: '特性', task: '任务', step: '步骤', hotfix: 'Hotfix 条目' },
@@ -106,8 +108,6 @@ const TEXT = {
     agents: 'AGENTS.md',
     regenerated: '已重新生成',
     upToDate: '无需更新',
-    conflicts: '状态冲突',
-    inConflict: '冲突',
     codes: '编号冲突',
     files: '关联文件',
     filesChanged: (result) => `新增 ${result.added}、恢复 ${result.restored}、更新 ${result.changed}、标记删除 ${result.deleted}`,
@@ -121,6 +121,8 @@ const TEXT = {
     ledger: 'Ledger imported',
     inserted: 'inserted',
     updated: 'updated',
+    both: (count) => `${count} kept from both sides`,
+    markers: (count) => ` (${count} merge conflict(s) in the ledger; both sides were read)`,
     registered: 'Registered',
     index: 'Index',
     kinds: { req: 'requirements', ft: 'features', task: 'tasks', step: 'steps', hotfix: 'Hotfix entries' },
@@ -137,8 +139,6 @@ const TEXT = {
     agents: 'AGENTS.md',
     regenerated: 'compiled again',
     upToDate: 'up to date',
-    conflicts: 'Status conflicts',
-    inConflict: 'in conflict',
     codes: 'Code conflicts',
     files: 'Files linked',
     filesChanged: (result) => `${result.added} added, ${result.restored} restored, ${result.changed} changed, ${result.deleted} marked as deleted`,
@@ -230,12 +230,12 @@ function indexSuite(ctx, suite) {
   let requirement = db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL ORDER BY rowid").get(suite.code);
   const known = requirement !== undefined && !isReservation(requirement);
   if (requirement !== undefined && isReservation(requirement)) {
-    changeStatus(db, requirement, suite.status ?? 'todo', { actor: 'unknown', source: 'document' });
-    db.prepare('UPDATE item SET path = ?, seq = ? WHERE id = ?').run(suitePath, parseCode(suite.code).numbers[0], requirement.id);
+    db.prepare('UPDATE item SET path = ?, seq = ?, req_code = ? WHERE id = ?').run(suitePath, parseCode(suite.code).numbers[0], suite.code, requirement.id);
     requirement = getRow(db, 'item', requirement.id);
+    changeStatus(db, requirement, suite.status ?? 'todo', { actor: 'unknown', source: 'document' });
   } else if (requirement === undefined) {
     const id = entryId(suite.code, suite.code);
-    insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, code: suite.code, path: suitePath, seq: parseCode(suite.code).numbers[0], status: suite.status ?? 'todo' });
+    insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, req_code: suite.code, code: suite.code, path: suitePath, seq: parseCode(suite.code).numbers[0], status: suite.status ?? 'todo' });
     requirement = getRow(db, 'item', id);
     report.registered.req += 1;
   } else if ((suite.status ?? 'todo') !== requirement.status) {
@@ -250,6 +250,8 @@ function indexSuite(ctx, suite) {
   const seen = new Set([rootId]);
   let order = 0;
   for (const entry of wanted.slice(1)) {
+    // An entry whose document could not be read — it is reported with the issues of the suite — is not in the index.
+    if (entry.path === null) continue;
     order += 1;
     const previous = before.get(entry.code);
     const id = previous?.kind === entry.kind ? previous.id : entryId(suite.code, entry.code);
@@ -263,10 +265,10 @@ function indexSuite(ctx, suite) {
       }
       db.prepare('UPDATE item SET parent_id = ?, path = ?, seq = ? WHERE id = ?').run(parentId, storePath(root, entry.path), order, id);
     } else {
-      insertRow(db, 'item', { id, kind: entry.kind, parent_id: parentId, root_id: rootId, code: entry.code, path: storePath(root, entry.path), seq: order, status });
+      insertRow(db, 'item', { id, kind: entry.kind, parent_id: parentId, root_id: rootId, req_code: suite.code, code: entry.code, path: storePath(root, entry.path), seq: order, status });
       report.registered[entry.kind] += 1;
       // What was created since the last run is recorded when the index knew the requirement already.
-      if (known) recordEvent(db, { itemId: id, kind: 'created', toStatus: status, actor: 'unknown', source: 'document' });
+      if (known) recordEvent(db, { entry: { reqCode: suite.code, code: entry.code }, kind: 'created', toStatus: status, actor: 'unknown', source: 'document' });
     }
     ids.set(entry.code, id);
     seen.add(id);
@@ -288,6 +290,9 @@ function indexSuite(ctx, suite) {
       }
     }
   }
+  // While callers still read the identifier of an entry in the index (see the note on the version in `schema.mjs`), the history that came from the ledger — it names an entry by its codes — is pointed at the entries of the index again.
+  for (const table of ['event', 'work_log', 'usage', 'session']) db.prepare(`UPDATE ${table} SET item_id = (SELECT id FROM item WHERE root_id = ? AND code = ${table}.code) WHERE item_id IS NULL AND req_code = ?`).run(rootId, suite.code);
+  db.prepare('UPDATE usage SET root_id = ? WHERE root_id IS NULL AND req_code = ?').run(rootId, suite.code);
   // The files of the suite are linked to the entries they belong to.
   const linked = syncFiles(db, root, suitePath);
   for (const name of Object.keys(report.files)) report.files[name] += linked[name];
@@ -343,11 +348,9 @@ function syncLocked(workspace) {
     if (existsSync(paths.ledger)) {
       const ledger = readFileSync(paths.ledger, 'utf8');
       if (ledger.trim() !== '') {
+        // A ledger that cannot be read stops the run before anything is written; the markers of a merge Git could not make are no obstacle: both sides are read.
         report.ledger = importLedger(db, ledger);
-        for (const conflict of report.ledger.conflicts) {
-          if (conflict.reason === 'code') report.codes.push({ type: 'code-taken', ...conflict });
-          else report.issues.push({ type: 'ledger-conflict', ...conflict });
-        }
+        for (const conflict of report.ledger.conflicts) report.issues.push({ type: 'ledger-conflict', ...conflict });
       }
     }
     // 2 and 3. The documents: checked and indexed.
@@ -395,7 +398,7 @@ export function hasProblems(report) {
 export function problemLines(report, lang) {
   const text = TEXT[lang];
   return [
-    ...group(text.conflicts, (report.ledger?.conflicts ?? []).filter((conflict) => conflict.reason === 'content').map((conflict) => ISSUE_LINES[lang]['ledger-conflict'](conflict))),
+    ...group(text.issues, (report.ledger?.conflicts ?? []).map((conflict) => ISSUE_LINES[lang]['ledger-conflict'](conflict))),
     ...group(text.codes, report.codes.map((item) => ISSUE_LINES[lang][item.type](item))),
     ...group(text.issues, report.issues.map((item) => (ISSUE_LINES[lang][item.type] ?? ((issue) => `${issue.path}: ${issue.type}`))(item))),
   ];
@@ -406,7 +409,7 @@ export function reportLines(report, lang) {
   const text = TEXT[lang];
   const lines = [];
   if (report.ledger !== undefined) {
-    lines.push(`${text.ledger}${text.colon}${text.inserted} ${report.ledger.inserted}${text.list}${text.updated} ${report.ledger.updated}${text.list}${text.inConflict} ${report.ledger.conflicts.length}`);
+    lines.push(`${text.ledger}${text.colon}${text.inserted} ${report.ledger.inserted}${text.list}${text.updated} ${report.ledger.updated}${text.list}${text.both(report.ledger.both)}${report.ledger.markers > 0 ? text.markers(report.ledger.markers) : ''}`);
   }
   const counted = (counts) => Object.entries(text.kinds).map(([kind, word]) => text.count(word, counts[kind])).join(text.list);
   lines.push(`${text.index}${text.colon}${counted(report.index)}`);

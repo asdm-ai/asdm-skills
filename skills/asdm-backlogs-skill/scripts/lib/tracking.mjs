@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The tracking of an item as the store holds it since its table structure reached version 4: the events of an item, the times that depend on its status, the work sessions that open and close with its status, the estimate and the planned period, and how the command line finds an entry by its code.
+// The tracking of an entry as the store holds it since its table structure reached version 6: the events of an entry, the times that depend on its status, the work sessions that open and close with its status, and the reading of the arguments of a command. Every record of the history names an entry by the code of its requirement and its own code.
 import { backlogOf } from './backlogs.mjs';
-import { compareCodes } from './codes.mjs';
+import { compareCodes, kindOfCode } from './codes.mjs';
 import { CommandError } from './options.mjs';
 import { changeRow, getRow, insertRow, newGuid, nowIso, transaction } from './schema.mjs';
 
@@ -16,171 +16,181 @@ export const HOUR_MS = 60 * 60 * 1000;
 export const clock = () => nowIso();
 
 /**
- * The entry a code names, among the entries of the store that are not deleted
- * and are not reservations. A code is held by several entries when tasks of
- * two requirements carry the same code; `req` — the code of the requirement
- * the entry belongs to — tells them apart. A code that is not registered, or
- * that is held by several entries while no requirement is named, is an error.
- * With `deleted` the entry is one that was marked as deleted.
+ * The entry a code names in the index of the store. A code is held by several
+ * entries when tasks of two requirements carry the same code; `req` — the
+ * code of the requirement the entry belongs to — tells them apart. A code
+ * that is not in the index is an error: the index is built out of the
+ * documents, so the documents are where the entry has to be first.
  */
-export function resolveEntry(db, code, { req, deleted = false } = {}) {
-  let requirement;
-  if (req !== undefined) {
-    requirement = db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL").get(req);
-    if (!requirement) throw new CommandError(`${req} is not registered in the tracking store`);
-  }
+export function resolveEntry(db, code, { req } = {}) {
+  const requirement = req === undefined ? undefined : db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ?").get(req);
+  if (req !== undefined && requirement === undefined) throw new CommandError(`${req} is not registered in the tracking store; run \`asdm-backlogs sync\` first`);
   const items = db
-    .prepare(`SELECT * FROM item WHERE code = ? AND deleted_at IS ${deleted ? 'NOT ' : ''}NULL ORDER BY rowid`)
+    .prepare('SELECT * FROM item WHERE code = ? ORDER BY rowid')
     .all(code)
     // A reserved number is no entry yet: its record names no documents.
     .filter((item) => !String(item.path).startsWith('reserved:'))
-    .filter((item) => (item.kind === 'req' ? requirement === undefined || item.code === req : requirement === undefined || item.root_id === requirement.id));
+    .filter((item) => requirement === undefined || item.kind === 'req' || item.req_code === req);
   if (items.length === 1) return items[0];
-  if (items.length === 0) {
-    const deleted = db.prepare('SELECT code FROM item WHERE code = ? AND deleted_at IS NOT NULL').get(code);
-    // An entry that was marked as deleted is not changed: it is restored first.
-    if (deleted) throw new CommandError(`${code} is marked as deleted; restore it with \`asdm-backlogs restore ${code}\` first`);
-    throw new CommandError(deleted ? `${code} is not marked as deleted` : `${code} is not registered in the tracking store; run \`asdm-backlogs sync\` first`);
-  }
-  const owners = [...new Set(items.map((item) => (item.kind === 'req' ? item.code : getRow(db, 'item', item.root_id)?.code ?? item.root_id)))];
+  if (items.length === 0) throw new CommandError(`${code} is not in the index of the tracking store; run \`asdm-backlogs sync\` first`);
+  const owners = [...new Set(items.map((item) => item.kind === 'req' ? item.code : item.req_code))];
   throw new CommandError(`${code} is held by several entries (${owners.join(', ')}); name the requirement with --req`);
 }
 
-/** Appends an event of an item: what happened, the status before and after when the event is a change of status, when, who brought it about, where it came from and — when a rule was overridden — why. Returns the event. */
-export function recordEvent(db, { itemId, kind, fromStatus = null, toStatus = null, at = clock(), actor = 'agent', source = 'cli', sessionId = null, reason = null }) {
-  return insertRow(db, 'event', { id: newGuid(), item_id: itemId, kind, from_status: fromStatus, to_status: toStatus, at, actor, source, session_id: sessionId, reason });
+/**
+ * The key of an entry in the history: the code of its requirement and its
+ * own code. Every record of the history names an entry this way — never by
+ * its identifier in the index, which is not the same in another clone of
+ * the workspace. An entry of the index carries both codes; a key can be
+ * given as `{ reqCode, code }` as well. The requirement's own key has the
+ * same code twice.
+ */
+export function keyOf(entry) {
+  if (entry === null || entry === undefined) throw new TypeError('an entry is required');
+  if (typeof entry.reqCode === 'string' && typeof entry.code === 'string') return { reqCode: entry.reqCode, code: entry.code };
+  if (typeof entry.req_code === 'string' && typeof entry.code === 'string') return { reqCode: entry.req_code, code: entry.code };
+  throw new TypeError(`an entry is named by the code of its requirement and its own code: ${JSON.stringify(entry)}`);
 }
 
-/** The events of an item from the first to the last. */
-export function eventsOf(db, itemId) {
-  return db.prepare('SELECT * FROM event WHERE item_id = ? ORDER BY at, rowid').all(itemId);
+/** Appends an event of an entry: what happened, the status before and after when the event is a change of status, when, who brought it about, where the change came from and — when a rule was overridden — why. Returns the event as it is stored. */
+export function recordEvent(db, { entry, kind, fromStatus = null, toStatus = null, at = clock(), actor = 'agent', source = 'cli', sessionId = null, reason = null }) {
+  const key = keyOf(entry);
+  return insertRow(db, 'event', { id: newGuid(), req_code: key.reqCode, code: key.code, kind, from_status: fromStatus, to_status: toStatus, at, actor, source, session_id: sessionId, reason });
 }
 
-/** The work sessions of an item that have not ended. */
-export function openSessions(db, itemId) {
-  return db.prepare('SELECT * FROM work_log WHERE item_id = ? AND ended_at IS NULL ORDER BY started_at').all(itemId);
+/** The events of an entry from the first to the last. */
+export function eventsOf(db, entry) {
+  const key = keyOf(entry);
+  return db.prepare('SELECT * FROM event WHERE req_code = ? AND code = ? ORDER BY at, rowid').all(key.reqCode, key.code);
 }
 
-/** Opens a work session of an item and returns it; `sessionId` names the session of the board or of an agent the work session belongs to, when there is one. */
-export function openWork(db, itemId, { at = clock(), actor = 'agent', source = 'cli', note = '', sessionId = null } = {}) {
-  return insertRow(db, 'work_log', { id: newGuid(), item_id: itemId, actor, source, started_at: at, note, session_id: sessionId });
+/** The work sessions of an entry that have not ended. */
+export function openSessions(db, entry) {
+  const key = keyOf(entry);
+  return db.prepare('SELECT * FROM work_log WHERE req_code = ? AND code = ? AND ended_at IS NULL ORDER BY started_at').all(key.reqCode, key.code);
 }
 
-/** Ends every work session of an item that has not ended; a session that began after `at` ends when it began. Returns how many sessions were ended. */
-export function closeWork(db, itemId, { at = clock() } = {}) {
-  const open = openSessions(db, itemId);
-  for (const session of open) changeRow(db, 'work_log', session.id, { ended_at: at < session.started_at ? session.started_at : at });
+/** Opens a work session of an entry and returns it; `sessionId` names the session of the board or of an agent the work session belongs to, when there is one. The time of the last activity is when it opens. */
+export function openWork(db, entry, { at = clock(), actor = 'agent', source = 'cli', note = '', sessionId = null } = {}) {
+  const key = keyOf(entry);
+  return insertRow(db, 'work_log', { id: newGuid(), req_code: key.reqCode, code: key.code, actor, source, started_at: at, last_activity_at: at, note, session_id: sessionId });
+}
+
+/** Ends every work session of an entry that has not ended; a session that began after `at` ends when it began. Returns how many sessions were ended. */
+export function closeWork(db, entry, { at = clock() } = {}) {
+  const key = keyOf(entry);
+  const open = openSessions(db, entry);
+  for (const session of open) changeRow(db, 'work_log', session.id, { ended_at: at < session.started_at ? session.started_at : at, last_activity_at: at });
   return open.length;
 }
 
-/** The milliseconds worked on an item: a session that ended takes its length, one that goes on takes the time from its beginning to `at`. */
-export function workedMs(db, itemId, { at = clock() } = {}) {
+/** The milliseconds worked on an entry: a session that ended takes its length, one that goes on takes the time from its beginning to `at`. */
+export function workedMs(db, entry, { at = clock() } = {}) {
+  const key = keyOf(entry);
   return db
-    .prepare('SELECT started_at, ended_at FROM work_log WHERE item_id = ?')
-    .all(itemId)
+    .prepare('SELECT started_at, ended_at FROM work_log WHERE req_code = ? AND code = ?')
+    .all(key.reqCode, key.code)
     .reduce((sum, session) => sum + Math.max(0, new Date(session.ended_at ?? at).getTime() - new Date(session.started_at).getTime()), 0);
 }
 
 /**
- * Changes the status of an item in the store as one change and records the
- * event. The times that depend on the status follow: the time of the actual
- * start is written when the item is in progress for the first time, the
- * time of completion when it is completed — and cleared when it is opened
- * again, as the event keeps the history —, and a work session opens when
- * the item comes into progress and closes when it leaves it. `docStatus`
- * is written along when the document of the item states the status already.
- * The check and the write are one transaction and read what the store holds
- * now, not the row the caller read before: an entry that is in progress with
- * a work session that has not ended is claimed and is not set in progress
- * again — nothing changes and `null` is returned —, so that two processes
- * never claim the same entry, even when a caller does not hold the lock of the
- * workspace. Returns the item as it is stored afterwards.
+ * Changes the status of an entry in the index as one change and records the
+ * event — by the codes of the entry. The times that depend on the status
+ * follow: the time of the actual start is written when the entry is in
+ * progress for the first time, the time of completion when it is completed —
+ * and cleared when it is opened again, as the event keeps the history —, and
+ * a work session opens when the entry comes into progress and closes when it
+ * leaves it. The check and the write are one transaction and read what the
+ * store holds now, not the row the caller read before: an entry that is in
+ * progress with a work session that has not ended is claimed and is not set
+ * in progress again — nothing changes and `null` is returned —, so that two
+ * processes never claim the same entry, even when a caller does not hold the
+ * lock of the workspace. Returns the entry as it is stored afterwards.
  */
-export function changeStatus(db, item, status, { at = clock(), actor = 'agent', source = 'cli', sessionId = null, reason = null, docStatus } = {}) {
+export function changeStatus(db, entry, status, { at = clock(), actor = 'agent', source = 'cli', sessionId = null, reason = null } = {}) {
   return transaction(db, () => {
     // What the store holds now decides, not the row the caller read before.
-    const current = getRow(db, 'item', item.id) ?? item;
+    const current = getRow(db, 'item', entry.id) ?? entry;
     // An entry in progress with a work session that has not ended is claimed: it is not set in progress again, and nothing changes.
-    if (status === 'doing' && current.status === 'doing' && openSessions(db, item.id).length > 0) return null;
+    if (status === 'doing' && current.status === 'doing' && openSessions(db, entry).length > 0) return null;
     const from = current.status;
     const changes = { status };
-    if (docStatus !== undefined) changes.doc_status = docStatus;
     if (status !== from) {
       if (status === 'doing') {
         if (current.started_at === null) changes.started_at = at;
-        if (openSessions(db, item.id).length === 0) openWork(db, item.id, { at, actor, source, sessionId });
+        if (openSessions(db, entry).length === 0) openWork(db, entry, { at, actor, source, sessionId });
       } else if (from === 'doing') {
-        closeWork(db, item.id, { at });
+        closeWork(db, entry, { at });
       }
       if (status === 'done') changes.done_at = at;
       else if (from === 'done') changes.done_at = null;
     }
-    const row = changeRow(db, 'item', item.id, changes);
-    recordEvent(db, { itemId: item.id, kind: 'status', fromStatus: from, toStatus: status, at, actor, source, sessionId, reason });
+    const row = changeRow(db, 'item', entry.id, changes);
+    recordEvent(db, { entry: row, kind: 'status', fromStatus: from, toStatus: status, at, actor, source, sessionId, reason });
     return row;
   });
 }
 
 /**
- * Marks an entry as deleted — with every entry under it — at `at`: the
- * time of deletion is written, the work sessions that are open are closed,
- * and each entry gets its event. An entry that is deleted already is left
- * as it is. Returns the codes that were marked, the entry first.
+ * Records that an entry was taken out of its documents — with every entry
+ * under it — at `at`: the work sessions that are open are closed and each
+ * entry gets its event. The documents are what the command changes; the
+ * index follows when it is built again. Returns the codes that were
+ * recorded, the entry first.
  */
-export function markDeleted(db, item, { at = clock(), actor = 'unknown', source = 'document' } = {}) {
+export function recordDeleted(db, entry, { at = clock(), actor = 'agent', source = 'cli' } = {}) {
   return transaction(db, () => {
     const codes = [];
     const visit = (given) => {
-      // What the store holds now decides, not the row the caller read before.
-      const entry = getRow(db, 'item', given.id);
-      if (entry.deleted_at !== null) return;
-      closeWork(db, entry.id, { at });
-      changeRow(db, 'item', entry.id, { deleted_at: at });
-      recordEvent(db, { itemId: entry.id, kind: 'deleted', fromStatus: entry.status, at, actor, source });
-      codes.push(entry.code);
-      for (const child of childrenOf(db, entry.id)) visit(child);
+      closeWork(db, given, { at });
+      recordEvent(db, { entry: given, kind: 'deleted', fromStatus: given.status, at, actor, source });
+      codes.push(given.code);
+      for (const child of childrenOf(db, given)) visit(child);
     };
-    visit(item);
+    visit(entry);
     return codes;
   });
 }
 
-/** The children of an item that are not deleted, by their code. */
-export function childrenOf(db, itemId) {
-  return db.prepare('SELECT * FROM item WHERE parent_id = ? AND deleted_at IS NULL').all(itemId).sort((a, b) => compareCodes(a.code, b.code));
+/** The children of an entry in the index, by their code. */
+export function childrenOf(db, entry) {
+  return db.prepare('SELECT * FROM item WHERE parent_id = ?').all(entry.id).sort((a, b) => compareCodes(a.code, b.code));
 }
 
-/** The children of an item that are neither completed nor cancelled: an item is completed only when every one of them is. */
-export function openChildren(db, item) {
-  return childrenOf(db, item.id).filter((child) => child.status !== 'done' && child.status !== 'cancelled');
+/** The children of an entry that are neither completed nor cancelled: an entry is completed only when every one of them is. */
+export function openChildren(db, entry) {
+  return childrenOf(db, entry).filter((child) => child.status !== 'done' && child.status !== 'cancelled');
 }
 
-/** Whether an item has a work session that has not ended — it is claimed by whoever works on it. */
-export const isClaimed = (db, item) => openSessions(db, item.id).length > 0;
+/** Whether an entry has a work session that has not ended — it is claimed by whoever works on it. */
+export const isClaimed = (db, entry) => openSessions(db, entry).length > 0;
 
-/** The estimate of an item in hours: its own when it has one, else the sum of the estimates of its children. */
-export function estimateOf(db, item) {
-  if (item.estimate_hours !== null) return item.estimate_hours;
-  return childrenOf(db, item.id).reduce((sum, child) => sum + estimateOf(db, child), 0);
+/** The estimate of an entry in hours: its own when it has one, else the sum of the estimates of its children. */
+export function estimateOf(db, entry) {
+  if (entry.estimate_hours !== null) return entry.estimate_hours;
+  return childrenOf(db, entry).reduce((sum, child) => sum + estimateOf(db, child), 0);
 }
 
-/** The milliseconds worked on an item and on the entries under it. */
-export function workedTotalMs(db, item, { at = clock() } = {}) {
-  return childrenOf(db, item.id).reduce((sum, child) => sum + workedTotalMs(db, child, { at }), workedMs(db, item.id, { at }));
+/** The milliseconds worked on an entry and on the entries under it. */
+export function workedTotalMs(db, entry, { at = clock() } = {}) {
+  return childrenOf(db, entry).reduce((sum, child) => sum + workedTotalMs(db, child, { at }), workedMs(db, entry, { at }));
 }
 
 /**
- * The period an item is planned for: the one that was set for the item, or —
+ * The period an entry is planned for: the one that was set for the entry, or —
  * when none was — the period of the plan its requirement is in. `from` names
- * where the period comes from: `item`, `plan` or nothing.
+ * where the period comes from: `entry`, `plan` or nothing.
  */
-export function plannedOf(db, item) {
-  if (item.planned_start_at !== null || item.planned_end_at !== null) return { start: item.planned_start_at, end: item.planned_end_at, from: 'item' };
-  const requirement = item.kind === 'req' ? item : getRow(db, 'item', item.root_id);
+export function plannedOf(db, entry) {
+  if (entry.planned_start_at !== null || entry.planned_end_at !== null) return { start: entry.planned_start_at, end: entry.planned_end_at, from: 'entry' };
+  const requirement = entry.kind === 'req' ? entry : db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ?").get(entry.req_code);
   const plan = requirement ? backlogOf(db, requirement.id) : undefined;
   if (!plan) return { start: null, end: null, from: null };
   return { start: plan.starts_on, end: plan.ends_on, from: 'plan', plan };
 }
+
+/** Whether a code is the code of a step — of a task or a verification step of a Hotfix entry. */
+export const isStepCode = (code) => kindOfCode(code) === 'step';
 
 /**
  * Reads the arguments of a command: the first `count` arguments are its

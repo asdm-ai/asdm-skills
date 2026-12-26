@@ -359,16 +359,16 @@ test('账本：a new ledger is empty and a ledger that exists is imported, not o
   assert.equal((await call(root, ['init', '--lang', 'zh-CN'])).code, 0);
   assert.equal(readFileSync(paths.ledger, 'utf8'), '');
   // Another clone wrote a requirement into the ledger; this clone has no store yet.
-  const id = '11111111-1111-4111-8111-111111111111';
-  const record = { table: 'item', id, rev: 1, data: { id, kind: 'req', parent_id: null, root_id: id, code: 'REQ001', path: '.asdm/workspace/backlogs/REQ001', seq: 1, status: 'todo', doc_status: 'todo' } };
+  // Another clone reserved a number; this clone has no store yet.
+  const record = { format: 1, table: 'reservation', data: { req_code: 'REQ002', slug: 'demo', created_at: '2026-12-26T00:00:00.000Z' } };
   writeFileSync(paths.ledger, `${JSON.stringify(record)}\n`);
   rmSync(paths.store);
   const again = await call(root, ['init']);
   assert.equal(again.code, 0, again.stderr);
-  assert.match(again.stdout, /导入账本：新增 1、更新 0、冲突 0/);
+  assert.match(again.stdout, /导入账本：新增 1、更新 0、两边都保留 0/);
   const db = openDatabase(paths.store, { readOnly: true });
   try {
-    assert.deepEqual(listRows(db, 'item').map((row) => row.code), ['REQ001']);
+    assert.deepEqual(listRows(db, 'reservation').map((row) => [row.req_code, row.slug]), [['REQ002', 'demo']]);
   } finally {
     db.close();
   }
@@ -396,6 +396,16 @@ test('旧数据：init refuses a data directory that an earlier version of the s
   t.after(fresh.remove);
   assert.equal((await call(fresh.root, ['init', '--lang', 'zh-CN'])).code, 0);
   assert.deepEqual(metaOf(fresh.root).schema_version, '6');
+  // A ledger of the format from before the format was numbered is refused before anything is written, with the store gone or not.
+  const oldLedger = makeWorkspace();
+  t.after(oldLedger.remove);
+  const oldPaths = workspacePaths(oldLedger.root);
+  mkdirSync(oldPaths.data, { recursive: true });
+  writeFileSync(oldPaths.ledger, `${JSON.stringify({ table: 'item', id: '11111111-1111-4111-8111-111111111111', rev: 1, data: { kind: 'req' } })}\n`);
+  const refused = await call(oldLedger.root, ['init', '--lang', 'zh-CN']);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /ledger line 1: a record without the number of its format/);
+  assert.equal(existsSync(oldPaths.store), false);
 });
 
 test('a store that cannot be read is reported, not created, when it is opened for reading only', { skip: NEEDS_SQLITE }, (t) => {
