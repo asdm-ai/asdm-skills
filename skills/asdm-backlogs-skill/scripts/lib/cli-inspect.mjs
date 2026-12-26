@@ -121,9 +121,6 @@ export function titlesOf(paths, root) {
   return titles;
 }
 
-/** A path of an evidence file that a step names: below an `artifacts/` directory, with an extension. */
-const EVIDENCE = /(?:^|[\s"'`(])((?:FT\d{2}[A-Z]?\/|hotfix\/)?artifacts\/[A-Za-z0-9._/-]+\.[A-Za-z0-9]+)/g;
-
 /**
  * What is wrong with the documents of the workspace and what is worth a
  * notice: `problems` stop nothing but have to be looked at, `notices` are
@@ -196,10 +193,7 @@ export function inspect(workspace) {
       if (step.parts.expect.length === 0 && !described) problem('step-part', text.stepPart(path, step.line, step.code, 'expect'));
       if (!hotfix && step.parts.verify.length === 0) problem('step-part', text.stepPart(path, step.line, step.code, 'verify'));
       if (step.category !== null && !categories.has(step.category)) problem('category', text.category(path, step.line, step.code, step.category));
-      // The evidence a step names in what it expects or asserts has to exist. A verification command is code, and a record is narrative: both may name files under `artifacts/` of another workspace — a temporary copy where the command creates them —, so their paths are not read as references. The file the tool captured for a record of the step lies in the directory of artifacts of the entry that holds the step; it has to be there.
-      for (const part of [...step.parts.expect, ...step.parts.assert]) {
-        for (const match of part.text.matchAll(EVIDENCE)) if (!existsSync(join(suite.path, match[1]))) problem('evidence', text.evidence(path, step.line, step.code, match[1]));
-      }
+      // The file the tool captured for a record of the step lies in the directory of artifacts of the entry that holds the step; it has to be there. The paths written in the parts of a step are not read as references to evidence: a verification command is code, and an expected output or a record is narrative — all of them may name files under `artifacts/` of another workspace, a temporary copy where a command creates them. What a document links to is checked with its links, and the deliverables of an entry with its frontmatter.
       const holder = parentCode(step.code);
       const artifacts = hotfix ? join('hotfix', 'artifacts', holder) : join(parentCode(holder), 'artifacts', holder);
       for (const record of step.records) {

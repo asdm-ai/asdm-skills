@@ -48,8 +48,8 @@ test('check：what is wrong with the documents is reported with the entry and th
   edit(suite.task1, (text) => text.replace('estimate_hours: 4', 'estimate_hours: -1').replace('status: "todo"\n', '').replace('review: "confirmed"', 'review: "confirmed"\nstatus: "todo"'));
   // A code no document states, and a deliverable that is not there.
   edit(suite.task2, (text) => text.replace('feature: "FT01"', 'feature: "FT01"\ndepends_on:\n  - "TASK9.9"\ndeliverables:\n  - file: "FT01/artifacts/none.md"\n    summary: "不在"'));
-  // A step without its expected output, with a category no table holds, and naming an evidence file that is not there.
-  edit(suite.task2, (text) => text.replace(/^  - expect:\n      - 不少于 `1`\n/m, '').replace('(static · 检查)', '(mystery · 检查)').replace("      - test -f src/pages/Login.tsx", "      - test -f FT01/artifacts/TASK1.2/missing.txt"));
+  // A step without its expected output, with a category no table holds, and a record the tool captured whose evidence file is not there.
+  edit(suite.task2, (text) => text.replace(/^  - expect:\n      - 不少于 `1`\n/m, '').replace('(static · 检查)', '(mystery · 检查)').replace(/^(- \[[ x]\] \*\*STEP1\.2\.1\*\*[^\n]*\n)/m, '$1  - record:\n      - 2026-12-25 12:00+08:00 · tool · 通过 · 断言 1/1；证据 TASK1.2-verify-STEP1.2.1-20261225-1200.log；提交 0f825b2；工作区 干净\n'));
   // A file no convention covers.
   mkdirSync(join(suite.suite, 'notes'), { recursive: true });
   writeFileSync(join(suite.suite, 'notes', 'x.txt'), 'x\n');
@@ -64,7 +64,7 @@ test('check：what is wrong with the documents is reported with the entry and th
   has('TASK1.2 的交付物 FT01/artifacts/none.md 不存在');
   has('STEP1.2.1 没有期望输出（expect）');
   has('STEP1.2.1 的类别 mystery 不在取值表 step_category 里');
-  has('STEP1.2.1 引用的证据文件 FT01/artifacts/TASK1.2/missing.txt 不存在');
+  has('STEP1.2.1 引用的证据文件 TASK1.2-verify-STEP1.2.1-20261225-1200.log 不存在');
   has('.asdm/workspace/backlogs/REQ001/notes：无法归属的文件或目录');
   // The report names the count of the problems.
   assert.match(result.stdout, /^问题（\d+）$/m);
@@ -89,12 +89,12 @@ test('check：a document changed after its review passed is reported with the co
   assert.ok(listed.stdout.includes('TASK1.1：') && listed.stdout.includes('放行执行，理由「按 DECISION1 放行」'), listed.stdout);
 });
 
-test('check：the evidence a step names is looked for in what it expects and asserts, and the file the tool captured for a record of the step has to be there; a verification command and a narrative record may name files under artifacts/ of another workspace — a temporary copy, where the command creates them', { skip: NEEDS_SQLITE }, async (t) => {
+test('check：the file the tool captured for a record of a step has to be in the directory of artifacts of its entry; the paths written in the parts of a step are not read as references to evidence — a command, an expected output and a record may name files under artifacts/ of another workspace, a temporary copy where the command creates them', { skip: NEEDS_SQLITE }, async (t) => {
   const suite = await settled(t);
   const edit = (path, change) => writeFileSync(path, change(readFileSync(path, 'utf8')));
   const step = /^(- \[[ x]\] \*\*STEP1\.2\.1\*\*[^\n]*\n)/m;
-  // A command creates a file under artifacts/ of a temporary copy of the workspace, and a record tells of it; the file is not in this suite.
-  edit(suite.task2, (text) => text.replace(step, '$1  - verify:\n      printf "x" > FT01/artifacts/TASK1.2/created-elsewhere.txt\n  - record:\n      - 2026-12-26 10:00+08:00 · agent · 通过 · 在临时副本里建出 FT01/artifacts/TASK1.2/created-elsewhere.txt\n'));
+  // A command creates a file under artifacts/ of a temporary copy of the workspace, the expected output and a record tell of it; the file is not in this suite.
+  edit(suite.task2, (text) => text.replace(step, '$1  - verify:\n      printf "x" > FT01/artifacts/TASK1.2/created-elsewhere.txt\n  - expect:\n      - 路径以 FT01/artifacts/TASK1.2/created-elsewhere.txt 结尾\n  - record:\n      - 2026-12-26 10:00+08:00 · agent · 通过 · 在临时副本里建出 FT01/artifacts/TASK1.2/created-elsewhere.txt\n'));
   assert.equal((await call(suite.root, ['sync'])).code, 0);
   const elsewhere = await call(suite.root, ['check']);
   assert.equal(elsewhere.stdout.includes('created-elsewhere.txt'), false, elsewhere.stdout);
