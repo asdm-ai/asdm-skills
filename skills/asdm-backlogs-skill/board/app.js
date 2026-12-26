@@ -1204,7 +1204,8 @@ function recordsOf(step) {
     records.map((record) => {
       const line = record.operator === undefined ? [record.raw] : [h('span', { class: 'record-time' }, record.time), h('span', { class: 'record-operator' }, wordOf(`recordOperators.${record.operator}`, record.operator)), h('span', { class: `record-conclusion${passedWord(record.conclusion) ? ' is-passed' : ' is-other'}`, 'data-conclusion': record.conclusion }, record.conclusion), h('span', { class: 'record-text' }, record.text)];
       const captured = record.passed === undefined ? null : h('span', { class: 'record-captured', 'data-testid': 'record-captured' }, t('recordAssertions', { passed: record.passed, total: record.total }), h('span', { class: 'record-evidence' }, record.evidence), record.commit ? h('span', { class: 'record-commit' }, record.commit) : null, h('span', { class: record.clean ? 'record-clean' : 'record-dirty' }, record.clean ? t('recordClean') : t('recordDirty')));
-      return h('li', { class: `record${record.operator === undefined ? ' is-raw' : ''}`, 'data-testid': 'record', 'data-operator': record.operator ?? 'text' }, h('span', { class: 'record-line' }, ...line), captured);
+      // A record takes one line, however long: what does not fit is cut off, the whole of it is the tip of the line, and a click unfolds it.
+      return h('li', { class: `record${record.operator === undefined ? ' is-raw' : ''}`, 'data-testid': 'record', 'data-operator': record.operator ?? 'text', title: record.raw, onclick: (event) => event.currentTarget.classList.toggle('is-open') }, h('span', { class: 'record-line' }, ...line), captured);
     }),
   );
 }
@@ -2312,14 +2313,28 @@ function docTool(testid, icon, key, onclick) {
   return h('button', { type: 'button', class: 'link', 'data-testid': testid, title: label, 'aria-label': label, onclick }, svgIcon(ICONS[icon]), h('span', { class: 'doc-tool-text' }, label));
 }
 
-/** The text of the document of an entry as the page shows it: its frontmatter is left out — the panel above the document states it as properties —, and the number of lines it took is told apart, for a line of the file to be found in the text. A document that is no entry is shown as it is. */
+/**
+ * The text of a document as the page shows it: without its frontmatter —
+ * the frontmatter of the document of an entry is stated as properties above
+ * the document, and the frontmatter of any other document, evidence or a
+ * reference, is metadata that nobody reads as text. The number of lines the
+ * frontmatter took is told apart, for a line of the file to be found in the
+ * text. A first block that is no frontmatter — no field in it, or a line of
+ * prose — is shown as it was written.
+ */
 function shownText(doc) {
   const text = doc.text ?? '';
-  if (doc.code === null || doc.code === undefined || !/^---[ \t]*\r?\n/.test(text)) return { text, offset: 0 };
   const lines = text.split(/\r?\n/);
+  if (lines[0]?.trim() !== '---') return { text, offset: 0 };
   const end = lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line));
-  if (end === -1) return { text, offset: 0 };
+  if (end === -1 || !isFrontmatter(lines.slice(1, end))) return { text, offset: 0 };
   return { text: lines.slice(end + 1).join('\n'), offset: end + 1 };
+}
+
+/** Whether the lines between two rules are a frontmatter: at least one names a field, and every line names a field, continues one indented, or is a line of a list. */
+function isFrontmatter(lines) {
+  const stated = lines.filter((line) => line.trim() !== '');
+  return stated.some((line) => /^[A-Za-z_][\w-]*\s*:/.test(line)) && stated.every((line) => /^([A-Za-z_][\w-]*\s*:|-|\s)/.test(line));
 }
 
 /**
@@ -2334,7 +2349,7 @@ function documentPane() {
   const kind = doc.kind ?? 'markdown';
   let body;
   if (kind === 'markdown') {
-    // The frontmatter of the document of an entry is left out of the text: the panel above states it as properties.
+    // The frontmatter of a document is left out of the text: for an entry the panel above states it as properties.
     const shown = shownText(doc);
     doc.offset = shown.offset;
     body = doc.text === undefined ? emptyNote(t('loadingDoc')) : doc.text === null ? emptyNote(t('failed', { message: doc.error ?? '' })) : renderMarkdown(shown.text);

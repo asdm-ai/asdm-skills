@@ -44,6 +44,11 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
 - The bar of one line of the requirement no longer slides in anew on every click: the page is drawn again when a step is opened and when the properties of the entry arrive, and the bar was drawn hidden each time and then shown with its transition. It is now drawn in the state it had.
   需求的一行标题栏不再在每次点击时重新滑入：打开步骤、条目的属性到达时页面都会重画，此前标题栏每次都先按隐藏画出、再带着过渡效果显示出来。现在按它当时的状态画出（REQ000 的 FT04G）。
 
+- The board shows every document without its frontmatter, not only the document of an entry: evidence and other documents carry a frontmatter as well, and it stood at the top of the text as written. A first block that is no frontmatter is still shown as it was.
+  看板显示每份文档时都不再带上 frontmatter，不再只限于条目的文档：证据与其他文档也带 frontmatter，此前它按原样立在正文开头；不是 frontmatter 的开头块仍按原样显示。
+- The recorded results of a step take one line each in the list of a requirement, however long: what does not fit is cut off, the whole text is the tip of the line, and a click unfolds the record.
+  需求列表里步骤的实测记录每条只占一行，再长也是如此：放不下的截去，整段文字是这一行的提示，点击可以展开这一条（REQ000 的 FT04G）。
+
 ## [0.1.20261223-5] - 2026-12-23
 
 ### Fixed / 修复

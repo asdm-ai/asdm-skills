@@ -1680,6 +1680,16 @@ test('页面：the recorded results of a step stand below its line one after the
   // A dirty working tree is pointed out.
   const dirty = recordsOf({ code: 'STEP1.1.1', records: [{ ...records[1], clean: false, passed: 1 }] });
   assert.ok(allOf(dirty).some((element) => element.attrs?.class === 'record-dirty' && textOf(element) === '工作区有未提交的改动'));
+  // A record takes one line however long it is: its whole text is the tip of the line, and a click unfolds it and folds it again.
+  const [agent, tool, raw] = list.children;
+  assert.deepEqual([agent.attrs.title, tool.attrs.title, raw.attrs.title], records.map((record) => record.raw));
+  const opened = { classList: { toggle(name) { this[name] = !(this[name] ?? false); return this[name]; } } };
+  agent.attrs.onclick({ currentTarget: opened });
+  assert.equal(opened.classList['is-open'], true);
+  agent.attrs.onclick({ currentTarget: opened });
+  assert.equal(opened.classList['is-open'], false);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.match(style, /\.record:not\(\.is-open\) > \* \{[^}]*text-overflow: ellipsis;/);
 });
 
 test('页面：an entry in progress states how it is being worked on — active with a moving icon, the stage of the session and the time used; working with a still mark, the time used and who works; stale with a warning and the moment of the last activity; an entry with no work session states nothing', () => {
@@ -1762,15 +1772,21 @@ test('页面：a date alone is stated as it was written — it names a day and i
   assert.equal(new Date('2026-12-23T08:15:00.000Z').toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' }), en);
 });
 
-test('页面：the document of an entry is shown without its frontmatter — the panel above states it as properties — and the lines it took are told apart, for a line of the file to be found in the text; a document that is no entry is shown as it is', () => {
-  const shownText = vm.runInNewContext(`(${partOf('function shownText(doc) {', '}')})`, {});
+test('页面：a document is shown without its frontmatter — for an entry the panel above states it as properties, for any other document it is metadata —, and the lines it took are told apart, for a line of the file to be found in the text; a first block that is no frontmatter is shown as it was written', () => {
+  const shownText = vm.runInNewContext(`(${partOf('function shownText(doc) {', '}')})`, { isFrontmatter: vm.runInNewContext(`(${partOf('function isFrontmatter(lines) {', '}')})`, {}) });
   const file = '---\nschema: 1\nkind: "task"\ncode: "TASK1.1"\n---\n\n# TASK1.1: 建页\n\n正文。\n';
   const plain = (value) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(shownText({ code: 'TASK1.1', text: file })), { text: '\n# TASK1.1: 建页\n\n正文。\n', offset: 5 });
-  // A document that is no entry, an entry whose document has no frontmatter, and one whose frontmatter is not closed are shown as they are.
-  assert.deepEqual(plain(shownText({ code: null, text: file })), { text: file, offset: 0 });
+  // The document of an entry and any other document — evidence, a reference — lose their frontmatter alike; its lines may name a list or continue a field indented.
+  const evidence = '---\nschema: 1\nkind: "document"\ncode: "TASK1.1"\ntitle: "记录"\ntype: "record"\ndate: "2026-12-26"\n---\n# 记录\n';
+  assert.deepEqual(plain(shownText({ path: 'x.md', code: null, text: evidence })), { text: '# 记录\n', offset: 8 });
+  assert.deepEqual(plain(shownText({ text: '---\ndepends_on:\n  - "FT01"\n  - "FT02"\nowner: "Lei Xu"\n---\n正文\n' })), { text: '正文\n', offset: 6 });
+  // A document without a frontmatter, one whose block is not closed, and one whose first block holds prose or names no field are shown as they are.
   assert.deepEqual(plain(shownText({ code: 'TASK1.1', text: '# 标题\n' })), { text: '# 标题\n', offset: 0 });
   assert.deepEqual(plain(shownText({ code: 'TASK1.1', text: '---\nschema: 1\n# 没有闭合\n' })), { text: '---\nschema: 1\n# 没有闭合\n', offset: 0 });
+  const rules = '---\n第一段是用两条横线围起来的说明，不是 frontmatter。\n---\n# 标题\n';
+  assert.deepEqual(plain(shownText({ text: rules })), { text: rules, offset: 0 });
+  assert.deepEqual(plain(shownText({ text: '---\n- 只是一个列表\n---\n# 标题\n' })), { text: '---\n- 只是一个列表\n---\n# 标题\n', offset: 0 });
   assert.deepEqual(plain(shownText({ code: 'TASK1.1' })), { text: '', offset: 0 });
   // The pane renders the text without the frontmatter and keeps the number of lines it took.
   const doc = { path: 'a.md', kind: 'markdown', text: file, code: 'TASK1.1' };

@@ -3542,6 +3542,22 @@ input[type='checkbox'] {
   border-left: 2px solid var(--border);
   color: var(--text-2);
   font-size: 12px;
+  cursor: pointer;
+}
+
+/* A record takes one line until it is opened by a click: what does not fit is cut off with an ellipsis, and the whole of it is the tip of the line. */
+.record:not(.is-open) {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.record:not(.is-open) > * {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .record.is-raw {
