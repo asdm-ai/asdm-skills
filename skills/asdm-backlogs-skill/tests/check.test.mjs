@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { call, makeSuite, NEEDS_SQLITE } from './helpers.mjs';
+import { call, makeSuite, NEEDS_SQLITE, reconfirm } from './helpers.mjs';
 
 /** The lines of a report of `check` that start with `- `. */
 const bullets = (stdout) => stdout.split('\n').filter((line) => line.startsWith('- ')).map((line) => line.slice(2));
@@ -87,4 +87,29 @@ test('check：a document changed after its review passed is reported with the co
   assert.equal(carried.code, 0, carried.stderr);
   const listed = await call(suite.root, ['check']);
   assert.ok(listed.stdout.includes('TASK1.1：') && listed.stdout.includes('放行执行，理由「按 DECISION1 放行」'), listed.stdout);
+});
+
+test('check：a verification step of a Hotfix entry that states no part tells what passed in its description and is no problem; a dead link inside evidence is not reported, one in a document of an entry is', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  // The way the Hotfix records were written before the documents took a frontmatter: the action and the expected result in one line, no part under it.
+  writeFileSync(suite.hotfix, `${readFileSync(suite.hotfix, 'utf8').trimEnd()}\n- [ ] **HOTFIX1.3**：打开看板 → 每一列不窄于 260 像素。\n`);
+  assert.equal(await reconfirm(suite, 'REQ001', 'HOTFIX1'), 1);
+  assert.equal((await call(suite.root, ['sync'])).code, 0);
+  const described = await call(suite.root, ['check']);
+  assert.equal(described.code, 0, described.stdout);
+  // A step that states a part states its expected output as well.
+  writeFileSync(suite.hotfix, `${readFileSync(suite.hotfix, 'utf8').trimEnd()}\n- [ ] **HOTFIX1.4**：再看一次。\n  - verify: echo demo\n`);
+  assert.equal(await reconfirm(suite, 'REQ001', 'HOTFIX1'), 1);
+  const partless = await call(suite.root, ['check']);
+  assert.equal(partless.code, 1, partless.stdout);
+  assert.match(partless.stdout, /^问题（1）\n- [^\n]*HOTFIX1\.4 没有期望输出（expect）\n$/m);
+  // A dead link in a record of a past run is kept as it was written and is not reported; the same link in the document of an entry is.
+  const report = join(suite.suite, 'FT01', 'artifacts', 'TASK1.1', 'TASK1.1-report.md');
+  writeFileSync(report, `${readFileSync(report, 'utf8').trimEnd()}\n\n[打不开](../../REQ001-none.md)\n`);
+  assert.equal((await call(suite.root, ['check'])).stdout.includes('打不开'), false);
+  writeFileSync(suite.task1, `${readFileSync(suite.task1, 'utf8').trimEnd()}\n\n[打不开](../REQ001-none.md)\n`);
+  assert.equal(await reconfirm(suite, 'REQ001', 'TASK1.1'), 1);
+  const linked = await call(suite.root, ['check']);
+  assert.ok(linked.stdout.includes('TASK1.1-build-page.md：指向 ../REQ001-none.md 的链接没有可以打开的文件'), linked.stdout);
+  assert.equal(linked.stdout.includes('TASK1.1-report.md：指向'), false);
 });

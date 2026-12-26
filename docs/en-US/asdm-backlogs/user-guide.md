@@ -26,8 +26,8 @@ You are setting up asdm-backlogs-skill for me, step by step, and then teaching m
 2. Install the skill for yourself: npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill -a <your agent> -y — then read the SKILL.md of the installed skill and follow its rules from now on. The command line of the skill is the entry script scripts/asdm-backlogs.mjs inside the installed directory; call it with Node.js and tell me its path.
 3. Ask me where the workspace root is — the directory that holds the management area .asdm, a Git repository of its own —, and which working language the documents should have: zh-CN or en-US. When there is no .asdm directory, ask me first whether I have a remote management-area repository (its name is best suffixed -asdm): when I have one, ask for its address and clone it as .asdm in the root of the workspace with git clone <remote-url> .asdm; when I do not, offer to create one — create the .asdm directory and run init --init-git to make it a Git repository — and do so only with my consent.
 4. In that directory run the command line with: init --lang <the language I chose>. Show me the output and explain what was created: the standard skeleton, the tracking store and the ledger under .asdm/workspace/.data/.
-5. Create the first requirement with me: ask me for a short slug in lower-case letters and a title, then run req create --slug <slug> --title "<title>" and show me the documents it made — the Solution, the Plan and the review log — and explain how a feature is added with ft create --req REQ001 --slug <slug> --title "<title>" and how its tasks and steps are written in the document.
-6. Run sync to register what the documents hold, then show me next and explain how work is done: next lists what can be started, status <code> doing claims an entry, status <step> done ticks a step and status <code> done completes the entry. Change a status only when I ask for it.
+5. Create the first requirement with me: ask me for a short slug in lower-case letters and a title, then run req create --slug <slug> --title "<title>" and show me the documents it made — the Solution, the Plan and the review log — and explain how a feature is added with ft create --req REQ001 --slug <slug> --title "<title>" (it creates the directory named by the code of the feature and the overview of the feature), and how to add a task with task create --feature FT01 --slug <slug> --title "<title>" (every task is a document with a frontmatter of its own, with its steps in it).
+6. Run sync to build the index of the tracking store out of the documents, then show me next and explain how work is done: next lists what can be started, status <code> doing claims an entry, status <step> done ticks a step and status <code> done completes the entry. Change a status only when I ask for it.
 7. Offer to start the local board with board and explain that it opens at http://localhost:5279/ on this machine, without an access token, and that it is for this machine alone. Finish with a short guide to everyday use: how to ask you to plan a feature, to record the work of a day, to put a requirement into a plan, and where the user guide is.
 ```
 
@@ -51,16 +51,17 @@ You are setting up asdm-backlogs-skill for me, step by step, and then teaching m
 
    To register the repositories of the workspace afterwards, use `repo register` (see "Basic commands"); a fresh clone clones them under `repos/` by what is registered with `repo clone`.
 
-3. **Create the first requirement.** The number is allocated by the command; the Solution, the Plan and the review log are written from the templates in the working language:
+3. **Create the first requirement, its feature and its task.** The numbers are allocated by the commands; the documents are written from the templates in the working language — the Solution, the Plan and the review log in the directory of the requirement, the feature as the directory `REQ001/FT01/` named by its code with the overview of the feature in it, and the task as a document with a frontmatter in the directory of the feature:
 
    ```bash
    asdm-backlogs req create --slug demo --title "A requirement"
    asdm-backlogs ft create --req REQ001 --slug login --title "Sign in"
+   asdm-backlogs task create --feature FT01 --slug page --title "Build the page"
    ```
 
-   The feature document comes with a task and a step as a pattern; the plan of the feature is written in it — by a person or by an agent.
+   The document of the task comes with a step as a pattern; the steps are written in the document of their task, and their parts — the verification, the expected output, the assertions and the recorded results — in the block form: the label on a line of its own, the content indented below it. The layout and the way of writing are in "The layout of the documents, and the conversion" below.
 
-4. **Register what the documents hold:**
+4. **Build the index of the tracking store out of the documents:**
 
    ```bash
    asdm-backlogs sync
@@ -89,7 +90,7 @@ The skill has no environment variables and no credentials to set. What can be se
 |---|---|---|
 | The workspace root | The directory that holds `.asdm` | Created before `init`; every command finds it from the directory it runs in — itself or the nearest one above it. |
 | The working language | The tracking store | Chosen at `init` with `--lang zh-CN` or `--lang en-US`; it decides the language of the documents the commands write — the templates, the status words, the progress summary. Run `init --lang <language>` again to change it. |
-| The tracking store | `.asdm/workspace/.data/backlogs.db` | Created by `init`; ignored by Git. Its table structure is upgraded when a newer version of the skill opens it; the upgrade cannot be undone, so every clone of one workspace should use the same version of the skill. An older copy then answers `the tracking store has schema version …; this version of the skill reads version …`; update it. |
+| The tracking store | `.asdm/workspace/.data/backlogs.db` | Created by `init`; ignored by Git. It is an index built again out of the documents, of structure version 6; this version reads no store of an earlier version — it refuses to run and points to creating a new workspace (documents of the earlier layout that are to be kept are rearranged as "The layout of the documents, and the conversion" says). Every clone of one workspace should use the same version of the skill. |
 | The ledger | `.asdm/workspace/.data/backlogs.jsonl` | Written by every command that changes the store and by `sync`; committed with the repository, so the tracking data travels through Git. |
 | The settings | `.asdm/workspace/.data/settings.json` | The name and the description of the workspace, set with `workspace set`; committed with the repository. |
 | The agent command line | The `agent` group of the settings file | The command line the board starts for an agent action: `command`, `args` and `model` — `codebuddy`, no arguments and `glm-5.4` by default —, with its limits — the time without progress (`noProgressTimeoutMs`, 2 minutes by default), the time of a turn of an assessment (`turnTimeoutMs`, 1 minute), the time of a turn of an execution (`runTurnTimeoutMs`, 30 minutes), how many assessments and executions run at once (`evalConcurrency`, `runConcurrency`, 3 and 2) and the limit of the queue (`queueLimit`, 20). Edit it by hand when needed; the command line itself has to be installed and logged in first. |
@@ -104,19 +105,19 @@ A command is `asdm-backlogs <command> [arguments]`; `asdm-backlogs --help` lists
 
 | Group | Commands | What they do |
 |---|---|---|
-| The suite | `init [--init-git]`, `req create`, `req reserve`, `ft create`, `hotfix create`, `renumber` | Prepare the workspace — `init` checks whether the management area `.asdm` is a Git repository and says so in its report when it is not; `init --init-git` makes it a repository, without committing and without setting a remote —; allocate the numbers and create the documents from the templates; keep a number for a requirement to come; insert a feature after another one (`ft create --after FT04` gives `FT04A`); create the Hotfix record of a requirement and append an entry; give a requirement whose number is in conflict a new number. |
-| The tracking | `sync`, `check`, `list` | Bring the documents and the store in step and export the ledger; report the problems of the workspace without changing anything; list the entries with their status (`list --deleted` also lists the entries marked as deleted). |
-| The work | `next`, `status`, `work`, `estimate`, `schedule`, `review passed`, `show` | List the entries that can be started now; change the status — the store, the event, the document and the ledger together —; open and close a work session by hand and list the sessions; record the estimate in hours, the planned period and the time the review passed; state everything the tracking holds about an entry. |
-| The dependencies | `dep add`, `dep remove`, `dep list`, `dep import` | Keep the dependencies between entries; a circle is refused, and the line of dependencies of a feature document is written by the command. |
-| Removal | `remove <code> --yes`, `restore <code>` | Take an entry out of its documents on purpose and mark it as deleted; take the mark away. |
-| The files | `files <code>`, `attach <code> <path>`, `detach <code> <path>` | List the files linked to an entry; link or unlink a file that no convention covers. |
+| The suite | `init [--init-git]`, `req create`, `req reserve`, `ft create`, `task create`, `hotfix create`, `renumber`, `paths`, `vocab list`, `vocab suggest`, `vocab add`, `vocab remove` | Prepare the workspace — `init` checks whether the management area `.asdm` is a Git repository and says so in its report when it is not; `init --init-git` makes it a repository without committing and without a remote —; allocate numbers and write the documents from the templates — the directory of a requirement, the directory and the overview of a feature, the document of a task, the document of a Hotfix entry —; keep a number for a requirement that is to come; insert a feature between two features (`ft create --after FTnn`); give a requirement whose number is in conflict a new number; state where the document and the directory of artifacts of an entry lie; list, suggest, add and take out the values of the two tables a workspace configures. |
+| The tracking | `sync`, `check`, `list` | Import the ledger, build the index of the store again out of the documents, write the progress summaries and export the ledger; report the problems of the workspace — a frontmatter that does not follow the data dictionary, a document changed after its review passed — without changing anything; list the entries with their status. |
+| The work | `next`, `status`, `work`, `estimate`, `schedule`, `review passed`, `verify`, `verify passed`, `hours confirm`, `show` | List the entries that can be started now; change the status — the event, the frontmatter of the document (or the box of the step) and the index change together —; open and close a work session by hand and list them; record the two estimates — the agent hours and the human hours —, the planned period and the review passed (the conclusion of an agent, or the confirmation of a person); run the verification and the assertions of a step and append the record the tool captured; confirm the human hours; state everything known about an entry. |
+| The dependencies | `dep add`, `dep remove`, `dep list` | Keep the dependencies between entries; a circle is refused, and the `depends_on` of the frontmatter is written by the command. |
+| Removal | `remove <code> --yes`, `restore <code> --from <commit>` | Take the documents of an entry out on purpose — a requirement or a feature loses its directory — and record it; take the documents back out of the history of Git. |
+| The files | `files <code>`, `attach <code> <path>`, `detach <code> <path>`, `paths <code>` | List the files linked to an entry; link or unlink a file that no convention covers — it is written into the `files` of the frontmatter —; state where the document and the directory of artifacts of an entry lie. |
 | The plans and the workspace | `plan create`, `plan update`, `plan remove`, `assign`, `order`, `workspace set` | Create, change and remove a plan; put a requirement into a plan or out of every plan; set the order of the requirements; name the workspace. |
 | The board | `board [--port <port>]` | Start the local board and print its address, port 5279 by default — the environment variable `ASDM_BOARD_PORT` sets it as well; when the port is taken the board does not start and a port that is free on this machine is recommended; the lines of the entries carry the actions, and "Activity" at the top opens the activity center. |
 | The repositories | `repo register <name> <url>`, `repo list`, `repo clone [<name>]` | Register the repositories of the workspace in `.asdm/config.json` and compile `AGENTS.md` again — nothing is cloned; list the registered repositories and whether each is cloned; clone them under `repos/<name>/` by what is registered. |
 | Resuming | `resume (--req REQnnn \| --code <code>) [--copy]` | Write the prompt a new session is pasted into to go on from the point to resume from; with `--copy` it is put on the clipboard as well. |
 | The usage | `usage export` | Write the usage of the tokens and the hours of the agents as CSV to the standard output, by requirement, feature, task and step; `--req REQnnn` for one requirement. |
 
-The exit code is `0` when a command was carried out, `1` when it was refused or could not be — an unknown code, a rule of `status`, a conflict —, and `2` for a command line that is not well formed; the message says which.
+The exit code is `0` when a command was carried out, `1` when it was refused or could not be — an unknown code, a rule of `status` —, and `2` for a command line that is not well formed; the message says which.
 
 ## 5. Usage scenarios
 
@@ -181,9 +182,27 @@ asdm-backlogs assign REQ001 --none              # out of every plan
 
 `next` lists the entries of the active plans first, then those of the plans that are being planned, then those of the completed plans, and the requirements that are not scheduled last. On the board, a requirement is dragged from one plan to another and into order.
 
-### A status changed in a document by hand, and conflicts
+### A status changed in a document by hand
 
-A status line or a checkbox changed in a document by hand is still taken over by the next `sync`; the change is recorded as read from the document and the output points out how many were taken over, so that `status` is used the next time. When the document and the store both changed the status of an entry and now disagree, `sync` reports the conflict and changes neither side until the user decides; it ends with the code `1`. `check` reports the same without changing anything.
+The `status` of a frontmatter, or the box of a step, changed in a document by hand is still taken over by the next `sync` — the documents are the one source and the store is an index built again out of them; the change is recorded as read from the document and the output points out how many were taken over, so that `status` is used the next time. There is no conflict between a document and the store any more: what was written into the store by hand is set back by the documents when the index is built again.
+
+### The layout of the documents, and the conversion
+
+In the new layout every entry has a document of its own, and every `.md` document that enters the backlogs carries a frontmatter:
+
+- The directory of a requirement `REQnnn/`: the Plan `REQnnn-Plan-<slug>.md`, the Solution, drafts, `review-log.md`, `decisions/` with one document per decision, `assets/` and `artifacts/`.
+- The directory of a feature `REQnnn/FTnn/`, named by its code: the overview of the feature `REQnnn-FTnn-<slug>.md` and one document per task `TASKn.n-<slug>.md`, with its steps in it; the evidence under `artifacts/TASKn.n/`.
+- A Hotfix entry: `REQnnn/hotfix/HOTFIX<n>-<slug>.md`, with its evidence under `hotfix/artifacts/HOTFIX<n>/`.
+
+The fields of a frontmatter stand in four segments, in a fixed order inside each: the identity (`kind`, `code`, `title`), the status and the review (`status`, `review`, `reviewed_at`, `reviewed_by`, `decision`, …), the ownership and the plan (`feature`, `depends_on`, `owner`, `assignee`, `summary`, `deliverables`, the two estimates, the planned dates), and the environment and the dates. A document that is no main-line document states `kind: "document"`. The templates lie in `assets/templates/<language>/` of the skill; `ft create`, `task create` and `hotfix create` write the documents from them.
+
+When documents of the earlier layout — a feature document at the top of the directory of the requirement with its tasks as sections, and the Hotfix entries in one record — are to be kept, rearrange them by hand on a copy with the rules below, then run `sync` and `check`:
+
+1. Every feature: make the directory `FTnn/`, move the feature document into it as the overview (its name stays), and add the frontmatter by the template `feature.md` — `kind: "feature"`, `code: "FTnn"`, `title`, `status` (the former status line) and the fields of the review; write the line of dependencies as `depends_on` and the environment information of the body as the fields of the frontmatter.
+2. Every section of a task: split it into `FTnn/TASKn.n-<slug>.md` with the frontmatter of the template `task.md` (`kind: "task"`, `feature: "FTnn"`, `status`); move the steps as they are under the heading of the steps of the document; write their parts in the block form and every recorded result on a line of its own in the form of a log.
+3. Every entry of the Hotfix record: split it into `hotfix/HOTFIX<n>-<slug>.md` with the frontmatter of the template `hotfix.md` (`status` is the status the line of dates stated; `date` and `found_in` are copied). A verification step may keep the way it was written — the expected result in the description of the step, no parts; `check` reports no problem for such a step.
+4. Every other `.md` document that enters the backlogs — the review log, a reference document — gets `kind: "document"` and the `code` of the requirement; a decision is written as `decisions/DECISION<n>-<slug>.md`, stating who ruled, the words of the person, when and what was ruled.
+5. The tracking store, the ledger and the settings written by an earlier version are not migrated: once the documents are rearranged, create a new workspace for the data — delete `.asdm/workspace/.data/` and run `init` —, then run `sync` to build the index and the membership of the plans again.
 
 ### Removing or cancelling
 
@@ -191,15 +210,15 @@ An entry the documents hold no longer is marked as deleted by the next `sync`, t
 
 ```bash
 asdm-backlogs remove TASK1.2                  # refused: nothing changes without --yes
-asdm-backlogs remove TASK1.2 --yes            # its section leaves the document; the entry and its steps are marked
-asdm-backlogs restore TASK1.2                 # the mark is taken away; the section is not written back
+asdm-backlogs remove TASK1.2 --yes            # the document of the task is deleted; the entry and its steps are marked
+asdm-backlogs restore TASK1.2 --from <commit> # the documents are taken back from the history of Git; the entry comes back with its record
 ```
 
-A requirement loses its directory, any other entry its section or its line; a number once allocated is not handed out again. An entry that is not to be done any more is set to `cancelled` with `status`, so that its history stays.
+A requirement and a feature lose their directory, a task and a Hotfix entry their document, a step its lines in the document of its task; a number once allocated is not handed out again. An entry that is not to be done any more is set to `cancelled` with `status`, so that its history stays.
 
 ### Evidence, reports and the files of an entry
 
-The files of a requirement suite are linked to its entries by the convention of the directories: the Solution, the Plan, the Hotfix record and the review log belong to the requirement, a feature document to its feature, what lies under `artifacts/FTnn/TASKn.n/` to the task, a test report or a set of screenshots at the top of `artifacts/FTnn/` to the feature, what lies under `artifacts/hotfix<n>/` to the Hotfix entry and what lies under `assets/` to the requirement. A link in a document that reaches a file of the suite links the file to the entry of the document. The next `sync` registers them.
+The files of a requirement suite are linked to its entries by the convention of the directories: the Plan, the Solution, the review log, the decision documents under `decisions/`, the other `.md` documents at the top of the directory of the requirement and what lies under `assets/` belong to the requirement, the overview of a feature to its feature, the document of a task to the task, what lies under `FTnn/artifacts/TASKn.n/` to the task, the rest of `FTnn/artifacts/` to the feature and what lies under `hotfix/artifacts/HOTFIX<n>/` to the Hotfix entry. A link in a document that reaches a file of the suite links the file to the entry of the document. The next `sync` registers them.
 
 ```bash
 asdm-backlogs files TASK1.1
@@ -208,7 +227,7 @@ asdm-backlogs detach TASK1.2 docs/notes.md
 asdm-backlogs check
 ```
 
-`check` reports the files and directories that no convention covers, the links in documents that reach no file and the Git LFS objects that were not downloaded. On the board, the number of an entry's files is shown on its line and in the tree, and "Browse the files" shows the whole directory of the requirement: texts, images and PDFs are shown in the page, a file of another kind is opened with the system application.
+`check` reports the files and directories that no convention covers, the links in documents that reach no file — except in evidence: the record of a past run is kept as it was written, so its links are not maintained when documents move — and the Git LFS objects that were not downloaded. On the board, the number of an entry's files is shown on its line and in the tree, and "Browse the files" shows the whole directory of the requirement: texts, images and PDFs are shown in the page, a file of another kind is opened with the system application.
 
 ### Several clones of one workspace
 
@@ -216,7 +235,7 @@ The tracking data travels in the ledger `backlogs.jsonl`, which is committed wit
 
 ### A Hotfix to a feature that was merged
 
-A defect or an adjustment to a feature that was merged and installed does not reopen the feature document; it is a Hotfix. `hotfix create --req REQ001 --title "The board is blank"` appends an entry to the Hotfix record of the requirement and allocates the next number (`HOTFIX1`); the entry has six sections — problem, root cause, fix, scope, verification and its relation to the features — and its verification steps are checkbox items. Its status is written in the line of its date — to triage, being fixed, landed — and is changed with `status HOTFIX1 doing` and `status HOTFIX1 done`; the entry is landed once the fix is merged and installed again. The evidence lies under `artifacts/hotfix<n>/`.
+A defect or an adjustment to a feature that was merged and installed does not reopen the feature document; it is a Hotfix. `hotfix create --req REQ001 --title "The board is blank"` makes the document of the entry under `hotfix/` of the requirement from the template and allocates the next number (`HOTFIX1`); the entry has six sections — problem, root cause, fix, scope, verification and its relation to the features — and its verification steps are checkbox items with the parts `verify` and `expect`. Its status is the `status` of its frontmatter — `todo` to triage, `doing` being fixed, `done` landed — and is changed with `status HOTFIX1 doing` and `status HOTFIX1 done`; the entry is landed once the fix is merged and installed again. The evidence lies under `hotfix/artifacts/HOTFIX<n>/`.
 
 ### The usage of the tokens and the export
 
@@ -257,25 +276,25 @@ A new session need not be told by hand which documents to read and where to star
 The rules are in the [`SKILL.md`](../../../skills/asdm-backlogs-skill/SKILL.md); the ones that matter most:
 
 - Work with `next` and `status`: run `next` before starting, claim an entry with `status <code> doing`, leave progress when the work stops, and complete the entry once its steps are done. Deal with the cause when a command is refused; carry a status through with a reason only when it must go through after all.
-- A status conflict is reported, not decided.
+- The documents are the one source and the store is their index; never write the store by hand.
 - A write to a document changes the target line only.
 - `sync` follows every change made by hand and every pull; `check` tells what `sync` would settle.
 - Evidence is kept as it was produced; the board is for this machine alone, and it is stopped when the work with it is done.
 - A fix to a feature that was merged is a Hotfix; an inserted feature keeps the numbers of the features around it.
 - What is not done any more is cancelled or removed, not left behind.
 - An agent the board starts runs with the permissions bypassed and is not held to a range of files; where it wrote is listed by the validation layer once the session ended, and a person decides what to keep.
-- The tracking store is of structure version 5 and a skill of an earlier version cannot read it: merging, releasing and installing follow one another.
+- The tracking store is of structure version 6 and this version reads no earlier one: merging, releasing, installing and converting the documents follow one another.
 
 ## 7. Common questions
 
 - **The board says the agent command line is not available, or the session of an action fails at once.** When the board starts it checks the command line named in the `agent` group of the settings — `codebuddy` by default — by running its `--version`: a command that is not there or not on the `PATH`, or a first handshake that fails — most often because nobody is logged in — is shown this way, with the error the command line stated. Run the same command in a terminal to see that it is installed and logged in; when it is not on the `PATH`, put its full path in `command`; change `model` and `args` when they do not fit. Then start the board again. The actions that need no agent — starting an entry of "What is next", pausing, blocking, cancelling, completing once everything under the entry is done — are not affected.
-- **Why do merging, releasing and installing have to follow one another?** The table structure of the tracking store changes with the versions — it is version 5 now — and an upgrade cannot be undone: the first time a newer skill writes the store it upgrades it, and a skill of an earlier version cannot read it from then on. So a feature branch is released and installed right after it was merged, and the new code of a working directory is not used to open a real workspace before that. A personal board that is running still runs the old code and fails to read or write the store once it is upgraded — stop the board, install, run `sync` once to complete the upgrade, then start the board again.
+- **What happens to an old workspace when upgrading to this version?** This version reads no tracking store, ledger or settings written by an earlier version, and it migrates nothing: the simplest way is to create a new workspace — run `init` in a new directory and rebuild the requirements still in progress with `req create`, `ft create` and `task create`; when documents of the old workspace are to be kept, rearrange them by hand on a copy with the rules of "The layout of the documents, and the conversion", then delete the old data directory, run `init` and `sync`. A feature branch is released, installed and converted right after it was merged, and the new code is not used to open a real workspace in between; a personal board that is running is stopped before the install and started again once the conversion is done.
 - **`<code> is held by several entries (REQ001, REQ002); name the requirement with --req`.** Two requirements hold the same code. Pass `--req REQnnn` with the command.
 - **`<code> is marked as deleted; restore it with asdm-backlogs restore <code> first`.** The entry was marked as deleted because no document held it; restore it when its document holds it again.
 - **`<code> cannot be set to …` and the code `1`.** A rule of `status` refused the change; the message names the entries it waits for or the steps that are open. Deal with the cause, or carry the status through with `--force --reason "<why>"`.
-- **`the tracking store has schema version 4; this version of the skill reads version 5`.** A newer version of the skill reads a store that was not upgraded yet: run `asdm-backlogs sync` once, which brings the store to the version it reads — an upgrade that cannot be undone, see the question before this one. The reverse message — a store of a newer version than the skill reads — means that an older copy of the skill opened an upgraded store: update it, in every clone of the workspace.
+- **`the tracking store has schema version 5; this version of the skill reads version 6 and no earlier one`.** A newer version of the skill reads a store of an earlier version: it does not upgrade it. When the documents are to be kept, rearrange them as "The layout of the documents, and the conversion" says and create a new workspace for the data (see the previous answer); otherwise create a new workspace. The other way round — the store is of a newer version than the skill reads — a skill of an earlier version opened the store of a newer one: update it in every clone of the workspace.
 - **`the tracking store is missing …; run asdm-backlogs init first`.** The workspace was not prepared, or the store of a new clone was not created: run `init`.
-- **`sync` ends with the code `1` and reports `Status conflicts` or `Code conflicts`.** A status changed on both sides, or a code is held by two records; decide the status by hand or give the requirement a new number with `renumber`.
+- **`sync` ends with the code `1` and reports `Code conflicts`.** A code is held by two documents: give the requirement a new number with `renumber`, or take the document that is too many away.
 - **`Port 5279 is taken`.** The board of this workspace may be running already; stop it before starting it again. When it is really the board of another workspace that holds the port, the error recommends a port that is free on this machine with the command to start on it (`asdm-backlogs board --port <recommended port>`): confirm the port and start on it, or name a port of your own. With several workspaces at once, give the board of each its own port (`--port <port>` or the environment variable `ASDM_BOARD_PORT`).
 - **`init` says that `.asdm` is not a Git repository.** The tracking data and the documents are kept on this machine only, without a history. There are two ways of making it a repository: with a remote management-area repository (its name is best suffixed `-asdm`), clone it into the root of the workspace with `git clone <remote-url> .asdm`; without one, run `asdm-backlogs init --init-git`, which runs `git init` in `.asdm` — nothing is committed and no remote is set; those two are yours to decide. Being inside the repository of a project above does not count: the management area has to be a repository of its own.
 - **A work session is reported as open for more than a day.** The agent that worked on the entry may have been interrupted: `work stop <code>` closes the session.

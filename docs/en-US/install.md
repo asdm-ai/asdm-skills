@@ -114,6 +114,8 @@ claude plugin update asdm-skills@asdm-skills
 
 After an update, `asdm-ado --version` tells what is installed. The changes of every version are in the changelog of the skill (`CHANGELOG.md` in its directory) and in the [release notes](https://github.com/asdm-ai/asdm-skills/releases).
 
+One incompatible upgrade is worth a word of its own: once `asdm-backlogs-skill` brought the tracking store to version 6 and the documents to the new layout, it reads no tracking store, ledger or settings written by an earlier version and migrates nothing. Stop a personal board that is running before the upgrade; for an old workspace create a new workspace — run `init` in a new directory and rebuild the requirements still in progress with `req create`, `ft create` and `task create`; when the old documents are to be kept, rearrange them by hand on a copy with the rules of "The layout of the documents, and the conversion" in the user guide.
+
 Help and contributions:
 
 - A problem or a question: the [issue templates](https://github.com/asdm-ai/asdm-skills/issues/new/choose) of the repository, naming the skill. Attach the output of the self-check command of the skill (`asdm-ado env` and `asdm-backlogs check` print no value) and the error text, after checking them for anything private.

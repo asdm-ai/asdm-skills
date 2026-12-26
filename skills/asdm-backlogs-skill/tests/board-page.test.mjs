@@ -1740,3 +1740,21 @@ test('页面：the styles of the four states of an entry in progress live in the
   assert.match(reduced.slice(0, 400), /\.activity\.is-active \.activity-icon > svg\s*\{\s*animation: none;/);
   assert.match(reduced.slice(0, 400), /\.activity\.is-active\s*\{[^}]*background: var\(--doing-soft\)/);
 });
+
+test('页面：a date alone is stated as it was written — it names a day and is no moment —; a moment is stated with its date and its time in the language of the page; an empty value states nothing', () => {
+  const momentText = (lang) => vm.runInNewContext(`(${partOf('function momentText(iso) {', '}')})`, { state: { lang } });
+  // A date alone — the day a person confirmed a document — is not read as midnight of that day.
+  for (const lang of ['zh-CN', 'en-US']) {
+    assert.equal(momentText(lang)('2026-12-23'), '2026-12-23', lang);
+    assert.equal(momentText(lang)(''), '', lang);
+    assert.equal(momentText(lang)(undefined), '', lang);
+    assert.equal(momentText(lang)(null), '', lang);
+    assert.equal(momentText(lang)('not a moment'), 'not a moment', lang);
+  }
+  // A moment is stated in the language of the page.
+  const zh = momentText('zh-CN')('2026-12-23T08:15:00.000Z');
+  const en = momentText('en-US')('2026-12-23T08:15:00.000Z');
+  assert.equal(typeof zh, 'string');
+  assert.equal(zh === en, false);
+  assert.equal(new Date('2026-12-23T08:15:00.000Z').toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' }), en);
+});

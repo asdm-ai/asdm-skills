@@ -1245,9 +1245,10 @@ function wordOf(key, code) {
   return String(code);
 }
 
-/** A moment as the page states it — its date and its time in the language of the page; a text that is no moment is stated as it is. */
+/** A moment as the page states it — its date and its time in the language of the page; a date alone (`2026-12-23`) is stated as it was written, for it names a day and not a moment; a text that is no moment is stated as it is. */
 function momentText(iso) {
   if (iso === undefined || iso === null || iso === '') return '';
+  if (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? String(iso) : date.toLocaleString(state.lang ?? undefined, { dateStyle: 'short', timeStyle: 'short' });
 }

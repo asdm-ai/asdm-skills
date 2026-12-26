@@ -190,8 +190,9 @@ export function inspect(workspace) {
     // The steps.
     const steps = [...suite.tasks.flatMap((task) => task.steps.map((step) => ({ step, path: shown(task.path), hotfix: false }))), ...suite.hotfixes.flatMap((entry) => entry.steps.map((step) => ({ step, path: shown(entry.path), hotfix: true })))];
     for (const { step, path, hotfix } of steps) {
-      // Every step states what tells that it passed; the verification step of a Hotfix entry may state its verification in its description alone.
-      if (step.parts.expect.length === 0) problem('step-part', text.stepPart(path, step.line, step.code, 'expect'));
+      // Every step states what tells that it passed. A verification step of a Hotfix entry may state its verification in its description alone; one that states no part at all — the way the Hotfix records were written before the documents took a frontmatter, the expected result after an arrow in the description — states its expected output in its description as well.
+      const described = hotfix && step.parts.verify.length === 0 && step.parts.expect.length === 0 && step.parts.assert.length === 0;
+      if (step.parts.expect.length === 0 && !described) problem('step-part', text.stepPart(path, step.line, step.code, 'expect'));
       if (!hotfix && step.parts.verify.length === 0) problem('step-part', text.stepPart(path, step.line, step.code, 'verify'));
       if (step.category !== null && !categories.has(step.category)) problem('category', text.category(path, step.line, step.code, step.category));
       for (const part of [...step.parts.verify, ...step.parts.expect, ...step.parts.assert]) {

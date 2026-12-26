@@ -283,13 +283,13 @@ export function expectedFiles(db, root, suitePath) {
     const convention = conventionOf(db, suitePath, path);
     if (convention) {
       rows.push({ path, source: 'convention', referrer: '', ...convention });
-      if (convention.type === 'doc' || convention.type === 'report') documents.set(path, convention.itemId);
+      if (convention.type === 'doc' || convention.type === 'report') documents.set(path, { itemId: convention.itemId, evidence: convention.type === 'report' });
     } else unattributed.push(path);
   }
   // A file or a directory no convention covers belongs to an entry once a command linked it; the report leaves it out from then on.
   const linked = new Set(db.prepare("SELECT path FROM item_file WHERE source = 'explicit' AND deleted_at IS NULL").all().map((row) => row.path));
   // The links of the documents: the entry of the document depends on the file that is linked.
-  for (const [document, itemId] of documents) {
+  for (const [document, { itemId, evidence }] of documents) {
     let text;
     try {
       text = readFileSync(join(root, document), 'utf8');
@@ -300,7 +300,8 @@ export function expectedFiles(db, root, suitePath) {
       const reached = targetOf(root, document, target);
       if (reached === null) continue;
       if (reached.missing) {
-        broken.push({ path: document, target });
+        // A link that reaches no file is reported — unless it lies in evidence: a record of a past run is kept as it was written, so its links are not maintained when documents move.
+        if (!evidence) broken.push({ path: document, target });
         continue;
       }
       const path = reached.path;

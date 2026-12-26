@@ -26,8 +26,8 @@
 2. 为你自己安装这个 skill：npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill -a <你的 agent 名称> -y——然后阅读已安装 skill 的 SKILL.md，此后遵守其中的规则。这个 skill 的命令行是安装目录里的入口脚本 scripts/asdm-backlogs.mjs，用 Node.js 运行它，并告诉我它的路径。
 3. 问我工作区根目录在哪里——含有管理区 .asdm 的目录，.asdm 是一个独立的 Git 仓库——以及文档用哪种工作语言：zh-CN 或 en-US。没有 .asdm 目录时，先问我有没有远端的管理区仓库（名称建议以 -asdm 为后缀）：有就请我给出地址，用 git clone <远端地址> .asdm 把它克隆为工作区根目录下的 .asdm；没有就提出可以帮我建一个——建出 .asdm 目录并运行 init --init-git 把它初始化成 Git 仓库——并且只有在我同意后才做。
 4. 在这个目录里用命令行运行：init --lang <我选的语言>。给我看输出，并解释建出了什么：标准骨架，以及 .asdm/workspace/.data/ 下的跟踪库与账本。
-5. 和我一起创建第一个需求：问我要一个小写字母的简短标识和一个标题，然后运行 req create --slug <简短标识> --title "<标题>"，给我看它生成的文档——Solution、Plan 与评审记录——并说明怎样用 ft create --req REQ001 --slug <简短标识> --title "<标题>" 添加特性，特性的任务与步骤怎样写在文档里。
-6. 运行 sync 把文档里的条目登记进跟踪库，然后给我演示 next，并说明怎样工作：next 列出可以开始什么，status <编号> doing 认领一个条目，status <步骤> done 勾选一个步骤，status <编号> done 完成条目。只有在我要求时才修改状态。
+5. 和我一起创建第一个需求：问我要一个小写字母的简短标识和一个标题，然后运行 req create --slug <简短标识> --title "<标题>"，给我看它生成的文档——Solution、Plan 与评审记录——并说明怎样用 ft create --req REQ001 --slug <简短标识> --title "<标题>" 添加特性（它建出以特性编号命名的目录与特性概览），怎样用 task create --feature FT01 --slug <简短标识> --title "<标题>" 添加任务（每个任务是一份带 frontmatter 的文档，步骤写在它里面）。
+6. 运行 sync 按文档重建跟踪库的索引，然后给我演示 next，并说明怎样工作：next 列出可以开始什么，status <编号> doing 认领一个条目，status <步骤> done 勾选一个步骤，status <编号> done 完成条目。只有在我要求时才修改状态。
 7. 提出可以用 board 启动本地看板，并说明它在本机地址 http://localhost:5279/ 上打开、不需要访问令牌，只供本机使用。最后用几句话讲讲日常怎样使用：怎样让我规划一个特性、记录一天的工作、把需求排进计划，以及使用手册在哪里。
 ```
 
@@ -51,16 +51,17 @@
 
    之后要登记工作区里的仓库，用 `repo register`（见「基本指令」）；新拿到的检出按登记的记录用 `repo clone` 把各个仓库克隆到 `repos/` 下。
 
-3. **创建第一个需求。** 编号由命令分配；Solution、Plan 与评审记录按工作语言的模板生成：
+3. **创建第一个需求、它的特性与任务。** 编号由命令分配；文档按工作语言的模板生成——需求目录里有 Solution、Plan 与评审记录，特性是以编号命名的目录 `REQ001/FT01/`（里面是特性概览），任务是特性目录里一份带 frontmatter 的文档：
 
    ```bash
    asdm-backlogs req create --slug demo --title "一个需求"
    asdm-backlogs ft create --req REQ001 --slug login --title "登录"
+   asdm-backlogs task create --feature FT01 --slug page --title "建页"
    ```
 
-   特性文档里带一个任务和一个步骤作为样板；特性的计划就写在它里面——由人来写，或者由 agent 来写。
+   任务文档里带一个步骤作为样板；步骤写在任务文档里，子项（验证动作、期望输出、断言、实测记录）用块状版式——标签单独占一行，内容写在下面缩进的行里。布局与写法见下文「文档的布局与转换」。
 
-4. **把文档里的条目登记进跟踪库：**
+4. **按文档重建跟踪库的索引：**
 
    ```bash
    asdm-backlogs sync
@@ -89,7 +90,7 @@
 |---|---|---|
 | 工作区根目录 | 含有 `.asdm` 的目录 | 在 `init` 之前建好；每条命令从运行时所在的目录找到它——这个目录本身，或者向上最近的一个。 |
 | 工作语言 | 跟踪库 | 在 `init` 时用 `--lang zh-CN` 或 `--lang en-US` 选择；它决定命令写出的文档用什么语言——模板、状态文字、进度概要。要换语言，再运行一次 `init --lang <语言>`。 |
-| 跟踪库 | `.asdm/workspace/.data/backlogs.db` | 由 `init` 建出；不入库。表结构在新版本的 skill 打开它时升级；升级不可撤销，所以同一个工作区的各个检出应当使用同一版本的 skill。旧版本的副本会回答「the tracking store has schema version …; this version of the skill reads version …」，这时更新它。 |
+| 跟踪库 | `.asdm/workspace/.data/backlogs.db` | 由 `init` 建出；不入库。它是按文档重建的索引，表结构是版本 6；这个版本不读取更早版本的库——遇到时拒绝运行并提示新建工作区（旧文档需要保留时按「文档的布局与转换」整理）。同一个工作区的各个检出应当使用同一版本的 skill。 |
 | 账本 | `.asdm/workspace/.data/backlogs.jsonl` | 每条改动跟踪库的命令和 `sync` 都会写出它；随仓库入库，跟踪数据因此经 Git 同步。 |
 | 设置文件 | `.asdm/workspace/.data/settings.json` | 工作区的名称与说明，用 `workspace set` 设置；随仓库入库。 |
 | agent 命令行 | 设置文件的 `agent` 组 | 看板发起 agent 动作时启动的命令行：`command`、`args`、`model`（缺省是 `codebuddy`、不带参数、`glm-5.4`），以及时限与并发——一轮没有进展的时限（`noProgressTimeoutMs`，缺省 2 分钟）、评估一轮的时限（`turnTimeoutMs`，缺省 1 分钟）、执行一轮的时限（`runTurnTimeoutMs`，缺省 30 分钟）、同时评估与同时执行的个数（`evalConcurrency`、`runConcurrency`，缺省 3 与 2）、排队的上限（`queueLimit`，缺省 20）。按需要手工编辑；命令行本身要先安装并登录。 |
@@ -104,12 +105,12 @@
 
 | 分组 | 命令 | 作用 |
 |---|---|---|
-| 需求套件 | `init [--init-git]`、`req create`、`req reserve`、`ft create`、`hotfix create`、`renumber` | 准备工作区（检查管理区 `.asdm` 是不是 Git 仓库，不是时在报告里提示；`init --init-git` 把它初始化成仓库，不提交、不设置远端）；分配编号并按模板建出文档；为以后的需求预留编号；在两个特性之间插入特性（`ft create --after FT04` 得到 `FT04A`）；建出需求的 Hotfix 记录并追加条目；为编号冲突的需求取新编号。 |
-| 跟踪 | `sync`、`check`、`list` | 让文档与跟踪库保持一致并导出账本；只报告工作区的问题、不改动任何东西；列出条目与状态（`list --deleted` 也列出已标记为删除的条目）。 |
-| 工作 | `next`、`status`、`work`、`estimate`、`schedule`、`review passed`、`show` | 列出现在可以开始的条目；修改状态——跟踪库、变迁、文档与账本一起变化；手动开关工作时段并列出时段；记录以小时计的预估、计划时间与评审通过时间；列出条目的全部跟踪信息。 |
-| 依赖 | `dep add`、`dep remove`、`dep list`、`dep import` | 维护条目之间的依赖；成环被拒绝，特性文档的「前置依赖」一行由命令生成。 |
-| 删除 | `remove <编号> --yes`、`restore <编号>` | 主动把条目从文档里移除并标记为删除；撤销删除标记。 |
-| 文件 | `files <编号>`、`attach <编号> <路径>`、`detach <编号> <路径>` | 列出条目关联的文件；为约定覆盖不到的文件登记或取消关联。 |
+| 需求套件 | `init [--init-git]`、`req create`、`req reserve`、`ft create`、`task create`、`hotfix create`、`renumber`、`paths`、`vocab list`、`vocab suggest`、`vocab add`、`vocab remove` | 准备工作区（检查管理区 `.asdm` 是不是 Git 仓库，不是时在报告里提示；`init --init-git` 把它初始化成仓库，不提交、不设置远端）；分配编号并按模板建出文档；为以后的需求预留编号；在两个特性之间插入特性（`ft create --after FT04` 得到 `FT04A`）；建出需求的 Hotfix 记录并追加条目；为编号冲突的需求取新编号。 |
+| 跟踪 | `sync`、`check`、`list` | 导入账本、按文档重建跟踪库的索引、写进度概要并导出账本；只报告工作区的问题（含 frontmatter 不符合数据字典、评审通过后被改动），不改动任何东西；列出条目与状态（`list --deleted` 也列出已标记为删除的条目）。 |
+| 工作 | `next`、`status`、`work`、`estimate`、`schedule`、`review passed`、`verify`、`verify passed`、`hours confirm`、`show` | 列出现在可以开始的条目；修改状态——变迁、文档的 frontmatter（或步骤的勾选框）与索引一起变化；手动开关工作时段并列出时段；记录 agent 工时与人工时两个预估、计划时间与评审通过（agent 的结论，或代记人的确认）；运行步骤的验证动作与断言并追加工具捕获的实测记录；确认人工时；列出条目的全部跟踪信息。 |
+| 依赖 | `dep add`、`dep remove`、`dep list` | 维护条目之间的依赖；成环被拒绝，frontmatter 的 `depends_on` 由命令生成。 |
+| 删除 | `remove <编号> --yes`、`restore <编号> --from <提交>` | 主动删除条目的文档（需求或特性删除目录）并记进变迁；从 Git 的历史里取回文档。 |
+| 文件 | `files <编号>`、`attach <编号> <路径>`、`detach <编号> <路径>`、`paths <编号>` | 列出条目关联的文件；为约定覆盖不到的文件登记或取消关联（写进 frontmatter 的 `files`）；给出条目的文档与证据目录的位置。 |
 | 计划与工作区 | `plan create`、`plan update`、`plan remove`、`assign`、`order`、`workspace set` | 新建、修改、删除计划；把需求排进计划或移出计划；调整需求的顺序；设置工作区的名称与说明。 |
 | 看板 | `board [--port <端口>]` | 在本机启动本地看板并打印它的地址，默认端口 5279（也可以用环境变量 `ASDM_BOARD_PORT` 指定）；端口被占用时不启动，并推荐一个本机可用的端口；条目行上有动作入口，顶栏有活动中心。 |
 | 仓库 | `repo register <名称> <地址>`、`repo list`、`repo clone [<名称>]` | 把工作区的仓库登记进 `.asdm/config.json` 并重新生成 `AGENTS.md`（不克隆）；列出登记的仓库与它们是否已克隆；按登记的记录把仓库克隆到 `repos/<名称>/` 下。 |
@@ -181,9 +182,27 @@ asdm-backlogs assign REQ001 --none              # 移出所有计划
 
 `next` 先列出进行中的计划里的条目，再是规划中的计划、已完成的计划，未排期的需求排在最后。在看板上，需求可以在计划之间拖动并调整顺序。
 
-### 在文档里手改了状态，以及冲突
+### 在文档里手改了状态
 
-在文档里直接改状态行或勾选框，下一次 `sync` 仍然采用；这次变化记为来自文档的变迁，输出里写明采用了几处，提醒下次用 `status`。文档与跟踪库都改了同一个条目的状态且两边不一致时，`sync` 报告冲突，两边都不改，等用户决定；它以退出码 `1` 结束。`check` 报告同样的问题而不改动任何东西。
+在文档里直接改 frontmatter 的 `status` 或步骤的勾选框，下一次 `sync` 仍然采用——文档是唯一的来源，跟踪库是按它重建的索引；这次变化记为来自文档的变迁，输出里写明采用了几处，提醒下次用 `status`。文档与跟踪库之间没有「两边都改了」的冲突：手工改了跟踪库的，重建索引时按文档改回来。
+
+### 文档的布局与转换
+
+新布局里每个条目有自己的文档，每份进入 backlogs 的 `.md` 文档都带 frontmatter：
+
+- 需求目录 `REQnnn/`：Plan `REQnnn-Plan-<简短标识>.md`、Solution、草稿、`review-log.md`、`decisions/`（每条决策一份文档）、`assets/`、`artifacts/`。
+- 特性目录 `REQnnn/FTnn/`（以特性编号命名）：特性概览 `REQnnn-FTnn-<简短标识>.md`，每个任务一份文档 `TASKn.n-<简短标识>.md`（步骤写在它里面），证据在 `artifacts/TASKn.n/`。
+- Hotfix 条目：`REQnnn/hotfix/HOTFIX<n>-<简短标识>.md`，证据在 `hotfix/artifacts/HOTFIX<n>/`。
+
+frontmatter 的字段分四段、每段内顺序固定：标识（`kind`、`code`、`title`）、状态与评审（`status`、`review`、`reviewed_at`、`reviewed_by`、`decision`……）、归属与计划（`feature`、`depends_on`、`owner`、`assignee`、`summary`、`deliverables`、两个预估、计划日期）、环境与日期。不是主线文档的把 `kind` 写成 `document`。模板在 skill 的 `assets/templates/<语言>/` 里，`ft create`、`task create`、`hotfix create` 按模板建出文档。
+
+旧布局（特性文档在需求目录顶层、任务是它下面的小节、Hotfix 条目在一个记录文件里）的文档需要保留时，先在副本上按下面的规则手工整理，整理之后运行 `sync` 与 `check`：
+
+1. 每个特性：建出 `FTnn/` 目录，把特性文档移进去作为概览（文件名不变），按 `feature.md` 模板补 frontmatter——`kind: "feature"`、`code: "FTnn"`、`title`、`status`（原来的状态行）与评审字段；把「前置依赖」一行改写成 `depends_on`，正文里的环境信息改写成 frontmatter 的对应字段。
+2. 每个任务小节：拆成 `FTnn/TASKn.n-<简短标识>.md`，按 `task.md` 模板补 frontmatter（`kind: "task"`、`feature: "FTnn"`、`status`），步骤原样移入文档的「执行和验收步骤」下；子项改用块状版式，实测记录每条一行、按日志的格式写。
+3. Hotfix 记录的每个条目：拆成 `hotfix/HOTFIX<n>-<简短标识>.md`，按 `hotfix.md` 模板补 frontmatter（`status` 取原来日期那一行上的状态，`date`、`found_in` 照抄）。验证步骤可以保留原来的写法——期望结果写在步骤的说明里、没有子项；这样的步骤 `check` 不报告。
+4. 其他进入 backlogs 的 `.md` 文档（评审记录、参考文档等）补 `kind: "document"` 与需求的 `code`；决策写成 `decisions/DECISION<n>-<简短标识>.md`，写明谁裁决、人的原话、何时与裁决了什么。
+5. 旧版本写出的跟踪库、账本与设置不迁移：整理完文档后新建工作区的数据目录（删除 `.asdm/workspace/.data/` 后运行 `init`），再运行 `sync` 重建索引与计划的归属。
 
 ### 删除与取消
 
@@ -191,15 +210,15 @@ asdm-backlogs assign REQ001 --none              # 移出所有计划
 
 ```bash
 asdm-backlogs remove TASK1.2                  # 被拒绝：没有 --yes 时什么都不改
-asdm-backlogs remove TASK1.2 --yes            # 它的小节从文档里移除；条目与步骤一并标记
-asdm-backlogs restore TASK1.2                 # 撤销删除标记；小节不会写回文档
+asdm-backlogs remove TASK1.2 --yes            # 任务文档被删除；条目与步骤一并标记
+asdm-backlogs restore TASK1.2 --from <提交>   # 文档从 Git 历史取回；条目随之恢复，沿用原来的记录
 ```
 
-需求删除目录，其他条目移除对应的小节或那一行；分配过的编号不再分配。不打算再做的条目用 `status` 改为 `cancelled`，历史得以保留。
+需求与特性删除它们的目录，任务与 Hotfix 条目删除它们的文档，步骤删除它在任务文档里的那几行；分配过的编号不再分配。不打算再做的条目用 `status` 改为 `cancelled`，历史得以保留。
 
 ### 证据、报告与条目的文件
 
-需求套件的文件按目录约定关联到条目：Solution、Plan、Hotfix 记录与评审记录属于需求，特性文档属于特性，`artifacts/FTnn/TASKn.n/` 下的文件属于任务，`artifacts/FTnn/` 顶层的测试报告与截图集属于特性，`artifacts/hotfix<n>/` 下的文件属于 Hotfix 条目，`assets/` 下的文件属于需求。文档里指向套件内文件的链接，把文件关联到文档所属的条目。下一次 `sync` 时登记。
+需求套件的文件按目录约定关联到条目：Plan、Solution、评审记录、`decisions/` 下的决策文档、需求目录顶层的其他 `.md` 文档与 `assets/` 下的文件属于需求，特性概览属于特性，任务的文档属于该任务，`FTnn/artifacts/TASKn.n/` 下的文件属于任务，`FTnn/artifacts/` 下的其余文件属于特性，`hotfix/artifacts/HOTFIX<n>/` 下的文件属于 Hotfix 条目。文档里指向套件内文件的链接，把文件关联到文档所属的条目。下一次 `sync` 时登记。
 
 ```bash
 asdm-backlogs files TASK1.1
@@ -208,7 +227,7 @@ asdm-backlogs detach TASK1.2 docs/notes.md
 asdm-backlogs check
 ```
 
-`check` 报告无法归属的文件与目录、文档里打不开的链接，以及未下载的 Git LFS 对象。在看板上，条目的行与条目树上显示它关联文件的数量，「浏览文件」列出整个需求目录：文本、图片与 PDF 在页面内显示，其他类型用系统应用打开。
+`check` 报告无法归属的文件与目录、文档里打不开的链接（证据文档除外——历史实测的记录按写出时的原样保存，文档移动后其中的链接不再维护），以及未下载的 Git LFS 对象。在看板上，条目的行与条目树上显示它关联文件的数量，「浏览文件」列出整个需求目录：文本、图片与 PDF 在页面内显示，其他类型用系统应用打开。
 
 ### 同一个工作区的几个检出
 
@@ -216,7 +235,7 @@ asdm-backlogs check
 
 ### 已合入特性的 Hotfix
 
-对已合入并安装的特性做缺陷修复或调整，不重开特性的文档；它是一个 Hotfix。`hotfix create --req REQ001 --title "看板空白"` 在需求的 Hotfix 记录里追加一个条目并取下一个编号（`HOTFIX1`）；条目有六节——问题、根因、修复、影响范围、验证、与特性的关系——验证步骤是勾选项。它的状态写在日期那一行（待排查、修复中、已落位），用 `status HOTFIX1 doing` 与 `status HOTFIX1 done` 修改；修复合入并重新安装之后才是已落位。证据放在 `artifacts/hotfix<n>/` 下。
+对已合入并安装的特性做缺陷修复或调整，不重开特性的文档；它是一个 Hotfix。`hotfix create --req REQ001 --title "看板空白"` 在需求的 `hotfix/` 下按模板建出条目的文档并取下一个编号（`HOTFIX1`）；条目有六节——问题、根因、修复、影响范围、验证、与特性的关系——验证步骤是勾选项，带 `verify`、`expect` 子项。状态写在 frontmatter 的 `status` 里（`todo` 待排查、`doing` 修复中、`done` 已落位），用 `status HOTFIX1 doing` 与 `status HOTFIX1 done` 修改；修复合入并重新安装之后才是已落位。证据放在 `hotfix/artifacts/HOTFIX<n>/` 下。
 
 ### 用量与导出
 
@@ -257,25 +276,25 @@ asdm-backlogs usage export --req REQ001        # 一个需求
 规则写在 [`SKILL.md`](../../../skills/asdm-backlogs-skill/SKILL.md)里；最重要的几条：
 
 - 用 `next` 与 `status` 工作：开始之前运行 `next`，用 `status <编号> doing` 认领，工作中断时离开「进行中」，步骤都完成后完成条目。命令被拒绝时先处理原因；确实需要放行才带原因放行。
-- 状态冲突只报告、不裁决。
+- 文档是唯一的来源，跟踪库是它的索引；不要手工写跟踪库。
 - 写文档时只改动目标行。
 - 手工改过文档、每次拉取之后都运行 `sync`；`check` 说明 `sync` 会处理什么。
 - 证据按原样保存；看板只供本机使用，用完就停掉它。
 - 已合入的特性出了问题是 Hotfix；插入的特性不改动前后特性的编号。
 - 不再做的条目改为已取消或删除，不放任不管。
 - 看板拉起的 agent 以 bypass permissions 启动，不限定写入范围；写到了哪里由校验层在会话结束后列出，保留或回退由人决定。
-- 跟踪库的表结构是版本 5，旧版本的 skill 读不了它：合并、发布与安装要按顺序进行。
+- 跟踪库的表结构是版本 6，这个版本不读取更早的版本：合并、发布、安装与文档的转换要按顺序进行。
 
 ## 7. 常见问题
 
 - **看板上写「agent 命令行不可用」，或者动作的会话很快就失败了。** 看板启动时检查设置文件 `agent` 组里的命令行（缺省是 `codebuddy`），检查的方式是运行它的 `--version`：命令不存在、不在 `PATH` 里，或者启动后第一次握手失败——最常见的原因是没有登录——都会这样显示，命令行给出的错误跟在后面。先在终端里运行同一个命令确认它已安装并已登录；命令行不在 `PATH` 里时，把 `command` 改成它的完整路径；模型或参数不对时改 `model` 与 `args`。改完重新启动看板。不需要 agent 的动作（「下一步」里的开始、暂停、阻塞、取消、下级都已完成时的完成）不受影响。
-- **合并、发布并安装为什么要按顺序进行？** 跟踪库的表结构随版本升级（现在是版本 5），升级不可撤销：新版本的 skill 第一次写跟踪库时把它升级，之后旧版本的 skill 就读不了它。所以合并特性分支之后要紧接着发布并安装新版本，中间不要用旧版本打开这个工作区；安装新版本之前不要用工作目录里的新代码打开真实工作区。正在运行的个人版看板用的还是旧代码，升级之后它读写跟踪库都会报错——按「停掉看板 → 安装 → 运行一次 `sync` 完成升级 → 重新启动看板」的顺序做。
+- **升级到这一版时旧工作区怎么办？** 这一版不读取旧版本写出的跟踪库、账本与设置，也不做迁移：最省事的做法是新建工作区——在新的目录里 `init`，再用 `req create`、`ft create`、`task create` 重建还在做的需求；旧文档需要保留时，按「文档的布局与转换」的规则在副本上手工整理，整理之后删除旧的数据目录、运行 `init` 与 `sync`。合并特性分支之后要紧接着发布、安装并转换，中间不要用新版本的代码打开真实工作区；正在运行的个人版看板在安装之前先停掉，转换完成之后重新启动。
 - **「<编号> is held by several entries (REQ001, REQ002); name the requirement with --req」。** 两个需求持有同一个编号。在命令上加 `--req REQnnn`。
 - **「<编号> is marked as deleted; restore it with asdm-backlogs restore <编号> first」。** 文档里没有这个条目，它被标记为删除了；文档里重新有了它之后，用 `restore` 恢复。
 - **「<编号> cannot be set to …」，退出码 `1`。** `status` 的规则拒绝了这次修改；消息里写明它在等待哪些条目，或哪些步骤还没有完成。先处理原因；确实需要放行时用 `--force --reason "<原因>"`。
-- **「the tracking store has schema version 4; this version of the skill reads version 5」。** 新版本的 skill 读到了还没有升级的跟踪库：运行一次 `asdm-backlogs sync`，它把跟踪库带到这个版本读取的版本（升级不可撤销，见上一条）。反过来——跟踪库的版本比 skill 读取的新——说明旧版本的 skill 打开了升级后的跟踪库：在工作区的每个检出里更新它。
+- **「the tracking store has schema version 5; this version of the skill reads version 6 and no earlier one」。** 新版本的 skill 读到了旧版本的跟踪库：它不做升级。旧文档需要保留时按「文档的布局与转换」整理，然后新建工作区的数据目录（见「升级到这一版时旧工作区怎么办」）；否则新建工作区。反过来——跟踪库的版本比 skill 读取的新——说明旧版本的 skill 打开了新版本的跟踪库：在工作区的每个检出里更新它。
 - **「the tracking store is missing …; run asdm-backlogs init first」。** 工作区还没有准备好，或者新检出的跟踪库还没有建出来：运行 `init`。
-- **`sync` 以退出码 `1` 结束，报告「状态冲突」或「编号冲突」。** 状态两边都改了，或者编号被两条记录占用；由人决定状态，或者用 `renumber` 给需求取新编号。
+- **`sync` 以退出码 `1` 结束，报告「编号冲突」。** 编号被两份文档占用：用 `renumber` 给需求取新编号，或删去多出来的那份文档。
 - **「端口 5279 已被占用」。** 这个工作区的看板可能已经在运行；先停掉它再启动。确实是另一个工作区的看板占着端口时，报错会推荐一个本机可用的端口与启动命令（`asdm-backlogs board --port <推荐的端口>`）：确认之后用推荐的端口启动，或者自己指定一个。几个工作区同时使用时，给各自的看板指定不同的端口（`--port <端口>` 或环境变量 `ASDM_BOARD_PORT`）。
 - **`init` 提示「.asdm 本身不是 Git 仓库」。** 跟踪数据与文档只保存在本机，没有版本记录。把它变成仓库有两种做法：有远端的管理区仓库时（名称建议以 `-asdm` 为后缀），用 `git clone <远端地址> .asdm` 克隆到工作区根目录下；没有时运行 `asdm-backlogs init --init-git` 在 `.asdm` 里执行 `git init`（它不提交，也不设置远端，这两件事由你决定）。`.asdm` 位于上级项目的仓库之内不算——管理区自己必须是一个仓库。
 - **`check` 报告有工作时段超过一天没有结束。** 做这个条目的 agent 可能中断了：用 `work stop <编号>` 结束它。

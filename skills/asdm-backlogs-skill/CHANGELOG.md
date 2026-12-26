@@ -6,6 +6,27 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Changed — an incompatible upgrade / 变更——不兼容的升级
+
+- The documents take a new layout: a feature is a directory named by its code under the directory of its requirement, with its overview and one document per task; a Hotfix entry is a document under `hotfix/`; every `.md` document that enters the backlogs carries a frontmatter, and the frontmatter is the one source of the snapshot of an entry — its status, its review, its owner, its estimates, its dependencies and its plan. The tracking store is an index that `sync` builds again out of the documents; its structure is of version 6.
+  文档换成新的布局：特性是需求目录下以编号命名的目录，里面是它的概览与每个任务各自的文档；Hotfix 条目是 `hotfix/` 下的一份文档；进入 backlogs 的每份 `.md` 文档都带 frontmatter，frontmatter 是条目快照的唯一来源——状态、评审、责任人、预估、依赖与计划。跟踪库是由 `sync` 按文档重建的索引，表结构是版本 6。
+- **This version no longer reads the data of an earlier one.** A tracking store, a ledger or settings written by an earlier version are refused with a hint to create a new workspace; nothing is migrated. Documents of the earlier layout are reported by `check` — when they are to be kept, they are rearranged by hand with the conversion rules of the user guide.
+  **新版本不再读取旧版本的数据。** 遇到旧版本写出的跟踪库、账本或设置时拒绝运行，并提示新建工作区，不做迁移。旧布局的文档由 `check` 报告——需要保留时，按使用手册里的转换规则手工整理。
+- The commands write the frontmatter of the documents instead of status lines: `status`, `estimate --agent --human`, `schedule`, `review passed` (the conclusion of an agent, or the confirmation of a person with a decision and their words), `dep add` and `dep remove`, `attach` and `detach`; new commands `task create`, `paths`, `verify <step>`, `verify passed`, `hours confirm` and the four `vocab` commands; `restore` takes the documents of a deleted entry back from the history of Git with `--from <commit>`.
+  命令改写文档的 frontmatter，不再改状态行；新增 `task create`、`paths`、`verify <步骤>`、`verify passed`、`hours confirm` 与四个 `vocab` 命令；`restore` 用 `--from <提交>` 从 Git 的历史里取回文档。
+- The gate of the execution is the confirmation of a person; the identity of who runs a command is declared with `ASDM_ACTOR`, `ASDM_AGENT` and `ASDM_USER`; an entry carries two estimates — the agent hours and the human hours — and the human hours actually spent come from the estimate, a timer a person starts, or the number a person confirms.
+  执行的门槛是人已确认；命令怎样分清人和 agent 由 `ASDM_ACTOR`、`ASDM_AGENT` 与 `ASDM_USER` 声明；条目带 agent 工时与人工时两个预估，实际的人工时来自预估、人的计时或人确认的数。
+- The board reads the new layout: the properties of an entry above its document, the recorded results of every step, the review mark on the line of an entry, and the four ways an entry in progress is shown — active, working, stale, or by its status alone.
+  看板读新布局：条目的属性显示在它的文档之上，步骤的实测记录逐条显示，条目行带评审标记，进行中的条目有四种显示（活跃、进行中、可能已停止，或只按状态显示）。
+
+### Fixed / 修复
+
+- `check` asks for no `expect` part on a verification step of a Hotfix entry that states no part at all — the way the Hotfix records were written before the documents took a frontmatter, the expected result after an arrow in the description —, and it no longer reports a link that reaches no file from within evidence: the record of a past run is kept as it was written, so its links are not maintained when documents move. A link of a task document is reported as before.
+  `check` 不再要求 Hotfix 条目里没有任何子项的验证步骤补 `expect`——文档带 frontmatter 之前 Hotfix 记录就是这样写的，期望结果写在说明里箭头之后——也不再报告证据文档里打不开的链接：历史实测的记录按写出时的原样保存，文档移动后其中的链接不再维护。任务文档里的链接照旧报告（REQ000 的 FT04G，转换真实工作区时发现）。
+- The board states a date alone — `2026-12-23` — as it was written; before, it read it as a moment — midnight of that day in UTC — and showed it in the time zone of the machine.
+  看板把只写了日期的值（`2026-12-23`）按原样显示；此前把它当成一个时刻（那一天 UTC 的零点），按机器的时区显示（REQ000 的 FT04G）。
 ## [0.1.20261223-5] - 2026-12-23
 
 ### Fixed / 修复

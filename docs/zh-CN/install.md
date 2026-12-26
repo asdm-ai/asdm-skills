@@ -114,6 +114,8 @@ claude plugin update asdm-skills@asdm-skills
 
 更新之后，`asdm-ado --version` 告诉你装的是哪个版本。每个版本的变化写在 skill 的变更记录里（skill 目录下的 `CHANGELOG.md`），也见[发布说明](https://github.com/asdm-ai/asdm-skills/releases)。
 
+一次不兼容的升级要单独说明：`asdm-backlogs-skill` 把跟踪库升到版本 6、文档换成新的布局之后，不再读取旧版本写出的跟踪库、账本与设置，也不做迁移。升级之前先停掉正在运行的个人版看板；旧工作区请新建工作区——在新的目录里运行 `init`，再用 `req create`、`ft create`、`task create` 重建还在做的需求；旧文档需要保留时，按使用手册里「文档的布局与转换」的规则在副本上手工整理。
+
 帮助与贡献：
 
 - 遇到问题或有疑问：用仓库的[问题模板](https://github.com/asdm-ai/asdm-skills/issues/new/choose)，并注明属于哪个 skill。附上这个 skill 自检命令的输出（`asdm-ado env` 与 `asdm-backlogs check` 都不打印取值）和错误文本，附上之前先检查里面有没有私密内容。

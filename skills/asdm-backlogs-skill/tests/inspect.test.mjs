@@ -445,7 +445,7 @@ test('列表 Hotfix：the Hotfix entries of a requirement and their verification
   assert.equal((await call(workspace.root, ['list'])).stdout.trim().split('\n').at(-1), '共 5 个条目：需求 2、特性 1、任务 1、步骤 1、Hotfix 0。');
 });
 
-test('检查 Hotfix：the status and the ticks of a Hotfix entry are content of the execution, and a verification step without expected output is a problem', { skip: NEEDS_SQLITE }, async (t) => {
+test('检查 Hotfix：the status and the ticks of a Hotfix entry are content of the execution; a verification step that states a verification and no expected output is a problem, and one that states no part at all — the way the Hotfix records were written before — is accepted', { skip: NEEDS_SQLITE }, async (t) => {
   const workspace = await setup(t);
   const first = writeHotfixRecord(join(workspace.suite, 'REQ001-Hotfix-demo.md'), HOTFIX);
   assert.equal((await call(workspace.root, ['sync'])).code, 0);
@@ -459,10 +459,16 @@ test('检查 Hotfix：the status and the ticks of a Hotfix entry are content of 
   const pending = await call(workspace.root, ['check']);
   assert.equal(pending.code, 0, pending.stderr);
   assert.equal(pending.stdout, '没有发现问题。\n');
-  // A verification step that does not say what tells that it passed is a document issue, stated without changing anything.
+  // A verification step that states no part at all is accepted: its description alone tells what was to be seen — the way the Hotfix records were written before the documents took a frontmatter.
   const before = workspace.snapshot();
   writeFileSync(second, readFileSync(second, 'utf8').replace(/^  - expect: .*\n/m, ''));
   // The document is confirmed again, so that the change is not reported as one after the review passed.
+  assert.equal(await reconfirm(workspace, 'REQ001', 'HOTFIX2'), 1);
+  const bare = await call(workspace.root, ['check']);
+  assert.equal(bare.code, 0, bare.stderr);
+  assert.equal(bare.stdout, '没有发现问题。\n');
+  // A step that states a verification and no expected output does not say what tells that it passed: a document issue, stated without changing anything.
+  writeFileSync(second, readFileSync(second, 'utf8').replace(/^(- \[[ x]\] \*\*HOTFIX2\.1\*\*[^\n]*\n)/m, '$1  - verify: 运行检查\n'));
   assert.equal(await reconfirm(workspace, 'REQ001', 'HOTFIX2'), 1);
   const issue = await call(workspace.root, ['check']);
   assert.equal(issue.code, 1);
