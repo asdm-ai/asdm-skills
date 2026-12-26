@@ -41,6 +41,9 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
 - Clicking a step in the tree opens the document of its task at the step, and the bar of one line of the requirement stays where it was. Before, the tree stated no line for a step, so the document opened at its first line and the page jumped to its top — the bar gave way to the head of the requirement again; and a document whose text was still on its way let the page shrink to its top. A document that is being read now keeps the room of the one before it.
   在条目树里点击步骤时，文档打开在步骤所在的位置，需求的一行标题栏保持原状。此前条目树不给步骤行号，文档打开在第一行、页面跳回顶部，一行标题栏又让位给需求的大标题；文字还在读取中的文档也会让页面缩回顶部。现在正在读取的文档保留前一份文档占的高度（REQ000 的 FT04G）。
 
+- The bar of one line of the requirement no longer slides in anew on every click: the page is drawn again when a step is opened and when the properties of the entry arrive, and the bar was drawn hidden each time and then shown with its transition. It is now drawn in the state it had.
+  需求的一行标题栏不再在每次点击时重新滑入：打开步骤、条目的属性到达时页面都会重画，此前标题栏每次都先按隐藏画出、再带着过渡效果显示出来。现在按它当时的状态画出（REQ000 的 FT04G）。
+
 ## [0.1.20261223-5] - 2026-12-23
 
 ### Fixed / 修复

@@ -964,13 +964,13 @@ test('页面：the tree at the left of a document is as tall as the room between
   const removed = [];
   const pane = { getBoundingClientRect: () => ({ top: 215 }) };
   const main = { clientHeight: 707, scrollTop: 0, style: { setProperty: (name, value) => (set[name] = value), removeProperty: (name) => removed.push(name) }, querySelector: (selector) => (selector === '[data-testid=compact-head]' ? { classList: { toggle() {} } } : selector === '.tree-pane:not(.plan-pane)' ? pane : null), getBoundingClientRect: () => ({ top: 60 }) };
-  const updateCompactHead = () => vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, barHeight: () => 0 })();
+  const updateCompactHead = () => vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, state: {}, barHeight: () => 0 })();
   // The page stands at its top: the tree lies 155 pixels below the top of what is visible and may take the room from there to the foot of the page.
   updateCompactHead();
   assert.equal(set['--pane-room'], '552px');
   // Once the head of the requirement has scrolled away, the tree sticks below the bar of one line and takes the room from there.
   pane.getBoundingClientRect = () => ({ top: 148 });
-  assert.equal(vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, barHeight: () => 88 })() ?? set['--pane-room'], '619px');
+  assert.equal(vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, state: {}, barHeight: () => 88 })() ?? set['--pane-room'], '619px');
   // A page without the tree — the plan page — leaves its height as it was.
   main.querySelector = () => null;
   updateCompactHead();
@@ -1804,7 +1804,7 @@ test('页面：a document whose text is still on its way takes the room of its p
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   assert.match(style, /\.doc-pane\.is-loading\s*\{\s*min-height: var\(--doc-room, 0px\);?\s*\}/);
   // The room is measured before the view is drawn again and stated to the page as a custom property; while the text is on its way the page stands where it stood.
-  assert.match(source, /state\.docRoom = reading \? Math\.round\(main\.querySelector\('\[data-testid=doc-pane\]'\)\?\.getBoundingClientRect\(\)\.height \?\? 0\) : 0;\n  if \(state\.docRoom > 0\) main\.style\.setProperty\('--doc-room'/);
+  assert.match(source, /state\.docRoom = reading \? Math\.round\(main\.querySelector\('\[data-testid=doc-pane\]'\)\?\.getBoundingClientRect\(\)\.height \?\? 0\) : 0;\n(?:  .*\n)*?  if \(state\.docRoom > 0\) main\.style\.setProperty\('--doc-room'/);
   assert.match(source, /if \(state\.doc\.text === undefined && state\.docRoom > 0\) scrollProgrammatically\(\(\) => \{\n      main\.scrollTop = state\.doc\.scrollTop \?\? main\.scrollTop;/);
   // The pane of a document that is being read carries the class only when a predecessor left a room to keep.
   const shownText = vm.runInNewContext(`(${partOf('function shownText(doc) {', '}')})`, {});
@@ -1816,4 +1816,19 @@ test('页面：a document whose text is still on its way takes the room of its p
   assert.equal(paneOf({ path: 'a.md', kind: 'markdown', code: 'TASK1.1' }, 2400).cls, 'doc-pane is-loading');
   assert.equal(paneOf({ path: 'a.md', kind: 'markdown', code: 'TASK1.1' }, 0).cls, 'doc-pane');
   assert.equal(paneOf({ path: 'a.md', kind: 'markdown', code: 'TASK1.1', text: '# 标题\n' }, 2400).cls, 'doc-pane');
+});
+
+test('页面：the bar of the requirement that is shown is drawn shown when the page is drawn again — it does not slide in anew on every click —, and it forgets that state once the page shows no bar', () => {
+  // Before the view is drawn again the state of the bar is kept, and the bar is drawn with it.
+  assert.match(source, /state\.compactShown = main\.querySelector\('\[data-testid=compact-head\]'\)\?\.classList\.contains\('is-shown'\) \?\? state\.compactShown;/);
+  assert.match(source, /class: `compact-head\$\{state\.compactShown \? ' is-shown' : ''\}`/);
+  // The page without a bar — the plan page — forgets the state.
+  const state = { compactShown: true };
+  const main = { querySelector: () => null, style: { setProperty() {}, removeProperty() {} } };
+  vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, state, barHeight: () => 0 })();
+  assert.equal(state.compactShown, false);
+  // On the page of a requirement the state follows the scroll.
+  main.querySelector = (selector) => (selector === '[data-testid=compact-head]' ? { classList: { toggle() {} }, getBoundingClientRect: () => ({ top: 0 }) } : null);
+  vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, state, barHeight: () => 44 })();
+  assert.equal(state.compactShown, true);
 });

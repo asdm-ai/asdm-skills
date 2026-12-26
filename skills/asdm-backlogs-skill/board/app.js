@@ -68,6 +68,8 @@ const state = {
   doc: null,
   // The room the document took when the view was drawn last: a document whose text is still on its way takes as much, so that the page does not jump.
   docRoom: 0,
+  // Whether the bar of the requirement is shown at the moment: it keeps its state when the page is drawn again.
+  compactShown: false,
   // The properties of the entries whose documents were opened in the reading view, by code, as the service states them; read again when the workspace changes.
   properties: new Map(),
   // The entry whose page is open — a feature, a task or a Hotfix entry — by its code; `null` on the list page of a requirement and on the plan page.
@@ -1805,8 +1807,10 @@ function updateCompactHead() {
   if (main.querySelector('[data-testid=compact-head]') === null) {
     main.style.setProperty('--compact-top', '0px');
     main.style.removeProperty('--pane-room');
+    state.compactShown = false;
     return;
   }
+  state.compactShown = barHeight(main.scrollTop) > 0;
   const height = barHeight(main.scrollTop);
   main.querySelector('[data-testid=compact-head]')?.classList.toggle('is-shown', height > 0);
   main.style.setProperty('--compact-top', `${height}px`);
@@ -1889,7 +1893,7 @@ function detailView(requirement) {
     // Once the head has scrolled away, a bar of one line takes its place. It stands first, so that it is at the top of the page whenever it is shown.
     h(
       'div',
-      { class: 'compact-head', 'data-testid': 'compact-head' },
+      { class: `compact-head${state.compactShown ? ' is-shown' : ''}`, 'data-testid': 'compact-head' },
       h('button', { type: 'button', class: 'btn btn-ghost', 'aria-label': t('back'), title: t('back'), onclick: () => showView('plan') }, svgIcon(ICONS.back)),
       h('span', { class: 'head-code' }, requirement.code),
       h('h2', {}, requirement.title ?? t('noTitle')),
@@ -3028,6 +3032,8 @@ function draw() {
   }
   // A document whose text is still on its way takes the room its predecessor took, until the text is there: the page keeps its height and does not jump to its top, and the bar of the requirement stays in its place.
   state.docRoom = reading ? Math.round(main.querySelector('[data-testid=doc-pane]')?.getBoundingClientRect().height ?? 0) : 0;
+  // The bar of the requirement that is shown stays shown when the page is drawn again — it is drawn in its state, so that it does not slide in anew on every click.
+  state.compactShown = main.querySelector('[data-testid=compact-head]')?.classList.contains('is-shown') ?? state.compactShown;
   if (state.docRoom > 0) main.style.setProperty('--doc-room', `${state.docRoom}px`);
   else main.style.removeProperty('--doc-room');
   // The addresses of the images of a document belong to the view that shows them.
