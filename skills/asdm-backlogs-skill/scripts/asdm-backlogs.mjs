@@ -62,20 +62,21 @@ const COMMANDS = [
   { words: ['work', 'start'], usage: 'work start <code> [--note "<text>"]', description: 'Open a work session of an entry by hand', load: () => import('./lib/cli-status.mjs').then((module) => module.workStart) },
   { words: ['work', 'stop'], usage: 'work stop <code>', description: 'Close the work session of an entry by hand', load: () => import('./lib/cli-status.mjs').then((module) => module.workStop) },
   { words: ['work', 'list'], usage: 'work list [--open]', description: 'List the work sessions, or only the open ones', load: () => import('./lib/cli-status.mjs').then((module) => module.workList) },
-  { words: ['estimate'], usage: 'estimate <code> <hours>', description: 'Record the estimate of a task in hours', load: () => import('./lib/cli-track.mjs').then((module) => module.estimate) },
+  { words: ['estimate'], usage: 'estimate <code> --agent <hours> --human <hours>', description: 'Record the estimate of the agent hours and of the human hours of an entry', load: () => import('./lib/cli-track.mjs').then((module) => module.estimate) },
   { words: ['schedule'], usage: 'schedule <code> [--start <day>] [--end <day>]', description: 'Record the period an entry is planned for', load: () => import('./lib/cli-track.mjs').then((module) => module.schedule) },
-  { words: ['review', 'passed'], usage: 'review passed <code>', description: 'Record that the review of an entry passed', load: () => import('./lib/cli-track.mjs').then((module) => module.reviewPassed) },
+  { words: ['review', 'passed'], usage: 'review passed <code> [--decision <decision> --quote "<words>"]', description: 'Record that the review of a document passed — the conclusion of an agent, or the confirmation of a person', load: () => import('./lib/cli-track.mjs').then((module) => module.reviewPassed) },
+  { words: ['hours', 'confirm'], usage: 'hours confirm <code> [--human <hours>] [--req REQnnn]', description: 'Give the estimated human hours of an entry and record the number a person confirms', load: () => import('./lib/cli-status.mjs').then((module) => module.hoursConfirm) },
+  { words: ['verify', 'passed'], usage: 'verify passed <code> [--req REQnnn]', description: 'Record that the verification before the implementation of a feature is completed', load: () => import('./lib/cli-track.mjs').then((module) => module.verifyPassed) },
   { words: ['show'], usage: 'show <code>', description: 'Show the status, the times, the hours, the dependencies and the events of an entry', load: () => import('./lib/cli-track.mjs').then((module) => module.show) },
   { words: ['dep', 'add'], usage: 'dep add <code> depends_on <other>', description: 'Make an entry depend on another one; a circle is refused', load: () => import('./lib/cli-dep.mjs').then((module) => module.depAdd) },
   { words: ['dep', 'remove'], usage: 'dep remove <code> depends_on <other>', description: 'Take a dependency away', load: () => import('./lib/cli-dep.mjs').then((module) => module.depRemove) },
   { words: ['dep', 'list'], usage: 'dep list [<code>]', description: 'List the dependencies, or those of one entry', load: () => import('./lib/cli-dep.mjs').then((module) => module.depList) },
-  { words: ['dep', 'import'], usage: 'dep import [--req REQnnn]', description: 'Turn the codes in the lines of dependencies of the documents into dependencies', load: () => import('./lib/cli-dep.mjs').then((module) => module.depImport) },
   { words: ['next'], usage: 'next [--req REQnnn]', description: 'List the entries that can be started now, in their order', load: () => import('./lib/cli-next.mjs').then((module) => module.next) },
   { words: ['files'], usage: 'files <code> [--req REQnnn]', description: 'List the files linked to an entry', load: () => import('./lib/cli-files.mjs').then((module) => module.files) },
-  { words: ['attach'], usage: 'attach <code> <path> [--role <role>] [--type <type>]', description: 'Link a file no convention covers to an entry', load: () => import('./lib/cli-files.mjs').then((module) => module.attach) },
+  { words: ['attach'], usage: 'attach <code> <path>', description: 'Link a file no convention covers to an entry', load: () => import('./lib/cli-files.mjs').then((module) => module.attach) },
   { words: ['detach'], usage: 'detach <code> <path>', description: 'Take the link away that a command made', load: () => import('./lib/cli-files.mjs').then((module) => module.detach) },
-  { words: ['remove'], usage: 'remove <code> --yes', description: 'Take an entry out of its documents and mark it as deleted', load: () => import('./lib/cli-remove.mjs').then((module) => module.remove) },
-  { words: ['restore'], usage: 'restore <code>', description: 'Take the mark of deletion away from an entry', load: () => import('./lib/cli-remove.mjs').then((module) => module.restore) },
+  { words: ['remove'], usage: 'remove <code> --yes', description: 'Delete the documents of an entry and record it', load: () => import('./lib/cli-remove.mjs').then((module) => module.remove) },
+  { words: ['restore'], usage: 'restore <code> --from <commit>', description: 'Take the documents of a deleted entry back from the history of Git', load: () => import('./lib/cli-remove.mjs').then((module) => module.restore) },
   { words: ['plan', 'create'], usage: 'plan create --name <name> [--start <day>] [--end <day>]', description: 'Create a plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.planCreate) },
   { words: ['plan', 'update'], usage: 'plan update <plan> [--name <name>] [--description <text>]', description: 'Change a plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.planUpdate) },
   { words: ['plan', 'remove'], usage: 'plan remove <plan>', description: 'Remove a plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.planRemove) },
@@ -113,7 +114,7 @@ function resolve(argv) {
  * directory and returns the exit code: 0 when the command was carried out,
  * 1 when it could not be, and 2 for a command line that is not well formed.
  */
-export async function run(argv, { stdout = process.stdout, stderr = process.stderr, stdin = process.stdin, cwd = process.cwd() } = {}) {
+export async function run(argv, { stdout = process.stdout, stderr = process.stderr, stdin = process.stdin, cwd = process.cwd(), env = process.env } = {}) {
   try {
     if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) {
       stdout.write(`asdm-backlogs ${skillVersion()}\n`);
@@ -125,7 +126,7 @@ export async function run(argv, { stdout = process.stdout, stderr = process.stde
     }
     const resolved = resolve(argv);
     if (!resolved) throw usage(`unknown command or option: ${argv.join(' ')}`);
-    return await (await resolved.command.load())({ args: resolved.args, cwd, stdin, stdout, stderr });
+    return await (await resolved.command.load())({ args: resolved.args, cwd, stdin, stdout, stderr, env });
   } catch (error) {
     if (!(error instanceof CommandError)) throw error;
     stderr.write(`asdm-backlogs: ${error.message}\n${error.exitCode === 2 ? `${USAGE}\n` : ''}`);

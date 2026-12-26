@@ -42,7 +42,7 @@ test('账本：the ledger holds the history only — one record per line with th
     assert.equal('root_id' in record.data, false, record.table);
     assert.equal('rev' in record.data, false, record.table);
   }
-  assert.deepEqual(exportRecords(db).find((record) => record.table === 'event').data, { id: records[2].data.id, req_code: 'REQ001', code: 'TASK1.1', kind: 'status', from_status: 'todo', to_status: 'doing', at: '2026-12-20T01:00:00.000Z', actor: 'agent', source: 'cli', session_id: null, reason: null });
+  assert.deepEqual(exportRecords(db).find((record) => record.table === 'event').data, { id: records[2].data.id, req_code: 'REQ001', code: 'TASK1.1', kind: 'status', from_status: 'todo', to_status: 'doing', at: '2026-12-20T01:00:00.000Z', actor: 'agent', source: 'cli', session_id: null, who: null, reason: null });
   // Within a table the records stand in the order of their identifiers, and an empty store gives an empty ledger.
   const identifiers = records.filter((record) => record.table === 'work_log').map((record) => record.data.id);
   assert.deepEqual(identifiers, [...identifiers].sort());

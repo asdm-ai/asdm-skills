@@ -8,12 +8,12 @@ import { isReservation } from './cli-create.mjs';
 import { validateFrontmatter } from './dictionary.mjs';
 import { parseDocument } from './frontmatter.mjs';
 import { scanSuite } from './docs.mjs';
-import { syncFiles } from './files.mjs';
+import { syncFiles, typeOfFile } from './files.mjs';
 import { importLedger } from './ledger.mjs';
 import { compileAgentsMd } from './manifest.mjs';
 import { parseOptions } from './options.mjs';
 import { MEMORY_FILES, storePath } from './paths.mjs';
-import { entryId, getRow, insertRow, listRows, transaction } from './schema.mjs';
+import { entryId, getRow, insertRow, listRows, newGuid, transaction } from './schema.mjs';
 import { changeStatus, recordEvent } from './tracking.mjs';
 import { collectUsage } from './usage.mjs';
 import { codesOf, readVocab } from './vocab.mjs';
@@ -263,9 +263,9 @@ function indexSuite(ctx, suite) {
         changeStatus(db, previous, status, { actor: 'unknown', source: 'document' });
         report.adopted += 1;
       }
-      db.prepare('UPDATE item SET parent_id = ?, path = ?, seq = ?, estimate_agent_hours = ?, estimate_human_hours = ? WHERE id = ?').run(parentId, storePath(root, entry.path), order, entry.data?.estimate_agent_hours ?? null, entry.data?.estimate_human_hours ?? null, id);
+      db.prepare('UPDATE item SET parent_id = ?, path = ?, seq = ?, estimate_agent_hours = ?, estimate_human_hours = ?, planned_start_at = ?, planned_end_at = ? WHERE id = ?').run(parentId, storePath(root, entry.path), order, entry.data?.estimate_agent_hours ?? null, entry.data?.estimate_human_hours ?? null, entry.data?.planned_start ?? null, entry.data?.planned_end ?? null, id);
     } else {
-      insertRow(db, 'item', { id, kind: entry.kind, parent_id: parentId, root_id: rootId, req_code: suite.code, code: entry.code, path: storePath(root, entry.path), seq: order, status, estimate_agent_hours: entry.data?.estimate_agent_hours ?? null, estimate_human_hours: entry.data?.estimate_human_hours ?? null });
+      insertRow(db, 'item', { id, kind: entry.kind, parent_id: parentId, root_id: rootId, req_code: suite.code, code: entry.code, path: storePath(root, entry.path), seq: order, status, estimate_agent_hours: entry.data?.estimate_agent_hours ?? null, estimate_human_hours: entry.data?.estimate_human_hours ?? null, planned_start_at: entry.data?.planned_start ?? null, planned_end_at: entry.data?.planned_end ?? null });
       report.registered[entry.kind] += 1;
       // What was created since the last run is recorded when the index knew the requirement already.
       if (known) recordEvent(db, { entry: { reqCode: suite.code, code: entry.code }, kind: 'created', toStatus: status, actor: 'unknown', source: 'document' });
@@ -293,6 +293,17 @@ function indexSuite(ctx, suite) {
   // While callers still read the identifier of an entry in the index (see the note on the version in `schema.mjs`), the history that came from the ledger — it names an entry by its codes — is pointed at the entries of the index again.
   for (const table of ['event', 'work_log', 'usage', 'session']) db.prepare(`UPDATE ${table} SET item_id = (SELECT id FROM item WHERE root_id = ? AND code = ${table}.code) WHERE item_id IS NULL AND req_code = ?`).run(rootId, suite.code);
   db.prepare('UPDATE usage SET root_id = ? WHERE root_id IS NULL AND req_code = ?').run(rootId, suite.code);
+  // The files a document registers explicitly — the `files` of its frontmatter, relative to the directory of the requirement — are linked to the entry as a command registered them.
+  db.prepare("DELETE FROM item_file WHERE source = 'explicit' AND item_id IN (SELECT id FROM item WHERE root_id = ?)").run(rootId);
+  for (const entry of wanted) {
+    for (const file of Array.isArray(entry.data?.files) ? entry.data.files : []) {
+      if (ids.get(entry.code) === undefined) continue;
+      const path = `${suitePath}/${file}`;
+      // A file the convention of the directories links to the entry already is not registered a second time.
+      if (db.prepare('SELECT 1 FROM item_file WHERE item_id = ? AND path = ? AND referrer = ?').get(ids.get(entry.code), path, '') !== undefined) continue;
+      insertRow(db, 'item_file', { id: newGuid(), item_id: ids.get(entry.code), path, type: typeOfFile(file), role: file.endsWith('.md') ? 'document' : 'evidence', source: 'explicit', referrer: '' });
+    }
+  }
   // The files of the suite are linked to the entries they belong to.
   const linked = syncFiles(db, root, suitePath);
   for (const name of Object.keys(report.files)) report.files[name] += linked[name];

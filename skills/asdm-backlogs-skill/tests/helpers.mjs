@@ -84,10 +84,10 @@ export const AGENT_OF_TESTS = async () => ({ available: true, version: 'test-age
  * Runs the command line in the directory `cwd` and returns its exit code
  * with the output; `stdin` replaces the standard input.
  */
-export async function call(cwd, argv, { stdin } = {}) {
+export async function call(cwd, argv, { stdin, env = process.env } = {}) {
   const stdout = collector();
   const stderr = collector();
-  const code = await run(argv, { cwd, stdin, stdout, stderr });
+  const code = await run(argv, { cwd, stdin, stdout, stderr, env });
   return { code, stdout: stdout.text, stderr: stderr.text };
 }
 

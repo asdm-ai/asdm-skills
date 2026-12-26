@@ -4,6 +4,12 @@
 import { backlogOf } from './backlogs.mjs';
 import { compareCodes, kindOfCode } from './codes.mjs';
 import { CommandError } from './options.mjs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { parseCode } from './codes.mjs';
+import { parseDocument, updateDocument } from './frontmatter.mjs';
+import { drift, planRevisionOf } from './revision.mjs';
 import { changeRow, entryId, getRow, insertRow, newGuid, nowIso, transaction } from './schema.mjs';
 
 /** How long a work session may stay open before `check` reports it: a day, in milliseconds. */
@@ -52,10 +58,10 @@ export function keyOf(entry) {
   throw new TypeError(`an entry is named by the code of its requirement and its own code: ${JSON.stringify(entry)}`);
 }
 
-/** Appends an event of an entry: what happened, the status before and after when the event is a change of status, when, who brought it about, where the change came from and — when a rule was overridden — why. Returns the event as it is stored. */
-export function recordEvent(db, { entry, kind, fromStatus = null, toStatus = null, at = clock(), actor = 'agent', source = 'cli', sessionId = null, reason = null }) {
+/** Appends an event of an entry: what happened, the status before and after when the event is a change of status, when, who brought it about, where the change came from, the identity a caller declared — which agent, which person — and — when a rule was overridden — why. Returns the event as it is stored. */
+export function recordEvent(db, { entry, kind, fromStatus = null, toStatus = null, at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null }) {
   const key = keyOf(entry);
-  return insertRow(db, 'event', { id: newGuid(), req_code: key.reqCode, code: key.code, kind, from_status: fromStatus, to_status: toStatus, at, actor, source, session_id: sessionId, reason });
+  return insertRow(db, 'event', { id: newGuid(), req_code: key.reqCode, code: key.code, kind, from_status: fromStatus, to_status: toStatus, at, actor, source, session_id: sessionId, who, reason });
 }
 
 /** The events of an entry from the first to the last. */
@@ -71,9 +77,9 @@ export function openSessions(db, entry) {
 }
 
 /** Opens a work session of an entry and returns it; `sessionId` names the session of the board or of an agent the work session belongs to, when there is one. The time of the last activity is when it opens. */
-export function openWork(db, entry, { at = clock(), actor = 'agent', source = 'cli', note = '', sessionId = null } = {}) {
+export function openWork(db, entry, { at = clock(), actor = 'agent', source = 'cli', note = '', sessionId = null, who = null } = {}) {
   const key = keyOf(entry);
-  return insertRow(db, 'work_log', { id: newGuid(), req_code: key.reqCode, code: key.code, actor, source, started_at: at, last_activity_at: at, note, session_id: sessionId });
+  return insertRow(db, 'work_log', { id: newGuid(), req_code: key.reqCode, code: key.code, actor, source, started_at: at, last_activity_at: at, note, session_id: sessionId, who });
 }
 
 /** Ends every work session of an entry that has not ended; a session that began after `at` ends when it began. Returns how many sessions were ended. */
@@ -107,7 +113,7 @@ export function workedMs(db, entry, { at = clock() } = {}) {
  * processes never claim the same entry, even when a caller does not hold the
  * lock of the workspace. Returns the entry as it is stored afterwards.
  */
-export function changeStatus(db, entry, status, { at = clock(), actor = 'agent', source = 'cli', sessionId = null, reason = null } = {}) {
+export function changeStatus(db, entry, status, { at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null } = {}) {
   return transaction(db, () => {
     // What the store holds now decides, not the row the caller read before.
     const current = getRow(db, 'item', entry.id) ?? entry;
@@ -118,7 +124,7 @@ export function changeStatus(db, entry, status, { at = clock(), actor = 'agent',
     if (status !== from) {
       if (status === 'doing') {
         if (current.started_at === null) changes.started_at = at;
-        if (openSessions(db, entry).length === 0) openWork(db, entry, { at, actor, source, sessionId });
+        if (openSessions(db, entry).length === 0) openWork(db, entry, { at, actor, source, sessionId, who });
       } else if (from === 'doing') {
         closeWork(db, entry, { at });
       }
@@ -126,7 +132,7 @@ export function changeStatus(db, entry, status, { at = clock(), actor = 'agent',
       else if (from === 'done') changes.done_at = null;
     }
     const row = changeRow(db, 'item', entry.id, changes);
-    recordEvent(db, { entry: row, kind: 'status', fromStatus: from, toStatus: status, at, actor, source, sessionId, reason });
+    recordEvent(db, { entry: row, kind: 'status', fromStatus: from, toStatus: status, at, actor, source, sessionId, who, reason });
     return row;
   });
 }
@@ -192,6 +198,191 @@ export function plannedOf(db, entry) {
 /** Whether a code is the code of a step — of a task or a verification step of a Hotfix entry. */
 export const isStepCode = (code) => kindOfCode(code) === 'step';
 
+// ---- The documents of the entries: what the commands write
+
+/** The path of the document of an entry, below the root of the workspace: the Plan of a requirement is the document of the requirement. */
+export function documentPathOf(workspace, entry) {
+  const file = join(workspace.root, entry.path);
+  if (entry.kind !== 'req') return file;
+  const plan = readdirSync(file).find((name) => new RegExp(`^${entry.code}-Plan-[a-z0-9-]+\\.md$`).test(name));
+  if (plan === undefined) throw new CommandError(`${entry.code} has no Plan in ${entry.path}`);
+  return join(file, plan);
+}
+
+/** The frontmatter of the document of an entry as it is now, or `null` when the document carries none. */
+export function frontmatterOf(workspace, entry) {
+  const file = documentPathOf(workspace, entry);
+  if (!existsSync(file)) throw new CommandError(`the document at ${entry.path} is missing; run \`asdm-backlogs sync\` first`);
+  return parseDocument(readFileSync(file, 'utf8')).data;
+}
+
+/**
+ * Changes the frontmatter of the document of an entry and nothing else —
+ * the body stays as it was, byte for byte. `changes` is a mapping that is
+ * merged into the frontmatter, or a function that changes a copy of it; a
+ * value of `undefined` takes a field away. Returns whether the document
+ * changed: a document that states the change already is not written. A
+ * document of a newer `schema` than this skill writes is refused.
+ */
+export function writeFrontmatter(workspace, entry, changes) {
+  const file = documentPathOf(workspace, entry);
+  if (!existsSync(file)) throw new CommandError(`the document at ${entry.path} is missing; run \`asdm-backlogs sync\` first`);
+  const text = readFileSync(file, 'utf8');
+  let written;
+  try {
+    written = updateDocument(text, typeof changes === 'function' ? (data) => { const next = changes(data); return next === undefined ? data : next; } : changes);
+  } catch (error) {
+    throw new CommandError(`${entry.path}: ${error.message}`);
+  }
+  if (written === text) return false;
+  writeFileSync(file, written);
+  return true;
+}
+
+/** The line of a step in the body of the document that holds it: a checkbox item that names the code. */
+const stepLineOf = (code) => new RegExp(String.raw`^([-*]\s+\[)( |x|X)(\]\s+\*\*${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\*\*)`);
+
+/**
+ * Ticks the box of a step — or takes the tick away — in the document that
+ * holds it; nothing else in the document changes. Returns whether the
+ * document changed: a box that is as it should be already is left alone.
+ */
+export function setStepDone(workspace, entry, done) {
+  const file = documentPathOf(workspace, entry);
+  if (!existsSync(file)) throw new CommandError(`the document at ${entry.path} is missing; run \`asdm-backlogs sync\` first`);
+  const text = readFileSync(file, 'utf8');
+  const pattern = stepLineOf(entry.code);
+  let found = false;
+  const written = text.replace(/^[^\n]*(?:\n|$)/gm, (line) => {
+    const match = pattern.exec(line);
+    if (!match) return line;
+    found = true;
+    // Only the box changes: the character between the brackets.
+    const box = match.index + match[1].length;
+    return `${line.slice(0, box)}${done ? 'x' : ' '}${line.slice(box + 1)}`;
+  });
+  if (!found) throw new CommandError(`${entry.code} is not in the document ${entry.path}; run \`asdm-backlogs sync\` first`);
+  if (written === text) return false;
+  writeFileSync(file, written);
+  return true;
+}
+
+/**
+ * The documents the execution of an entry depends on for Plan decision 69:
+ * the overview of its feature and the document of its task — the entry
+ * itself when it is one of them. A step names the task that holds it.
+ */
+function gateDocumentsOf(db, entry) {
+  const task = entry.kind === 'step' ? getRow(db, 'item', entry.parent_id) : entry.kind === 'task' ? entry : null;
+  const feature = task === null ? (entry.kind === 'ft' ? entry : null) : getRow(db, 'item', task.parent_id);
+  return [feature, task].filter((document) => document !== null);
+}
+
+/** Why a document does not let the execution start: `not-confirmed` — its review is not confirmed; `agent-confirmed` — an agent's review passed, a person's did not; `changed` — it was changed after its review passed. `null` when it lets it start. */
+function gateReasonOf(workspace, document) {
+  const file = documentPathOf(workspace, document);
+  let data;
+  try {
+    data = parseDocument(readFileSync(file, 'utf8')).data;
+  } catch (error) {
+    return { reason: 'unreadable', message: error.message };
+  }
+  if (data === null || data.review !== 'confirmed') return { reason: 'not-confirmed' };
+  if (data.reviewed_by !== 'user') return { reason: 'agent-confirmed' };
+  const changed = drift(file);
+  return changed === null ? null : { reason: 'changed', commit: changed.reviewedCommit ?? null };
+}
+
+/**
+ * The execution gate of an entry (Plan decision 69): to set a task in
+ * progress, to tick a step — from the command line or from the board — the
+ * overview of the feature and the document of the task have to be confirmed
+ * by a person and not changed since. Returns the documents that do not let
+ * it start, each with its reason; an empty list lets it start.
+ */
+export function gateOf(workspace, entry) {
+  const open = [];
+  for (const document of gateDocumentsOf(workspace.db, entry)) {
+    const reason = gateReasonOf(workspace, document);
+    if (reason !== null) open.push({ code: document.code, path: document.path, ...reason });
+  }
+  return open;
+}
+
+/** Whether a reason a person states for carrying a status through cites a decision — `DECISION<number>`, or `#<number>` for one ruled before the documents were converted. */
+export const citesDecision = (reason) => typeof reason === 'string' && /(?:^|[^A-Za-z0-9_])(?:DECISION\d+|#\d+)(?!\d)/.test(reason);
+
+/**
+ * The decision a reference names, as the workspace records it: a document
+ * under `decisions/` of the requirement of the entry for `DECISION<number>`
+ * — with the words of the person who ruled it —, or a row of the table of
+ * the decisions of the Plan of the requirement for `#<number>`. `null` when
+ * the workspace records no such decision.
+ */
+export function decisionOf(workspace, entry, reference) {
+  const { reqCode } = keyOf(entry);
+  const suite = join(workspace.root, '.asdm', 'workspace', 'backlogs', reqCode);
+  const document = /^DECISION(\d+)$/.exec(reference);
+  if (document !== null) {
+    const dir = join(suite, 'decisions');
+    if (!existsSync(dir)) return null;
+    for (const name of readdirSync(dir).sort()) {
+      const found = /^DECISION(\d+)-/.exec(name);
+      if (found === null || Number(found[1]) !== Number(document[1]) || !name.endsWith('.md')) continue;
+      const data = parseDocument(readFileSync(join(dir, name), 'utf8')).data;
+      if (data === null || data.type !== 'decision') continue;
+      return { reference, file: join(dir, name), quote: typeof data.quote === 'string' ? data.quote : null, ruledBy: data.ruled_by ?? null };
+    }
+    return null;
+  }
+  const row = /^#(\d+)$/.exec(reference);
+  if (row === null) return null;
+  const plan = workspace.db.prepare("SELECT path FROM item WHERE kind = 'req' AND code = ?").get(reqCode)?.path;
+  if (plan === undefined) return null;
+  const file = join(workspace.root, plan, `${reqCode}-Plan-${planNameOf(join(workspace.root, plan), reqCode)}`);
+  if (!existsSync(file)) return null;
+  // The table of the decisions of the Plan numbers its rows in its first column.
+  return new RegExp(`^\|\s*${Number(row[1])}\s*\|`, 'm').test(readFileSync(file, 'utf8')) ? { reference, file, quote: null, ruledBy: null } : null;
+}
+
+/** The second part of the name of the Plan of a requirement — the slug — as the directory of the requirement states it. */
+function planNameOf(suiteDir, reqCode) {
+  for (const name of readdirSync(suiteDir)) {
+    const found = new RegExp(`^${reqCode}-Plan-(.+)\.md$`).exec(name);
+    if (found !== null) return found[1];
+  }
+  throw new CommandError(`${reqCode} has no Plan in ${suiteDir}`);
+}
+
+/**
+ * Whether the document at `file` is committed in the repository of the
+ * management area — in Git, and with no change that is not committed — and
+ * the short number of the commit it is in. `null` when it is not.
+ */
+export function committedStateOf(workspace, file) {
+  const git = (...args) => spawnSync('git', ['-C', workspace.paths.asdm, ...args], { encoding: 'utf8' });
+  const inside = git('rev-parse', '--is-inside-work-tree');
+  if (inside.status !== 0 || inside.stdout.trim() !== 'true') return null;
+  const relative = workspace.paths.asdm === dirname(file) ? basename(file) : join(dirname(file), basename(file)).slice(workspace.paths.asdm.length + 1);
+  if (git('ls-files', '--error-unmatch', '--', relative).status !== 0) return null;
+  if (git('status', '--porcelain', '--', relative).stdout.trim() !== '') return null;
+  const head = git('rev-parse', '--short', 'HEAD');
+  return head.status === 0 ? head.stdout.trim() : null;
+}
+
+/** The time now as a document states the time a review passed: the day and the time with the zone of this machine. */
+export function reviewTime(now = new Date()) {
+  const pad = (number) => String(number).padStart(2, '0');
+  const offset = -now.getTimezoneOffset();
+  const sign = offset < 0 ? '-' : '+';
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}${sign}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+}
+
+/** The day now as a document states a day. */
+export function today(now = new Date()) {
+  return reviewTime(now).slice(0, 10);
+}
+
 /** The key of the entry of the index an identifier names — while a caller still holds one (see the note on the version in `schema.mjs`); `null` when the index holds no such entry. */
 export function keyById(db, id) {
   const row = db.prepare('SELECT * FROM item WHERE id = ?').get(id);
@@ -224,12 +415,12 @@ export function recordHumanEstimate(db, { entry, startedAt, endedAt, sessionId =
  * confirmation for an entry: a later one replaces the earlier. It is the
  * number that counts as the actual human hours of the entry.
  */
-export function confirmHumanHours(db, entry, hours, { at = clock(), actor = 'human' } = {}) {
+export function confirmHumanHours(db, entry, hours, { at = clock(), actor = 'human', who = null } = {}) {
   const key = keyOf(entry);
   const value = Number(hours);
   if (!Number.isFinite(value) || value < 0) throw new CommandError(`the human hours of ${key.code} are a number of hours of 0 or more: ${hours}`, 2);
   const id = entryId(`confirm/${key.reqCode}`, key.code);
-  const data = { req_code: key.reqCode, code: key.code, actor, source: 'confirm', started_at: at, ended_at: at, last_activity_at: at, hours: value };
+  const data = { req_code: key.reqCode, code: key.code, actor, source: 'confirm', started_at: at, ended_at: at, last_activity_at: at, hours: value, who };
   return getRow(db, 'work_log', id) === undefined ? insertRow(db, 'work_log', { id, ...data }) : changeRow(db, 'work_log', id, data);
 }
 

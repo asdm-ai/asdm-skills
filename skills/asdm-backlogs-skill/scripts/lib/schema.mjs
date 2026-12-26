@@ -208,7 +208,8 @@ CREATE TABLE IF NOT EXISTS event (
   actor       TEXT NOT NULL CHECK (actor IN ('agent', 'human', 'unknown')),
   source      TEXT NOT NULL CHECK (source IN ('cli', 'board', 'ui-agent', 'document', 'ledger', 'migration', 'estimate', 'confirm')),
   session_id  TEXT,
-  reason      TEXT
+  reason      TEXT,
+  who         TEXT
 );
 
 CREATE INDEX IF NOT EXISTS event_entry ON event (req_code, code);
@@ -228,7 +229,8 @@ CREATE TABLE IF NOT EXISTS work_log (
   last_activity_at TEXT,
   hours            REAL,
   note             TEXT NOT NULL DEFAULT '',
-  session_id       TEXT
+  session_id       TEXT,
+  who              TEXT
 );
 
 CREATE INDEX IF NOT EXISTS work_log_entry ON work_log (req_code, code);

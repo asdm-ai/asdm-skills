@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // The commands that change the status of an entry and that keep the work sessions: `status`, which writes the status into the tracking store, records the event, writes it back into the document and exports the ledger — the command line and the board both call it —, and `work`, which opens and closes a work session by hand and lists the sessions.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { refusalText } from './actions.mjs';
 import { parentCode } from './codes.mjs';
 import { statusFromWords } from './docs.mjs';
 import { CommandError } from './options.mjs';
-import { STEP_STATUSES, STATUSES, symbolOf, TODO_SYMBOL, wordsOf, writeStatus } from './status.mjs';
-import { ACTORS, SOURCES } from './schema.mjs';
-import { changeStatus, clock, closeWork, displayTime, durationLabel, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry } from './tracking.mjs';
+import { STEP_STATUSES, STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from './status.mjs';
+import { ACTORS, SOURCES, changeRow, getRow } from './schema.mjs';
+import { changeStatus, checkedHours, citesDecision, clock, closeWork, confirmHumanHours, displayTime, durationLabel, gateOf, humanHoursOf, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry, setStepDone, writeFrontmatter } from './tracking.mjs';
 import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
@@ -24,6 +22,18 @@ const TEXT = {
     already: (code, label) => `${code}已经是 ${label}`,
     rewritten: (code, label) => `${code}：文档重新写入 ${label}（跟踪库已是这个状态）`,
     carry: '确实需要放行时，用 --force --reason "<原因>"',
+    carryDecision: '确实需要放行时，用 --force --reason "<原因>"，原因里要引用一条决策（DECISION<编号>，或转换之前的 #<编号>）',
+    reasonCitesDecision: 'the reason of --force has to cite a decision: DECISION<number>, or #<number> for one ruled before the documents were converted',
+    humanNeedsName: 'ASDM_ACTOR is human: name the person in ASDM_USER',
+    humanOnly: (command) => `${command} is for a person: declare it on the command line with ASDM_ACTOR=human and ASDM_USER=<name>`,
+    nothingToConfirm: (code) => `${code} has no estimated human hours to confirm; state the number with --human <hours>`,
+    hoursConfirmed: (code, estimated, confirmed) => `${code}：人工时估计 ${Number(estimated.toFixed(2))} 小时，确认 ${confirmed} 小时`,
+    gate: {
+      'not-confirmed': (document) => `${document.code} 的文档尚未经人确认（review 不是 confirmed）`,
+      'agent-confirmed': (document) => `${document.code} 的文档由 agent 评审通过，人还没有确认（reviewed_by 不是 user）`,
+      changed: (document) => `${document.code} 的文档在评审通过后被改动（评审通过时的提交 ${document.commit ?? '未知'}）`,
+      unreadable: (document) => `${document.code} 的文档读不出来：${document.message}`,
+    },
     refused: (code, label, why, carry) => `${code} 不能设为 ${label}：${why}；${carry}`,
     unknownActor: (value) => `ASDM_ACTOR 的取值是 ${ACTORS.join('、')} 之一：${value}`,
     unknownSource: (value) => `ASDM_SOURCE 的取值是 ${SOURCES.join('、')} 之一：${value}`,
@@ -49,6 +59,18 @@ const TEXT = {
     already: (code, label) => `${code} is ${label} already`,
     rewritten: (code, label) => `${code}: the document was written again with ${label} (the store has it already)`,
     carry: 'to carry it through after all, use --force --reason "<why>"',
+    carryDecision: 'to carry it through after all, use --force --reason "<why>" with a reason that cites a decision (DECISION<number>, or #<number> for one ruled before the documents were converted)',
+    reasonCitesDecision: 'the reason of --force has to cite a decision: DECISION<number>, or #<number> for one ruled before the documents were converted',
+    humanNeedsName: 'ASDM_ACTOR is human: name the person in ASDM_USER',
+    humanOnly: (command) => `${command} is for a person: declare it on the command line with ASDM_ACTOR=human and ASDM_USER=<name>`,
+    nothingToConfirm: (code) => `${code} has no estimated human hours to confirm; state the number with --human <hours>`,
+    hoursConfirmed: (code, estimated, confirmed) => `${code}: human hours estimated ${Number(estimated.toFixed(2))}, confirmed ${confirmed}`,
+    gate: {
+      'not-confirmed': (document) => `the document of ${document.code} was not confirmed by a person (review is not confirmed)`,
+      'agent-confirmed': (document) => `the document of ${document.code} passed the review of an agent, not of a person (reviewed_by is not user)`,
+      changed: (document) => `the document of ${document.code} was changed after its review passed (approved in commit ${document.commit ?? 'unknown'})`,
+      unreadable: (document) => `the document of ${document.code} cannot be read: ${document.message}`,
+    },
     refused: (code, label, why, carry) => `${code} cannot be changed to ${label}: ${why}; ${carry}`,
     unknownActor: (value) => `ASDM_ACTOR is one of ${ACTORS.join(', ')}: ${value}`,
     unknownSource: (value) => `ASDM_SOURCE is one of ${SOURCES.join(', ')}: ${value}`,
@@ -115,28 +137,29 @@ const named = (entry) => ({ code: entry.code, status: entry.status, kind: entry.
 
 /**
  * Sets the status of an entry of an open workspace as every caller does —
- * the command line and the page of the board. The rules of the command are
- * checked first: what they refuse is refused — the message is stated in the
- * working language and ends with the way to carry it through — unless `force`
- * comes with a `reason`. Then the status is written into the document of the
- * entry — its status line or its checkbox —, into the tracking store — with
- * the event and the times and the work sessions that follow the status —,
- * and the ledger is exported. The event names `actor` and `source`, the
- * session with `sessionId` when there is one, and `reason`: the reason a
- * rule was carried through, and the reason a person states when an entry is
- * blocked or cancelled — blocking may go without one. Nothing changes when
- * the document cannot take the status. The whole of it — reading the
- * document, changing it, writing it back and exporting the ledger — runs
- * inside the lock of the workspace. Returns the line of the result and
- * whether anything changed.
+ * the command line and the page of the board. The status is written into
+ * the document of the entry — the `status` of its frontmatter, or the box
+ * of a step —, into the index of the store — with the event, the times and
+ * the work sessions that follow the status —, and the ledger is exported.
+ * The rules of the command are checked first, and the execution gate of Plan
+ * decision 69: a task set in progress and a step ticked need the overview of
+ * the feature and the document of the task confirmed by a person and not
+ * changed since. What the rules refuse is refused — the message is stated in
+ * the working language and ends with the way to carry it through — unless
+ * `force` comes with a `reason` that cites a decision. Ticking the first
+ * step of a task brings the task in progress; ticking its last step does
+ * not complete it. The event names `actor`, `source`, the declared identity
+ * `who`, the session with `sessionId` when there is one, and `reason`. The
+ * whole of it runs inside the lock of the workspace. Returns the line of the
+ * result and whether anything changed.
  */
 export function setStatusOf(workspace, options) {
   return withWorkspaceLock(workspace.paths, () => setStatusLocked(workspace, options), { lang: workspace.lang });
 }
 
 /** What `setStatusOf` does while it holds the lock of the workspace. */
-function setStatusLocked(workspace, { code, word, req, force = false, reason, actor = 'agent', source = 'cli', sessionId = null, at = clock(), exportLedger = true }) {
-  const { db, root, paths, lang } = workspace;
+function setStatusLocked(workspace, { code, word, req, force = false, reason, actor = 'agent', source = 'cli', sessionId = null, who = null, at = clock(), exportLedger = true }) {
+  const { db, lang } = workspace;
   const text = TEXT[lang];
   const item = resolveEntry(db, code, { req });
   if (item.kind === 'req') throw new CommandError(text.requirement);
@@ -145,58 +168,65 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
   const status = statusNamed(word, lang, item.kind);
   if (force && (reason === undefined || reason.trim() === '')) throw new CommandError(text.forceNeedsReason, 2);
   const label = statusLabel(status, lang, item.kind);
-  // The document of the entry has to be able to take the status before anything is changed.
-  const file = join(root, item.path);
-  if (!existsSync(file)) throw new CommandError(text.missingDocument(item.path));
-  const document = readFileSync(file, 'utf8');
-  let written;
-  try {
-    written = writeStatus(document, item.code, status, { lang });
-  } catch (error) {
-    throw new CommandError(error.message);
-  }
   const from = statusLabel(item.status, lang, item.kind);
-  // The store has the status already and only the document lags behind — a write that did not reach it —: the status is written into the document anew. An entry that is not in progress, or one that is in progress and claimed, needs nothing more: no rule is consulted, no work session opens and no event is recorded, for the entry was not changed but its document repaired.
-  const repairing = item.status === status && written !== document && !force;
-  if (repairing) {
-    writeFileSync(file, written);
-    if (exportLedger) writeLedger(paths, db);
-    if (status !== 'doing' || isClaimed(db, item)) return { line: text.rewritten(item.code, label), changed: true, status, rewritten: true };
-  }
-  const refusal = refusalFor(db, item, status, lang);
-  if (refusal !== null && !force) throw new CommandError(text.refused(item.code, label, refusal.text, text.carry));
+  // The task of a step: ticking its first step would bring it in progress, which its own dependencies may refuse.
+  const task = item.kind === 'step' ? getRow(db, 'item', item.parent_id) : null;
+  const rules = refusalFor(db, item, status, lang) ?? (task !== null && status === 'done' && task.status === 'todo' ? refusalFor(db, task, 'doing', lang) : null);
+  // The execution gate: a task set in progress, a feature set in progress, a step ticked.
+  const open = (item.kind === 'step' ? status === 'done' : status === 'doing') ? gateOf(workspace, item) : [];
+  if ((open.length > 0 || rules !== null) && !force) throw new CommandError(text.refused(item.code, label, [...open.map((document) => text.gate[document.reason](document)), ...(rules === null ? [] : [rules.text])].join(text.separator), text.carryDecision));
+  // A status is carried through only with a reason that cites a decision (Plan decision 69).
+  if ((open.length > 0 || rules !== null) && !citesDecision(reason)) throw new CommandError(text.reasonCitesDecision, 2);
+  const carried = open.length > 0 || rules !== null;
   // A reason goes with the event when a rule was carried through, and when a person states why the entry is blocked or cancelled; other statuses take none.
-  const stated = (refusal !== null || status === 'blocked' || status === 'cancelled') && reason !== undefined && reason.trim() !== '' ? reason : null;
+  const stated = (carried || status === 'blocked' || status === 'cancelled') && reason !== undefined && reason.trim() !== '' ? reason : null;
+  if (item.kind === 'step') {
+    // The box of the step in the document that holds it is the status of the step.
+    const changed = setStepDone(workspace, item, status === 'done');
+    if (!changed && item.status === status) return { line: text.already(item.code, label), changed: false, item };
+    changeRow(db, 'item', item.id, { status });
+    recordEvent(db, { entry: item, kind: 'status', fromStatus: item.status, toStatus: status, at, actor, source, sessionId, who, reason: stated });
+    // Ticking the first step brings the task in progress; ticking the last step does not complete it.
+    if (status === 'done' && task.status === 'todo') {
+      writeFrontmatter(workspace, task, { status: 'doing' });
+      changeStatus(db, task, 'doing', { at, actor, source, sessionId, who, reason: carried ? stated : null });
+    }
+    if (exportLedger) writeLedger(workspace.paths, db);
+    return { line: `${item.code}${text.colon}${from} → ${label}${carried ? text.forced(reason) : ''}`, changed: true, status };
+  }
+  // The frontmatter of the document of the entry states the status.
+  const written = writeFrontmatter(workspace, item, { status });
   // An entry that has the status already is left as it is — except one in progress, which is claimed again when nobody works on it.
-  if (item.status === status && written === document && status !== 'doing') return { line: text.already(item.code, label), changed: false, item };
-  if (written !== document) writeFileSync(file, written);
-  let carried = refusal !== null;
+  if (!written && item.status === status && status !== 'doing') return { line: text.already(item.code, label), changed: false, item };
   if (item.status === status) {
-    // In progress once more while nobody works on the entry: a work session opens for the one who claims it.
-    openWork(db, item, { at, actor, source, sessionId });
-    recordEvent(db, { entry: item, kind: 'work', at, actor, source, sessionId });
+    openWork(db, item, { at, actor, source, sessionId, who });
+    recordEvent(db, { entry: item, kind: 'work', at, actor, source, sessionId, who });
   } else {
     // The check of the claim is made inside the transaction of the store: an entry claimed while this command was on its way is not set in progress again.
-    const changed = changeStatus(db, item, status, { at, actor, source, sessionId, reason: stated });
-    if (changed === null) {
+    const row = changeStatus(db, item, status, { at, actor, source, sessionId, who, reason: stated });
+    if (row === null) {
       // Only a caller that does not hold the lock of the workspace gets here: the rule is refused unless the status is carried through.
-      if (!force) throw new CommandError(text.refused(item.code, label, refusalText('claimed', lang), text.carry));
-      openWork(db, item, { at, actor, source, sessionId });
-      recordEvent(db, { entry: item, kind: 'work', at, actor, source, sessionId });
-      carried = true;
+      if (!force) throw new CommandError(text.refused(item.code, label, refusalText('claimed', lang), text.carryDecision));
+      openWork(db, item, { at, actor, source, sessionId, who });
+      recordEvent(db, { entry: item, kind: 'work', at, actor, source, sessionId, who });
     }
   }
-  if (exportLedger) writeLedger(paths, db);
+  if (exportLedger) writeLedger(workspace.paths, db);
   return { line: `${item.code}${text.colon}${from} → ${label}${carried ? text.forced(reason) : ''}`, changed: true, status };
 }
 
 /**
- * Who brings a change about, where it comes from and which session it
- * belongs to, as the environment of the command line states them: an agent
- * that runs the command — an IDE, for example — sets them. `ASDM_ACTOR` and
- * `ASDM_SOURCE` override the agent and the command line; `CODEBUDDY_SESSION_ID`
- * — a variable of CodeBuddy that is not public — names the session and is
- * recorded when it is set. A value that is not known is a usage error.
+ * Who brings a change about, where it comes from, which session it belongs
+ * to and who says so, as the environment of the command line states them
+ * (Plan decision 70): a command line that declares nothing is an agent —
+ * an IDE, for example. An agent session declares `ASDM_ACTOR=agent` and
+ * names the agent in `ASDM_AGENT`; a person in their own terminal declares
+ * `ASDM_ACTOR=human` and names themselves in `ASDM_USER`. `ASDM_SOURCE`
+ * states where the change comes from, and `CODEBUDDY_SESSION_ID` — a
+ * variable of CodeBuddy that is not public — names the session and is
+ * recorded when it is set. The identity goes into the events and the work
+ * sessions, for the hours and the record; it lets nothing through on its
+ * own. A value that is not known is a usage error.
  */
 export function identityFrom(env, lang) {
   const text = TEXT[lang];
@@ -205,16 +235,18 @@ export function identityFrom(env, lang) {
   const source = given('ASDM_SOURCE');
   if (actor !== '' && !ACTORS.includes(actor)) throw new CommandError(text.unknownActor(actor), 2);
   if (source !== '' && !SOURCES.includes(source)) throw new CommandError(text.unknownSource(source), 2);
-  return { actor: actor === '' ? 'agent' : actor, source: source === '' ? 'cli' : source, sessionId: given('CODEBUDDY_SESSION_ID') || null };
+  if (actor === 'human' && given('ASDM_USER') === '') throw new CommandError(text.humanNeedsName, 2);
+  const who = actor === 'human' ? given('ASDM_USER') : actor === 'agent' && given('ASDM_AGENT') !== '' ? given('ASDM_AGENT') : null;
+  return { actor: actor === '' ? 'agent' : actor, source: source === '' ? 'cli' : source, sessionId: given('CODEBUDDY_SESSION_ID') || null, who };
 }
 
-/** `status <code> <status> [--force --reason "<why>"] [--req REQnnn]`: changes the status of a feature, a task, a step or a Hotfix entry — the tracking store, the event, the document and the ledger together; steps take `done` and `todo`. Who brings the change about, where it comes from and the session are taken from the environment (`identityFrom`). */
+/** `status <code> <status> [--force --reason "<why>"] [--req REQnnn]`: changes the status of a feature, a task, a step or a Hotfix entry — its document, the index of the store with its event, and the ledger together; steps take `done` and `todo`. Returns the exit code. */
 export function status({ args = [], cwd, stdout, env = process.env }) {
   const { words, options } = parseArguments(args, { count: 2, flags: ['force'], values: ['reason', 'req'], command: 'status' });
   const workspace = openWorkspace({ cwd });
   try {
-    const { sessionId, actor, source } = identityFrom(env, workspace.lang);
-    const result = setStatusOf(workspace, { code: words[0], word: words[1], req: options.req, force: options.force === true, reason: options.reason, sessionId, actor, source });
+    const identity = identityFrom(env, workspace.lang);
+    const result = setStatusOf(workspace, { code: words[0], word: words[1], req: options.req, force: options.force === true, reason: options.reason, ...identity });
     stdout.write(`${result.line}\n`);
     return 0;
   } finally {
@@ -222,14 +254,39 @@ export function status({ args = [], cwd, stdout, env = process.env }) {
   }
 }
 
+/** `hours confirm <code> [--human <hours>] [--req REQnnn]`: gives the human hours estimated for an entry and records the number a person confirms — the estimate, or the one the person corrects it to — as the actual human hours. Only a person confirms: the command line has to declare a person. */
+export function hoursConfirm({ args = [], cwd, stdout, env = process.env }) {
+  const { words, options } = parseArguments(args, { count: 1, values: ['human', 'req'], command: 'hours confirm' });
+  const workspace = openWorkspace({ cwd });
+  const { db, lang } = workspace;
+  const text = TEXT[lang];
+  try {
+    return withWorkspaceLock(workspace.paths, () => {
+      const identity = identityFrom(env, lang);
+      if (identity.actor !== 'human') throw new CommandError(text.humanOnly('hours confirm'));
+      const item = resolveEntry(db, words[0], { req: options.req });
+      const estimate = humanHoursOf(db, item);
+      const hours = options.human === undefined ? (estimate.from === 'estimate' ? estimate.hours : null) : checkedHours(options.human, 'the human hours');
+      if (hours === null) throw new CommandError(text.nothingToConfirm(item.code));
+      const at = clock();
+      confirmHumanHours(db, item, hours, { at, who: identity.who });
+      recordEvent(db, { entry: item, kind: 'estimate', at, actor: identity.actor, source: identity.source, sessionId: identity.sessionId, who: identity.who, reason: `human hours confirmed: ${hours}` });
+      writeLedger(workspace.paths, db);
+      stdout.write(`${text.hoursConfirmed(item.code, estimate.hours, hours)}\n`);
+      return 0;
+    }, { lang });
+  } finally {
+    workspace.close();
+  }
+}
+
 /** The work sessions of the workspace, the latest first, each with the code of its item and its length in milliseconds up to `at`; only the ones that are open with `open`, only those of the requirement named with `req`. */
 export function listSessions(db, { open = false, req, at = clock() } = {}) {
-  const requirement = req === undefined ? undefined : db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL").get(req);
   return db
-    .prepare('SELECT work_log.*, item.code, item.root_id FROM work_log JOIN item ON item.id = work_log.item_id ORDER BY work_log.started_at DESC, work_log.rowid DESC')
+    .prepare('SELECT work_log.* FROM work_log ORDER BY work_log.started_at DESC, work_log.rowid DESC')
     .all()
     .filter((session) => !open || session.ended_at === null)
-    .filter((session) => requirement === undefined || session.root_id === requirement.id)
+    .filter((session) => requirement === undefined || session.req_code === req)
     .map((session) => ({ ...session, ms: Math.max(0, new Date(session.ended_at ?? at).getTime() - new Date(session.started_at).getTime()) }));
 }
 
@@ -243,11 +300,13 @@ export const workStop = (options) => work({ ...options, action: 'stop' });
 export const workList = (options) => work({ ...options, action: 'list' });
 
 /** The three commands of the work sessions; the command line names the action. */
-function work({ action, args = [], cwd, stdout }) {
+function work({ action, args = [], cwd, stdout, env = process.env }) {
   const rest = args;
   const workspace = openWorkspace({ cwd });
   const { db, lang, paths } = workspace;
   const text = TEXT[lang];
+  // A person who starts a timer by hand declares themselves; the session then counts as human hours.
+  const identity = identityFrom(env, lang);
   try {
     if (action === 'start' || action === 'stop') {
       const { words, options } = parseArguments(rest, { count: 1, values: ['note', 'req'], command: `work ${action}` });
@@ -257,8 +316,8 @@ function work({ action, args = [], cwd, stdout }) {
       if (action === 'start') {
         if (open.length > 0) throw new CommandError(text.openAlready(item.code, displayTime(open[0].started_at)));
         const note = options.note ?? '';
-        openWork(db, item, { at, note });
-        recordEvent(db, { entry: item, kind: 'work', at, reason: note === '' ? null : note });
+        openWork(db, item, { at, note, actor: identity.actor, source: identity.source, sessionId: identity.sessionId, who: identity.who });
+        recordEvent(db, { entry: item, kind: 'work', at, actor: identity.actor, source: identity.source, sessionId: identity.sessionId, who: identity.who, reason: note === '' ? null : note });
         writeLedger(paths, db);
         stdout.write(`${text.started(item.code, displayTime(at))}\n`);
         return 0;
@@ -269,7 +328,7 @@ function work({ action, args = [], cwd, stdout }) {
       }
       const ms = open.reduce((sum, session) => sum + Math.max(0, new Date(at).getTime() - new Date(session.started_at).getTime()), 0);
       closeWork(db, item, { at });
-      recordEvent(db, { entry: item, kind: 'work', at, reason: options.note ?? null });
+      recordEvent(db, { entry: item, kind: 'work', at, actor: identity.actor, source: identity.source, sessionId: identity.sessionId, who: identity.who, reason: options.note ?? null });
       writeLedger(paths, db);
       stdout.write(`${text.stopped(item.code, displayTime(at), durationLabel(ms, lang))}\n`);
       return 0;

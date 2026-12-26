@@ -3,11 +3,14 @@
 // The commands of the files linked to an entry: `files`, which lists them, and `attach` and `detach`, which link a file no convention covers to an entry or take the link away.
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { storePath } from './paths.mjs';
 import { CommandError } from './options.mjs';
 import { FILE_ROLES, FILE_TYPES } from './schema.mjs';
-import { attachFile, filesOf } from './files.mjs';
-import { parseArguments, resolveEntry } from './tracking.mjs';
-import { openWorkspace, writeLedger } from './workspace.mjs';
+import { filesOf } from './files.mjs';
+import { frontmatterOf, parseArguments, resolveEntry, writeFrontmatter } from './tracking.mjs';
+import { syncWorkspace } from './cli-sync.mjs';
+import { openWorkspace } from './workspace.mjs';
+import { withWorkspaceLock } from './workspace-lock.mjs';
 
 // The texts of the commands in the working languages.
 const TEXT = {
@@ -15,8 +18,11 @@ const TEXT = {
     colon: '：',
     none: (code) => `${code}：没有关联的文件`,
     linked: (code, path) => `${code}：登记 ${path}`,
+    linkedAlready: (code, path) => `${code} 已经登记了 ${path}`,
+    outsideSuite: (path, code) => `${path} 不在需求 ${code} 的目录里：登记的文件路径相对于工作区根目录，并且要在需求的目录下`,
+    byConvention: (code, path) => `${code} 已经按目录约定关联了 ${path}，不需要登记`,
     unlinked: (code, path) => `${code}：取消登记 ${path}`,
-    notLinked: (code, path) => `${code} does not have ${path} linked by a command`,
+    notLinked: (code, path) => `${code} 没有登记 ${path}`,
     missingFile: (path) => `there is no file at ${path}`,
     unknownRole: `the role of a file is one of ${FILE_ROLES.join(', ')}`,
     unknownType: `the type of a file is one of ${FILE_TYPES.join(', ')}`,
@@ -29,6 +35,9 @@ const TEXT = {
     colon: ': ',
     none: (code) => `${code} has no file linked to it`,
     linked: (code, path) => `${code}: ${path} linked`,
+    linkedAlready: (code, path) => `${code} has ${path} linked already`,
+    outsideSuite: (path, code) => `${path} does not lie in the directory of the requirement ${code}: the path of a file is relative to the root of the workspace and has to lie below the directory of the requirement`,
+    byConvention: (code, path) => `${code} has ${path} linked by the convention of the directories already; it needs no registration`,
     unlinked: (code, path) => `${code}: ${path} no longer linked`,
     notLinked: (code, path) => `${code} does not have ${path} linked by a command`,
     missingFile: (path) => `there is no file at ${path}`,
@@ -75,36 +84,53 @@ export function files({ args = [], cwd, stdout }) {
   }
 }
 
-/** Links a file to an entry by a command, or takes the link away; the command line states the result. */
+/**
+ * Links a file to an entry by a command, or takes the link away: the file
+ * is registered in — or removed from — the `files` of the frontmatter of the
+ * entry, as a path relative to the directory of its requirement; the index
+ * follows. The command line states the result.
+ */
 function link({ args, cwd, stdout }, detach) {
-  const { words, options } = parseArguments(args, { count: 2, values: ['req', 'role', 'type'], command: detach ? 'detach' : 'attach' });
-  if (options.role !== undefined && !FILE_ROLES.includes(options.role)) throw new CommandError(TEXT['en-US'].unknownRole, 2);
-  if (options.type !== undefined && !FILE_TYPES.includes(options.type)) throw new CommandError(TEXT['en-US'].unknownType, 2);
+  const { words, options } = parseArguments(args, { count: 2, values: ['req'], command: detach ? 'detach' : 'attach' });
   const workspace = openWorkspace({ cwd });
   try {
-    const { db, root, lang, paths } = workspace;
+    const { db, root, lang } = workspace;
     const item = resolveEntry(db, words[0], { req: options.req });
-    const file = isAbsolute(words[1]) ? words[1] : join(root, words[1]);
-    if (!detach && !existsSync(file)) throw new CommandError(TEXT[lang].missingFile(words[1]));
+    // The path as the document states it: relative to the directory of the requirement, with forward slashes.
+    const given = isAbsolute(words[1]) ? storePath(root, words[1]) : words[1];
+    const directory = storePath(root, join(root, '.asdm', 'workspace', 'backlogs', item.req_code));
+    if (!given.startsWith(`${directory}/`)) throw new CommandError(TEXT[lang].outsideSuite(words[1], item.req_code));
+    const file = given.slice(directory.length + 1);
+    if (!detach && !existsSync(join(root, given))) throw new CommandError(TEXT[lang].missingFile(words[1]));
+    const data = frontmatterOf(workspace, item) ?? {};
+    const files = Array.isArray(data.files) ? data.files : [];
     if (detach) {
-      const count = attachFile(db, root, item, words[1], { detach: true });
-      if (count === 0) throw new CommandError(TEXT[lang].notLinked(item.code, words[1]));
-      writeLedger(paths, db);
+      if (!files.includes(file)) throw new CommandError(TEXT[lang].notLinked(item.code, words[1]));
+      withWorkspaceLock(workspace.paths, () => {
+        writeFrontmatter(workspace, item, { files: files.filter((entry) => entry !== file) });
+        syncWorkspace(workspace);
+        return 0;
+      }, { lang });
       stdout.write(`${TEXT[lang].unlinked(item.code, words[1])}\n`);
       return 0;
     }
-    const path = words[1];
-    attachFile(db, root, item, path, { role: options.role, type: options.type });
-    writeLedger(paths, db);
-    stdout.write(`${TEXT[lang].linked(item.code, path)}\n`);
+    if (files.includes(file)) throw new CommandError(TEXT[lang].linkedAlready(item.code, words[1]));
+    // A file the convention of the directories links to the entry already needs no registration.
+    if (filesOf(db, root, item.id).some((linked) => linked.path === given && linked.sources.includes('convention'))) throw new CommandError(TEXT[lang].byConvention(item.code, words[1]));
+    withWorkspaceLock(workspace.paths, () => {
+      writeFrontmatter(workspace, item, { files: [...files, file].sort() });
+      syncWorkspace(workspace);
+      return 0;
+    }, { lang });
+    stdout.write(`${TEXT[lang].linked(item.code, words[1])}\n`);
     return 0;
   } finally {
     workspace.close();
   }
 }
 
-/** `attach <code> <path> [--role <role>] [--type <type>]`: links a file no convention covers to an entry; the path is relative to the root of the workspace. */
+/** `attach <code> <path> [--req REQnnn]`: registers a file no convention covers with the entry — in the `files` of its frontmatter; the path is relative to the root of the workspace and has to lie in the directory of the requirement. */
 export const attach = (options) => link(options, false);
 
-/** `detach <code> <path>`: takes a link away that a command made. */
+/** `detach <code> <path> [--req REQnnn]`: takes such a registration away. */
 export const detach = (options) => link(options, true);

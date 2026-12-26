@@ -3,10 +3,10 @@
 // The tracking of an entry on table structure version 6: the events, the times and the work sessions name an entry by the code of its requirement and its own code; the index is built out of the documents.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { changeRow, getRow, openDatabase } from '../scripts/lib/schema.mjs';
-import { changeStatus, checkedDay, checkedHours, childrenOf, closeWork, eventsOf, isClaimed, keyOf, openChildren, openSessions, openWork, parseArguments, plannedOf, recordDeleted, recordEvent, resolveEntry, workedMs, workedTotalMs } from '../scripts/lib/tracking.mjs';
-import { makeSuite, NEEDS_SQLITE } from './helpers.mjs';
+import { changeStatus, checkedDay, checkedHours, childrenOf, closeWork, eventsOf, gateOf, isClaimed, keyOf, openChildren, openSessions, openWork, parseArguments, plannedOf, recordDeleted, recordEvent, resolveEntry, workedMs, workedTotalMs } from '../scripts/lib/tracking.mjs';
+import { call, makeSuite, NEEDS_SQLITE } from './helpers.mjs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
@@ -149,3 +149,42 @@ test('参数：the arguments of a command are read, and a number of hours and a 
   assert.equal(checkedDay('2026-12-26'), '2026-12-26');
   assert.throws(() => checkedDay('2026-02-30'), /is a day, written as YYYY-MM-DD/);
 });
+
+test('评审：review passed takes a feature, a task and a Hotfix entry; without a decision it is the conclusion of an agent, with the decision and its words it is the confirmation of a person recorded by an agent', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  // The conclusion of an agent: the time with its zone, the agent as the one who confirmed, and nothing that lets the execution start.
+  for (const code of ['FT01', 'TASK1.2', 'HOTFIX1']) {
+    const result = await call(suite.root, ['review', 'passed', code]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout.trimEnd(), new RegExp(`^${code}：评审通过（\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}，agent 的结论）$`));
+  }
+  const task = readFileSync(suite.task2, 'utf8');
+  assert.match(task, /review: "confirmed"\nreviewed_at: "\d{4}-\d{2}-\d{2}T[\d:]+\+08:00"\nreviewed_by: "agent"\n/);
+  assert.equal(task.includes('reviewed_revision'), false);
+  assert.deepEqual(suite.rows('event').filter((event) => event.code === 'TASK1.2').map((event) => [event.kind, event.actor]), [['review', 'agent']]);
+  // The gate of the task: its document was confirmed by an agent only, and the overview of the feature as well.
+  const workspace = openWorkspaceOf(suite);
+  t.after(() => workspace.db.close());
+  assert.deepEqual(gateOf(workspace, suite.item('TASK1.2')).map((document) => [document.code, document.reason]), [['FT01', 'agent-confirmed'], ['TASK1.2', 'agent-confirmed']]);
+  // The confirmation of a person: the decision has to be one the workspace records, the words have to be its words, and the document has to be committed.
+  const unknown = await call(suite.root, ['review', 'passed', 'TASK1.1', '--decision', 'DECISION9', '--quote', '确认样例']);
+  assert.equal(unknown.code, 1);
+  assert.ok(unknown.stderr.includes('DECISION9 is not a decision the workspace records'), unknown.stderr);
+  const other = await call(suite.root, ['review', 'passed', 'TASK1.1', '--decision', 'DECISION1', '--quote', '别的话']);
+  assert.equal(other.code, 1);
+  assert.ok(other.stderr.includes('the words given are not the words of the decision DECISION1'), other.stderr);
+  const uncommitted = await call(suite.root, ['review', 'passed', 'TASK1.1', '--decision', 'DECISION1', '--quote', '确认样例']);
+  assert.equal(uncommitted.code, 1);
+  assert.ok(uncommitted.stderr.includes('the document of TASK1.1 has to be committed before the confirmation of a person is recorded'), uncommitted.stderr);
+  // One of the two options alone is a usage error.
+  assert.equal((await call(suite.root, ['review', 'passed', 'TASK1.1', '--quote', '确认样例'])).code, 2);
+  assert.equal((await call(suite.root, ['review', 'passed', 'TASK1.1', '--decision', 'DECISION1'])).code, 2);
+  // A step is not a document that is reviewed.
+  assert.equal((await call(suite.root, ['review', 'passed', 'STEP1.1.1'])).code, 1);
+});
+
+/** The workspace of a suite opened for reading. */
+function openWorkspaceOf(suite) {
+  const workspace = { db: openDatabase(suite.store, { readOnly: true }), root: suite.root };
+  return workspace;
+}

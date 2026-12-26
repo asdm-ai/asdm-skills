@@ -38,7 +38,6 @@ export function typeOfFile(path) {
 // directories `artifacts/FT01/` and `artifacts/hotfix1/` belong to the layout
 // from before feature 4G, which the callers not rewritten yet still read.
 const FEATURE_DIR = /^FT\d{2}[A-Z]?$/;
-const HOTFIX_DIR = /^hotfix([1-9]\d*)$/;
 const TASK_DIR = /^TASK\d+[A-Z]?\.\d+[A-Z]?$/;
 const HOTFIX_DIR_NEW = /^HOTFIX([1-9]\d*)$/;
 // The name of the document of a Hotfix entry.
@@ -72,7 +71,7 @@ const HOTFIX_PREFIX = /^(HOTFIX[1-9]\d*(?:\.\d+)?)-/;
  * - under `hotfix/`, the document of an entry belongs to it and any other
  *   document to the requirement; `hotfix/artifacts/HOTFIX<n>/` holds the files
  *   of the entry as above;
- * - what lies under `artifacts/runtime/` belongs to the requirement;
+ * - what lies under `artifacts/` at the top of the suite belongs to the requirement;
  * - the documents under `decisions/` — the decisions that were ruled — belong to
  *   the requirement.
  */
@@ -99,12 +98,8 @@ export function conventionOf(db, suitePath, path) {
   }
   if (top === 'assets') return of(requirement, 'asset');
   if (top === 'decisions') return of(requirement, 'document');
-  if (top === 'artifacts' && parts.length >= 2) {
-    if (second === 'runtime') return of(requirement, 'evidence');
-    // The layout from before feature 4G.
-    if (HOTFIX_DIR.test(second)) return ofHotfixArtifacts(`HOTFIX${Number(HOTFIX_DIR.exec(second)[1])}`, parts.slice(2));
-    if (isFeature(second)) return ofFeatureArtifacts(second, parts.slice(2));
-  }
+  // What lies under `artifacts/` at the top of the suite belongs to the requirement.
+  if (top === 'artifacts') return of(requirement, 'evidence');
   // The directory of a feature: its overview, the documents of its tasks and its artifacts.
   if (isFeature(top)) {
     if (parts.length === 2) {
@@ -170,11 +165,8 @@ function knownDirectory(suitePath, path) {
   const [top, second, third] = parts;
   const feature = (name) => FEATURE_DIR.test(name) && kindOfCode(name) === 'ft';
   // What lies under `assets/` belongs to the requirement, at any depth.
-  if (top === 'assets' || top === 'decisions') return true;
+  if (top === 'assets' || top === 'decisions' || top === 'artifacts') return true;
   if (parts.length === 1) return top === 'artifacts' || top === 'decisions' || top === 'hotfix' || feature(top);
-  // The layout from before feature 4G: the artifacts of a feature and of a Hotfix entry under `artifacts/`.
-  if (top === 'artifacts' && parts.length === 2) return second === 'runtime' || feature(second) || HOTFIX_DIR.test(second);
-  if (top === 'artifacts' && parts.length === 3 && feature(second)) return TASK_DIR.test(third);
   // The layout of feature 4G: the artifacts inside the directory of a feature and inside `hotfix/`.
   if (feature(top) && parts.length === 2) return second === 'artifacts';
   if (feature(top) && parts.length === 3 && second === 'artifacts') return TASK_DIR.test(third);
@@ -323,7 +315,9 @@ export function expectedFiles(db, root, suitePath) {
       rows.push({ path, source: 'link', referrer: document, itemId, role: convention?.role ?? 'evidence', type: typeOfFile(path) });
     }
   }
-  return { rows, unattributed: unattributed.filter((path) => !linked.has(path)), broken, pointers };
+  // A directory no convention covers is left out of the report once a command registered a file in it.
+  const registered = [...linked];
+  return { rows, unattributed: unattributed.filter((path) => !linked.has(path) && !registered.some((file) => file.startsWith(`${path}/`))), broken, pointers };
 }
 
 /**
