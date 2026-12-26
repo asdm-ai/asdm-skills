@@ -5,7 +5,7 @@
 
 [English](../en-US/install.md) ｜ 中文
 
-这里的页面适用于仓库里的每个 skill。`--skill <名称>` 指明 skill——`azure-devops-skill` 或 `asdm-backlogs-skill`——，安装之后命令行的路径写在各个 skill 的使用手册里。Node.js 20 或更高版本可以运行各个 skill；`asdm-backlogs-skill` 需要 Node.js 22.13 或更高版本。通用安装工具本身要求 Node.js 22.20 或更高版本。
+这里的页面适用于仓库里的每个 skill。`--skill <名称>` 指明 skill——`azure-devops-skill`、`asdm-backlogs-skill` 或 `asdm-ke-skill`——，安装之后命令行的路径写在各个 skill 的使用手册里。Node.js 20 或更高版本可以运行各个 skill；`asdm-backlogs-skill` 需要 Node.js 22.13 或更高版本。通用安装工具本身要求 Node.js 22.20 或更高版本。
 ## 1. 安装
 
 四个渠道装的是同一批文件，按你的机器能访问什么来选。
@@ -27,6 +27,9 @@ npx skills add asdm-ai/asdm-skills --skill <skill>
 
 # 不询问，指定一个 agent（codebuddy、claude-code 等）
 npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -a codebuddy -y
+
+# 自身不带命令行的 skill：它引导 agent，需要另行安装的 ke 命令行（见它的使用手册）
+npx skills add asdm-ai/asdm-skills --skill asdm-ke-skill -a codebuddy -y
 
 # 装到用户目录：在所有项目里都能用
 npx skills add asdm-ai/asdm-skills --skill azure-devops-skill -g
@@ -98,6 +101,8 @@ skills/azure-devops-skill/bin/asdm-ado --version                            # �
 ```bash
 alias asdm-ado='node .codebuddy/skills/azure-devops-skill/scripts/asdm-ado.mjs'   # 按你的安装位置调整路径
 ```
+
+`asdm-ke-skill` 自身不带命令行：它引导 agent，由 agent 运行另行安装的 ASDM KE 的 `ke` 命令行；怎样从 asdm.ai 用户中心获取 `ke`，见它的[使用手册](asdm-ke/user-guide.md)。
 
 ## 2. 版本与更新
 
