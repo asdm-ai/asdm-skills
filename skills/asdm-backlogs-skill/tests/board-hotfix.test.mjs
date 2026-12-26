@@ -78,7 +78,7 @@ function callApi(board, path, body) {
 const setStatus = (board, code, status) => callApi(board, '/api/status', { req: 'REQ001', code, status });
 
 test('看板 Hotfix：the tree states the Hotfix entries of a requirement with their verification steps', { skip: NEEDS_SQLITE }, async (t) => {
-  const { board } = await setup(t);
+  const { board, read } = await setup(t);
   const tree = await callApi(board, '/api/tree');
   assert.equal(tree.status, 200);
   const [entry] = tree.json.requirements[0].hotfixes;
@@ -88,12 +88,13 @@ test('看板 Hotfix：the tree states the Hotfix entries of a requirement with t
   assert.deepEqual(head, { code: 'HOTFIX1', status: 'doing', symbol: '🔶', word: '修复中', title: '看板的列太窄', path: '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', line: null, review: 'confirmed' });
   // The entry relates to the feature FT01 its document names — which no document states here — and nothing more is known of who owns it.
   assert.deepEqual([reviewedAt, reviewedBy, decision, changed, owner, assignee, activity, files.map((file) => file.path), fileCount], ['2026-12-19T10:00:00.000Z', 'user', 'DECISION1', false, 'Lei Xu', null, { activity: 'idle', lastActivityAt: null, startedAt: null, actor: null, running: false }, ['.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md'], 1]);
-  // A verification step is named by its description; it is opened in the document of its entry.
+  // A verification step is named by its description; it is opened in the document of its entry, at the line it lies at.
+  const lineOf = (code) => read().split('\n').findIndex((line) => line.includes(`**${code}**`)) + 1;
   assert.deepEqual(
     steps.map((step) => [step.code, step.status, step.symbol, step.word, step.title, step.path, step.line]),
     [
-      ['HOTFIX1.1', 'done', '✅', '已完成', '样式文件里有列宽。', '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', null],
-      ['HOTFIX1.2', 'todo', '⬜', '待开始', '打开看板 → 每一列不窄于 260 像素。', '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', null],
+      ['HOTFIX1.1', 'done', '✅', '已完成', '样式文件里有列宽。', '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', lineOf('HOTFIX1.1')],
+      ['HOTFIX1.2', 'todo', '⬜', '待开始', '打开看板 → 每一列不窄于 260 像素。', '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', lineOf('HOTFIX1.2')],
     ],
   );
   // The entries are registered by the run of sync that precedes the read.

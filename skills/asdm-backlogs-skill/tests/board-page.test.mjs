@@ -1799,3 +1799,21 @@ test('页面：a request that names an entry by its code names the requirement t
   await write();
   assert.deepEqual(plain(calls), [['/handover?code=FT03&req=REQ003', null], ['/properties?code=FT03&req=REQ003', null], ['/actions', { action: 'complete', code: 'FT03', req: 'REQ003' }]]);
 });
+
+test('页面：a document whose text is still on its way takes the room of its predecessor, so that the page does not jump to its top and the bar of the requirement stays where it is', () => {
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.match(style, /\.doc-pane\.is-loading\s*\{\s*min-height: var\(--doc-room, 0px\);?\s*\}/);
+  // The room is measured before the view is drawn again and stated to the page as a custom property; while the text is on its way the page stands where it stood.
+  assert.match(source, /state\.docRoom = reading \? Math\.round\(main\.querySelector\('\[data-testid=doc-pane\]'\)\?\.getBoundingClientRect\(\)\.height \?\? 0\) : 0;\n  if \(state\.docRoom > 0\) main\.style\.setProperty\('--doc-room'/);
+  assert.match(source, /if \(state\.doc\.text === undefined && state\.docRoom > 0\) scrollProgrammatically\(\(\) => \{\n      main\.scrollTop = state\.doc\.scrollTop \?\? main\.scrollTop;/);
+  // The pane of a document that is being read carries the class only when a predecessor left a room to keep.
+  const shownText = vm.runInNewContext(`(${partOf('function shownText(doc) {', '}')})`, {});
+  const paneOf = (doc, docRoom) => {
+    let rendered = null;
+    const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc, docRoom, properties: new Map() }, shownText, renderMarkdown: (text) => (rendered = text, { tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'task', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
+    return { cls: pane.attrs.class, rendered };
+  };
+  assert.equal(paneOf({ path: 'a.md', kind: 'markdown', code: 'TASK1.1' }, 2400).cls, 'doc-pane is-loading');
+  assert.equal(paneOf({ path: 'a.md', kind: 'markdown', code: 'TASK1.1' }, 0).cls, 'doc-pane');
+  assert.equal(paneOf({ path: 'a.md', kind: 'markdown', code: 'TASK1.1', text: '# 标题\n' }, 2400).cls, 'doc-pane');
+});

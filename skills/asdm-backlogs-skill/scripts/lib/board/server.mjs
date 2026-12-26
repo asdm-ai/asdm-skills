@@ -340,6 +340,8 @@ function tree(ctx) {
   const titles = new Map();
   const frontmatters = new Map();
   const recorded = new Map();
+  // The line of a step in the document of the entry that holds it: the page opens the document at the step.
+  const lines = new Map();
   let directories = [];
   try {
     directories = readdirSync(paths.backlogs, { withFileTypes: true }).filter((found) => found.isDirectory() && kindOfCode(found.name) === 'req').map((found) => found.name);
@@ -357,6 +359,7 @@ function tree(ctx) {
       for (const step of holder.steps) {
         take(step, name);
         recorded.set(`${name}|${holder.code}|${step.code}`, step.records ?? []);
+        lines.set(`${name}|${step.code}`, step.line ?? null);
       }
     };
     for (const feature of suite.features) {
@@ -456,8 +459,8 @@ function tree(ctx) {
       word: wordsOf(item.status, lang, { kind: item.kind }),
       title: titles.get(`${item.path}|${item.code}`) ?? null,
       path: item.path,
-      // The document is opened at the entry itself: no line is needed.
-      line: null,
+      // The document of an entry opens at the entry itself; a step has no document of its own and opens the document of the entry that holds it at its line.
+      line: item.kind === 'step' ? lines.get(`${item.req_code}|${item.code}`) ?? null : null,
       // The review as the frontmatter states it — whether it passed, who passed it, when, on what decision, and whether the document changed after the review passed (Plan decision 69) —, who owns the entry and who executes it (Plan decision 70), the two kinds of hours, and the activity as the index and the work sessions state it.
       review: data?.review ?? null,
       reviewedAt: data?.reviewed_at ?? null,

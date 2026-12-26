@@ -213,7 +213,7 @@ test('文案：the texts of the page are served as they lie, and nothing else un
 });
 
 test('读取：GET /api/tree returns the requirements with their features, tasks and steps', { skip: NEEDS_SQLITE }, async (t) => {
-  const { board } = await setup(t);
+  const { board, suite } = await setup(t);
   const result = await callApi(board, '/api/tree');
   assert.equal(result.status, 200, result.text);
   const [requirement] = result.json.requirements;
@@ -266,22 +266,24 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     ['TASK1.1', '建页', 'todo', '待开始', '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md', null, 'confirmed', 'user', 'DECISION1', false, 'Lei Xu', 'agent'],
     ['TASK1.2', '联调', 'todo', '待开始', '.asdm/workspace/backlogs/REQ001/FT01/TASK1.2-integrate.md', null, 'confirmed', 'user', 'DECISION1', false, 'Lei Xu', 'agent'],
   ]);
+  // A step states the line it lies at in the document of the entry that holds it: the page opens that document at the step.
+  const lineOf = (code, task = 'TASK1.1') => readFileSync(taskDocument(suite, task), 'utf8').split('\n').findIndex((line) => line.includes(`**${code}**`)) + 1;
   assert.deepEqual(tasks[0].steps.map((step) => [step.code, step.title, step.status, step.path, step.line, step.records]), [
-    ['STEP1.1.1', '准备', 'todo', '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md', null, []],
-    ['STEP1.1.2', '检查', 'todo', '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md', null, []],
+    ['STEP1.1.1', '准备', 'todo', '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md', lineOf('STEP1.1.1'), []],
+    ['STEP1.1.2', '检查', 'todo', '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md', lineOf('STEP1.1.2'), []],
   ]);
   // A task states the files linked to it — its own document —, and a step none of its own.
   assert.deepEqual([tasks[0].fileCount, tasks[0].files.map((file) => file.path), tasks[0].steps[0].fileCount], [1, ['.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md'], 0]);
-  // Every entry is opened at its own document: no line is stated.
+  // An entry is opened at its own document — no line is stated —; a step is opened at its line in the document of the entry that holds it.
   assert.deepEqual(
     [features[0], ...tasks, ...tasks.flatMap((task) => task.steps)].map((entry) => [entry.code, entry.line]),
     [
       ['FT01', null],
       ['TASK1.1', null],
       ['TASK1.2', null],
-      ['STEP1.1.1', null],
-      ['STEP1.1.2', null],
-      ['STEP1.2.1', null],
+      ['STEP1.1.1', lineOf('STEP1.1.1')],
+      ['STEP1.1.2', lineOf('STEP1.1.2')],
+      ['STEP1.2.1', lineOf('STEP1.2.1', 'TASK1.2')],
     ],
   );
   assert.equal(result.json.lang, 'zh-CN');

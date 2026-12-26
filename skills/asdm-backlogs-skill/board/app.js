@@ -66,6 +66,8 @@ const state = {
   foldMode: 'done',
   // The document shown at the right of the tree of the entries: its path, the entry it was opened for, the line to show first, and its text once it was read.
   doc: null,
+  // The room the document took when the view was drawn last: a document whose text is still on its way takes as much, so that the page does not jump.
+  docRoom: 0,
   // The properties of the entries whose documents were opened in the reading view, by code, as the service states them; read again when the workspace changes.
   properties: new Map(),
   // The entry whose page is open — a feature, a task or a Hotfix entry — by its code; `null` on the list page of a requirement and on the plan page.
@@ -2344,7 +2346,8 @@ function documentPane() {
   const properties = doc.code ? state.properties.get(doc.code) ?? null : null;
   return h(
     'section',
-    { class: 'doc-pane', 'data-testid': 'doc-pane', 'data-path': doc.path },
+    // A document whose text is still on its way keeps the room of its predecessor (`--doc-room`), so that the page does not jump while it is read.
+    { class: `doc-pane${doc.text === undefined && state.docRoom > 0 ? ' is-loading' : ''}`, 'data-testid': 'doc-pane', 'data-path': doc.path },
     h(
       'header',
       { class: 'doc-head' },
@@ -3023,6 +3026,10 @@ function draw() {
     state.doc.scrollTop = main.scrollTop;
     if (state.doc.text !== undefined && main.querySelector('[data-testid=doc-pane]')) state.doc.anchor = captureDocAnchor();
   }
+  // A document whose text is still on its way takes the room its predecessor took, until the text is there: the page keeps its height and does not jump to its top, and the bar of the requirement stays in its place.
+  state.docRoom = reading ? Math.round(main.querySelector('[data-testid=doc-pane]')?.getBoundingClientRect().height ?? 0) : 0;
+  if (state.docRoom > 0) main.style.setProperty('--doc-room', `${state.docRoom}px`);
+  else main.style.removeProperty('--doc-room');
   // The addresses of the images of a document belong to the view that shows them.
   if (main.querySelector('[data-testid=doc-pane]')) revokeImages();
   // The pages of the board have no blank space around them: their regions touch each other.
@@ -3047,6 +3054,10 @@ function draw() {
   if (outlineView) outlineView.scrollTop = state.outlineScroll;
   updateCompactHead();
   if (reading) {
+    // The text of the document is not there yet: the page stands where it stood, in the room the document kept.
+    if (state.doc.text === undefined && state.docRoom > 0) scrollProgrammatically(() => {
+      main.scrollTop = state.doc.scrollTop ?? main.scrollTop;
+    });
     placeDocument();
     updateCompactHead();
     // The outline marks the heading the document stands at.
