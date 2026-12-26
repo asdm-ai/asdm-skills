@@ -6,7 +6,7 @@
 Notable changes of `asdm-ke-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-ke-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
-## [Unreleased]
+## [0.1.20261226-1] - 2026-12-26
 
 ### Added / 新增
 

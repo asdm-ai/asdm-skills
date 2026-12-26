@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: "Requires ke 0.3.16 or later (the command line of ASDM KE, not published on npm: copy its install command from the KE Personal Edition page of the ASDM Account Center at https://account.asdm.ai after signing up, or from the console of an enterprise deployment), Node.js 18 or later, and a Java (Maven or Gradle) or front-end (Vue, React, TypeScript, Dart) repository or a multi-repository workspace. The agent runs it from a shell and reads and writes config.json in the directory of the skill."
 metadata:
   author: asdm-ai
-  version: "0.1.0"
+  version: "0.1.20261226-1"
 allowed-tools: Bash(ke:*), Bash(npm ls:*), Bash(npm uninstall:*), Read, Write
 ---
 
