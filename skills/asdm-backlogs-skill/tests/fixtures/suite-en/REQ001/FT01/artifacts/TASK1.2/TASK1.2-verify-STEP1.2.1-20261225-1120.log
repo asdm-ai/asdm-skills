@@ -1,0 +1,7 @@
+# TASK1.2 STEP1.2.1
+
+$ test -d src/pages
+exit=0
+
+$ test -f src/pages/Login.tsx
+exit=0
