@@ -76,7 +76,7 @@ test('verify：runs the verification and the assertions of a step in one shell, 
   assert.equal(readFileSync(join(archive, files[1]), 'utf8'), `${createHash('sha256').update(evidence).digest('hex')}  ${files[0]}\n`);
   // The record the tool captured is appended to the step in the form of a log, and the event is recorded.
   const text = readFileSync(suite.task1, 'utf8');
-  assert.match(text, /- record:\n      - 2026-12-25 10:30\+08:00 · agent · 通过 · 示例记录\n      - \d{4}-\d{2}-\d{2}T[\d:]+\+08:00 · tool · 通过 · 断言 2\/2；证据 TASK1\.1-verify-STEP1\.1\.1-\d{12}\.log；提交 [0-9a-f]{7,}；工作区 有未提交的改动\n/);
+  assert.match(text, /- record:\n      - 2026-12-25 10:30\+08:00 · agent · 通过 · 示例记录\n      - \d{4}-\d{2}-\d{2}T[\d:]+[+-]\d{2}:\d{2} · tool · 通过 · 断言 2\/2；证据 TASK1\.1-verify-STEP1\.1\.1-\d{12}\.log；提交 [0-9a-f]{7,}；工作区 有未提交的改动\n/);
   const event = suite.rows('event').find((row) => row.kind === 'verify');
   assert.deepEqual([event.code, event.who, event.reason], ['STEP1.1.1', 'tool', 'passed: assertions 2/2; evidence ' + files[0]]);
   // Now the step can be ticked.

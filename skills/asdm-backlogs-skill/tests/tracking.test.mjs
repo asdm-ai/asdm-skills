@@ -160,7 +160,8 @@ test('评审：review passed takes a feature, a task and a Hotfix entry; without
     assert.match(result.stdout.trimEnd(), new RegExp(`^${code}：评审通过（\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}，agent 的结论）$`));
   }
   const task = readFileSync(suite.task2, 'utf8');
-  assert.match(task, /review: "confirmed"\nreviewed_at: "\d{4}-\d{2}-\d{2}T[\d:]+\+08:00"\nreviewed_by: "agent"\n/);
+  // The time is stated in the zone of the machine — `+08:00` where the work was done, `+00:00` on a runner of the continuous integration.
+  assert.match(task, /review: "confirmed"\nreviewed_at: "\d{4}-\d{2}-\d{2}T[\d:]+[+-]\d{2}:\d{2}"\nreviewed_by: "agent"\n/);
   assert.equal(task.includes('reviewed_revision'), false);
   assert.deepEqual(suite.rows('event').filter((event) => event.code === 'TASK1.2').map((event) => [event.kind, event.actor]), [['review', 'agent']]);
   // The gate of the task: its document was confirmed by an agent only, and the overview of the feature as well.
