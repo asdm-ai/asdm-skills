@@ -8,7 +8,7 @@ import { compareCodes, kindOfCode } from './codes.mjs';
 import { CommandError } from './options.mjs';
 import { changeRow, deleteRow, getRow, insertRow, listRows, newGuid, nowIso, transaction } from './schema.mjs';
 import { hoursTotalOf, keyById, recordHumanEstimate, HUMAN_GAP_LIMIT_MS } from './tracking.mjs';
-import { scanSuite } from './docs.mjs';
+import { parseDocument } from './frontmatter.mjs';
 
 /** How long to wait before a record file is read once more when it holds fewer usage records than the turn made model calls: the command line writes a record when its call ends, and the last one may still be on its way. */
 export const REREAD_WAIT_MS = 500;
@@ -500,37 +500,107 @@ export function humanActionsOf(workspace, { home = workspace.usageHome ?? homedi
   } catch {
     names = [];
   }
+  // The documents that record a decision lie under `decisions/` of a requirement; they alone are read, not the whole suite — this runs with every sync.
   for (const name of names) {
-    for (const document of scanSuite(join(paths.backlogs, name)).documents) {
-      if (document.data?.type !== 'decision' || !isTime(document.data.ruled_at)) continue;
-      const at = Date.parse(document.data.ruled_at);
+    const directory = join(paths.backlogs, name, 'decisions');
+    let files = [];
+    try {
+      files = readdirSync(directory).filter((file) => file.endsWith('.md')).sort();
+    } catch {
+      files = [];
+    }
+    for (const file of files) {
+      let data;
+      try {
+        data = parseDocument(readFileSync(join(directory, file), 'utf8')).data;
+      } catch {
+        continue;
+      }
+      if (data?.type !== 'decision' || !isTime(data.ruled_at)) continue;
+      const at = Date.parse(data.ruled_at);
       if (!Number.isNaN(at)) actions.push({ at, entry: { reqCode: name, code: name }, agentSessionId: null });
     }
   }
   const dir = recordDirOf(root, { home });
   if (dir !== null && existsSync(dir)) {
+    // What a record file held the last time it was read is kept for the life of the workspace object — the board keeps one for as long as it runs —, and read again only when the file changed.
+    const known = workspace.recordMessages ?? new Map();
+    workspace.recordMessages = known;
     for (const name of readdirSync(dir).filter((entry) => entry.endsWith('.jsonl')).sort()) {
-      let text;
+      const file = join(dir, name);
+      let stats;
       try {
-        text = readFileSync(join(dir, name), 'utf8');
+        stats = statSync(file);
       } catch {
         continue;
       }
-      for (const line of completeLines(Buffer.from(text, 'utf8'))) {
-        let record;
-        try {
-          record = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        // A message of the user: the record states it on the line or in the message it carries.
-        const user = record?.type === 'message' && (record.role === 'user' || record.message?.role === 'user');
-        if (!user || typeof record.timestamp !== 'number') continue;
-        actions.push({ at: record.timestamp, entry: null, agentSessionId: record.sessionId ?? name.slice(0, -'.jsonl'.length) });
+      let messages = known.get(name);
+      if (messages === undefined || messages.size !== stats.size || messages.mtimeMs !== stats.mtimeMs) {
+        messages = { size: stats.size, mtimeMs: stats.mtimeMs, actions: userMessagesIn(file, name) };
+        known.set(name, messages);
       }
+      actions.push(...messages.actions);
     }
   }
   return actions.sort((one, other) => one.at - other.at);
+}
+
+/**
+ * The messages of the user in a record file, as actions — the time of each
+ * and the conversation it belongs to. The file is read as bytes, and a line
+ * is read as text and parsed only when it can be a message of the user: a
+ * record that names the role `user` holds the word as a string of JSON, and
+ * no other line does, for a quotation mark inside a string of JSON is
+ * written escaped. The record files of a workspace grow to hundreds of
+ * megabytes, and this runs with every sync.
+ */
+function userMessagesIn(file, name) {
+  const actions = [];
+  let buffer;
+  try {
+    buffer = readFileSync(file);
+  } catch {
+    return actions;
+  }
+  for (const line of completeLineBuffers(buffer)) {
+    if (!line.includes(USER_STRING)) continue;
+    let record;
+    try {
+      record = JSON.parse(line.toString('utf8'));
+    } catch {
+      continue;
+    }
+    // A message of the user: the record states it on the line or in the message it carries.
+    const user = record?.type === 'message' && (record.role === 'user' || record.message?.role === 'user');
+    if (!user || typeof record.timestamp !== 'number') continue;
+    actions.push({ at: record.timestamp, entry: null, agentSessionId: record.sessionId ?? name.slice(0, -'.jsonl'.length) });
+  }
+  return actions;
+}
+
+/** The word `user` as a string of JSON. */
+const USER_STRING = Buffer.from('"user"');
+
+/**
+ * The complete lines of a record file as bytes, without their line endings
+ * and without the lines that hold nothing but spaces; a last line that no
+ * newline ends is still being written and is left out. The lines are not
+ * read as text until one of them is needed.
+ */
+function completeLineBuffers(buffer) {
+  const lines = [];
+  const end = buffer.lastIndexOf(NEWLINE);
+  let start = 0;
+  while (start < end) {
+    const stop = buffer.indexOf(NEWLINE, start);
+    let last = stop === -1 || stop > end ? end : stop;
+    if (last > start && buffer[last - 1] === 0x0d) last -= 1;
+    let blank = true;
+    for (let index = start; index < last && blank; index += 1) blank = buffer[index] === 0x20 || buffer[index] === 0x09;
+    if (!blank) lines.push(buffer.subarray(start, last));
+    start = (stop === -1 || stop > end ? end : stop) + 1;
+  }
+  return lines;
 }
 
 /** The entry the work sessions of a conversation claimed — one entry, or none when the conversation claimed several or none. */

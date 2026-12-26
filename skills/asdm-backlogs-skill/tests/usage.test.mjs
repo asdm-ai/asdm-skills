@@ -431,6 +431,38 @@ test('人工时：the presence of a person is estimated between their actions �
   assert.equal(humanActionsOf(workspace).some((action) => action.entry?.code === 'REQ001' && action.agentSessionId === null), true);
 });
 
+test('人工时：the messages of a person are found in record files without reading every line as text — a line that merely tells of the user is no message —, and a record file is read again only once it changed', { skip: NEEDS_SQLITE }, async (t) => {
+  const made = await makeSuite(t);
+  const workspace = openWorkspace({ cwd: made.root });
+  t.after(() => workspace.close());
+  const home = mkdtempSync(join(tmpdir(), 'asdm-backlogs-usage-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  workspace.usageHome = home;
+  const dir = recordDirOf(made.root, { home });
+  mkdirSync(dir, { recursive: true });
+  // Lines of the conversation that are not the person's: an assistant's message that tells of the user in prose, and one that quotes the word in a string of JSON, where the quotation marks are written escaped.
+  const others = [
+    { id: 'a1', timestamp: 1797800000000, type: 'message', role: 'assistant', message: { role: 'assistant', content: 'the user asked for the board' }, sessionId: 'talk-2' },
+    { id: 'a2', timestamp: 1797800100000, type: 'message', role: 'assistant', message: { role: 'assistant', content: 'the word is "user", written escaped' }, sessionId: 'talk-2' },
+    { id: 'c1', timestamp: 1797800200000, type: 'tool_call', name: 'read', sessionId: 'talk-2' },
+  ].map((record) => JSON.stringify(record)).join('\n');
+  const file = join(dir, 'talk-2.jsonl');
+  // A message of the person written with spaces around the colons, as a record file may be written; no newline ends it yet — it is still being written.
+  const message = '{ "id": "m1", "timestamp": 1797800300000, "type": "message", "role": "user", "sessionId": "talk-2", "message": { "role": "user", "content": "" } }';
+  writeFileSync(file, `${others}\n${message}`);
+  const messagesOf = (actions) => actions.filter((action) => action.agentSessionId === 'talk-2').map((action) => action.at);
+  // The last line is not complete: nothing of the person is found yet, and the lines that tell of the user are no messages.
+  assert.deepEqual(messagesOf(humanActionsOf(workspace)), []);
+  const known = workspace.recordMessages.get('talk-2.jsonl');
+  // The file did not change: what it held is kept and not read again.
+  humanActionsOf(workspace);
+  assert.equal(workspace.recordMessages.get('talk-2.jsonl'), known);
+  // The file grew: it is read again — the line that was being written is complete now, and a message follows it.
+  appendFileSync(file, `\n${JSON.stringify({ id: 'm2', timestamp: 1797800400000, type: 'message', role: 'user', sessionId: 'talk-2', message: { role: 'user', content: '' } })}\n`);
+  assert.deepEqual(messagesOf(humanActionsOf(workspace)), [1797800300000, 1797800400000]);
+  assert.notEqual(workspace.recordMessages.get('talk-2.jsonl'), known);
+});
+
 test('工时：the agent hours and the human hours of an entry — the estimates as its document states them, the actual hours from the usage and from what states the presence of a person; a total is the entry and the entries under it', { skip: NEEDS_SQLITE }, async (t) => {
   const made = await makeSuite(t);
   const workspace = openWorkspace({ cwd: made.root });
