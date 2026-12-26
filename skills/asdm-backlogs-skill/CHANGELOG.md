@@ -49,6 +49,9 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
 - The recorded results of a step take one line each in the list of a requirement, however long: what does not fit is cut off, the whole text is the tip of the line, and a click unfolds the record.
   需求列表里步骤的实测记录每条只占一行，再长也是如此：放不下的截去，整段文字是这一行的提示，点击可以展开这一条（REQ000 的 FT04G）。
 
+- The page of a requirement has one scrollbar, the one of the page, and none across the list. Before, three things widened or lengthened it: the statistics that follow the title of an entry — more of them since the entries in progress state how they are being worked on —, which grew wider than the list instead of wrapping; the button that opens the document of a row for the keyboard, which lay outside its row and made the page scroll beside the list; and the records of the steps. The statistics now wrap, on a line of their own when they do not fit beside the title, and among themselves when they are longer than a line.
+  需求页只有页面自己的一个滚动条，列表不再出现横向滚动条。此前有三处把页面撑宽或撑长：标题后面的统计信息（进行中的条目说明工作方式之后变多了）不换行、比列表还宽；用键盘打开条目文档的按钮不在它所在的行里，让页面在列表之外又多出一个滚动条；步骤的实测记录。现在统计信息在标题旁放不下时另起一行，比一行还长时在内部换行（REQ000 的 FT04G）。
+
 ## [0.1.20261223-5] - 2026-12-23
 
 ### Fixed / 修复

@@ -1910,6 +1910,7 @@ select {
 }
 
 .item-row {
+  position: relative;
   border-bottom: 1px solid var(--border);
 }
 
@@ -1924,8 +1925,10 @@ select {
 
 .row-main {
   display: flex;
+  /* What follows the title moves to a line of its own when it does not fit beside it: a line never grows wider than the list, which would bring a scrollbar across it. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
   padding: 8px 14px;
 }
 
@@ -2348,9 +2351,13 @@ input[type='checkbox'] {
 /* What the tracking holds about an entry stands on the line of its row, before the statistics of tasks and steps, in their style; what can be asked for is a button without a border. */
 .item-row .row-stats {
   display: inline-flex;
-  flex: none;
+  /* The statistics may grow narrower than what they hold, and their parts wrap among themselves then: the line stays within the width of the list. */
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
+  margin-left: auto;
   white-space: nowrap;
 }
 

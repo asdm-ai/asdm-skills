@@ -1848,3 +1848,12 @@ test('页面：the bar of the requirement that is shown is drawn shown when the 
   vm.runInNewContext(`(${partOf('function updateCompactHead() {', '}')})`, { main, state, barHeight: () => 44 })();
   assert.equal(state.compactShown, true);
 });
+
+test('页面：the list of a requirement never grows wider than the page — a line wraps what follows its title, and the statistics shrink and wrap among themselves —, and the page alone scrolls: the hidden way to a document is placed in its row', () => {
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  // A line of the list wraps instead of overflowing: no scrollbar across the list, whatever the entry states.
+  assert.match(style, /^\.row-main \{\n(?:  [^\n]*\n)*?  flex-wrap: wrap;/m);
+  assert.match(style, /\.item-row \.row-stats \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*flex-wrap: wrap;/);
+  // The button that opens the document of a row for the keyboard is placed absolutely: it lies in its row, so that it is scrolled and clipped with the list, and does not stretch the page beyond its viewport.
+  assert.match(style, /^\.item-row \{\n  position: relative;/m);
+});
