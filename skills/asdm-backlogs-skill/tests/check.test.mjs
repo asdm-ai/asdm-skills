@@ -23,9 +23,10 @@ async function settled(t) {
 
 test('check：a document that claims the confirmation of a person without a fingerprint is reported as changed after its review; a workspace with notices alone still reads as having no problem', { skip: NEEDS_SQLITE }, async (t) => {
   const suite = await makeSuite(t);
+  // The five documents of the sample state a confirmation of a person; the fingerprint `makeSuite` wrote with it is taken away.
+  for (const path of [suite.plan, suite.feature, suite.task1, suite.task2, suite.hotfix]) writeFileSync(path, readFileSync(path, 'utf8').replace(/^reviewed_revision: .*\n/m, ''));
   const raw = await call(suite.root, ['check']);
   assert.equal(raw.code, 1);
-  // The five documents of the sample that state a confirmation of a person state no fingerprint.
   assert.equal(bullets(raw.stdout).filter((line) => line.includes('评审通过后被改动（评审通过时的提交 未知）')).length, 5);
   // With the review as the conclusion of an agent there is no problem; the missing estimates are a notice, listed before the line that says there is no problem.
   for (const path of [suite.plan, suite.feature, suite.task1, suite.task2, suite.hotfix]) writeFileSync(path, readFileSync(path, 'utf8').replace('reviewed_by: "user"', 'reviewed_by: "agent"'));

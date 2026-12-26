@@ -10,7 +10,7 @@ import { parseSteps } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { archiveOf, storePath } from './paths.mjs';
 import { getRow } from './schema.mjs';
-import { appendStepRecord, documentPathOf, parseArguments, recordEvent, resolveEntry, reviewTime } from './tracking.mjs';
+import { appendStepRecord, documentPathOf, parseArguments, recordEvent, resolveEntry, reviewTime, touchActivity } from './tracking.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
 
@@ -124,6 +124,7 @@ export function verify({ args = [], cwd, stdout }) {
       // The record the tool captured, in the form of a log, appended to the step; it states the workspace as it was when the step ran.
       appendStepRecord(workspace, entry, `${reviewTime(startedAt)} · tool · ${text[conclusion]} · 断言 ${passed}/${assertions.length}；证据 ${file}；提交 ${git.commit ?? 'none'}；工作区 ${workspaceState}`);
       recordEvent(db, { entry, kind: 'verify', at: endedAt.toISOString(), actor: 'agent', source: 'cli', who: 'tool', reason: `${conclusion}: assertions ${passed}/${assertions.length}; evidence ${file}` });
+      touchActivity(db, task, { at: endedAt.toISOString() });
       writeLedger(workspace.paths, db);
       stdout.write(`${text.result(entry.code, text[conclusion], passed, assertions.length, storePath(workspace.root, join(directory, file)))}\n`);
       return conclusion === 'failed' ? 1 : 0;

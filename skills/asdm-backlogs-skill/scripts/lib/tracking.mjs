@@ -61,7 +61,8 @@ export function keyOf(entry) {
 /** Appends an event of an entry: what happened, the status before and after when the event is a change of status, when, who brought it about, where the change came from, the identity a caller declared — which agent, which person — and — when a rule was overridden — why. Returns the event as it is stored. */
 export function recordEvent(db, { entry, kind, fromStatus = null, toStatus = null, at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null }) {
   const key = keyOf(entry);
-  return insertRow(db, 'event', { id: newGuid(), req_code: key.reqCode, code: key.code, kind, from_status: fromStatus, to_status: toStatus, at, actor, source, session_id: sessionId, who, reason });
+  // The identifier of the entry in the index is written while callers still read it; the codes are what names the entry for good.
+  return insertRow(db, 'event', { id: newGuid(), item_id: entry.id ?? null, req_code: key.reqCode, code: key.code, kind, from_status: fromStatus, to_status: toStatus, at, actor, source, session_id: sessionId, who, reason });
 }
 
 /** The events of an entry from the first to the last. */
@@ -79,7 +80,7 @@ export function openSessions(db, entry) {
 /** Opens a work session of an entry and returns it; `sessionId` names the session of the board or of an agent the work session belongs to, when there is one. The time of the last activity is when it opens. */
 export function openWork(db, entry, { at = clock(), actor = 'agent', source = 'cli', note = '', sessionId = null, who = null } = {}) {
   const key = keyOf(entry);
-  return insertRow(db, 'work_log', { id: newGuid(), req_code: key.reqCode, code: key.code, actor, source, started_at: at, last_activity_at: at, note, session_id: sessionId, who });
+  return insertRow(db, 'work_log', { id: newGuid(), item_id: entry.id ?? null, req_code: key.reqCode, code: key.code, actor, source, started_at: at, last_activity_at: at, note, session_id: sessionId, who });
 }
 
 /** Ends every work session of an entry that has not ended; a session that began after `at` ends when it began. Returns how many sessions were ended. */
@@ -173,8 +174,53 @@ export const isClaimed = (db, entry) => openSessions(db, entry).length > 0;
 
 /** The estimate of an entry in hours: its own when it has one, else the sum of the estimates of its children. */
 export function estimateOf(db, entry) {
-  if (entry.estimate_hours !== null) return entry.estimate_hours;
+  // The estimate of an entry is the sum of its estimate of the agent hours and of the human hours; an entry that states neither — as one written before the two estimates existed — takes the estimate it states, or the sum of what lies under it.
+  if (entry.estimate_agent_hours !== null || entry.estimate_human_hours !== null) return (entry.estimate_agent_hours ?? 0) + (entry.estimate_human_hours ?? 0);
+  if (entry.estimate_hours !== null && entry.estimate_hours !== undefined) return entry.estimate_hours;
   return childrenOf(db, entry).reduce((sum, child) => sum + estimateOf(db, child), 0);
+}
+
+/** How long a task counts as active after its last activity, and how long without activity makes an open work session look stalled. */
+export const ACTIVE_WINDOW_MS = 15 * 60 * 1000;
+export const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * Notes that a command touched an entry — the claim, a tick, a
+ * verification, an estimate, a planned period, a work session: the open
+ * work sessions of the entry state the time as their last activity, in one
+ * write. Commands that only arrange — a review, a dependency, a registered
+ * file — do not touch an entry, so that a confirmation recorded for a person
+ * does not make it look active.
+ */
+export function touchActivity(db, entry, { at = clock() } = {}) {
+  const key = keyOf(entry);
+  db.prepare('UPDATE work_log SET last_activity_at = ? WHERE req_code = ? AND code = ? AND ended_at IS NULL AND (last_activity_at IS NULL OR last_activity_at < ?)').run(at, key.reqCode, key.code, at);
+}
+
+/**
+ * The activity of an entry as the board shows it (Plan decision 64 ①): one
+ * of `idle`, `active`, `working` and `stale`, with the time of the last
+ * activity, the time the open work session began and who works in it.
+ * `idle` — the entry has no open work session: the page shows it by its
+ * status alone. `active` — an agent session of the board is executing the
+ * entry, or a command touched it within the last fifteen minutes: a moving
+ * icon with the stage and the time used. `working` — the work session is
+ * open and nothing happened for a while, less than two hours: a still mark
+ * with the time used and who works. `stale` — the work session is open and
+ * nothing happened for two hours or more: a still warning with the time of
+ * the last activity. `running` tells whether a session of the board is
+ * executing the entry now; the sessions table states it.
+ */
+export function activityOf(db, entry, { at = clock(), running = false } = {}) {
+  const key = keyOf(entry);
+  const open = openSessions(db, entry).sort((one, other) => (one.started_at < other.started_at ? -1 : 1));
+  if (open.length === 0) return { activity: 'idle', lastActivityAt: null, startedAt: null, actor: null, running: false };
+  const startedAt = open[0].started_at;
+  const lastActivityAt = open.map((session) => session.last_activity_at ?? session.started_at).sort().at(-1);
+  const idleMs = Date.parse(at) - Date.parse(lastActivityAt);
+  const actor = open.find((session) => session.actor !== null)?.actor ?? open[0].actor;
+  const activity = running || idleMs <= ACTIVE_WINDOW_MS ? 'active' : idleMs >= STALE_AFTER_MS ? 'stale' : 'working';
+  return { activity, lastActivityAt, startedAt, actor, running };
 }
 
 /** The milliseconds worked on an entry and on the entries under it. */
@@ -228,6 +274,8 @@ export function writeFrontmatter(workspace, entry, changes) {
   const file = documentPathOf(workspace, entry);
   if (!existsSync(file)) throw new CommandError(`the document at ${entry.path} is missing; run \`asdm-backlogs sync\` first`);
   const text = readFileSync(file, 'utf8');
+  // A document without a frontmatter is not one a status can be written into: `check` reports it, and the frontmatter is added by hand first.
+  if (parseDocument(text).data === null) throw new CommandError(`${entry.code}: the document ${entry.path} has no frontmatter, so no status can be written into it; add the frontmatter the data dictionary asks for first`);
   let written;
   try {
     written = updateDocument(text, typeof changes === 'function' ? (data) => { const next = changes(data); return next === undefined ? data : next; } : changes);
@@ -236,6 +284,25 @@ export function writeFrontmatter(workspace, entry, changes) {
   }
   if (written === text) return false;
   writeFileSync(file, written);
+  return true;
+}
+
+/**
+ * Records that a change to the plan content of the document of `entry` — a
+ * dependency a person confirmed on the board — is confirmed: the fingerprint
+ * of the plan content is written as the document is now, as `review passed`
+ * writes it, when the document states the confirmation of a person. A
+ * document that records the fingerprint already, or that nobody confirmed,
+ * is left as it is. Returns whether the document was written.
+ */
+export function confirmPlanChange(workspace, entry) {
+  const file = documentPathOf(workspace, entry);
+  const text = readFileSync(file, 'utf8');
+  const { data } = parseDocument(text);
+  if (data === null || data.review !== 'confirmed' || data.reviewed_by !== 'user') return false;
+  const revision = planRevisionOf(text);
+  if (data.reviewed_revision === revision) return false;
+  writeFileSync(file, updateDocument(text, { reviewed_revision: revision }));
   return true;
 }
 

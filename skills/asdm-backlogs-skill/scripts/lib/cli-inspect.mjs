@@ -4,7 +4,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ISSUE_LINES } from './cli-sync.mjs';
-import { scanSuite } from './docs.mjs';
+import { STATUSES, scanSuite, statusFromWords } from './docs.mjs';
+import { CommandError } from './options.mjs';
 import { fieldsOutOfOrder, validateFrontmatter } from './dictionary.mjs';
 import { parseDocument } from './frontmatter.mjs';
 import { expectedFiles } from './files.mjs';
@@ -100,7 +101,8 @@ export function titlesOf(paths, root) {
   const titles = new Map();
   for (const suite of suitesOf(paths, root).values()) {
     const titled = (entry) => {
-      if (entry.path) titles.set(`${storePath(root, entry.path)}|${entry.code}`, entry.data?.title ?? entry.title ?? null);
+      // A step that states no title of its own — the verification step of a Hotfix entry — is named by its description.
+      if (entry.path) titles.set(`${storePath(root, entry.path)}|${entry.code}`, entry.data?.title ?? entry.title ?? entry.description ?? null);
     };
     titled({ ...suite, data: suite.data, title: suite.title });
     for (const feature of suite.features) {
@@ -250,30 +252,54 @@ export function check({ args = [], cwd, stdout }) {
   }
 }
 
-/** `list [--req REQnnn] [--status <status>]`: lists the entries of the index by level — a requirement, its features with their tasks and steps, and its Hotfix entries with their verification steps — with their title and status; the last line states the counts. */
+/** `list [--req REQnnn] [--status <status>]`: lists the entries of the index by level — a requirement, its features with their tasks and steps, and its Hotfix entries with their verification steps — with their title and status; a number kept for a requirement that is to come stands where its requirement will; the last line states the counts. */
 export function list({ args = [], cwd, stdout }) {
   const { options } = parse(args, { count: 0, values: ['req', 'status'], command: 'list' });
   const workspace = openWorkspace({ cwd, readOnly: true });
   const { db, lang, paths, root } = workspace;
   try {
+    // The filter by status takes a status or its word in the working language.
+    const wanted = options.status === undefined ? undefined : statusFromWords(options.status) ?? (STATUSES.includes(options.status) ? options.status : undefined);
+    if (options.status !== undefined && wanted === undefined) throw new CommandError(`${{ 'zh-CN': '状态可以是 todo、doing、done、blocked、cancelled，或工作语言里的说法', 'en-US': 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language' }[lang] ?? ''}: ${options.status}`, 2);
     const words = { 'zh-CN': { req: '需求', ft: '特性', task: '任务', step: '步骤', hotfix: 'Hotfix' }, 'en-US': { req: 'requirements', ft: 'features', task: 'tasks', step: 'steps', hotfix: 'Hotfix entries' } }[lang] ?? {};
     const statuses = { 'zh-CN': { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' }, 'en-US': { todo: 'Not started', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' } }[lang] ?? {};
     const symbols = { todo: '⬜', doing: '🔶', done: '✅', blocked: '⛔', cancelled: '⊘' };
+    // The verification steps of a Hotfix entry stand directly below it; the steps of a task below the task.
     const depth = { req: 0, ft: 1, hotfix: 1, task: 2, step: 3 };
+    const kinds = new Map(db.prepare('SELECT id, kind FROM item').all().map((row) => [row.id, row.kind]));
+    const depthOf = (item) => (item.kind === 'step' && kinds.get(item.parent_id) === 'hotfix' ? 2 : depth[item.kind] ?? 0);
     const titles = titlesOf(paths, root);
-    const items = db.prepare('SELECT * FROM item ORDER BY rowid').all().filter((item) => item.req_code !== null && !String(item.path).startsWith('reserved:') && (options.req === undefined || item.req_code === options.req) && (options.status === undefined || item.status === options.status));
+    const rows = db.prepare('SELECT * FROM item ORDER BY rowid').all();
+    if (options.req !== undefined && !rows.some((row) => row.req_code === options.req)) throw new CommandError(`${options.req} is not registered in the tracking store; run \`asdm-backlogs sync\` first`, 1);
+    const inScope = (item) => item.req_code !== null && (options.req === undefined || item.req_code === options.req);
+    const matches = (item) => wanted === undefined || item.status === wanted;
+    const items = rows.filter((item) => inScope(item) && matches(item));
+    // A number kept for a requirement that is to come is history, not an entry of the index; it is listed where its requirement will stand, as not started.
+    const reserved = db.prepare('SELECT req_code, slug FROM reservation ORDER BY req_code').all().filter((row) => db.prepare("SELECT 1 FROM item WHERE kind = 'req' AND code = ?").get(row.req_code) === undefined && (options.req === undefined || options.req === row.req_code) && (wanted === undefined || wanted === 'todo'));
     const counts = {};
     const planOf = new Map(db.prepare('SELECT backlog_item.req_code, backlog.name FROM backlog_item JOIN backlog ON backlog.id = backlog_item.backlog_id WHERE backlog_item.removed_at IS NULL').all().map((row) => [row.req_code, row.name]));
-    for (const item of items) {
+    const entry = (item) => {
       const title = titles.get(`${item.path}|${item.code}`) ?? (lang === 'en-US' ? '(no document)' : '（文档缺失）');
-      // A requirement that has not started shows the second symbol for todo, and the plan it is in.
-      const symbol = item.kind === 'req' && item.status === 'todo' ? '⏳' : symbols[item.status] ?? '';
+      // A requirement or a feature that has not started shows the second symbol for todo, and a requirement the plan it is in.
+      const symbol = (item.kind === 'req' || item.kind === 'ft') && item.status === 'todo' ? '⏳' : symbols[item.status] ?? '';
       const plan = item.kind === 'req' && planOf.has(item.code) ? (lang === 'en-US' ? `  (${planOf.get(item.code)})` : `  （${planOf.get(item.code)}）`) : '';
-      stdout.write(`${'  '.repeat(depth[item.kind] ?? 0)}${item.code}  ${title}  ${symbol} ${statuses[item.status] ?? item.status}${plan}\n`);
+      stdout.write(`${'  '.repeat(depthOf(item))}${item.code}  ${title}  ${symbol} ${statuses[item.status] ?? item.status}${plan}\n`);
       counts[item.kind] = (counts[item.kind] ?? 0) + 1;
+    };
+    // Every requirement whose entries are in scope stands at the top whether or not the filter by status keeps it, so that its entries stay below it; the requirements and the numbers kept for ones to come are listed by their code, each followed by the entries below it.
+    const kept = (row) => () => {
+      stdout.write(`${row.req_code}  ${lang === 'en-US' ? `(reserved for ${row.slug})` : `（预留给 ${row.slug}）`}  ⏳ ${statuses.todo}\n`);
+      counts.req = (counts.req ?? 0) + 1;
+    };
+    const byCode = (one, other) => (one.code < other.code ? -1 : one.code > other.code ? 1 : 0);
+    const top = [...[...new Set(rows.filter(inScope).map((item) => item.req_code))].map((code) => ({ code, write: () => { const item = rows.find((row) => row.kind === 'req' && row.code === code); if (item !== undefined && matches(item)) entry(item); } })), ...reserved.map((row) => ({ code: row.req_code, write: kept(row) }))].sort(byCode);
+    for (const row of top) {
+      row.write();
+      for (const item of items.filter((item) => item.kind !== 'req' && item.req_code === row.code)) entry(item);
     }
-    const total = lang === 'en-US' ? `${items.length} entries` : `共 ${items.length} 个条目`;
-    stdout.write(`${total}${lang === 'en-US' ? ': ' : '：'}${Object.entries(counts).map(([kind, count]) => `${words[kind] ?? kind} ${count}`).join(lang === 'en-US' ? ', ' : '、')}${lang === 'en-US' ? '' : '。'}\n`);
+    const total = items.length + reserved.length;
+    const counted = (kind) => (lang === 'en-US' ? `${counts[kind] ?? 0} ${words[kind]}` : `${words[kind]} ${counts[kind] ?? 0}`);
+    stdout.write(`${lang === 'en-US' ? `${total} entries` : `共 ${total} 个条目`}${lang === 'en-US' ? ': ' : '：'}${Object.keys(words).map(counted).join(lang === 'en-US' ? ', ' : '、')}${lang === 'en-US' ? '.' : '。'}\n`);
     return 0;
   } finally {
     workspace.close();

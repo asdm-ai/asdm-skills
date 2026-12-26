@@ -5,12 +5,13 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
-import { changeRow, openDatabase } from '../scripts/lib/schema.mjs';
 import { startBoard } from '../scripts/lib/board/server.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
-import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { parseDocument, updateDocument } from '../scripts/lib/frontmatter.mjs';
+import { planRevisionOf } from '../scripts/lib/revision.mjs';
+import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE, writeHotfixRecord } from './helpers.mjs';
 
-// A Hotfix record whose entry is being fixed and states two verification steps, the first of them done.
+// A Hotfix record as the earlier layout wrote it: an entry that is being fixed and states two verification steps, the first of them done; `writeHotfixRecord` writes the entry as a document of the new layout.
 const RECORD = `# REQ001 Hotfix 记录
 
 ## 当前条目
@@ -37,7 +38,7 @@ const RECORD = `# REQ001 Hotfix 记录
 特性 4 的看板。
 `;
 
-/** A workspace with a requirement and its Hotfix record, and the board on a free port; everything closes when the test ends. */
+/** A workspace with a requirement and the document of a Hotfix entry, and the board on a free port; everything closes when the test ends. */
 async function setup(t) {
   const made = makeWorkspace();
   let workspace;
@@ -49,11 +50,16 @@ async function setup(t) {
   });
   assert.equal((await call(made.root, ['init', '--lang', 'zh-CN'])).code, 0);
   assert.equal((await call(made.root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
-  const record = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Hotfix-demo.md');
-  writeFileSync(record, RECORD);
+  const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
+  // The Plan of the requirement states the confirmation of a person, with the fingerprint of its plan content: the gate of the execution lets the entries start (Plan decision 69).
+  const plan = join(suite, 'REQ001-Plan-demo.md');
+  const confirmed = updateDocument(readFileSync(plan, 'utf8'), { review: 'confirmed', reviewed_at: '2026-12-19', reviewed_by: 'user', decision: 'DECISION1' });
+  writeFileSync(plan, updateDocument(confirmed, { reviewed_revision: planRevisionOf(confirmed) }));
+  const entry = writeHotfixRecord(join(suite, 'REQ001-Hotfix-demo.md'), RECORD);
   workspace = openWorkspace({ cwd: made.root });
   board = await startBoard(workspace, { port: 0, openDocument: async () => true, agentCheck: AGENT_OF_TESTS });
-  return { root: made.root, record, board, workspace, read: () => readFileSync(record, 'utf8') };
+  const read = () => readFileSync(entry, 'utf8');
+  return { root: made.root, suite, entry, board, workspace, read, status: () => parseDocument(read()).data.status };
 }
 
 function callApi(board, path, body) {
@@ -77,54 +83,55 @@ test('看板 Hotfix：the tree states the Hotfix entries of a requirement with t
   assert.equal(tree.status, 200);
   const [entry] = tree.json.requirements[0].hotfixes;
   assert.match(entry.id, /^[0-9a-f-]{36}$/);
-  // What the tracking holds about the entry is stated apart from what the entry is.
-  const { id, steps, estimate, worked, usage, startedAt, doneAt, reviewedAt, planned, waiting, ready, workStartedAt, work, files, fileCount, ...head } = entry;
-  assert.deepEqual(head, { code: 'HOTFIX1', status: 'doing', symbol: '🔶', word: '修复中', title: '看板的列太窄', path: '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md', line: RECORD.split('\n').findIndex((line) => line.startsWith('## HOTFIX1')) + 1 });
+  // What the frontmatter and the tracking hold about the entry is stated apart from what the entry is.
+  const { id, steps, estimate, worked, usage, startedAt, doneAt, reviewedAt, reviewedBy, decision, changed, owner, assignee, activity, hours, planned, waiting, ready, workStartedAt, work, files, fileCount, ...head } = entry;
+  assert.deepEqual(head, { code: 'HOTFIX1', status: 'doing', symbol: '🔶', word: '修复中', title: '看板的列太窄', path: '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', line: null, review: 'confirmed' });
+  // The entry relates to the feature FT01 its document names — which no document states here — and nothing more is known of who owns it.
+  assert.deepEqual([reviewedAt, reviewedBy, decision, changed, owner, assignee, activity, files.map((file) => file.path), fileCount], ['2026-12-19T10:00:00.000Z', 'user', 'DECISION1', false, 'Lei Xu', null, { activity: 'idle', lastActivityAt: null, startedAt: null, actor: null, running: false }, ['.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md'], 1]);
+  // A verification step is named by its description; it is opened in the document of its entry.
   assert.deepEqual(
-    steps.map((step) => [step.code, step.status, step.symbol, step.word, step.title, step.line]),
+    steps.map((step) => [step.code, step.status, step.symbol, step.word, step.title, step.path, step.line]),
     [
-      ['HOTFIX1.1', 'done', '✅', '已完成', '样式', RECORD.split('\n').findIndex((line) => line.includes('**HOTFIX1.1**')) + 1],
-      ['HOTFIX1.2', 'todo', '⬜', '待开始', '计划视图', RECORD.split('\n').findIndex((line) => line.includes('**HOTFIX1.2**')) + 1],
+      ['HOTFIX1.1', 'done', '✅', '已完成', '样式文件里有列宽。', '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', null],
+      ['HOTFIX1.2', 'todo', '⬜', '待开始', '打开看板 → 每一列不窄于 260 像素。', '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', null],
     ],
   );
   // The entries are registered by the run of sync that precedes the read.
   assert.equal((await callApi(board, '/api/backlogs')).status, 200);
 });
 
-test('看板 Hotfix：the status of an entry and the checkbox of a verification step are written into the Hotfix record', { skip: NEEDS_SQLITE }, async (t) => {
-  const { board, read, root } = await setup(t);
-  // A verification step is ticked.
-  assert.equal((await setStatus(board, 'HOTFIX1.2', 'done')).status, 200);
-  assert.equal(read(), RECORD.replace('- [ ] **HOTFIX1.2**', '- [x] **HOTFIX1.2**'));
-  // The entry is landed: the words at the end of its line of dates change, and nothing else.
+test('看板 Hotfix：the status of an entry is written into the frontmatter of its document and the checkbox of a verification step into its body', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, read, status, root } = await setup(t);
+  const before = read();
+  // A verification step is ticked; nothing else in the document changes.
+  const ticked = await setStatus(board, 'HOTFIX1.2', 'done');
+  assert.equal(ticked.status, 200, JSON.stringify(ticked.json));
+  assert.equal(read(), before.replace('- [ ] **HOTFIX1.2**', '- [x] **HOTFIX1.2**'));
+  // The entry is landed: the status in the frontmatter changes, and nothing else.
   const landed = await setStatus(board, 'HOTFIX1', 'done');
   assert.equal(landed.status, 200, JSON.stringify(landed.json));
   assert.equal(landed.json.changed, true);
-  assert.equal(read(), RECORD.replace('- [ ] **HOTFIX1.2**', '- [x] **HOTFIX1.2**').replace('**状态**：🔶 修复中', '**状态**：✅ 已落位'));
+  assert.equal(read(), updateDocument(before, { status: 'done' }).replace('- [ ] **HOTFIX1.2**', '- [x] **HOTFIX1.2**'));
+  assert.equal(status(), 'done');
   assert.equal((await callApi(board, '/api/tree')).json.requirements[0].hotfixes[0].word, '已落位');
   // The Plan states the entry as landed.
-  assert.match(readFileSync(join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), 'utf8'), /\| \*\*\[HOTFIX1\]\(\.\/REQ001-Hotfix-demo\.md\)\*\* \| \*\*看板的列太窄\*\* \| ✅ 已落位 \|/);
+  assert.match(readFileSync(join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), 'utf8'), /\| Hotfix \| HOTFIX1 \| \[看板的列太窄\]\(hotfix\/HOTFIX1-narrow-columns\.md\) \| ✅ 已落位 \|/);
   // A verification step takes todo or done only; an entry that is not there is reported.
   assert.equal((await setStatus(board, 'HOTFIX1.2', 'doing')).status, 400);
   assert.equal((await setStatus(board, 'HOTFIX9', 'done')).status, 404);
   assert.equal((await setStatus(board, 'HOTFIX1', 'landed')).status, 400);
 });
 
-test('看板 Hotfix：a status that the record and the store disagree on is reported by the read that keeps the workspace in step, and a status asked of the board is written to both sides through the command layer', { skip: NEEDS_SQLITE }, async (t) => {
-  const { board, record, workspace } = await setup(t);
-  // A read registers the entry; then the store changes the status, and the record is edited as well.
+test('看板 Hotfix：a status changed by hand in the document is taken over by the read that keeps the workspace in step, and a status asked of the board is written into the document and the index through the command layer', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, entry, read, status, workspace } = await setup(t);
+  // A read registers the entry; then the document is changed by hand.
   assert.equal((await callApi(board, '/api/tree')).status, 200);
-  const id = workspace.db.prepare("SELECT id FROM item WHERE code = 'HOTFIX1'").get().id;
-  changeRow(workspace.db, 'item', id, { status: 'done' });
-  writeFileSync(record, RECORD.replace('**状态**：🔶 修复中', '**状态**：待排查'));
-  // The read that precedes every write of the board states the conflict of the two sides and decides nothing: the record and the store stay as they are.
+  writeFileSync(entry, updateDocument(read(), { status: 'todo' }));
+  // The read that precedes every write of the board takes the status of the document: there is one source, and no problem is reported.
   const tree = await callApi(board, '/api/tree');
-  assert.ok(tree.json.problems.some((line) => /HOTFIX1/.test(line) && /待开始/.test(line) && /已完成/.test(line)), JSON.stringify(tree.json.problems));
-  assert.ok(readFileSync(record, 'utf8').includes('**状态**：待排查'));
-  assert.equal(workspace.db.prepare("SELECT status FROM item WHERE code = 'HOTFIX1'").get().status, 'done');
-  // A status the person asks the board for is their decision: the command layer writes it into the record and the store, and the event records it.
+  assert.deepEqual([tree.json.requirements[0].hotfixes[0].status, tree.json.requirements[0].hotfixes[0].word, tree.json.problems], ['todo', '待排查', []]);
+  // A status the person asks the board for is their decision: the command layer writes it into the document and the index, and the event records it.
   const result = await setStatus(board, 'HOTFIX1', 'doing');
   assert.equal(result.status, 200, result.text);
-  assert.deepEqual([result.json.changed, result.json.verification.checks.store.ok, readFileSync(record, 'utf8').includes('**状态**：🔶 修复中'), workspace.db.prepare("SELECT status FROM item WHERE code = 'HOTFIX1'").get().status], [true, true, true, 'doing']);
-  assert.deepEqual((await callApi(board, '/api/tree')).json.problems, []);
+  assert.deepEqual([result.json.changed, result.json.verification.checks.store.ok, status(), workspace.db.prepare("SELECT status FROM item WHERE code = 'HOTFIX1'").get().status, workspace.db.prepare("SELECT to_status FROM event WHERE code = 'HOTFIX1' AND kind = 'status' ORDER BY at DESC, rowid DESC").get().to_status], [true, true, 'doing', 'doing', 'doing']);
 });

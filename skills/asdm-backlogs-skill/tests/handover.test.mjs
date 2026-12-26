@@ -8,7 +8,7 @@ import test from 'node:test';
 import { startBoard } from '../scripts/lib/board/server.mjs';
 import { handoverOf } from '../scripts/lib/handover.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
-import { AGENT_OF_TESTS, call, FEATURE_DOC, HOTFIX_RECORD, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { AGENT_OF_TESTS, call, LEGACY_FEATURE, LEGACY_HOTFIX, makeWorkspace, NEEDS_SQLITE, writeHotfixRecord, writeFeatureDoc } from './helpers.mjs';
 
 const ENTRY = { code: 'TASK1.1', title: '建页', path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md' };
 
@@ -56,17 +56,17 @@ test('交接指令：GET /api/handover gives the handover of an entry in the wor
   assert.equal((await call(made.root, ['init', '--lang', 'zh-CN'])).code, 0);
   assert.equal((await call(made.root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
   const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
-  writeFileSync(join(suite, 'REQ001-FT01-login.md'), FEATURE_DOC);
-  writeFileSync(join(suite, 'REQ001-Hotfix-demo.md'), HOTFIX_RECORD);
+  writeFeatureDoc(join(suite, 'REQ001-FT01-login.md'), LEGACY_FEATURE);
+  writeHotfixRecord(join(suite, 'REQ001-Hotfix-demo.md'), LEGACY_HOTFIX);
   workspace = openWorkspace({ cwd: made.root });
   board = await startBoard(workspace, { port: 0, openDocument: async () => true, agentCheck: AGENT_OF_TESTS });
   const read = (query) => fetch(`http://127.0.0.1:${board.port}/api/handover${query}`).then(async (response) => ({ status: response.status, json: await response.json() }));
   const result = await read('?code=TASK1.1');
   assert.equal(result.status, 200, JSON.stringify(result.json));
-  assert.deepEqual([result.json.code, result.json.title, result.json.path, result.json.text === handoverOf('zh-CN', { code: 'TASK1.1', title: '建页', path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md' })], ['TASK1.1', '建页', '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', true]);
+  assert.deepEqual([result.json.code, result.json.title, result.json.path, result.json.text === handoverOf('zh-CN', { code: 'TASK1.1', title: '建页', path: '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md', overview: '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md' })], ['TASK1.1', '建页', '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md', true]);
   // A Hotfix entry lies in the Hotfix record; a step is handed over by the task above it by the page, and can be asked for all the same.
   const hotfix = await read('?code=HOTFIX1');
-  assert.deepEqual([hotfix.status, hotfix.json.title, hotfix.json.path], [200, '看板的列太窄', '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md']);
+  assert.deepEqual([hotfix.status, hotfix.json.title, hotfix.json.path], [200, '看板的列太窄', '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md']);
   assert.equal((await read('?code=TASK9.9')).status, 404);
   assert.equal((await read('?code=REQ001')).status, 400);
   assert.equal((await read('')).status, 400);

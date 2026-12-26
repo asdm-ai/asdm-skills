@@ -267,7 +267,7 @@ test('问题：the frontmatter that names another kind or another code than the 
   assert.equal(suite.features[0].code, 'FT01');
 });
 
-test('问题：the documents that the layout from before feature 4G put at the top of the suite are reported, not read', (t) => {
+test('问题：the documents that the earlier layout put at the top of the suite are reported, not read', (t) => {
   const made = copy(t);
   made.edit('REQ001-FT01-login.md', () => '# REQ001 特性 1：登录\n');
   made.edit('REQ001-Hotfix-demo.md', () => '# REQ001 Hotfix 记录\n');

@@ -7,17 +7,20 @@ import { createServer } from 'node:http';
 import { extname, isAbsolute, join, sep } from 'node:path';
 import { assignRequirement, backlogOf, checkedName, createPlanOn, listBacklogs, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
-import { suitesOf, titlesOf } from '../cli-inspect.mjs';
-import { childItem, hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
-import { compareItems, kindOfCode, parentCode } from '../codes.mjs';
-import { findSuiteEntry, scanLegacySuite } from '../docs.mjs';
+import { titlesOf } from '../cli-inspect.mjs';
+import { hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
+import { compareCodes, compareItems, kindOfCode, parentCode } from '../codes.mjs';
+import { parseSteps } from '../docs.mjs';
+import { parseDocument } from '../frontmatter.mjs';
+import { activityOf, documentPathOf, frontmatterOf, hoursTotalOf } from '../tracking.mjs';
+import { drift } from '../revision.mjs';
 import { handoverOf } from '../handover.mjs';
 import { ensureDataIgnored } from '../manifest.mjs';
 import { CommandError, parseOptions, usage } from '../options.mjs';
 import { storePath } from '../paths.mjs';
 import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
 import { STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
-import { estimateOf, HOUR_MS, openSessions, plannedOf, resolveEntry, workedTotalMs } from '../tracking.mjs';
+import { citesDecision, estimateOf, HOUR_MS, openSessions, plannedOf, resolveEntry, workedTotalMs } from '../tracking.mjs';
 import { isReady, waitingFor, WORK_KINDS } from '../ready.mjs';
 import { filesOf, isLfsPointer, typeOfFile } from '../files.mjs';
 import { readyEntries } from '../ready.mjs';
@@ -196,15 +199,41 @@ function send(res, status, data, headers) {
 const sendJson = (res, status, value) => send(res, status, JSON.stringify(value), { 'content-type': 'application/json; charset=utf-8' });
 
 /** What happened to an entry last: the kind of the event, the statuses before and after, when, who brought it about, where it came from and the session it belongs to; `null` when nothing was recorded. */
-function lastEventOf(db, itemId) {
-  const event = db.prepare('SELECT kind, from_status, to_status, at, actor, source, session_id FROM event WHERE item_id = ? ORDER BY at DESC, rowid DESC LIMIT 1').get(itemId);
+/** The entry a code names in a requirement, as the index holds it. */
+function childOf(db, reqCode, code) {
+  return db.prepare('SELECT * FROM item WHERE req_code = ? AND code = ?').get(reqCode, code);
+}
+
+/** The Plan of a requirement: its path as the store writes it, or `null` when its directory holds none. */
+function planPathOf(root, requirement) {
+  let names;
+  try {
+    names = readdirSync(join(root, requirement.path));
+  } catch {
+    return null;
+  }
+  const found = names.find((name) => new RegExp(`^${requirement.code}-Plan-[a-z0-9-]+\\.md$`).test(name));
+  return found === undefined ? null : `${requirement.path}/${found}`;
+}
+
+/** The documents of an entry as the page and the handover name them: the document of the entry itself, and for a task the overview of its feature, which is read first. */
+function documentsOf(db, root, item) {
+  const own = item.kind === 'req' ? planPathOf(root, item) : item.path;
+  const holder = item.kind === 'task' ? item : item.kind === 'step' ? getRow(db, 'item', item.parent_id) : null;
+  const overview = holder !== null ? getRow(db, 'item', holder.parent_id)?.path ?? null : null;
+  return { own, overview };
+}
+
+function lastEventOf(db, item) {
+  const event = db.prepare('SELECT kind, from_status, to_status, at, actor, source, session_id FROM event WHERE req_code = ? AND code = ? ORDER BY at DESC, rowid DESC LIMIT 1').get(item.req_code ?? item.code, item.code);
   return event === undefined ? null : { kind: event.kind, fromStatus: event.from_status, toStatus: event.to_status, at: event.at, actor: event.actor, source: event.source, sessionId: event.session_id };
 }
 
 /** A work session that is open as the interface states it: when it began and how long it has been open, whether it is open for too long, who works, where the session came from, the session of the board or of an agent it belongs to, and what happened to the entry last. */
 function workView(db, session, at = Date.now()) {
   const ms = at - new Date(session.started_at).getTime();
-  return { startedAt: session.started_at, hours: ms / HOUR_MS, overdue: ms > OPEN_SESSION_LIMIT_MS, actor: session.actor, source: session.source, sessionId: session.session_id, lastEvent: lastEventOf(db, session.item_id) };
+  // The history names the entry by its codes; the identifier in the index is only what callers still read.
+  return { startedAt: session.started_at, hours: ms / HOUR_MS, overdue: ms > OPEN_SESSION_LIMIT_MS, actor: session.actor, source: session.source, sessionId: session.session_id, lastActivityAt: session.last_activity_at ?? null, lastEvent: lastEventOf(db, { req_code: session.req_code, code: session.code }) };
 }
 
 /** The day of a time in the timezone of this machine, written `YYYY-MM-DD`. */
@@ -219,21 +248,37 @@ function tree(ctx) {
   const { db, root, paths, lang } = ctx.workspace;
   const report = syncWorkspace(ctx.workspace);
   const titles = titlesOf(paths, root);
-  // Where every entry stands in its document — the line of its heading or of its checkbox, the first line for a feature document or a Plan — and the Plan of every requirement, so that the page can open a document at an entry.
-  const lines = new Map();
   const plans = new Map();
-  const place = (entry, line) => lines.set(`${storePath(root, entry.path)}|${entry.code}`, line);
-  const visit = (entry, line) => {
-    place(entry, line);
-    for (const task of entry.tasks ?? []) visit(task, task.line);
-    // The verification steps of a Hotfix entry belong to it directly.
-    for (const step of entry.steps ?? []) place(step, step.line);
-  };
-  for (const suite of suitesOf(paths, root, [])) {
-    if (suite.files.plan !== null) plans.set(suite.code, storePath(root, join(suite.path, suite.files.plan)));
-    for (const feature of suite.features) visit(feature, 1);
-    for (const entry of suite.hotfix?.entries ?? []) visit(entry, entry.line);
+  for (const requirement of db.prepare("SELECT * FROM item WHERE kind = 'req'").all()) {
+    const plan = planPathOf(root, requirement);
+    if (plan !== null) plans.set(requirement.code, plan);
   }
+  // Whether a session of the board is executing an entry now, by the identifier of the entry in the index.
+  const executing = new Set(db.prepare("SELECT item_id FROM session WHERE status = 'running' AND stage = 'executing'").all().map((row) => row.item_id));
+  // The records of the steps of a task or of a Hotfix entry, read once from its document: the time, the operator, the conclusion and the text of each.
+  const recordsMemo = new Map();
+  const recordsOf = (holder, step) => {
+    if (!recordsMemo.has(holder.id)) {
+      try {
+        const text = readFileSync(join(root, holder.path), 'utf8');
+        const document = parseDocument(text);
+        const firstLine = text.slice(0, text.length - document.body.length).split(/\r\n|\n|\r/).length - 1;
+        recordsMemo.set(holder.id, new Map(parseSteps(document.body, { owner: holder.code, path: holder.path, firstLine }).steps.map((found) => [found.code, found.records])));
+      } catch {
+        recordsMemo.set(holder.id, new Map());
+      }
+    }
+    return recordsMemo.get(holder.id).get(step.code) ?? [];
+  };
+  const workspace = ctx.workspace;
+  const propertiesOf = (item) => {
+    try {
+      return frontmatterOf(workspace, item);
+    } catch {
+      return null;
+    }
+  };
+  const changedOf = (item, data) => (data !== null && data.review === 'confirmed' && data.reviewed_by === 'user' ? drift(documentPathOf(workspace, item)) !== null : false);
   const children = new Map();
   for (const item of listRows(db, 'item')) {
     if (item.deleted_at !== null) continue;
@@ -266,7 +311,6 @@ function tree(ctx) {
       usage: usageOf(item),
       startedAt: item.started_at,
       doneAt: item.done_at,
-      reviewedAt: item.reviewed_at,
       planned: { start: planned.start, end: planned.end, from: planned.from },
       waiting: waiting.map((other) => other.code),
       ready: WORK_KINDS.includes(item.kind) ? isReady(db, item) : false,
@@ -278,19 +322,32 @@ function tree(ctx) {
       fileCount: filesView(item).length,
     };
   };
-  const view = (item) => ({
-    id: item.id,
-    code: item.code,
-    status: item.status,
-    symbol: symbolOf(item.status, { todoSymbol: item.kind === 'req' || item.kind === 'ft' ? TODO_SYMBOL : '⬜' }),
-    // A Hotfix entry states its status with its own words.
-    word: wordsOf(item.status, lang, { kind: item.kind }),
-    title: titles.get(`${item.path}|${item.code}`) ?? null,
-    path: item.path,
-    // The line of the document the entry stands at, for opening the document there.
-    line: lines.get(`${item.path}|${item.code}`) ?? 1,
-    ...tracking(item),
-  });
+  const view = (item) => {
+    const data = propertiesOf(item);
+    return {
+      id: item.id,
+      code: item.code,
+      status: item.status,
+      symbol: symbolOf(item.status, { todoSymbol: item.kind === 'req' || item.kind === 'ft' ? TODO_SYMBOL : '⬜' }),
+      // A Hotfix entry states its status with its own words.
+      word: wordsOf(item.status, lang, { kind: item.kind }),
+      title: titles.get(`${item.path}|${item.code}`) ?? null,
+      path: item.path,
+      // The document is opened at the entry itself: no line is needed.
+      line: null,
+      // The review as the frontmatter states it — whether it passed, who passed it, when, on what decision, and whether the document changed after the review passed (Plan decision 69) —, who owns the entry and who executes it (Plan decision 70), the two kinds of hours, and the activity as the index and the work sessions state it.
+      review: data?.review ?? null,
+      reviewedAt: data?.reviewed_at ?? null,
+      reviewedBy: data?.reviewed_by ?? null,
+      decision: data?.decision ?? null,
+      changed: changedOf(item, data),
+      owner: data?.owner ?? null,
+      assignee: data?.assignee ?? null,
+      activity: activityOf(db, item, { running: executing.has(item.id) }),
+      hours: hoursTotalOf(db, item),
+      ...tracking(item),
+    };
+  };
   const count = (entries, status) => entries.filter((entry) => entry.status === status).length;
   const requirements = kids(null)
     .filter((item) => item.kind === 'req')
@@ -302,7 +359,7 @@ function tree(ctx) {
         .map((feature) => {
           const tasks = kids(feature.id)
             .filter((child) => child.kind === 'task')
-            .map((task) => ({ ...view(task), steps: kids(task.id).filter((child) => child.kind === 'step').map(view) }));
+            .map((task) => ({ ...view(task), steps: kids(task.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(task, step) })) }));
           return { ...view(feature), tasks };
         });
       const tasks = features.flatMap((feature) => feature.tasks);
@@ -320,7 +377,7 @@ function tree(ctx) {
         // The Hotfix entries of the requirement with their verification steps.
         hotfixes: kids(item.id)
           .filter((child) => child.kind === 'hotfix')
-          .map((entry) => ({ ...view(entry), steps: kids(entry.id).filter((child) => child.kind === 'step').map(view) })),
+          .map((entry) => ({ ...view(entry), steps: kids(entry.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(entry, step) })) })),
       };
     });
   // The usage of the whole workspace counts what was attributed to no requirement as well.
@@ -335,7 +392,7 @@ function nextOf(workspace) {
     next: readyEntries(db, { plans, titles: titlesOf(paths, root) }).map((entry) => ({ code: entry.code, title: entry.title, plan: entry.plan?.name ?? null, estimate: entry.estimate, depends: entry.depends.map((other) => other.code) })),
     // A session that is open, with the time it began, the hours since then, who works, where it came from, the session it belongs to and what happened to the entry last; a session open for more than a day is pointed out.
     work: db
-      .prepare('SELECT work_log.*, item.code FROM work_log JOIN item ON item.id = work_log.item_id WHERE work_log.ended_at IS NULL AND item.deleted_at IS NULL ORDER BY work_log.started_at')
+      .prepare("SELECT work_log.*, item.code, item.req_code FROM work_log JOIN item ON item.req_code = work_log.req_code AND item.code = work_log.code WHERE work_log.ended_at IS NULL ORDER BY work_log.started_at")
       .all()
       .map((session) => ({ code: session.code, ...workView(db, session) })),
   };
@@ -450,7 +507,12 @@ function triggerAction(ctx, body) {
 function wayOut(way) {
   return (ctx, body) => {
     const id = textOf(body, 'id');
-    if (way === 'force') return { session: ctx.sessions.force(id, { reason: textOf(body, 'reason') }) };
+    // A rule is carried through only with a reason that cites a decision (Plan decision 69); one that does not is a request that is not well formed.
+    if (way === 'force') {
+      const reason = textOf(body, 'reason');
+      if (!citesDecision(reason)) throw badRequest('the reason must cite a decision: DECISION<number>, or #<number> for one ruled before the documents were converted');
+      return { session: ctx.sessions.force(id, { reason }) };
+    }
     if (way === 'drop') return { session: ctx.sessions.drop(id) };
     return ctx.sessions.completeUpstream(id, { batch: body.batch === undefined || body.batch === null ? null : textOf(body, 'batch') });
   };
@@ -484,7 +546,8 @@ function outsideEntries(ctx) {
   const { db, root, paths } = ctx.workspace;
   const titles = titlesOfDocuments(paths, root);
   const sessions = db
-    .prepare("SELECT work_log.*, item.code, item.kind, item.path FROM work_log JOIN item ON item.id = work_log.item_id WHERE work_log.ended_at IS NULL AND work_log.source = 'cli' AND item.status = 'doing' AND item.deleted_at IS NULL ORDER BY work_log.started_at, work_log.rowid")
+    // Every work session that is open came from the command line; the entry it belongs to is in the index by its codes.
+    .prepare("SELECT work_log.*, item.code, item.req_code, item.kind, item.path, item.status FROM work_log JOIN item ON item.req_code = work_log.req_code AND item.code = work_log.code WHERE work_log.ended_at IS NULL AND work_log.source = 'cli' AND item.status = 'doing' AND item.deleted_at IS NULL ORDER BY work_log.started_at, work_log.rowid")
     .all();
   const groups = new Map();
   for (const session of sessions) {
@@ -517,8 +580,61 @@ function handover(ctx, url) {
   }
   if (item.kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
   const title = titlesOfDocuments(paths, root).get(`${item.path}|${item.code}`) ?? null;
-  // A step is claimed through the entry that holds it: a step itself is either todo or done.
-  return { code: item.code, title, path: item.path, text: handoverOf(lang, { code: item.code, title, path: item.path, claim: item.kind === 'step' ? parentCode(item.code) : item.code }) };
+  const { own, overview } = documentsOf(db, root, item);
+  // A step is claimed through the entry that holds it: a step itself is either todo or done. A task is handed over with the overview of its feature, which is read first.
+  const claim = kindOfCode(item.code) === 'step' ? parentCode(item.code) : item.code;
+  return { code: item.code, title, path: own, overview, text: handoverOf(lang, { code: item.code, title, path: own, overview, claim }) };
+}
+
+/**
+ * `GET /api/properties?code=<code>`: what the document of an entry states
+ * about it — its frontmatter — and what is worked out when it is read: the
+ * status, the review with who confirmed it and the decision it rests on,
+ * whether it was changed after its review passed, the estimates and the
+ * actual hours of the agent and of a person (the entry's own, and with the
+ * entries under it for a feature or a requirement), the entries it depends
+ * on, the planned period, the environment information, and how many entries
+ * under it are done out of how many.
+ */
+function properties(ctx, url) {
+  const { db, root, lang } = ctx.workspace;
+  const code = url.searchParams.get('code');
+  if (typeof code !== 'string' || code === '') throw badRequest('code names the entry');
+  syncWorkspace(ctx.workspace);
+  let item;
+  try {
+    item = resolveEntry(db, code, { req: url.searchParams.get('req') ?? undefined });
+  } catch (error) {
+    throw notFound(error.message);
+  }
+  const data = frontmatterOf(ctx.workspace, item);
+  const file = item.kind === 'req' ? planPathOf(root, item) : item.path;
+  const changed = data.review === 'confirmed' && data.reviewed_by === 'user' ? drift(documentPathOf(ctx.workspace, item)) !== null : false;
+  const kids = db.prepare('SELECT * FROM item WHERE parent_id = ?').all(item.id);
+  const reviewTexts = { 'zh-CN': { draft: '草稿', pending: '待评审', confirmed: '已确认' }, 'en-US': { draft: 'Draft', pending: 'Pending review', confirmed: 'Confirmed' } }[lang] ?? {};
+  return {
+    code: item.code,
+    kind: item.kind,
+    path: file,
+    frontmatter: data,
+    status: item.status,
+    review: data.review ?? null,
+    reviewText: reviewTexts[data.review] ?? data.review ?? null,
+    reviewedAt: data.reviewed_at ?? null,
+    reviewedBy: data.reviewed_by ?? null,
+    decision: data.decision ?? null,
+    changed,
+    reviewNote: data.review_note ?? null,
+    owner: data.owner ?? null,
+    assignee: data.assignee ?? null,
+    summary: data.summary ?? null,
+    depends: db.prepare("SELECT item.code FROM link JOIN item ON item.id = link.to_id WHERE link.from_id = ? AND link.type = 'depends_on'").all(item.id).map((row) => row.code),
+    relatesTo: db.prepare("SELECT item.code FROM link JOIN item ON item.id = link.to_id WHERE link.from_id = ? AND link.type = 'relates_to'").all(item.id).map((row) => row.code),
+    planned: plannedOf(db, item),
+    environment: { baseline: data.baseline ?? null, branch: data.branch ?? null, env: data.env ?? null, env_min: data.env_min ?? null, env_checked_on: data.env_checked_on ?? null, ports: data.ports ?? null, test_data: data.test_data ?? null, external: data.external ?? null, production: data.production ?? null },
+    hours: hoursTotalOf(db, item),
+    children: { total: kids.length, done: kids.filter((kid) => kid.status === 'done').length },
+  };
 }
 
 /** The requirement a call names, after the workspace was kept in step; one that is not registered cannot be addressed. */
@@ -568,10 +684,6 @@ function setStatus(ctx, body) {
   const force = body.force === true;
   if (force && (reason === undefined || reason.trim() === '')) throw badRequest('force takes a reason');
   if (status === 'blocked' && (reason === undefined || reason.trim() === '')) throw badRequest('a reason is required to block an entry');
-  // The document has to be able to take the status.
-  const entry = findSuiteEntry(scanLegacySuite(join(ctx.workspace.root, getRow(db, 'item', item.root_id).path)), code);
-  if (!entry) throw notFound(`the document of ${code} no longer holds ${code}`);
-  if (kind !== 'step' && entry.statusLine === null) throw new HttpError(409, `${code} has no status line in its document; write one before its status is changed here`);
   const written = commitStatus(ctx.workspace, { code, req, word: status, force, reason });
   return { code, status, changed: written.changed, line: written.line, path: item.path, verification: written.verification };
 }
@@ -687,13 +799,13 @@ async function openDocument(ctx, body) {
     const requirement = requirementOf(ctx, req);
     if (isReservation(requirement)) throw notFound(`${req} is reserved and has no documents yet`);
     if (code === undefined) {
-      const plan = scanLegacySuite(join(root, requirement.path)).files.plan;
+      const plan = planPathOf(root, requirement);
       if (plan === null) throw notFound(`${req} has no Plan`);
-      relative = `${requirement.path}/${plan}`;
+      relative = plan;
     } else {
-      const item = childItem(db, requirement.id, code);
+      const item = childOf(db, req, code);
       if (!item) throw notFound(`there is no entry ${code} in ${req}`);
-      relative = item.path;
+      relative = item.kind === 'req' ? planPathOf(root, item) ?? requirement.path : item.path;
     }
   }
   // Only a document of the requirement suites is opened, whatever the store says.
@@ -735,6 +847,24 @@ function fileOf(ctx, url) {
  * text: the page never renders it.
  */
 function documentOf(ctx, url) {
+  // A call that names an entry opens the document of the entry; one that names a path opens the file.
+  const code = url.searchParams.get('code');
+  if (typeof code === 'string' && code !== '') {
+    const { db, root } = ctx.workspace;
+    syncWorkspace(ctx.workspace);
+    let item;
+    try {
+      item = resolveEntry(db, code, { req: url.searchParams.get('req') ?? undefined });
+    } catch (error) {
+      throw notFound(error.message);
+    }
+    const own = item.kind === 'req' ? planPathOf(root, item) : item.path;
+    if (own === null) throw notFound(`${code} has no document`);
+    const opened = new URL(url);
+    opened.searchParams.delete('code');
+    opened.searchParams.set('path', own);
+    return documentOf(ctx, opened);
+  }
   const { file, relative, stats } = fileOf(ctx, url);
   const kind = kindOf(relative);
   if (isLfsPointer(file)) return { path: relative, kind: 'lfs', size: stats.size };
@@ -807,6 +937,7 @@ async function route(ctx, req, url) {
   // The agent command line with its settings and whether it is there — the check made when the board started, or the failure of a handshake since.
   if (key === 'GET /api/settings') return { lang: ctx.workspace.lang, mode: getMeta(ctx.workspace.db, 'mode') ?? 'personal', workspace: workspaceOf(ctx.workspace), version: skillVersion(), agent: ctx.agent };
   if (key === 'GET /api/doc') return documentOf(ctx, url);
+  if (key === 'GET /api/properties') return properties(ctx, url);
   if (key === 'GET /api/files') return filesIn(ctx, url);
   if (key === 'GET /api/next') return nextEntries(ctx);
   if (key === 'GET /api/work') return workSessions(ctx);
@@ -857,7 +988,14 @@ function openEvents(ctx, res) {
   ctx.streams.add(stream);
   res.on('close', () => ctx.streams.delete(stream));
   res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': 'text/event-stream; charset=utf-8', 'x-accel-buffering': 'no' });
-  writeEvent(res, 'ready', { changes: ctx.changes, sessions: ctx.sessionChanges });
+  writeEvent(res, 'ready', { changes: ctx.changes, sessions: ctx.sessionChanges, activities: ctx.activities });
+  // The page that opens its channel learns the activity as it is now.
+  const activity = activitiesOf(ctx);
+  if (activity.length > 0 && JSON.stringify(activity) !== JSON.stringify(ctx.activity)) {
+    ctx.activity = activity;
+    ctx.activities += 1;
+    writeEvent(res, 'activity', { activities: ctx.activities, entries: activity });
+  }
 }
 
 /** Tells every open channel that the files of the workspace changed; a channel that cannot be written to any more is dropped. */
@@ -866,6 +1004,7 @@ function notify(ctx) {
   for (const stream of ctx.streams) {
     if (!writeEvent(stream.res, 'change', { changes: ctx.changes })) ctx.streams.delete(stream);
   }
+  notifyActivity(ctx);
 }
 
 /** Tells every open channel that a session of the board changed — its stage or its end —; the page reads the sessions anew. A channel that cannot be written to any more is dropped. */
@@ -873,6 +1012,44 @@ function notifySession(ctx, session) {
   ctx.sessionChanges += 1;
   for (const stream of ctx.streams) {
     if (!writeEvent(stream.res, 'session', { sessions: ctx.sessionChanges, id: session.id, status: session.status, stage: session.stage })) ctx.streams.delete(stream);
+  }
+  notifyActivity(ctx);
+}
+
+/**
+ * The activity of every entry that is in progress by a work session — or that
+ * a session of the board executes now —, by its code: what the page shows as
+ * the four states of an entry in progress (Plan decision 64 ①). An entry
+ * with no open work session is idle and is not listed: the page shows it by
+ * its status alone.
+ */
+function activitiesOf(ctx) {
+  const { db } = ctx.workspace;
+  const executing = new Set(db.prepare("SELECT item_id FROM session WHERE status = 'running' AND stage = 'executing'").all().map((row) => row.item_id));
+  const items = new Map();
+  for (const row of db.prepare("SELECT item.* FROM work_log JOIN item ON item.req_code = work_log.req_code AND item.code = work_log.code WHERE work_log.ended_at IS NULL AND item.deleted_at IS NULL").all()) items.set(row.id, row);
+  for (const id of executing) {
+    const item = db.prepare('SELECT * FROM item WHERE id = ?').get(id);
+    if (item !== undefined && item.deleted_at === null) items.set(id, item);
+  }
+  return [...items.values()].sort((one, other) => compareCodes(one.code, other.code)).map((item) => ({ code: item.code, ...activityOf(db, item, { running: executing.has(item.id) }) }));
+}
+
+/**
+ * Tells every open channel that the activity of the entries changed — a work
+ * session opened, was touched or ended, or a session of the board began or
+ * ended executing an entry —; the page updates the entry tree at once and
+ * needs no polling. Nothing is told when the activity is what it was.
+ */
+function notifyActivity(ctx) {
+  const now = activitiesOf(ctx);
+  // Nothing in progress is what the page starts from: it is not told until something was.
+  if (now.length === 0 && ctx.activity === null) return;
+  if (JSON.stringify(now) === JSON.stringify(ctx.activity)) return;
+  ctx.activity = now;
+  ctx.activities += 1;
+  for (const stream of ctx.streams) {
+    if (!writeEvent(stream.res, 'activity', { activities: ctx.activities, entries: now })) ctx.streams.delete(stream);
   }
 }
 
@@ -979,7 +1156,7 @@ function openWithSystem(file) {
 /** The service around an open workspace: the addresses it answers at are set once it listens, and the channels of the pages that are open are kept until they close. The agent command line is checked when the service starts — `agentCheck` is the check, the one of the board by default —; `agentChecked` is settled once the check ended. The sessions the board starts are made with the work of the status actions — an agent assesses, the command layer writes and the validation layer verifies; `sessionHooks` lets a test put its own in the place of any of them —, and every change of a session is told to the pages. */
 function createBoard(workspace, { openDocument, agentCheck = checkAgent, sessionHooks = {} }) {
   const settings = agentSettings(workspace);
-  const ctx = { workspace, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0, sessionChanges: 0, agent: { ...settings, available: null, version: null, reason: 'checking', detail: null } };
+  const ctx = { workspace, openDocument, hosts: new Set(), origins: new Set(), streams: new Set(), changes: 0, sessionChanges: 0, activities: 0, activity: null, agent: { ...settings, available: null, version: null, reason: 'checking', detail: null } };
   // The sessions of the board: their work is that of the status actions — an agent assesses, the command layer writes, the validation layer verifies — unless a test puts its own in its place; every change of one is told to the pages that are open.
   // The usage of every turn is read from the record of the conversation and written to the usage table; a turn whose usage cannot be read is skipped and noted.
   const usage = usageReader(workspace);

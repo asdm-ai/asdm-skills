@@ -14,6 +14,8 @@ function fill(db) {
   const backlog = addBacklog(db, { name: 'Sprint 1' });
   const member = assign(db, backlog.id, req.id);
   const at = '2026-12-20T01:00:00.000Z';
+  // The plan was made and last changed at the time the history begins, as a store of another day would hold it.
+  db.prepare('UPDATE backlog SET created_at = ?, updated_at = ? WHERE id = ?').run(at, at, backlog.id);
   const event = insertRow(db, 'event', { id: newGuid(), item_id: task.id, kind: 'status', from_status: 'todo', to_status: 'doing', at, actor: 'agent', source: 'cli' });
   const work = insertRow(db, 'work_log', { id: newGuid(), item_id: task.id, actor: 'agent', source: 'cli', started_at: at });
   const turn = insertRow(db, 'usage', { id: newGuid(), item_id: task.id, root_id: req.id, turn: 1, started_at: at, ended_at: at, source: 'cli' });

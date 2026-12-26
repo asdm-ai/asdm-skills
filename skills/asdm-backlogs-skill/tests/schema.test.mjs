@@ -88,7 +88,8 @@ test('an unknown kind, status, type or link type is rejected', { skip: NEEDS_SQL
   const req = addItem(db, { code: 'REQ001' });
   assert.throws(() => addItem(db, { kind: 'epic', code: 'EPIC1', rootId: req.id }), /CHECK constraint failed/);
   assert.throws(() => addItem(db, { code: 'REQ002', status: 'open' }), /CHECK constraint failed/);
-  assert.throws(() => addItem(db, { code: 'REQ003', doc_status: 'open' }), /CHECK constraint failed/);
+  // The status a document stated at the last run went with the last caller that read it: naming it is refused as a column the table does not have.
+  assert.throws(() => addItem(db, { code: 'REQ003', doc_status: 'todo' }), /item has no column doc_status/);
   // A plan has no kind any more: naming one is refused as a column the table does not have.
   assert.throws(() => addBacklog(db, { name: 'Sprint 1', kind: 'milestone' }), /backlog has no column kind/);
   assert.throws(() => addBacklog(db, { name: 'Sprint 2', status: 'open' }), /CHECK constraint failed/);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // The `dep` command: the dependencies between entries — adding one, which refuses a circle and writes the line of dependencies of the feature document again; removing one; listing them; and importing the dependencies that the lines of dependencies of the existing documents name.
-import { join } from 'node:path';
+import { parseDocument } from './frontmatter.mjs';
 import { CommandError } from './options.mjs';
 import { upstreamOf } from './ready.mjs';
 import { identityFrom } from './cli-status.mjs';
@@ -66,9 +66,9 @@ function change(workspace, item, dependsOn, line, identity) {
 }
 
 /** The entry a dependency names: it has to be in the index, and not a step or a requirement. */
-function dependencyOf(db, other) {
+function dependencyOf(db, other, req) {
   if (!DEPENDABLE.test(other)) throw new CommandError(`${other} is not the code of a feature, a task or a Hotfix entry`);
-  const target = resolveEntry(db, other);
+  const target = resolveEntry(db, other, { req });
   if (target.req_code === undefined) throw new CommandError(`${other} is not in the index of the tracking store; run \`asdm-backlogs sync\` first`);
   return target;
 }
@@ -83,7 +83,7 @@ export function depAdd({ args = [], cwd, stdout, env = process.env }) {
     if (words[1] !== 'depends_on') throw new CommandError(text.notWellFormed, 2);
     const item = resolveEntry(db, words[0], { req: options.req });
     if (!DEPENDABLE.test(item.code)) throw new CommandError(`${item.code} takes no dependency: a feature, a task or a Hotfix entry does`);
-    const other = dependencyOf(db, words[2]);
+    const other = dependencyOf(db, words[2], options.req);
     if (other.code === item.code) throw new CommandError(text.circle(item.code, other.code));
     // A circle: the other entry depends on this one already, directly or through others.
     const reaches = (entry, wanted) => entry.code === wanted || upstreamOf(db, entry.id).some((above) => reaches(above, wanted));
@@ -147,4 +147,74 @@ export function depList({ args = [], cwd, stdout }) {
   } finally {
     workspace.close();
   }
+}
+
+/** Whether `other` depends on `entry` already, directly or through others — making the dependency of `entry` on `other` a circle. */
+export function wouldCircle(db, entry, other) {
+  const reaches = (item, wanted) => item.code === wanted || upstreamOf(db, item.id).some((above) => reaches(above, wanted));
+  return reaches(other, entry.code);
+}
+
+/** The dependencies `entry` states as its document does, by their code; `dependencyOf` refuses a code that is no dependency. */
+function dependsOnOf(db, item, req) {
+  return db.prepare("SELECT to_id FROM link WHERE from_id = ? AND type = 'depends_on' ORDER BY rowid").all(item.id).map((row) => db.prepare('SELECT code FROM item WHERE id = ?').get(row.to_id)?.code).filter((code) => code !== undefined);
+}
+
+/**
+ * Adds a dependency as the board does, with the lock of the workspace held:
+ * `dep add` without the command line. Returns whether the document changed
+ * and the line the command states.
+ */
+export function addDependency(workspace, { code, dependsOn, req }) {
+  const text = TEXT[workspace.lang];
+  const item = resolveEntry(workspace.db, code, { req });
+  if (!DEPENDABLE.test(item.code)) throw new CommandError(`${item.code} takes no dependency: a feature, a task or a Hotfix entry does`);
+  const other = dependencyOf(workspace.db, dependsOn, req);
+  if (other.code === item.code || wouldCircle(workspace.db, item, other)) throw new CommandError(text.circle(item.code, other.code));
+  const current = dependsOnOf(workspace.db, item, req);
+  // A dependency that is registered already changes nothing: the proposal of an agent may name it, and the person who confirmed it is told so.
+  if (current.includes(other.code)) return { changed: false, line: text.already(item.code, other.code) };
+  const line = change(workspace, item, [...current, other.code].sort(), text.dependsOn(item.code, other.code), { actor: 'agent', source: 'board' });
+  return { changed: true, line };
+}
+
+/** Takes a dependency away as the board does; `dep remove` without the command line. */
+export function removeDependency(workspace, { code, dependsOn, req }) {
+  const text = TEXT[workspace.lang];
+  const item = resolveEntry(workspace.db, code, { req });
+  const current = dependsOnOf(workspace.db, item, req);
+  if (!current.includes(dependsOn)) throw new CommandError(text.noDependency(item.code, dependsOn));
+  const line = change(workspace, item, current.filter((code) => code !== dependsOn), text.removed(item.code, dependsOn), { actor: 'agent', source: 'board' });
+  return { changed: true, line };
+}
+
+/** The dependencies of one entry, or of every entry that has any, as lines of text for the verification of the board. */
+export function listDependencies(workspace, { code, req } = {}) {
+  const { db, lang } = workspace;
+  const text = TEXT[lang];
+  const codeOf = (id) => db.prepare('SELECT code FROM item WHERE id = ?').get(id)?.code ?? '?';
+  const items = code === undefined ? db.prepare("SELECT DISTINCT item.* FROM item JOIN link ON link.from_id = item.id WHERE link.type = 'depends_on' ORDER BY item.rowid").all() : [resolveEntry(db, code, { req })];
+  const lines = [];
+  for (const item of items) {
+    const dependsOn = dependsOnOf(db, item, req);
+    if (dependsOn.length === 0) continue;
+    lines.push(`${item.code}${text.colon}${text.label}${text.colon}${dependsOn.join(text.list)}`);
+  }
+  return lines;
+}
+
+/** What the document of an entry states as its dependencies — the `depends_on` of its frontmatter, by code — or `null` when it states none. */
+export function readDependsLine(text) {
+  const { data } = parseDocument(text);
+  if (!Array.isArray(data?.depends_on)) return null;
+  // The line of the frontmatter that states the dependencies, as it is written.
+  const line = text.split(/\r?\n/).findIndex((found) => /^depends_on:/.test(found));
+  return { line: line + 1, text: line === -1 ? `depends_on: ${JSON.stringify(data.depends_on)}` : text.split(/\r?\n/)[line] };
+}
+
+/** The heading of the preconditions of a feature overview — `## 前置条件` or `## Preconditions` — with the line it is on, or `null` when the document has no such section. */
+export function readPreconditionsHeading(text) {
+  const lines = text.split(/\r?\n/);
+  const line = lines.findIndex((found) => /^## (前置条件|Preconditions)\s*$/.test(found));
+  return line === -1 ? null : { line: line + 1, text: lines[line] };
 }

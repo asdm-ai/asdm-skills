@@ -9,7 +9,8 @@ import { startBoard } from '../scripts/lib/board/server.mjs';
 import { openDatabase } from '../scripts/lib/schema.mjs';
 import { skillVersion } from '../scripts/asdm-backlogs.mjs';
 import { AGENT_DEFAULTS, openWorkspace } from '../scripts/lib/workspace.mjs';
-import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { parseDocument } from '../scripts/lib/frontmatter.mjs';
+import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE, writeFeatureDoc } from './helpers.mjs';
 
 const FEATURE = `# REQ001 特性 1：登录
 
@@ -20,6 +21,8 @@ const FEATURE = `# REQ001 特性 1：登录
 **状态：⬜ 待开始**
 
 - [ ] **STEP1.1.1**（静态·准备）：准备。
+  - 验证动作：test -f page.md
+  - 期望输出：文件存在
 `;
 
 /**
@@ -41,8 +44,8 @@ async function setup(t) {
   assert.equal((await call(made.root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
   assert.equal((await call(made.root, ['req', 'create', '--slug', 'other', '--title', '另一个'])).code, 0);
   const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
-  const feature = join(suite, 'REQ001-FT01-login.md');
-  writeFileSync(feature, FEATURE);
+  const feature = join(suite, 'FT01', 'REQ001-FT01-login.md');
+  writeFeatureDoc(feature, FEATURE);
   const opened = [];
   workspace = openWorkspace({ cwd: made.root });
   board = await startBoard(workspace, { port: 0, openDocument: async (file) => (opened.push(file), true), agentCheck: AGENT_OF_TESTS });
@@ -93,7 +96,7 @@ test('计划：a plan is created through the board with its description, its per
   // The ledger is exported again after the write.
   // The record of the ledger states the plan as it is stored — without a kind, which a plan no longer has.
   const record = JSON.parse(ledger().split('\n').find((line) => line.includes(created.json.backlog.id)));
-  assert.deepEqual(Object.keys(record.data), ['id', 'name', 'description', 'starts_on', 'ends_on', 'status', 'rev', 'created_at', 'updated_at', 'deleted_at']);
+  assert.deepEqual(Object.keys(record.data), ['id', 'name', 'description', 'starts_on', 'ends_on', 'status', 'created_at', 'updated_at', 'deleted_at']);
   assert.equal(record.data.description, '第一季');
   // A plan of that name exists already: the write is refused and nothing is added.
   const again = await api('/api/backlogs', { name: '迭代 1' });
@@ -161,19 +164,19 @@ test('排期：a requirement is put into a plan, moved to another and taken out;
   assert.equal(plans().memberships.length, 2);
 });
 
-test('排序：the requirements are ordered through the board; the order lives in the tracking store, outlasts a run of sync and is carried by the ledger', { skip: NEEDS_SQLITE }, async (t) => {
-  const { api, root, data, ledger } = await setup(t);
+test('排序：the requirements are ordered through the board; the order lives in the tracking store and outlasts a run of sync', { skip: NEEDS_SQLITE }, async (t) => {
+  const { api, root, data } = await setup(t);
   // A third requirement, and a plan that holds two of the three.
   assert.equal((await call(root, ['req', 'create', '--slug', 'third', '--title', '第三个'])).code, 0);
   const plan = (await api('/api/backlogs', { name: '迭代 1' })).json.backlog;
   await api('/api/assign', { req: 'REQ001', backlog: plan.id });
   await api('/api/assign', { req: 'REQ003', backlog: plan.id });
   const codes = async () => (await api('/api/tree')).json.requirements.map((requirement) => requirement.code);
-  // The sequence number and the revision number of every requirement, as the store holds them.
+  // The sequence number of every requirement, as the store holds them.
   const numbers = () => {
     const db = openDatabase(join(data, 'backlogs.db'), { readOnly: true });
     try {
-      return Object.fromEntries(db.prepare("SELECT code, seq, rev FROM item WHERE kind = 'req' AND deleted_at IS NULL").all().map((row) => [row.code, [row.seq, row.rev]]));
+      return Object.fromEntries(db.prepare("SELECT code, seq FROM item WHERE kind = 'req' AND deleted_at IS NULL").all().map((row) => [row.code, row.seq]));
     } finally {
       db.close();
     }
@@ -185,10 +188,8 @@ test('排序：the requirements are ordered through the board; the order lives i
   const first = await api('/api/order', { reqs: ['REQ003', 'REQ001'] });
   assert.deepEqual(first.json, { order: ['REQ003', 'REQ001', 'REQ002'], problems: [] });
   assert.deepEqual(await codes(), ['REQ003', 'REQ001', 'REQ002']);
-  // Every requirement is numbered afresh from 1, and the revision number of each one that was written goes up.
-  assert.deepEqual(numbers(), { REQ001: [2, before.REQ001[1] + 1], REQ002: [3, before.REQ002[1] + 1], REQ003: [1, before.REQ003[1] + 1] });
-  const record = (code) => ledger().split('\n').filter((line) => line.includes('"item"')).map((line) => JSON.parse(line)).find((entry) => entry.data.code === code);
-  assert.deepEqual([record('REQ003').data.seq, record('REQ003').rev], [1, before.REQ003[1] + 1]);
+  // Every requirement is numbered afresh from 1.
+  assert.deepEqual(numbers(), { REQ001: 2, REQ002: 3, REQ003: 1 });
   // An order that is the order there, or no requirement at all, changes nothing.
   const kept = numbers();
   assert.deepEqual((await api('/api/order', { reqs: ['REQ003', 'REQ001'] })).json.order, ['REQ003', 'REQ001', 'REQ002']);
@@ -198,8 +199,8 @@ test('排序：the requirements are ordered through the board; the order lives i
   assert.equal((await call(root, ['sync'])).code, 0);
   assert.deepEqual(await codes(), ['REQ003', 'REQ001', 'REQ002']);
   const check = await call(root, ['check']);
-  assert.equal(check.code, 0, check.stderr);
-  assert.match(check.stdout, /账本记录 0 条/);
+  assert.equal(check.code, 0, `${check.stderr}\n${check.stdout}`);
+  assert.equal(check.stdout, '没有发现问题。\n');
   // Requirements that are named take their places together: REQ002 — which stands last — goes in front of REQ003, which is named after it; REQ001, which is not named, closes ranks behind them.
   assert.deepEqual((await api('/api/order', { reqs: ['REQ002', 'REQ003'] })).json.order, ['REQ002', 'REQ003', 'REQ001']);
   assert.deepEqual(await codes(), ['REQ002', 'REQ003', 'REQ001']);
@@ -230,33 +231,35 @@ test('新建需求：a requirement is created through the board with its documen
   assert.ok(existsSync(join(backlogs, 'REQ004')));
   for (const file of ['REQ004-Solution-alink-entry.md', 'REQ004-Plan-alink-entry.md', 'review-log.md']) assert.ok(existsSync(join(backlogs, 'REQ004', file)), file);
   assert.match(readFileSync(join(backlogs, 'REQ004', 'REQ004-Solution-alink-entry.md'), 'utf8'), /入口调整/);
+  // The next number is the smallest one that was neither allocated nor reserved.
   const next = await api('/api/requirements', { slug: 'export', title: '导出' });
-  assert.equal(next.json.code, 'REQ005');
-  // The new requirements are registered, in the tree and in the ledger.
+  assert.equal(next.json.code, 'REQ003');
+  // The new requirements are registered, in the tree and in the history.
   const tree = (await api('/api/tree')).json;
   assert.deepEqual(tree.requirements.map((requirement) => [requirement.code, requirement.title, requirement.features.length]), [
     ['REQ001', '演示', 1],
     ['REQ002', '另一个', 0],
+    ['REQ003', '导出', 0],
     ['REQ004', '入口调整', 0],
-    ['REQ005', '导出', 0],
   ]);
-  assert.match(ledger(), /"code":"REQ005"/);
+  assert.match(ledger(), /"table":"event","data":\{[^\n]*"code":"REQ003","kind":"created"/);
   // A slug or a title that is not well formed is refused, and nothing is created.
   for (const body of [{ slug: 'Demo', title: '标题' }, { slug: 'a--b', title: '标题' }, { slug: 'ok', title: '两\n行' }, { slug: 'ok', title: '' }, { slug: '', title: '标题' }, { title: '没有简短标识' }, { slug: 7, title: '标题' }]) {
     assert.equal((await api('/api/requirements', body)).status, 400, JSON.stringify(body));
   }
   assert.equal((await api('/api/tree')).json.requirements.length, 4);
-  assert.deepEqual(readdirSync(backlogs).sort(), ['REQ001', 'REQ002', 'REQ004', 'REQ005']);
+  assert.deepEqual(readdirSync(backlogs).sort(), ['REQ001', 'REQ002', 'REQ003', 'REQ004']);
 });
 
 test('打开文档：the document of a requirement, of a feature and of a step is handed to the opener', { skip: NEEDS_SQLITE }, async (t) => {
-  const { api, opened, root, feature } = await setup(t);
+  const { api, opened, root, suite, feature } = await setup(t);
   const plan = await api('/api/open', { req: 'REQ001' });
   assert.deepEqual(plan.json, { path: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md', opened: true });
   const featureDocument = await api('/api/open', { req: 'REQ001', code: 'FT01' });
-  assert.deepEqual(featureDocument.json, { path: '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md', opened: true });
+  assert.deepEqual(featureDocument.json, { path: '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md', opened: true });
+  // A step is opened in the document of its task.
   assert.equal((await api('/api/open', { req: 'REQ001', code: 'STEP1.1.1' })).status, 200);
-  assert.deepEqual(opened, [join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), feature, feature]);
+  assert.deepEqual(opened, [join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), feature, join(suite, 'FT01', 'TASK1.1-build-page.md')]);
   // An entry that does not exist, or a document that is gone, is reported and nothing is opened.
   assert.equal((await api('/api/open', { req: 'REQ001', code: 'FT09' })).status, 404);
   assert.equal((await api('/api/open', { req: 'REQ009' })).status, 404);
@@ -285,39 +288,43 @@ test('读取：the settings — with the workspace — and the plans are read', 
 });
 
 test('一致：after the changes of the board the documents, the store and the ledger are in step', { skip: NEEDS_SQLITE }, async (t) => {
-  const { api, root, feature, read } = await setup(t);
+  const { api, root, suite, feature, read } = await setup(t);
   const plan = (await api('/api/backlogs', { name: '迭代 1' })).json.backlog;
   assert.equal((await api('/api/assign', { req: 'REQ001', backlog: plan.id })).status, 200);
   // The statuses are written through the command layer, which refuses to complete a task while a step under it is not completed: the step comes first.
   assert.equal((await api('/api/status', { req: 'REQ001', code: 'STEP1.1.1', status: 'done' })).status, 200);
   assert.equal((await api('/api/status', { req: 'REQ001', code: 'TASK1.1', status: 'done' })).status, 200);
   assert.equal((await api('/api/status', { req: 'REQ001', code: 'FT01', status: 'done' })).status, 200);
-  // The document took the three statuses through the command layer.
-  assert.equal(read(feature), FEATURE.replace('> **状态：⏳ 待开始**', '> **状态：✅ 已完成**').replace('**状态：⬜ 待开始**', '**状态：✅ 已完成**').replace('- [ ] **STEP1.1.1**', '- [x] **STEP1.1.1**'));
+  // The documents took the three statuses through the command layer: the frontmatter of the overview and of the task, and the checkbox of the step.
+  const task = join(suite, 'FT01', 'TASK1.1-build-page.md');
+  assert.equal(parseDocument(read(feature)).data.status, 'done');
+  assert.equal(parseDocument(read(task)).data.status, 'done');
+  assert.match(read(task), /^- \[x\] \*\*STEP1\.1\.1\*\*/m);
   // The progress summary of the Plan follows at the next read of the board, which keeps the workspace in step first.
   assert.equal((await api('/api/tree')).status, 200);
-  // Nothing is left for a run of sync, and check finds no problem.
+  // Check finds no problem, and a run of sync has nothing left to adopt.
   const check = await call(root, ['check']);
   assert.equal(check.code, 0, check.stderr);
-  assert.equal(check.stdout, '没有发现问题。\n待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、删除标记 0 个、账本记录 0 条\n');
+  assert.equal(check.stdout, '没有发现问题。\n');
   const sync = await call(root, ['sync']);
   assert.equal(sync.code, 0, sync.stderr);
-  assert.match(sync.stdout, /采用文档 0、写入文档 0、位置更新 0\n进度概要：无\n/);
-  assert.match(read(join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md')), /TASK1\.1: 建页 \| ✅ 已完成 \|/);
-  // The ledger holds the statuses and the plan with their records.
+  assert.match(sync.stdout, /采用文档 0\n进度概要：无\n/);
+  assert.match(read(join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md')), /\| TASK1\.1 \| \[建页\]\(FT01\/TASK1\.1-build-page\.md\) \| ✅ 已完成 \|/);
+  // The ledger holds the history — the statuses and the plan with their records —, never the entries of the index.
   const ledger = read(join(root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'));
-  assert.match(ledger, /"code":"TASK1.1"[^\n]*"status":"done"/);
+  assert.match(ledger, /"code":"TASK1.1"[^\n]*"to_status":"done"/);
   assert.match(ledger, /"name":"迭代 1"/);
-  // The ledger holds a record per entry with the event of its creation, plus the plan and its membership.
+  // Every entry of the listing has the event of its creation; the plan and its membership are records of their own.
   const total = Number(/共 (\d+) 个条目/.exec((await call(root, ['list'])).stdout)[1]);
   const records = ledger.trim().split('\n').map((line) => JSON.parse(line));
-  assert.equal(records.filter((record) => record.table === 'item').length, total);
-  assert.deepEqual(records.filter((record) => record.table === 'event' && record.data.kind === 'created').map((record) => record.data.kind), records.filter((record) => record.table === 'item').map(() => 'created'));
-  // The three statuses the board changed are events of their own, from the board.
-  assert.deepEqual(records.filter((record) => record.table === 'event' && record.data.kind === 'status').map((record) => [record.data.from_status, record.data.to_status, record.data.actor, record.data.source]), [
-    ['todo', 'done', 'human', 'board'],
-    ['todo', 'done', 'human', 'board'],
-    ['todo', 'done', 'human', 'board'],
+  assert.equal(records.some((record) => record.table === 'item'), false);
+  assert.equal(records.filter((record) => record.table === 'event' && record.data.kind === 'created').length, total);
+  // The three statuses the board changed are events of their own, from the board; the task came in progress when its first step was ticked.
+  assert.deepEqual(records.filter((record) => record.table === 'event' && record.data.kind === 'status').map((record) => [record.data.at, record.data.code, record.data.from_status, record.data.to_status, record.data.actor, record.data.source]).sort().map(([, code, from, to, actor, source]) => [code, from, to, actor, source]), [
+    ['STEP1.1.1', 'todo', 'done', 'human', 'board'],
+    ['TASK1.1', 'todo', 'doing', 'human', 'board'],
+    ['TASK1.1', 'doing', 'done', 'human', 'board'],
+    ['FT01', 'todo', 'done', 'human', 'board'],
   ]);
   assert.equal(records.filter((record) => record.table === 'backlog' || record.table === 'backlog_item').length, 2);
 });
@@ -332,9 +339,8 @@ test('计划：a plan is changed through the board — its name, its description
   assert.deepEqual(changed.json.backlog, { id: plan.id, name: '迭代 1（修订）', description: '第一季，含登录改版', startsOn: '2026-01-05', endsOn: '2026-02-05', status: 'active' });
   // The period is cleared by naming a side as null; the other side is cleared too when it is named.
   assert.deepEqual((await api('/api/backlog', { id: plan.id, startsOn: null, endsOn: null })).json.backlog.startsOn, null);
-  // The revision number goes up with every change, and the ledger follows.
-  assert.equal(plans().backlogs[0].rev, 4);
-  assert.match(ledger(), /"table":"backlog","id":"[0-9a-f-]{36}","rev":4,"data":\{[^\n]*"name":"迭代 1（修订）"/);
+  // The ledger follows every change.
+  assert.match(ledger(), /"table":"backlog","data":\{[^\n]*"name":"迭代 1（修订）"/);
   // A name that is taken, a period that cannot be, a status that is not one or a plan that is not there: refused, and nothing changes.
   const other = (await api('/api/backlogs', { name: '迭代 2' })).json.backlog;
   assert.equal((await api('/api/backlog', { id: other.id, name: '迭代 1（修订）' })).status, 409);
@@ -360,7 +366,7 @@ test('计划：a plan is removed through the board; the requirements it held are
   assert.equal(plans().memberships[0].removed_at !== null, true);
   assert.deepEqual((await api('/api/backlogs')).json, { backlogs: [] });
   assert.equal((await api('/api/tree')).json.requirements.find((requirement) => requirement.code === 'REQ001').backlog, null);
-  assert.match(ledger(), /"table":"backlog","id":"[0-9a-f-]{36}","rev":2,"data":\{[^\n]*"deleted_at":"20/);
+  assert.match(ledger(), /"table":"backlog","data":\{[^\n]*"deleted_at":"20/);
   // A plan that is not there cannot be removed again.
   assert.equal((await api('/api/backlog/delete', { id: plan.id })).status, 404);
   assert.equal((await api('/api/backlog/delete', {})).status, 400);

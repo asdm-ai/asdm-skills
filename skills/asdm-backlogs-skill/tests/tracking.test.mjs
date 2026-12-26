@@ -20,7 +20,7 @@ function open(suite) {
   return { db, close: () => db.close() };
 }
 
-test('编号：an entry is named in the history by the code of its requirement and its own code — never by its identifier in the index', { skip: NEEDS_SQLITE }, async (t) => {
+test('编号：an entry is named in the history by the code of its requirement and its own code; the identifier in the index is written beside them while callers still read it', { skip: NEEDS_SQLITE }, async (t) => {
   const suite = await makeSuite(t);
   const { db, close } = open(suite);
   t.after(close);
@@ -37,10 +37,11 @@ test('编号：an entry is named in the history by the code of its requirement a
   openWork(db, { reqCode: 'REQ001', code: 'TASK1.1' }, { at: AT, actor: 'human', source: 'board', sessionId: 's1' });
   const events = eventsOf(db, { reqCode: 'REQ001', code: 'TASK1.1' });
   assert.deepEqual(events.map((event) => [event.kind, event.req_code, event.code, event.reason, 'item_id' in event]), [['review', 'REQ001', 'TASK1.1', '第七轮', true]]);
-  // What the tracking writes names no identifier of the index.
-  assert.equal(events[0].item_id, null);
+  // What the tracking writes names the entry by its codes; the identifier in the index is written when the entry of the index was given, and left out when only its key was — the index points at it again when it is built.
+  assert.equal(events[0].item_id, task.id);
+  assert.equal(recordEvent(db, { entry: { reqCode: 'REQ001', code: 'TASK1.1' }, kind: 'review', at: AT, reason: '第八轮' }).item_id, null);
   const sessions = openSessions(db, task);
-  assert.deepEqual(sessions.map((session) => [session.req_code, session.code, session.actor, session.source, session.session_id, session.last_activity_at]), [['REQ001', 'TASK1.1', 'human', 'board', 's1', AT]]);
+  assert.deepEqual(sessions.map((session) => [session.req_code, session.code, session.actor, session.source, session.session_id, session.last_activity_at, session.item_id]), [['REQ001', 'TASK1.1', 'human', 'board', 's1', AT, null]]);
   assert.equal(workedMs(db, task, { at: LATER }), 60 * 60 * 1000);
   assert.equal(closeWork(db, task, { at: LATER }), 1);
   assert.deepEqual(openSessions(db, task), []);

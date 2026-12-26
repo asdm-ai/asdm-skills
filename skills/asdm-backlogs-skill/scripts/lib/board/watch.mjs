@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// Watching the files of a workspace for the board of the personal mode. The documents under `backlogs/` are watched — the directory itself and every directory of a requirement suite in it — and so are the ledger and the settings in the data directory. Saves that follow each other closely are told as one change, and a save that renames a temporary file over the document is seen as well: a directory is watched, never the file.
+// Watching the files of a workspace for the board of the personal mode. The documents under `backlogs/` are watched — the directory itself, every directory of a requirement suite in it, every directory of a feature in a suite and its `hotfix/` directory — and so are the ledger and the settings in the data directory. Saves that follow each other closely are told as one change, and a save that renames a temporary file over the document is seen as well: a directory is watched, never the file.
 import { existsSync, readdirSync, watch as fsWatch } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
 import { isDirectory } from '../paths.mjs';
@@ -13,6 +13,9 @@ export const MAX_WAIT_MS = 1000;
 
 // At most this much time lies between two looks for directories that appeared.
 const SCAN_MS = 100;
+
+// The directories inside a requirement suite that hold documents the board reads: a feature — named by its code — and the Hotfix entries. The other directories there hold decisions, assets or evidence; a document that changes in them is told by the next change anywhere in the suite.
+const SUITE_DIRECTORIES = /^(?:FT\d{2}[A-Z]?|hotfix)$/;
 
 // The files of the data directory that the board reads. The other files there — the tracking store and its journal — are written by the board itself and would tell of its own work.
 const DATA_FILES = new Set(['backlogs.jsonl', 'settings.json']);
@@ -76,7 +79,7 @@ export function watchWorkspace({ backlogs, data }, onChange, { watch = fsWatch }
     watchers.set(dir, watcher);
   };
 
-  /** Watches the directory of the suites and every directory of a requirement suite in it — the documents all lie in these two levels; the directories below them hold evidence the board does not read, and a directory that is watched cannot be created again under the same name on Windows until the watching ends. */
+  /** Watches the directory of the suites, every directory of a requirement suite in it, and — inside each suite — the directory of every feature and the `hotfix/` directory: the documents lie in these levels. The directories below them hold evidence the board does not read, and a directory that is watched cannot be created again under the same name on Windows until the watching ends. */
   const look = () => {
     lastScan = Date.now();
     if (closed) return;
@@ -92,7 +95,15 @@ export function watchWorkspace({ backlogs, data }, onChange, { watch = fsWatch }
     } catch {
       return;
     }
-    for (const entry of [backlogs, ...entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.')).map((entry) => join(backlogs, entry.name))]) watchDirectory(entry);
+    const suites = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.')).map((entry) => join(backlogs, entry.name));
+    const insideSuites = suites.flatMap((suite) => {
+      try {
+        return readdirSync(suite, { withFileTypes: true }).filter((entry) => entry.isDirectory() && SUITE_DIRECTORIES.test(entry.name)).map((entry) => join(suite, entry.name));
+      } catch {
+        return [];
+      }
+    });
+    for (const dir of [backlogs, ...suites, ...insideSuites]) watchDirectory(dir);
     for (const dir of [...watchers.keys()]) {
       if (dir !== data && !isDirectory(dir)) unwatch(dir);
     }

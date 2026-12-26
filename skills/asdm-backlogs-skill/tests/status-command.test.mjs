@@ -132,7 +132,8 @@ test('status：a step is not ticked while an entry the task depends on is not co
 
 test('执行的门槛：a task is not set in progress while the overview of its feature or its own document is not confirmed by a person — not confirmed, confirmed by an agent only, or changed after the review passed', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
   const suite = await makeSuite(t);
-  // The sample states a confirmation of a person without a fingerprint: that counts as changed after the review passed.
+  // The overview and the task state a confirmation of a person without a fingerprint: that counts as changed after the review passed. The fingerprint `makeSuite` wrote with it is taken away.
+  for (const path of [suite.feature, suite.task1]) writeFileSync(path, readFileSync(path, 'utf8').replace(/^reviewed_revision: .*\n/m, ''));
   const refused = await call(suite.root, ['status', 'TASK1.1', 'doing']);
   assert.equal(refused.code, 1);
   assert.ok(refused.stderr.includes('TASK1.1 不能设为 🔶 进行中：FT01 的文档在评审通过后被改动（评审通过时的提交 未知）；TASK1.1 的文档在评审通过后被改动（评审通过时的提交 未知）；确实需要放行时，用 --force --reason "<原因>"，原因里要引用一条决策（DECISION<编号>，或转换之前的 #<编号>）'), refused.stderr);

@@ -129,7 +129,7 @@ function numbersTaken(db, kind, { reqCode, feature = null }) {
 }
 
 /** The next free number of a kind of entry: the smallest positive number that was not allocated and is not reserved. */
-function nextNumber(db, kind, scope) {
+export function nextNumber(db, kind, scope) {
   const taken = numbersTaken(db, kind, scope);
   let number = 1;
   while (taken.has(number)) number += 1;

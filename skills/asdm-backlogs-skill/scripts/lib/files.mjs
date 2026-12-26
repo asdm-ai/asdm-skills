@@ -32,11 +32,9 @@ export function typeOfFile(path) {
   return 'other';
 }
 
-// The directories of the artifacts of a requirement. On the layout of feature
-// 4G a feature is a directory named by its code that holds its own `artifacts/`,
-// and the artifacts of a Hotfix entry lie under `hotfix/artifacts/`. The
-// directories `artifacts/FT01/` and `artifacts/hotfix1/` belong to the layout
-// from before feature 4G, which the callers not rewritten yet still read.
+// The directories of the artifacts of a requirement: a feature is a directory
+// named by its code that holds its own `artifacts/`, and the artifacts of a
+// Hotfix entry lie under `hotfix/artifacts/`.
 const FEATURE_DIR = /^FT\d{2}[A-Z]?$/;
 const TASK_DIR = /^TASK\d+[A-Z]?\.\d+[A-Z]?$/;
 const HOTFIX_DIR_NEW = /^HOTFIX([1-9]\d*)$/;
@@ -53,27 +51,23 @@ const HOTFIX_PREFIX = /^(HOTFIX[1-9]\d*(?:\.\d+)?)-/;
  * of the requirement and `path` the path of the file, both as the store
  * writes them.
  *
- * - the Plan, the Solution, the Hotfix record, the review log and any other
- *   document in the directory of the requirement belong to the requirement;
- *   a feature document belongs to its feature;
+ * - the Plan, the Solution, the review log and any other document in the
+ *   directory of the requirement belong to the requirement;
  * - what lies under `assets/` belongs to the requirement;
- * - under `artifacts/`, a directory named for a feature holds its files: the
- *   test report and the screenshots belong to the feature, the files of a
- *   task's directory belong to the task, and a file named for a task
- *   belongs to that task;
- * - a directory named for a Hotfix entry holds the files of that entry, or
- *   of one of its verification steps when the file is named for it.
- *
- * On the layout of feature 4G:
  * - in the directory of a feature, the overview belongs to the feature and
- *   the document of a task to that task; its `artifacts/` holds the files as
- *   above;
+ *   the document of a task to that task; its `artifacts/` holds the files of
+ *   the feature — the files of a task's directory belong to the task, and a
+ *   file named for a task belongs to that task;
  * - under `hotfix/`, the document of an entry belongs to it and any other
  *   document to the requirement; `hotfix/artifacts/HOTFIX<n>/` holds the files
- *   of the entry as above;
+ *   of the entry — or of one of its verification steps when the file is named
+ *   for it;
  * - what lies under `artifacts/` at the top of the suite belongs to the requirement;
  * - the documents under `decisions/` — the decisions that were ruled — belong to
  *   the requirement.
+ *
+ * A feature document or a Hotfix record at the top of the suite — a file of
+ * the earlier layout, which `check` reports — belongs to the requirement.
  */
 export function conventionOf(db, suitePath, path) {
   if (!path.startsWith(`${suitePath}/`)) return null;
@@ -154,9 +148,10 @@ export function conventionOf(db, suitePath, path) {
 
 /**
  * Whether a directory of the suite is one the convention knows: the
- * directory itself, `assets/`, `artifacts/`, a directory of a feature or of
- * a Hotfix entry under `artifacts/`, and the directory of a task under a
- * feature. `false` for anything else — what lies under it cannot be
+ * directory itself, `assets/`, `artifacts/`, `decisions/`, the directory of
+ * a feature with its `artifacts/` and the directories of its tasks under
+ * them, and `hotfix/` with its `artifacts/` and the directories of the
+ * Hotfix entries under them. `false` for anything else — what lies under it cannot be
  * attributed and is reported as a whole.
  */
 function knownDirectory(suitePath, path) {
@@ -167,7 +162,7 @@ function knownDirectory(suitePath, path) {
   // What lies under `assets/` belongs to the requirement, at any depth.
   if (top === 'assets' || top === 'decisions' || top === 'artifacts') return true;
   if (parts.length === 1) return top === 'artifacts' || top === 'decisions' || top === 'hotfix' || feature(top);
-  // The layout of feature 4G: the artifacts inside the directory of a feature and inside `hotfix/`.
+  // The artifacts inside the directory of a feature and inside `hotfix/`.
   if (feature(top) && parts.length === 2) return second === 'artifacts';
   if (feature(top) && parts.length === 3 && second === 'artifacts') return TASK_DIR.test(third);
   if (top === 'hotfix' && parts.length === 2) return second === 'artifacts';

@@ -152,6 +152,39 @@ test('监听：a suite that appears while the board runs is watched', async (t) 
   assert.equal(await until(() => told.length > before), true, 'a change in the new suite is told');
 });
 
+test('监听：the directory of a feature and the hotfix directory of a suite are watched — a task document or a Hotfix entry that appears or goes away is told, and a feature directory that appears while the board runs is watched', { skip: process.platform === 'win32' ? 'a file of a directory that is watched cannot be removed on Windows until the watching ends' : false }, async (t) => {
+  const { dirs, suite } = made(t);
+  mkdirSync(join(suite, 'FT01'), { recursive: true });
+  mkdirSync(join(suite, 'hotfix'));
+  const { told } = await watch(t, dirs);
+  const settle = async () => {
+    await sleep(SETTLED_MS);
+    return told.length;
+  };
+  // A task document appears in the directory of the feature, changes, and goes away again.
+  const task = join(suite, 'FT01', 'TASK1.1-build-page.md');
+  writeFileSync(task, '# TASK1.1\n');
+  assert.equal(await until(() => told.length >= 1), true, 'the task document that appeared is told');
+  let before = await settle();
+  writeFileSync(task, '# TASK1.1\n\n1\n');
+  assert.equal(await until(() => told.length > before), true, 'a change of the task document is told');
+  before = await settle();
+  rmSync(task);
+  assert.equal(await until(() => told.length > before), true, 'the task document that was removed is told');
+  // A Hotfix entry appears under `hotfix/`.
+  before = await settle();
+  writeFileSync(join(suite, 'hotfix', 'HOTFIX1-narrow-columns.md'), '# HOTFIX1\n');
+  assert.equal(await until(() => told.length > before), true, 'the Hotfix entry that appeared is told');
+  // A directory of a feature that appears while the board runs is watched from the next look on.
+  before = await settle();
+  mkdirSync(join(suite, 'FT02'));
+  writeFileSync(join(suite, 'FT02', 'REQ001-FT02-other.md'), '# REQ001 特性 2\n');
+  assert.equal(await until(() => told.length > before), true, 'the feature that appeared is told');
+  before = await settle();
+  writeFileSync(join(suite, 'FT02', 'TASK2.1-build.md'), '# TASK2.1\n');
+  assert.equal(await until(() => told.length > before), true, 'a change in the directory of the new feature is told');
+});
+
 test('监听：a suite that is removed while it is watched is not watched any more', { skip: process.platform === 'win32' ? 'a directory that is watched cannot be removed on Windows until the watching ends' : false }, async (t) => {
   const { dirs, backlogs, suite } = made(t);
   mkdirSync(suite, { recursive: true });

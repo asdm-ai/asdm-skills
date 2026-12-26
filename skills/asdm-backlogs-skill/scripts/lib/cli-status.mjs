@@ -10,7 +10,7 @@ import { statusFromWords } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { STEP_STATUSES, STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from './status.mjs';
 import { ACTORS, SOURCES, changeRow, getRow } from './schema.mjs';
-import { changeStatus, checkedHours, citesDecision, clock, closeWork, confirmHumanHours, displayTime, documentPathOf, durationLabel, gateOf, humanHoursOf, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry, setStepDone, writeFrontmatter } from './tracking.mjs';
+import { changeStatus, checkedHours, citesDecision, clock, closeWork, confirmHumanHours, displayTime, documentPathOf, durationLabel, gateOf, humanHoursOf, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry, setStepDone, touchActivity, writeFrontmatter } from './tracking.mjs';
 import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
@@ -202,6 +202,7 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
       writeFrontmatter(workspace, task, { status: 'doing' });
       changeStatus(db, task, 'doing', { at, actor, source, sessionId, who, reason: carried ? stated : null });
     }
+    touchActivity(db, item, { at });
     if (exportLedger) writeLedger(workspace.paths, db);
     return { line: `${item.code}${text.colon}${from} → ${label}${carried ? text.forced(reason) : ''}`, changed: true, status };
   }
@@ -222,6 +223,9 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
       recordEvent(db, { entry: item, kind: 'work', at, actor, source, sessionId, who });
     }
   }
+  // The command touched the entry: its open work sessions state the time as their last activity.
+  touchActivity(db, item, { at });
+  if (task !== null) touchActivity(db, task, { at });
   if (exportLedger) writeLedger(workspace.paths, db);
   return { line: `${item.code}${text.colon}${from} → ${label}${carried ? text.forced(reason) : ''}`, changed: true, status };
 }
@@ -302,6 +306,7 @@ export function hoursConfirm({ args = [], cwd, stdout, env = process.env }) {
       if (hours === null) throw new CommandError(text.nothingToConfirm(item.code));
       const at = clock();
       confirmHumanHours(db, item, hours, { at, who: identity.who });
+      touchActivity(db, item, { at });
       recordEvent(db, { entry: item, kind: 'estimate', at, actor: identity.actor, source: identity.source, sessionId: identity.sessionId, who: identity.who, reason: `human hours confirmed: ${hours}` });
       writeLedger(workspace.paths, db);
       stdout.write(`${text.hoursConfirmed(item.code, estimate.hours, hours)}\n`);
@@ -349,6 +354,7 @@ function work({ action, args = [], cwd, stdout, env = process.env }) {
         if (open.length > 0) throw new CommandError(text.openAlready(item.code, displayTime(open[0].started_at)));
         const note = options.note ?? '';
         openWork(db, item, { at, note, actor: identity.actor, source: identity.source, sessionId: identity.sessionId, who: identity.who });
+        touchActivity(db, item, { at });
         recordEvent(db, { entry: item, kind: 'work', at, actor: identity.actor, source: identity.source, sessionId: identity.sessionId, who: identity.who, reason: note === '' ? null : note });
         writeLedger(paths, db);
         stdout.write(`${text.started(item.code, displayTime(at))}\n`);
@@ -360,6 +366,7 @@ function work({ action, args = [], cwd, stdout, env = process.env }) {
       }
       const ms = open.reduce((sum, session) => sum + Math.max(0, new Date(at).getTime() - new Date(session.started_at).getTime()), 0);
       closeWork(db, item, { at });
+      touchActivity(db, item, { at });
       recordEvent(db, { entry: item, kind: 'work', at, actor: identity.actor, source: identity.source, sessionId: identity.sessionId, who: identity.who, reason: options.note ?? null });
       writeLedger(paths, db);
       stdout.write(`${text.stopped(item.code, displayTime(at), durationLabel(ms, lang))}\n`);

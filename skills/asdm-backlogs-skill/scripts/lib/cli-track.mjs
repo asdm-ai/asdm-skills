@@ -7,7 +7,7 @@ import { identityFrom, statusLabel } from './cli-status.mjs';
 import { CommandError } from './options.mjs';
 import { updateDocument } from './frontmatter.mjs';
 import { planRevisionOf } from './revision.mjs';
-import { checkedDay, checkedHours, committedStateOf, decisionOf, displayTime, documentPathOf, eventsOf, frontmatterOf, hoursTotalOf, parseArguments, plannedOf, recordEvent, resolveEntry, reviewTime, today, writeFrontmatter } from './tracking.mjs';
+import { checkedDay, checkedHours, committedStateOf, decisionOf, displayTime, documentPathOf, eventsOf, frontmatterOf, hoursTotalOf, parseArguments, plannedOf, recordEvent, resolveEntry, reviewTime, today, touchActivity, writeFrontmatter } from './tracking.mjs';
 import { syncWorkspace } from './cli-sync.mjs';
 import { openWorkspace } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
@@ -128,6 +128,8 @@ function record(workspace, item, kind, changes, line, identity) {
   withWorkspaceLock(workspace.paths, () => {
     writeFrontmatter(workspace, item, changes);
     recordEvent(workspace.db, { entry: item, kind, ...identity });
+    // An estimate or a planned period is a command that touches the entry.
+    if (kind !== 'review') touchActivity(workspace.db, item);
     syncWorkspace(workspace);
     return 0;
   }, { lang: workspace.lang });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // The sessions the board starts for an agent. A session is one request a person made on the page — an action on an entry —, from the click to its end: it waits in the queue, an agent assesses it or carries it out, a person confirms what needs confirming, the server commits the change through the command layer, verifies it and ends the session. The sessions are recorded in the table `session` of the tracking store; they lock their entry and the entries above and under it while they wait or run, and the assessments, the executions and the commits each have a limit of how many may run at once. A status action the board can carry out at once takes the fast lane and is no session. The work of the status actions is here too: what an agent is asked with the facts of the entry, how the server writes through the command layer and verifies it — the validation layer —, and the three ways out of a session that ended as refused.
+import { parseDocument } from './frontmatter.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -13,13 +14,12 @@ import { addDependency, listDependencies, readDependsLine, readPreconditionsHead
 import { setStatusOf, statusNamed } from './cli-status.mjs';
 import { syncWorkspace } from './cli-sync.mjs';
 import { compareCodes } from './codes.mjs';
-import { findSuiteEntry, scanLegacySuite } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { storePath } from './paths.mjs';
 import { ancestorsOf, dependsOn, isBlocked, isReady, upstreamOf, waitingFor, WORK_KINDS } from './ready.mjs';
 import { SESSION_STAGES, SESSION_STATUSES, changeRow, getRow, insertRow, newGuid, nowIso, transaction } from './schema.mjs';
-import { STEP_STATUSES, decideSync, wordsOf } from './status.mjs';
-import { childrenOf, estimateOf, openChildren, openSessions, openWork, recordEvent, resolveEntry, workedTotalMs, HOUR_MS } from './tracking.mjs';
+import { STEP_STATUSES, wordsOf } from './status.mjs';
+import { childrenOf, estimateOf, openChildren, openSessions, openWork, recordEvent, resolveEntry, workedTotalMs, HOUR_MS, writeFrontmatter, setStepDone, confirmPlanChange } from './tracking.mjs';
 import { recordDirOf } from './usage.mjs';
 import { agentSettings } from './workspace.mjs';
 
@@ -149,11 +149,12 @@ export const WAYS_OUT = Object.freeze(['drop', 'complete-upstream']);
  */
 export function sessionView(db, row) {
   const session = read(row);
-  const item = getRow(db, 'item', session.item_id);
+  // The entry of a session that ended while its entry left the index is named by its codes alone.
+  const item = session.item_id === null ? undefined : getRow(db, 'item', session.item_id);
   return {
     id: session.id,
     itemId: session.item_id,
-    code: item?.code ?? null,
+    code: item?.code ?? session.code ?? null,
     kind: item?.kind ?? null,
     action: session.action,
     group: ACTIONS[session.action]?.group ?? null,
@@ -178,7 +179,7 @@ export function sessionView(db, row) {
  * find out.
  */
 export function stillNeeded(db, session) {
-  const item = getRow(db, 'item', session.itemId);
+  const item = session.itemId === null ? undefined : getRow(db, 'item', session.itemId);
   if (item === undefined || item.deleted_at !== null) return { needed: false, because: 'deleted' };
   const definition = ACTIONS[session.action];
   // A status action that writes nothing — the review — has no status the entry could have already.
@@ -227,18 +228,25 @@ function lockersOf(db, itemId) {
  */
 function verifiedEntry(db, root, itemId) {
   const item = getRow(db, 'item', itemId);
-  if (item === undefined || item.deleted_at !== null) return { consistent: null, how: 'deleted' };
-  const requirement = item.kind === 'req' ? item : getRow(db, 'item', item.root_id);
-  let entry;
+  if (item === undefined) return { consistent: null, how: 'deleted' };
+  // The status of the entry as its document states it, in the frontmatter — or, for a step, in its box.
+  let document;
   try {
-    entry = findSuiteEntry(scanLegacySuite(join(root, requirement.path)), item.code);
+    const file = item.kind === 'req' ? planPathOf(root, item.path) : join(root, item.path);
+    const { data, body } = parseDocument(readFileSync(file, 'utf8'));
+    document = item.kind === 'step' ? (new RegExp(`^[-*]\\s+\\[[xX]\\]\\s+\\*\\*${item.code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\*\\*`, 'm').test(body) ? 'done' : 'todo') : data?.status ?? null;
   } catch {
     return { consistent: null, how: 'document-unreadable' };
   }
-  if (entry === undefined) return { consistent: null, how: 'entry-missing' };
-  const decision = decideSync(entry.status, item.doc_status, item.status);
-  if (decision === 'none') return { consistent: true, how: 'none', status: item.status };
-  return { consistent: false, how: decision, document: entry.status ?? null, store: item.status };
+  if (document === null || document === undefined) return { consistent: null, how: 'entry-missing' };
+  if (document === item.status) return { consistent: true, how: 'none', status: item.status };
+  return { consistent: false, how: 'document', document, store: item.status };
+}
+
+/** The Plan of a requirement: the first document of its directory named after the Plan. */
+function planPathOf(root, dir) {
+  const found = readdirSync(join(root, dir)).find((name) => /^[A-Z]{3}\d{3}-Plan-[a-z0-9-]+\.md$/.test(name));
+  return found === undefined ? null : join(dir, found);
 }
 
 /** What `check` reports for the workspace as it stands now, without changing anything: whether it found a problem, and its lines. */
@@ -334,7 +342,8 @@ export function commitStatus(workspace, { code, req, word, force = false, reason
   const seen = before ?? gitChangesOf(workspace);
   const written = setStatusOf(workspace, { code, req, word, force, reason, actor, source, sessionId });
   const item = resolveEntry(workspace.db, code, { req });
-  const verification = verifyWrite(workspace, { item, status: word, write: () => setStatusOf(workspace, { code, req, word, force, reason, actor, source, sessionId }), before: seen, documents: [...new Set([item.path, ...documents])], check, git });
+  // A document that lost the write gets the status written again by the write function of the command layer — the rules held at the first write, and no second work session opens. The box of a step is written again as a box; the status of any other entry in the frontmatter of its document.
+  const verification = verifyWrite(workspace, { item, status: word, write: () => (item.kind === 'step' ? setStepDone(workspace, item, word === 'done') : writeFrontmatter(workspace, item, { status: word })), before: seen, documents: [...new Set([item.path, ...documents])], check, git });
   return { ...written, verification };
 }
 
@@ -387,7 +396,7 @@ function snapshotOf(db, root, itemId) {
   return {
     status: item.status,
     rev: item.rev,
-    document: item.doc_status,
+    document: null,
     upstream: dependsOn(db, item)
       .map((other) => [other.code, other.status])
       .sort(([left], [right]) => compareCodes(left, right)),
@@ -977,6 +986,7 @@ const ASKED = {
     waiting: '等待链（尚未完成的上游）',
     blocked: '被阻塞（自身或上级条目阻塞）',
     work: '进行中的工作时段',
+    lastActivity: '上次活动',
     hours: '工时与预估（小时）',
     children: '下级条目（含勾选状态）',
     checked: '已勾选',
@@ -1004,6 +1014,7 @@ const ASKED = {
     waiting: 'What it waits for (upstream entries not completed)',
     blocked: 'Blocked (by itself or by an entry above it)',
     work: 'Work session that is open',
+    lastActivity: 'last activity',
     hours: 'Hours worked and estimate',
     children: 'Entries under it (with whether they are checked)',
     checked: 'checked',
@@ -1042,7 +1053,8 @@ export function factsOf(db, root, item, { action, titles = new Map() } = {}) {
     upstream: dependsOn(db, item).map(named),
     waiting: waitingFor(db, item).filter((other) => other.status !== 'done' && other.status !== 'cancelled').map(named),
     blocked: isBlocked(db, item),
-    work: open ? { since: open.started_at, actor: open.actor, source: open.source } : null,
+    // The work session that is open, with the time of the last activity — what tells an entry that is being worked on from one that was left.
+    work: open ? { since: open.started_at, actor: open.actor, source: open.source, lastActivityAt: open.last_activity_at ?? open.started_at } : null,
     hours: workedTotalMs(db, item) / HOUR_MS,
     estimate: estimateOf(db, item),
     children: children.map((child) => ({ ...named(child), title: titles.get(`${child.path}|${child.code}`) ?? null })),
@@ -1068,7 +1080,7 @@ export function assessmentOf(lang, { action, via = null, note = null, facts }) {
     `- ${text.upstream}：${list(facts.upstream)}`,
     `- ${text.waiting}：${list(facts.waiting)}`,
     `- ${text.blocked}：${facts.blocked ? '是 / yes' : '否 / no'}`,
-    `- ${text.work}：${facts.work ? `${facts.work.since}（${facts.work.actor}，${facts.work.source}）` : text.none}`,
+    `- ${text.work}：${facts.work ? `${facts.work.since}（${facts.work.actor}，${facts.work.source}；${text.lastActivity} ${facts.work.lastActivityAt}）` : text.none}`,
     `- ${text.hours}：${Math.round(facts.hours * 10) / 10} / ${Math.round(facts.estimate * 10) / 10}`,
     ...(facts.children.length > 0 || action === 'complete' ? [`- ${text.children}：${facts.children.length === 0 ? text.none : facts.children.map((child) => `[${child.status === 'done' ? 'x' : ' '}] ${child.code}${child.title ? ` ${child.title}` : ''}（${said(child.status, lang, child.kind)}）`).join('；')}`] : []),
     '',
@@ -1162,6 +1174,8 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
       const was = { waiting: waitingCodesOf(entry), ready: readinessOf(entry) };
       try {
         const { changed, line } = addDependency(workspace, { code: part.code, dependsOn: part.dependsOn });
+        // A dependency is plan content: the person confirmed this change on the board, so the document records the confirmation of the plan content as it is now (Plan decision 69).
+        if (changed) confirmPlanChange(workspace, entry);
         documents.add(entry.path);
         const now = getRow(db, 'item', entry.id);
         items.push({ code: part.code, dependsOn: part.dependsOn, line, changed, waiting: { before: was.waiting, after: waitingCodesOf(now) }, ready: { before: was.ready, after: readinessOf(now) } });
@@ -1206,12 +1220,8 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
     const report = syncWorkspace(workspace);
     for (const entry of written) {
       const requirement = getRow(db, 'item', entry.root_id);
-      try {
-        const suite = scanLegacySuite(join(root, requirement.path));
-        if (suite.files.plan !== null) documents.add(storePath(root, join(suite.path, suite.files.plan)));
-      } catch {
-        // A suite that cannot be read states no Plan; what sync wrote is reported by the check of the files.
-      }
+      const plan = planPathOf(root, requirement.path);
+      if (plan !== null) documents.add(storePath(root, join(root, plan)));
     }
     if (report.agents) documents.add(storePath(root, workspace.paths.agents));
     const ids = items.map((item) => ({ item, id: resolveEntry(db, item.code).id }));
@@ -1519,13 +1529,15 @@ function closeWorkOf(db, itemId, sessionId, at = nowIso()) {
 function suitePathsOf(db, root, item) {
   const requirement = item.kind === 'req' ? item : getRow(db, 'item', item.root_id);
   if (requirement === undefined) return [];
-  try {
-    const suite = scanLegacySuite(join(root, requirement.path));
-    const files = [suite.files.plan, suite.files.solution, ...suite.files.features, ...suite.files.drafts, suite.files.hotfix];
-    return [...new Set(files.filter((file) => file !== null).map((file) => storePath(root, join(requirement.path, file))))];
-  } catch {
-    return [];
-  }
+  // Every Markdown document of the suite, at any depth: its Plan, its Solution and its drafts at its top, the overview of every feature and the documents of its tasks in the directory of the feature, the Hotfix entries under `hotfix/` and the decisions under `decisions/`.
+  const walk = (dir) => {
+    try {
+      return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.name.startsWith('.') ? [] : entry.isDirectory() ? walk(join(dir, entry.name)) : entry.name.endsWith('.md') ? [join(dir, entry.name)] : []));
+    } catch {
+      return [];
+    }
+  };
+  return walk(join(root, requirement.path)).map((file) => storePath(root, file)).sort();
 }
 
 /** The text of a document of the workspace, or `null` when it cannot be read. */
@@ -1541,7 +1553,8 @@ function textOf(root, path) {
 function linesBetween(before, after) {
   const counts = (text) => {
     const counted = new Map();
-    for (const line of text.split('\n')) counted.set(line, (counted.get(line) ?? 0) + 1);
+    // A document that did not exist has no lines — not one empty one.
+    for (const line of text === '' ? [] : text.split('\n')) counted.set(line, (counted.get(line) ?? 0) + 1);
     return counted;
   };
   const had = counts(before);
@@ -1665,13 +1678,8 @@ export function executionWork(workspace, { env = process.env, start = startAgent
     const facts = factsOf(db, root, item, { action: session.action, titles: titlesOf(workspace.paths, root) });
     if (session.action !== 'draft' || item.kind !== 'req') return { ...facts, kindWord: asked.kinds[item.kind] ?? item.kind };
     const requirement = getRow(db, 'item', item.root_id);
-    let record = null;
-    try {
-      record = scanLegacySuite(join(root, requirement.path)).files.hotfix;
-    } catch {
-      // A suite that cannot be read states no record; the agent is told to create it.
-    }
-    return { ...facts, kind: 'req', path: record === null ? null : storePath(root, join(requirement.path, record)) };
+    // A Hotfix entry is a document under `hotfix/` of the requirement; the directory is the place the agent writes into, whether or not it exists.
+    return { ...facts, kind: 'req', path: storePath(root, join(requirement.path, 'hotfix/')) };
   }
 
   /** The codes of the entries of the requirement of an item, for the entries a draft added to be told apart. */
@@ -1696,9 +1704,10 @@ export function executionWork(workspace, { env = process.env, start = startAgent
     const paths = [...new Set([...fresh, ...texts.filter((text) => textOf(root, text.path) !== text.text).map((text) => text.path)])];
     const changed = paths.map((path) => {
       const document = documents.has(path) || path.startsWith(backlogs);
+      // A document the agent wrote anew has every line it holds as gained.
       const before = texts.find((text) => text.path === path)?.text ?? null;
-      const now = document && before !== null ? textOf(root, path) : null;
-      return { path, document, ...(now === null ? {} : { diff: linesBetween(before, now) }) };
+      const now = document ? textOf(root, path) : null;
+      return { path, document, ...(now === null ? {} : { diff: linesBetween(before ?? '', now) }) };
     });
     const titles = titlesOf(workspace.paths, root);
     // The entries the documents gained — a Hotfix entry a draft wrote, for example.

@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { skillDir, skillVersion } from '../asdm-backlogs.mjs';
 import { titlesOf } from './cli-inspect.mjs';
 import { statusLabel } from './cli-status.mjs';
+import { readdirSync } from 'node:fs';
 import { compareCodes, featureCode, kindOfCode, parentCode } from './codes.mjs';
-import { findSuiteEntry, scanLegacySuite } from './docs.mjs';
 import { handoverOf } from './handover.mjs';
 import { CommandError, usage } from './options.mjs';
 import { storePath } from './paths.mjs';
@@ -205,10 +205,9 @@ export function resume({ args = [], cwd, stdout, stderr = process.stderr, copy =
       feature = childrenSorted(db, requirement).find((item) => item.kind === 'ft' && isOpen(item));
       if (feature === undefined) throw new CommandError(TEXT[lang].nothingToResume(requirement.code));
       task = firstOpenChild(db, feature);
-      // The step is taken from the checkboxes of the feature document; its document is the one of the task, as the store names it.
-      const inDocument = task === undefined ? undefined : findSuiteEntry(scanLegacySuite(join(root, requirement.path)), task.code);
-      const unchecked = inDocument?.steps.find((candidate) => candidate.status !== 'done');
-      step = unchecked ? { kind: 'step', code: unchecked.code, title: unchecked.title, status: 'todo', path: task.path } : null;
+      // The step is the first step of the task that is not done, as the index states it from the boxes of the document of the task.
+      const unchecked = task === undefined ? undefined : childrenSorted(db, task).find((candidate) => candidate.kind === 'step' && candidate.status !== 'done' && candidate.status !== 'cancelled');
+      step = unchecked ? { kind: 'step', code: unchecked.code, title: titles.get(`${task.path}|${unchecked.code}`) ?? null, status: 'todo', path: task.path } : null;
       stepState = task === undefined ? TEXT[lang].noTask : step ? 'todo' : TEXT[lang].allDone;
     } else {
       const entry = resolveEntry(db, options.code);
@@ -231,12 +230,13 @@ export function resume({ args = [], cwd, stdout, stderr = process.stderr, copy =
       }
     }
     const point = step ?? task ?? feature;
-    const suite = scanLegacySuite(join(root, requirement.path));
+    // The Plan of the requirement: the document named after it in the directory of the requirement.
+    const planFile = readdirSync(join(root, requirement.path)).find((name) => new RegExp(`^${requirement.code}-Plan-[a-z0-9-]+\\.md$`).test(name)) ?? null;
     const document = feature?.path ?? task?.path ?? point.path;
     const branch = feature && existsSync(join(root, feature.path)) ? branchOf(readFileSync(join(root, feature.path), 'utf8')) : { workBranch: null, worktree: null };
     const prompt = resumePrompt(lang, {
       req: titled(requirement),
-      plan: suite.files.plan === null ? null : storePath(root, join(root, requirement.path, suite.files.plan)),
+      plan: planFile === null ? null : storePath(root, join(root, requirement.path, planFile)),
       document,
       feature: feature === undefined ? undefined : titled(feature),
       task: task === undefined ? undefined : titled(task),
@@ -245,7 +245,8 @@ export function resume({ args = [], cwd, stdout, stderr = process.stderr, copy =
       branch,
       baseline: { version: skillVersion(), schema: getMeta(db, 'schema_version') },
       // A step is claimed through the entry that holds it: a step itself is either todo or done.
-      handover: handoverOf(lang, { code: point.code, title: titles.get(`${point.path}|${point.code}`) ?? null, path: point.path, claim: kindOfCode(point.code) === 'step' ? parentCode(point.code) : point.code }),
+      // A task or a step is handed over with the overview of its feature, which is read first.
+      handover: handoverOf(lang, { code: point.code, title: titles.get(`${point.path}|${point.code}`) ?? null, path: point.path, claim: kindOfCode(point.code) === 'step' ? parentCode(point.code) : point.code, overview: feature === undefined ? null : feature.path }),
       conventions: storePath(root, join(paths.memory, 'conventions.md')),
       skill: storePath(root, join(skillDir, 'SKILL.md')),
       claim: (task ?? feature ?? point).code,

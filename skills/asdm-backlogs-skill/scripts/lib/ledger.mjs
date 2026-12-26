@@ -148,7 +148,9 @@ function mergeVersions(db, table, versions) {
 /**
  * Imports a ledger into the store in one transaction: a record the store
  * does not hold is inserted; one the store holds already is written over it
- * with what the ledger states, or left as it is when it states the same.
+ * when the ledger states a later time than the store — a session that ended
+ * elsewhere —, and left as it is when it states the same or something that
+ * the store went beyond since the ledger was exported.
  * Several versions of one record — the two sides of a merge Git could not
  * make — are kept as one: what one side states is taken, and a time that
  * only moves forward is the later one. A record that names a row of another
@@ -158,6 +160,9 @@ function mergeVersions(db, table, versions) {
  * written over an existing row, found the same already, and kept from both
  * sides, and how many blocks of markers the ledger held.
  */
+// The latest time a record of the history states — over every column that names a time apart from the creation, which is no change —, as an ISO string or an empty string when it states none; two such strings compare in the order of time.
+const latest = (row) => Object.entries(row ?? {}).filter(([column, value]) => column.endsWith('_at') && column !== 'created_at' && typeof value === 'string').map(([, value]) => value).sort().at(-1) ?? '';
+
 export function importLedger(db, text) {
   const { records, markers } = parseLedger(text);
   return transaction(db, () => {
@@ -180,7 +185,8 @@ export function importLedger(db, text) {
         if (existing === undefined) {
           insertRow(db, table, data);
           result.inserted += 1;
-        } else if (sameRecord(db, table, data, existing)) {
+        } else if (sameRecord(db, table, data, existing) || latest(data) <= latest(existing)) {
+          // A row the store holds stays as it is unless the ledger states something later: the ledger is an export of the history, and a row written here since that export is the newer one.
           result.unchanged += 1;
         } else {
           replaceRow(db, table, identity, data);

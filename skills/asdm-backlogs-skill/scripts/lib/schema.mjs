@@ -27,12 +27,13 @@ try {
  * not converted: this version reads version 6 only, and a store of another
  * version is refused without a file being changed (Plan decision 64).
  *
- * While the callers that still work on the layout from before feature 4G are
- * rewritten one after another — the window of STEP4G.3.2 to STEP4G.7.2 —, the
- * columns they read are still there: the identifier of an entry in the index
- * (`item_id`), the status a document stated at the last run (`doc_status`),
- * the order among siblings (`seq`) and the mark of deletion (`deleted_at`). Each column goes with the step that rewrites the
- * last caller that reads it; nothing of them is left when the window closes.
+ * The columns of the index that callers still read: the identifier of an
+ * entry in the index (`item_id`) — the history names an entry by its codes
+ * and is pointed at the index again when it is built —, the order among
+ * siblings (`seq`) — the requirements are ordered on the board — and the
+ * mark of deletion (`deleted_at`). The status a document stated at the last
+ * run went with the last caller that read it when the window of STEP4G.3.2
+ * to STEP4G.7.2 closed: the documents are the one source of the status.
  */
 export const SCHEMA_VERSION = 6;
 
@@ -127,7 +128,6 @@ const ITEM_COLUMNS = `
   path       TEXT NOT NULL,
   seq        INTEGER,
   status     TEXT NOT NULL CHECK (status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
-  doc_status TEXT CHECK (doc_status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
   deleted_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,

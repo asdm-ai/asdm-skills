@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { copyToClipboard, resume } from '../scripts/lib/cli-resume.mjs';
 import { handoverOf } from '../scripts/lib/handover.mjs';
 import { call, collector, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
-const FEATURE_PATH = '.asdm/workspace/backlogs/REQ001/REQ001-FT01-demo.md';
+const FEATURE_PATH = '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-demo.md';
+const TASK_PATH = '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-demo.md';
 const PLAN_PATH = '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md';
 
-/** A task of two steps that is appended to the feature document, with its titles in the working language. */
-const taskText = (lang) =>
-  lang === 'zh-CN'
-    ? '\n### TASK1.1: 演示任务\n\n**状态：⬜ 待开始**\n\n- [ ] **STEP1.1.1**（静态·准备）：准备。\n  - 验证动作：`echo ready`\n  - 期望输出：`ready`\n- [ ] **STEP1.1.2**（静态·检查）：检查。\n  - 验证动作：`echo checked`\n  - 期望输出：`checked`\n'
-    : '\n### TASK1.1: Demo task\n\n**状态：⬜ 待开始**\n\n- [ ] **STEP1.1.1**（static·Prepare）：Prepare.\n  - 验证动作：`echo ready`\n  - 期望输出：`ready`\n- [ ] **STEP1.1.2**（static·Check）：Check.\n  - 验证动作：`echo checked`\n  - 期望输出：`checked`\n';
+/** A task of two steps as a document of the new layout, confirmed by a person with the fingerprint of its plan content. */
+async function taskDocument(lang) {
+  const { planRevisionOf } = await import('../scripts/lib/revision.mjs');
+  const title = lang === 'zh-CN' ? '演示任务' : 'Demo task';
+  const steps = lang === 'zh-CN'
+    ? '- [ ] **STEP1.1.1** (static · 准备)：准备。\n  - verify: `echo ready`\n  - expect: `ready`\n- [ ] **STEP1.1.2** (static · 检查)：检查。\n  - verify: `echo checked`\n  - expect: `checked`\n'
+    : '- [ ] **STEP1.1.1** (static · Prepare): Prepare.\n  - verify: `echo ready`\n  - expect: `ready`\n- [ ] **STEP1.1.2** (static · Check): Check.\n  - verify: `echo checked`\n  - expect: `checked`\n';
+  const head = `---\nschema: 1\nkind: "task"\ncode: "TASK1.1"\ntitle: "${title}"\nstatus: "todo"\nreview: "confirmed"\nreviewed_at: "2026-12-19T10:00:00.000Z"\nreviewed_by: "user"\ndecision: "DECISION1"\nfeature: "FT01"\ndepends_on: []\nowner: "Lei Xu"\nassignee: "agent"\nestimate_agent_hours: 0\nestimate_human_hours: 0\n`;
+  const body = `# TASK1.1: ${title}\n\n#### 执行和验收步骤\n\n${steps}`;
+  return `${head}reviewed_commit: "0000000"\nreviewed_revision: "${planRevisionOf(`${head}---\n\n${body}`)}"\n---\n\n${body}`;
+}
 
 /**
  * A workspace with REQ001, its feature FT01 and a task of two steps appended
@@ -29,7 +36,14 @@ async function makeResumable(t, lang = 'zh-CN') {
   assert.equal((await run(['init', '--lang', lang])).code, 0);
   assert.equal((await run(['req', 'create', '--slug', 'demo', '--title', lang === 'zh-CN' ? '演示' : 'Demo'])).code, 0);
   assert.equal((await run(['ft', 'create', '--req', 'REQ001', '--slug', 'demo', '--title', lang === 'zh-CN' ? '演示特性' : 'Demo feature'])).code, 0);
-  appendFileSync(join(made.root, FEATURE_PATH), taskText(lang));
+  assert.equal((await run(['task', 'create', '--req', 'REQ001', '--feature', 'FT01', '--slug', 'demo', '--title', lang === 'zh-CN' ? '演示任务' : 'Demo task'])).code, 0);
+  writeFileSync(join(made.root, TASK_PATH), await taskDocument(lang));
+  // The overview of the feature is confirmed by a person as well, as the execution gate needs.
+  const overview = join(made.root, FEATURE_PATH);
+  const { planRevisionOf } = await import('../scripts/lib/revision.mjs');
+  const { updateDocument } = await import('../scripts/lib/frontmatter.mjs');
+  const confirmed = updateDocument(readFileSync(overview, 'utf8'), { review: 'confirmed', reviewed_at: '2026-12-19T10:00:00.000Z', reviewed_by: 'user', decision: 'DECISION1' });
+  writeFileSync(overview, updateDocument(confirmed, { reviewed_commit: '0000000', reviewed_revision: planRevisionOf(confirmed) }));
   assert.equal((await run(['sync'])).code, 0);
   return { ...made, run, lang };
 }
@@ -62,8 +76,8 @@ test('resume --req：the prompt names the seven parts and the point to resume fr
   assert.match(result.stdout, /^- `\.asdm\/memory\/conventions\.md`——工作区的约定文档。$/m);
   assert.match(result.stdout, /^- `.*asdm-backlogs-skill\/SKILL\.md`——asdm-backlogs skill 的说明。$/m);
   // The point to resume from: the feature, the task and the first step that is not checked.
-  assert.match(result.stdout, /^- 特性：FT01「演示特性」（⏳ 待开始）；文档：`\.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-demo\.md`$/m);
-  assert.match(result.stdout, /^- 任务：TASK1\.1「演示任务」（⬜ 待开始）；文档：同上$/m);
+  assert.match(result.stdout, /^- 特性：FT01「演示特性」（⏳ 待开始）；文档：`\.asdm\/workspace\/backlogs\/REQ001\/FT01\/REQ001-FT01-demo\.md`$/m);
+  assert.match(result.stdout, new RegExp(`^- 任务：TASK1\\.1「演示任务」（⬜ 待开始）；文档：\`${TASK_PATH}\`$`, 'm'));
   assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.1「准备」（未勾选）；从这一步继续。$/m);
   assert.doesNotMatch(result.stdout, /STEP1\.1\.2（/);
   // The branch is not stated in the document of the tests; the baseline names the version of the skill and the structure of the store.
@@ -75,7 +89,7 @@ test('resume --req：the prompt names the seven parts and the point to resume fr
   // The first step claims the task of the point; the handover is the one of the board for the step.
   assert.match(result.stdout, /^- 运行 `asdm-backlogs sync` 与 `asdm-backlogs next`。$/m);
   assert.match(result.stdout, /^- 用 `asdm-backlogs status TASK1\.1 doing` 认领接续点所在的条目。$/m);
-  assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: FEATURE_PATH })));
+  assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: TASK_PATH, overview: FEATURE_PATH, claim: 'TASK1.1' })));
 });
 
 test('resume --req：the point moves on to the next step once the first one is done', { skip: NEEDS_SQLITE }, async (t) => {
@@ -85,21 +99,21 @@ test('resume --req：the point moves on to the next step once the first one is d
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.2「检查」（未勾选）；从这一步继续。$/m);
   assert.doesNotMatch(result.stdout, /STEP1\.1\.1（/);
-  assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.2', title: '检查', path: FEATURE_PATH })));
+  assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.2', title: '检查', path: TASK_PATH, overview: FEATURE_PATH, claim: 'TASK1.1' })));
 });
 
 test('resume --code：the point is inside the entry that is named, and the handover is the one of the board for it', { skip: NEEDS_SQLITE }, async (t) => {
   const { run } = await makeResumable(t);
   const step = await run(['resume', '--code', 'STEP1.1.1']);
   assert.equal(step.code, 0, step.stderr);
-  assert.ok(step.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: FEATURE_PATH })));
+  assert.ok(step.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: TASK_PATH, overview: FEATURE_PATH, claim: 'TASK1.1' })));
   assert.match(step.stdout, /^- 接续点的步骤：STEP1\.1\.1「准备」（未勾选）/m);
   // A task and a feature lead to the same point: their first step that is not checked.
   for (const code of ['TASK1.1', 'FT01']) {
     const result = await run(['resume', '--code', code]);
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.1「准备」（未勾选）/m);
-    assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: FEATURE_PATH })));
+    assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: TASK_PATH, overview: FEATURE_PATH, claim: 'TASK1.1' })));
   }
   // Once the steps of the entry are done the point says so.
   assert.equal((await run(['status', 'STEP1.1.1', 'done'])).code, 0);
@@ -124,11 +138,11 @@ test('resume：a code that is not registered ends the command with exit code 1',
   const { run } = await makeResumable(t);
   const result = await run(['resume', '--code', 'STEP9.9.9']);
   assert.equal(result.code, 1);
-  assert.equal(result.stderr, 'asdm-backlogs: STEP9.9.9 is not registered in the tracking store; run `asdm-backlogs sync` first\n');
+  assert.equal(result.stderr, 'asdm-backlogs: STEP9.9.9 is not in the index of the tracking store; run `asdm-backlogs sync` first\n');
   assert.equal(result.stdout, '');
   const requirement = await run(['resume', '--req', 'REQ999']);
   assert.equal(requirement.code, 1);
-  assert.match(requirement.stderr, /REQ999 is not registered/);
+  assert.match(requirement.stderr, /REQ999 is not in the index/);
   assert.equal(requirement.stdout, '');
 });
 
@@ -141,10 +155,10 @@ test('resume：the prompt is in English in a workspace of that language', { skip
   }
   assert.match(result.stdout, /^Take up the execution of the requirement REQ001 "Demo" in this workspace\.$/m);
   assert.match(result.stdout, /^- Step to resume from: STEP1\.1\.1 "Prepare" \(unchecked\); go on from this step\.$/m);
-  assert.match(result.stdout, /^- Feature: FT01 "Demo feature" \(⏳ Not started\); Document: `\.asdm\/workspace\/backlogs\/REQ001\/REQ001-FT01-demo\.md`$/m);
-  assert.match(result.stdout, /^- Task: TASK1\.1 "Demo task" \(⬜ Not started\); Document: the same$/m);
+  assert.match(result.stdout, /^- Feature: FT01 "Demo feature" \(⏳ Not started\); Document: `\.asdm\/workspace\/backlogs\/REQ001\/FT01\/REQ001-FT01-demo\.md`$/m);
+  assert.match(result.stdout, new RegExp(`^- Task: TASK1\\.1 "Demo task" \\(⬜ Not started\\); Document: \`${TASK_PATH}\`$`, 'm'));
   assert.match(result.stdout, /^- Version of the asdm-backlogs skill that is installed: \d+\.\d+\.\d+/m);
-  assert.ok(result.stdout.includes(handoverOf('en-US', { code: 'STEP1.1.1', title: 'Prepare', path: FEATURE_PATH })));
+  assert.ok(result.stdout.includes(handoverOf('en-US', { code: 'STEP1.1.1', title: 'Prepare', path: TASK_PATH, overview: FEATURE_PATH, claim: 'TASK1.1' })));
 });
 
 test('resume：nothing is written to the tracking store or to the documents', { skip: NEEDS_SQLITE }, async (t) => {

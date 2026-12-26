@@ -23,7 +23,8 @@ function save() {
   const file = process.env.FAKE_REPORT;
   if (!file) return;
   // The report is replaced as a whole: a test that reads the file while it is being written would see it empty otherwise, which is what the Linux runners of the continuous integration met.
-  const partial = `${file}.partial`;
+  // The partial file is named after the process: two agents that write one report at the same time do not take each other's partial file away.
+  const partial = `${file}.${process.pid}.partial`;
   writeFileSync(partial, JSON.stringify(report, null, 2));
   renameSync(partial, file);
 }

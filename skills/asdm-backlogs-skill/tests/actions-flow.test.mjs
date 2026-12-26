@@ -11,7 +11,8 @@ import { startBoard } from '../scripts/lib/board/server.mjs';
 import { setStatusOf } from '../scripts/lib/cli-status.mjs';
 import { statusWork } from '../scripts/lib/sessions.mjs';
 import { AGENT_DEFAULTS, openWorkspace } from '../scripts/lib/workspace.mjs';
-import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { parseDocument } from '../scripts/lib/frontmatter.mjs';
+import { AGENT_OF_TESTS, call, makeWorkspace, NEEDS_SQLITE, reconfirm, writeFeatureDoc } from './helpers.mjs';
 
 const FAKE = fileURLToPath(new URL('./fake-agent.mjs', import.meta.url));
 
@@ -24,16 +25,26 @@ const FEATURE = `# REQ001 特性 1：登录
 **状态：⬜ 待开始**
 
 - [ ] **STEP1.1.1**（静态·准备）：准备。
+  - 验证动作：test -f page.md
+  - 期望输出：文件存在
 - [ ] **STEP1.1.2**（静态·检查）：检查。
+  - 验证动作：test -f page.md
+  - 期望输出：文件存在
 
 ### TASK1.2: 联调
 
 **状态：⬜ 待开始**
 
 - [ ] **STEP1.2.1**（静态·联调）：联调。
+  - 验证动作：test -f page.md
+  - 期望输出：文件存在
 `;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The documents of the tasks of the sample feature, as `writeFeatureDoc` writes them beside the overview.
+const TASK_DOCUMENTS = { 'TASK1.1': 'TASK1.1-build-page.md', 'TASK1.2': 'TASK1.2-integrate.md' };
+const statusIn = (suite, code) => parseDocument(readFileSync(join(suite, 'FT01', TASK_DOCUMENTS[code]), 'utf8')).data.status;
 
 /** Waits until `predicate` holds, for as long as `limit`; a wait that runs out fails the test. */
 async function until(predicate, what, limit = 8000) {
@@ -93,10 +104,14 @@ async function setup(t, { turns = [{ text: '{"conclusion":"execute"}' }], hooks 
   assert.equal((await call(made.root, ['init', '--lang', 'zh-CN'])).code, 0);
   assert.equal((await call(made.root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
   const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
-  const feature = join(suite, 'REQ001-FT01-login.md');
-  writeFileSync(feature, FEATURE);
+  const feature = join(suite, 'FT01', 'REQ001-FT01-login.md');
+  writeFeatureDoc(feature, FEATURE);
   assert.equal((await call(made.root, ['sync'])).code, 0);
-  for (const [code, other] of dependencies) assert.equal((await call(made.root, ['dep', 'add', code, 'depends_on', other])).code, 0);
+  // A dependency is plan content: the document of the entry is confirmed again, as a person would confirm it after the change.
+  for (const [code, other] of dependencies) {
+    assert.equal((await call(made.root, ['dep', 'add', code, 'depends_on', other])).code, 0);
+    assert.equal(await reconfirm({ root: made.root, store: join(made.root, '.asdm', 'workspace', '.data', 'backlogs.db') }, 'REQ001', code), 1);
+  }
   const area = join(made.root, '.asdm');
   execFileSync('git', ['-C', area, 'init', '-q']);
   execFileSync('git', ['-C', area, 'add', '-A']);
@@ -116,6 +131,9 @@ async function setup(t, { turns = [{ text: '{"conclusion":"execute"}' }], hooks 
     workspace,
     board,
     feature,
+    suite,
+    /** The document of a task of the sample feature. */
+    task: (code) => join(suite, 'FT01', TASK_DOCUMENTS[code]),
     report: () => (existsSync(report) ? JSON.parse(readFileSync(report, 'utf8')) : null),
     read: (file) => readFileSync(file, 'utf8'),
     item,
@@ -144,7 +162,7 @@ test('快速通道：POST /api/actions carries a status action out at once when 
   const { board, events, work } = made;
   // Starting an entry of the next ones, pausing it, blocking it with a reason: each is written at once through the command layer by a person on the page, verified, and nothing is recorded as a session.
   const started = await made.call('/api/actions', { method: 'POST', body: { action: 'start', code: 'TASK1.1' } });
-  assert.deepEqual([started.json.session, started.json.existing, started.json.direct.code, started.json.direct.action, started.json.direct.status, started.json.direct.changed, started.json.direct.verification.ok, started.json.direct.verification.checks.files.outside], [null, null, 'TASK1.1', 'start', 'doing', true, true, []]);
+  assert.deepEqual([started.json.session, started.json.existing, started.json.direct.code, started.json.direct.action, started.json.direct.status, started.json.direct.changed, started.json.direct.verification.ok, started.json.direct.verification.checks.files.outside], [null, null, 'TASK1.1', 'start', 'doing', true, true, []], JSON.stringify(started.json.direct.verification));
   const statusEvents = events('TASK1.1').filter((row) => row.kind === 'status');
   assert.deepEqual([statusEvents.at(-1).actor, statusEvents.at(-1).source, work('TASK1.1').length, board.sessions.open().length], ['human', 'board', 1, 0]);
   const paused = await made.call('/api/actions', { method: 'POST', body: { action: 'pause', code: 'TASK1.1' } });
@@ -177,7 +195,7 @@ test('快速通道：POST /api/actions carries a status action out at once when 
 
 test('评估：an agent process that only reads assesses the action with the facts of the entry; its conclusion that the action can be carried out is written through the command layer and verified, and the session ends as a success', { skip: NEEDS_SQLITE }, async (t) => {
   const made = await setup(t);
-  const { item, events, work, read, feature } = made;
+  const { item, events, work, suite } = made;
   // TASK1.2 is blocked and nothing it depends on is open: the rule of the command lets it be started, and the agent concludes so.
   setStatusOf(made.workspace, { code: 'TASK1.2', word: 'blocked', reason: '等待确认' });
   const ended = await run(made, { action: 'analyze', code: 'TASK1.2', note: '上游其实已经完成' });
@@ -191,7 +209,7 @@ test('评估：an agent process that only reads assesses the action with the fac
   for (const part of ['动作：开始', '条目：TASK1.2 联调（任务）', '当前状态：阻塞 (blocked)', '说明：上游其实已经完成', '上游依赖：（无）', '被阻塞（自身或上级条目阻塞）：是 / yes', '进行中的工作时段：（无）', '"conclusion"']) assert.ok(asked.includes(part), `the agent was not told ${part}`);
   assert.equal(asked.includes('下级条目'), false);
   // The store, the status line of the document, the event — brought about by a person, from the agent set to work from the page, naming the session — and the work session agree.
-  assert.deepEqual([item('TASK1.2').status, read(feature).includes('### TASK1.2: 联调\n\n**状态：🔶 进行中**')], ['doing', true]);
+  assert.deepEqual([item('TASK1.2').status, statusIn(suite, 'TASK1.2')], ['doing', 'doing']);
   const event = events('TASK1.2').filter((row) => row.kind === 'status').at(-1);
   assert.deepEqual([event.actor, event.source, event.session_id, event.from_status, event.to_status, event.reason], ['human', 'ui-agent', ended.id, 'blocked', 'doing', null]);
   const open = work('TASK1.2').at(-1);
@@ -200,27 +218,31 @@ test('评估：an agent process that only reads assesses the action with the fac
 
 test('结论：advised against — the session ends as rejected with the reason and the suggestion of the agent, it needs a person, and nothing is written', { skip: NEEDS_SQLITE }, async (t) => {
   const made = await setup(t, { turns: [{ text: '我认为现在不能完成。{"conclusion":"do_not_execute","reason":"上游 TASK1.1 未完成","suggestion":"先完成 TASK1.1"}' }] });
-  const { item, events, work, read, feature } = made;
+  const { item, events, work } = made;
+  const before = made.read(made.task('TASK1.1'));
   const ended = await run(made, { action: 'complete', code: 'TASK1.1' });
   const { at, ...finding } = ended.detail.conclusion;
   assert.deepEqual([ended.outcome, ended.attention, ended.detail.stages.map((stage) => stage.stage), finding, typeof at], ['rejected', true, ['waiting', 'evaluating'], { conclusion: 'do_not_execute', reason: '上游 TASK1.1 未完成', suggestion: '先完成 TASK1.1', proposal: null }, 'string']);
-  assert.deepEqual([item('TASK1.1').status, read(feature) === FEATURE, events('TASK1.1').filter((row) => row.kind === 'status'), work('TASK1.1'), made.board.sessions.locked().length], ['todo', true, [], [], 0]);
+  assert.deepEqual([item('TASK1.1').status, made.read(made.task('TASK1.1')) === before, events('TASK1.1').filter((row) => row.kind === 'status'), work('TASK1.1'), made.board.sessions.locked().length], ['todo', true, [], [], 0]);
 });
 
 test('结论：left to a person — the session waits; the steps the person confirms are checked first, then the entry is completed, and the session ends as a success', { skip: NEEDS_SQLITE }, async (t) => {
   const made = await setup(t, { turns: [needsHuman('STEP1.1.1', 'STEP1.1.2')] });
-  const { item, events, read, feature } = made;
+  const { item, events, suite } = made;
+  const document = made.task('TASK1.1');
+  const before = made.read(document);
   const pending = await run(made, { action: 'complete', code: 'TASK1.1' });
   assert.deepEqual([pending.status, pending.stage, pending.attention, pending.detail.conclusion.proposal], ['running', 'confirming', true, [{ code: 'STEP1.1.1', status: 'done' }, { code: 'STEP1.1.2', status: 'done' }]]);
   // Nothing is written while the person has not confirmed.
-  assert.equal(read(feature), FEATURE);
+  assert.equal(made.read(document), before);
   const confirmed = await post(made, '/api/sessions/confirm', { id: pending.id, decision: 'execute', items: [0, 1] });
   assert.equal(confirmed.status, 200, JSON.stringify(confirmed.json));
   await until(() => made.session(pending.id).status === 'ended', 'the end of the confirmed session');
   const done = made.session(pending.id);
   // The steps and the task were written in order, each through the command layer and naming the session; the verification passed.
   assert.deepEqual([done.outcome, done.attention, done.detail.commit.written.map((written) => [written.code, written.status]), done.detail.checks.ok], ['success', false, [['STEP1.1.1', 'done'], ['STEP1.1.2', 'done'], ['TASK1.1', 'done']], true]);
-  assert.equal(read(feature).includes('- [x] **STEP1.1.1**') && read(feature).includes('- [x] **STEP1.1.2**') && read(feature).includes('### TASK1.1: 建页\n\n**状态：✅ 已完成**'), true);
+  // The boxes of the two steps are ticked and the status of the task is completed in the frontmatter of its document.
+  assert.equal(made.read(document).includes('- [x] **STEP1.1.1**') && made.read(document).includes('- [x] **STEP1.1.2**') && statusIn(suite, 'TASK1.1') === 'done', true);
   assert.deepEqual([item('STEP1.1.1').status, item('TASK1.1').status, events('STEP1.1.1').at(-1).source, events('STEP1.1.1').at(-1).session_id, events('TASK1.1').at(-1).source, events('TASK1.1').at(-1).session_id], ['done', 'done', 'ui-agent', pending.id, 'ui-agent', pending.id]);
   // Only the parts the person selects are written: a proposal of two steps confirmed with one leaves the other as it is, and the rule of the command then refuses to complete the entry.
   const other = await setup(t, { turns: [needsHuman('STEP1.1.1', 'STEP1.1.2')] });
@@ -228,14 +250,17 @@ test('结论：left to a person — the session waits; the steps the person conf
   await post(other, '/api/sessions/confirm', { id: half.id, decision: 'execute', items: [1] });
   await until(() => other.session(half.id).status === 'ended', 'the end of the half-confirmed session');
   const refused = other.session(half.id);
-  assert.deepEqual([refused.outcome, refused.attention, refused.detail.commit?.written ?? null, refused.detail.failure, other.item('STEP1.1.2').status, other.item('STEP1.1.1').status, other.item('TASK1.1').status], ['rejected', true, null, { kind: 'rule', message: 'TASK1.1 不能设为 ✅ 已完成：它下面的条目还没有全部完成：STEP1.1.1；确实需要放行时，用 --force --reason "<原因>"' }, 'done', 'todo', 'todo']);
+  assert.deepEqual([refused.outcome, refused.attention, refused.detail.commit?.written ?? null, refused.detail.failure, other.item('STEP1.1.2').status, other.item('STEP1.1.1').status, other.item('TASK1.1').status], ['rejected', true, null, { kind: 'rule', message: 'TASK1.1 不能设为 ✅ 已完成：它下面的条目还没有全部完成：STEP1.1.1；确实需要放行时，用 --force --reason "<原因>"，原因里要引用一条决策（DECISION<编号>，或转换之前的 #<编号>）' }, 'done', 'todo', 'doing']);
+  // The step that was confirmed brought the task in progress: ticking the first step of a task does that.
+  assert.equal(statusIn(other.suite, 'TASK1.1'), 'doing');
 });
 
 test('结论：a conclusion that cannot be read, and an agent that cannot be started, end the session as failed — nothing is written and nobody is needed', { skip: NEEDS_SQLITE }, async (t) => {
   const made = await setup(t, { turns: [{ text: '我无法给出结论。' }] });
+  const before = made.read(made.task('TASK1.1'));
   const unreadable = await run(made, { action: 'complete', code: 'TASK1.1' });
   assert.deepEqual([unreadable.outcome, unreadable.attention, unreadable.detail.failure], ['failed', false, { kind: 'conclusion', message: 'the agent returned no conclusion that can be read', text: '我无法给出结论。' }]);
-  assert.deepEqual([made.item('TASK1.1').status, made.read(made.feature) === FEATURE, made.events('TASK1.1').filter((row) => row.kind === 'status')], ['todo', true, []]);
+  assert.deepEqual([made.item('TASK1.1').status, made.read(made.task('TASK1.1')) === before, made.events('TASK1.1').filter((row) => row.kind === 'status')], ['todo', true, []]);
   // A conclusion that is not one of the three is not read either.
   const unknown = await setup(t, { turns: [{ text: '{"conclusion":"maybe"}' }] });
   assert.equal((await run(unknown, { action: 'complete', code: 'TASK1.1' })).outcome, 'failed');
@@ -285,18 +310,20 @@ test('三条出路：carrying a rejected session through with a reason writes it
   const made = await setup(t, { turns, dependencies });
   const refused = await run(made, { action: 'start', code: 'TASK1.2' });
   assert.deepEqual([refused.outcome, refused.attention], ['rejected', true]);
+  // A reason that cites no decision does not carry a rule through (Plan decision 69).
   assert.equal((await post(made, '/api/sessions/force', { id: refused.id })).status, 400);
-  const forced = await post(made, '/api/sessions/force', { id: refused.id, reason: '上游其实已完成，只是没有标记' });
+  assert.equal((await post(made, '/api/sessions/force', { id: refused.id, reason: '上游其实已完成，只是没有标记' })).status, 400);
+  const forced = await post(made, '/api/sessions/force', { id: refused.id, reason: '上游其实已完成，只是没有标记（DECISION1）' });
   assert.deepEqual([forced.status, forced.json.session.status, forced.json.session.stage, forced.json.session.attention, forced.json.session.detail.decision.decision], [200, 'running', 'committing', false, 'force']);
   await until(() => made.session(refused.id).status === 'ended', 'the end of the carried session');
   const done = made.session(refused.id);
   const { at, ...decision } = done.detail.decision;
-  assert.deepEqual([done.outcome, done.attention, decision, done.detail.stages.map((stage) => stage.stage), done.detail.checks.ok, made.item('TASK1.2').status], ['success', false, { by: 'human', decision: 'force', reason: '上游其实已完成，只是没有标记' }, ['waiting', 'evaluating', 'committing', 'verifying'], true, 'doing']);
+  assert.deepEqual([done.outcome, done.attention, decision, done.detail.stages.map((stage) => stage.stage), done.detail.checks.ok, made.item('TASK1.2').status], ['success', false, { by: 'human', decision: 'force', reason: '上游其实已完成，只是没有标记（DECISION1）' }, ['waiting', 'evaluating', 'committing', 'verifying'], true, 'doing']);
   assert.equal((await made.call('/api/sessions')).json.counts.ended, 1);
   const event = made.events('TASK1.2').filter((row) => row.kind === 'status').at(-1);
-  assert.deepEqual([event.actor, event.source, event.session_id, event.from_status, event.to_status, event.reason], ['human', 'ui-agent', refused.id, 'todo', 'doing', '上游其实已完成，只是没有标记']);
+  assert.deepEqual([event.actor, event.source, event.session_id, event.from_status, event.to_status, event.reason], ['human', 'ui-agent', refused.id, 'todo', 'doing', '上游其实已完成，只是没有标记（DECISION1）']);
   // A session that ended otherwise, or whose way out was chosen, cannot be answered again.
-  assert.equal((await post(made, '/api/sessions/force', { id: refused.id, reason: '再来一次' })).status, 409);
+  assert.equal((await post(made, '/api/sessions/force', { id: refused.id, reason: '再来一次（DECISION1）' })).status, 409);
   assert.equal((await post(made, '/api/sessions/drop', { id: refused.id })).status, 409);
   assert.equal((await post(made, '/api/sessions/drop', { id: 'no-such-session' })).status, 404);
   // Dropped: the session stays rejected, needs nobody any more, and nothing else is started; the entry is free and can be triggered again.
@@ -304,7 +331,7 @@ test('三条出路：carrying a rejected session through with a reason writes it
   const first = await run(other, { action: 'start', code: 'TASK1.2' });
   const dropped = await post(other, '/api/sessions/drop', { id: first.id });
   assert.deepEqual([dropped.status, dropped.json.session.outcome, dropped.json.session.attention, dropped.json.session.detail.decision.decision, (await other.call('/api/sessions')).json.attention, other.item('TASK1.2').status], [200, 'rejected', false, 'drop', 0, 'todo']);
-  assert.equal((await post(other, '/api/sessions/force', { id: first.id, reason: '已经放弃' })).status, 409);
+  assert.equal((await post(other, '/api/sessions/force', { id: first.id, reason: '已经放弃（DECISION1）' })).status, 409);
   const again = await run(other, { action: 'start', code: 'TASK1.2' });
   assert.deepEqual([again.id !== first.id, again.outcome, (await other.call('/api/sessions')).json.counts.ended], [true, 'rejected', 2]);
   // The upstream first: the rejected session stays as it ended with the choice recorded, and a session of the action complete starts for the entry it waits for, in the batch given.

@@ -257,6 +257,8 @@ function indexSuite(ctx, suite) {
     const previous = before.get(entry.code);
     const id = previous?.kind === entry.kind ? previous.id : entryId(suite.code, entry.code);
     const parentId = ids.get(entry.parent);
+    // An entry whose parent could not be read — a task in the directory of a feature without its overview — is left to `check` to report, with the entries below it.
+    if (parentId === undefined) continue;
     const status = entry.status ?? 'todo';
     if (previous?.kind === entry.kind) {
       // The record stays; what the document states now is written into it. A status that changed is recorded as a change from the document.
@@ -439,9 +441,9 @@ export function hasProblems(report) {
 export function problemLines(report, lang) {
   const text = TEXT[lang];
   return [
-    ...group(text.issues, (report.ledger?.conflicts ?? []).map((conflict) => ISSUE_LINES[lang]['ledger-conflict'](conflict))),
-    ...group(text.codes, report.codes.map((item) => ISSUE_LINES[lang][item.type](item))),
-    ...group(text.issues, report.issues.map((item) => (ISSUE_LINES[lang][item.type] ?? ((issue) => `${issue.path}: ${issue.type}`))(item))),
+    ...group(text.issues, (report.ledger?.conflicts ?? []).map((conflict) => ISSUE_LINES[lang]['ledger-conflict'](conflict)), lang),
+    ...group(text.codes, report.codes.map((item) => ISSUE_LINES[lang][item.type](item)), lang),
+    ...group(text.issues, report.issues.map((item) => (ISSUE_LINES[lang][item.type] ?? ((issue) => `${issue.path}: ${issue.type}`))(item)), lang),
   ];
 }
 
@@ -485,19 +487,7 @@ export function sync({ args = [], cwd, stdout }) {
   }
 }
 
-/**
- * The entries of the store that the documents hold no longer. On the layout
- * of feature 4G the index holds nothing the documents do not state: an entry
- * that left its documents leaves the index when it is built again, so there
- * is nothing to mark as deleted and nothing to report. The callers that
- * still ask — `check` and `list`, until STEP4G.5.1 writes them on the new
- * layout — get empty lists.
- */
-export function missingOf() {
-  return { markable: [], reported: [] };
-}
-
 /** The lines of one group of the report: its title with the count and one line per entry; nothing when the group is empty. */
-function group(title, entries) {
-  return entries.length === 0 ? [] : [`${title}（${entries.length}）`, ...entries.map((entry) => `- ${entry}`)];
+function group(title, entries, lang) {
+  return entries.length === 0 ? [] : [lang === 'en-US' ? `${title} (${entries.length})` : `${title}（${entries.length}）`, ...entries.map((entry) => `- ${entry}`)];
 }
