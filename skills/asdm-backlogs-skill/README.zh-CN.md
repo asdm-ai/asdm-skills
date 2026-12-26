@@ -24,12 +24,16 @@
    node .codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs init --lang zh-CN
    ```
 
-3. **创建第一个需求**，并把文档里的条目登记进跟踪库：
+3. **创建第一个需求、它的第一个特性与任务**，并按文档重建跟踪库的索引：
 
    ```bash
    node .codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs req create --slug demo --title "一个需求"
+   node .codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs ft create --req REQ001 --slug demo --title "第一个特性"
+   node .codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs task create --feature FT01 --slug demo --title "第一个任务"
    node .codebuddy/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs sync
    ```
+
+   特性是需求目录下以编号命名的目录（`REQ001/FT01/`），里面是它的概览与每个任务各自的文档；每份文档的 frontmatter 是条目快照的唯一来源，布局与写法见 [SKILL.md](SKILL.md) 的「文档与数据」。这一版不读取旧版本写出的跟踪库、账本与设置：旧工作区请新建工作区，需要保留的旧文档按使用手册里的转换规则手工整理。
 
 4. **用 agent 也用的那几条命令工作：** `next` 说出可以开始什么，`status` 认领并完成条目，`show` 列出条目的全部跟踪信息，`board` 在 5279 端口打开本地看板（几个工作区同时使用时用 `--port <端口>` 各指定一个端口），在工作过程中展示计划与条目——条目行上有动作入口，有活动中心，还有交给自己的 agent 的「复制交接指令」；`resume` 为新会话输出接续执行的提示词；`usage export` 把 token 用量与 agent 工时导出成 CSV。
 
@@ -59,20 +63,23 @@ npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 | `repo list` | 列出登记的仓库，以及每个仓库是否已经克隆到 `repos/` 下；未克隆的给出克隆的命令 `asdm-backlogs repo clone <名称>`。 |
 | `repo clone [<名称>]` | 按登记的记录用 `git clone` 克隆到 `repos/<名称>/`：给出名称时只克隆这一个，不给名称时克隆全部登记了但尚未克隆的仓库；目录已存在时跳过并说明；某个仓库失败时继续处理其余的，结束时列出失败的仓库并以非零的退出码结束。 |
 | `req create --slug <简短标识> --title <标题>` | 取下一个需求编号，建出需求目录及 Solution、Plan 与评审记录。 |
-| `ft create --req REQnnn --slug <简短标识> --title <标题> [--after FTnn]` | 在需求内取下一个特性编号，建出特性文档；带 `--after` 时插在所指特性之后，取它的编号后面下一个字母（`FT04` 之后是 `FT04A`）。 |
+| `ft create --req REQnnn --slug <简短标识> --title <标题> [--after FTnn]` | 在需求内取下一个特性编号，建出特性目录 `REQnnn/FTnn/`（按编号命名）与里面的特性概览；带 `--after` 时插在所指特性之后，取它编号后面的下一个字母（`FT04A`）。 |
+| `task create --feature FTnn --slug <简短标识> --title <标题> [--after TASKn.n]` | 在特性内取下一个任务编号，在特性目录里建出任务文档（步骤写在它里面）；带 `--after` 时插在所指任务之后。 |
 | `req reserve <编号> <简短标识>` | 为以后要做的需求预留一个编号；取号时跳过它。 |
-| `hotfix create --req REQnnn [--title <标题>]` | 没有记录时按模板建出需求的 Hotfix 记录；带标题时追加一个条目并取下一个编号（`HOTFIX1`），同时登记。 |
-| `sync` | 导入账本、登记文档里的条目、让文档与跟踪库里的状态保持一致、写每个 Plan 的进度概要、导出账本。 |
+| `hotfix create --req REQnnn --title <标题> [--slug <简短标识>]` | 在需求的 `hotfix/` 下建出一个 Hotfix 条目的文档，取下一个编号（`HOTFIX1`），按模板带齐六节。 |
+| `sync` | 导入账本、按文档重建跟踪库的索引（状态取自 frontmatter 与勾选框）、写每个 Plan 的进度概要、导出账本。 |
 | `check` | 只报告工作区的问题，不改动任何东西。 |
+| `vocab list`、`vocab suggest`、`vocab add <表> <取值> --zh <文案> --en <text>`、`vocab remove <表> <取值>` | 工作区可配置的两张取值表（步骤的类别、Hotfix 条目的发现环节）：列出、建议文档里出现而表里没有的取值、经人确认后加入、移除。 |
 | `list [--req REQnnn] [--status <状态>] [--deleted]` | 按层级列出条目与状态；在计划里的需求写明所在计划；带 `--deleted` 时一并列出已标记为删除的条目。 |
 | `next [--req REQnnn]` | 列出现在可以开始的条目——待开始、没有被阻塞、它依赖的条目都已「已完成」或「已取消」——按计划的先后（需求所在的计划、依赖顺序、文档顺序）排列。进行中的条目不列出，所以几个 agent 不会认领同一个条目。 |
 | `status <编号> <状态> [--force --reason "<原因>"]` | 修改特性、任务、步骤或 Hotfix 条目的状态：跟踪库、变迁、文档与账本一起变化；步骤取 `done` 与 `todo`。上游依赖没有完成、自己的步骤还没有全部完成、或条目已在「进行中」且工作时段没有结束时拒绝，`--force --reason` 带原因放行并记录原因。 |
 | `work start <编号> [--note "<文字>"]`、`work stop <编号>`、`work list [--open]` | 手动开关工作时段并列出时段；超过一天没有结束的时段由 `check` 报告。 |
-| `estimate <编号> <小时>`、`schedule <编号> [--start <日期>] [--end <日期>]`、`review passed <编号>` | 记录任务的预估工时、条目的计划时间与评审通过。 |
+| `estimate <编号> --agent <小时> --human <小时>`、`schedule <编号> [--start <日期>] [--end <日期>]`、`review passed <编号> [--decision DECISION<n> --quote "<原话>"]` | 记录条目的 agent 工时与人工时两个预估、计划时间与评审通过（agent 的结论，或代记人的确认——要带决策与人的原话）。 |
+| `verify <步骤> [--req REQnnn]`、`verify passed <编号> [--req REQnnn]`、`hours confirm <编号> [--human <小时>]` | 运行步骤的验证动作与断言并追加工具捕获的实测记录；记下实现前验证已完成；给出人工时的预估并记下人确认的数（只有人能确认）。 |
 | `show <编号>` | 列出条目的全部跟踪信息：状态、时间点、预估与实际工时、依赖、关联的文件与变迁。 |
-| `dep add <编号> depends_on <另一个编号>`、`dep remove <编号> depends_on <另一个编号>`、`dep list [<编号>]`、`dep import` | 维护条目之间的依赖（成环被拒绝，特性文档的「前置依赖」一行由命令生成）；`dep import` 把现有「前置依赖」里的编号转成依赖。 |
-| `remove <编号> --yes`、`restore <编号>` | 主动删除条目——需求删除目录，其他条目移除对应的小节或那一行——并标记为删除；没有 `--yes` 时什么都不改。`restore` 撤销删除标记。 |
-| `files <编号>`、`attach <编号> <路径>`、`detach <编号> <路径>` | 列出条目关联的文件（按目录约定与文档里的链接登记，下一次 `sync` 生效），并为约定覆盖不到的文件登记或取消关联。 |
+| `dep add <编号> depends_on <另一个编号>`、`dep remove <编号> depends_on <另一个编号>`、`dep list [<编号>]` | 维护条目之间的依赖（`depends_on` 写在 frontmatter 里，由命令生成；成环会被拒绝），并列出它们。 |
+| `remove <编号> --yes`、`restore <编号> --from <提交>` | 主动删除条目——需求或特性删除目录，任务或 Hotfix 条目删除文档，步骤删除那一行——并记进变迁；没有 `--yes` 时什么都不改。`restore` 从 Git 的历史里取回文档。 |
+| `files <编号>`、`attach <编号> <路径>`、`detach <编号> <路径>`、`paths <编号>` | 列出条目关联的文件（按目录约定、文档里的链接与 frontmatter 的 `files`），为约定覆盖不到的文件登记或取消关联；`paths` 给出条目的文档与证据目录的位置。 |
 | `renumber REQnnn` | 为编号冲突的需求取一个新编号，改名目录与文件。 |
 | `plan create`、`plan update <计划>`、`plan remove <计划>`、`assign REQnnn [--to <计划>] [--none]`、`order REQnnn …`、`workspace set --name <名称> [--description <说明>]` | 计划与工作区：与看板共用同一批函数——新建、修改、删除计划，把需求排进计划或移出计划，调整需求的顺序，设置工作区的名称与说明。 |
 | `board [--port <端口>]` | 在本机启动个人版看板，打印它的地址——页面在这个地址直接打开，不需要访问令牌。端口先取 `--port`，其次取环境变量 `ASDM_BOARD_PORT`，都没有时用 5279：几个工作区同时使用时用 `asdm-backlogs board [--port <端口>]` 各指定一个端口。端口已被占用时看板不启动，报错写出实际使用的端口，并检测本机可用的端口、推荐一个与对应的启动命令——由你确认之后再用它启动。页面展示计划与需求套件，看板上的每项改动都经程序库写进文档。条目行上的动作分四类——看板直接执行的、交给 agent 评估的状态动作、agent 提出方案并由人确认的提议动作、agent 自己写的执行与起草；活动中心（`/activity`）列出看板的会话与看板之外发起的条目；「复制交接指令」把提示词放进剪贴板，交给自己的 agent 去做这个条目。 |
@@ -85,15 +92,19 @@ npx skills add asdm-ai/asdm-skills --skill asdm-backlogs-skill
 
 | 模块 | 内容 |
 |---|---|
-| `scripts/lib/schema.mjs` | 跟踪库：随账本同步的八张表（条目、计划及其成员、条目之间的链接、变迁、工作时段、条目关联的文件、每一轮的用量）、只留在本地的两张表（看板的会话、读取用量的进度）、索引与 `meta` 表；旧版本的跟踪库在以可写方式打开时迁移到当前版本，表结构是版本 5。 |
-| `scripts/lib/tracking.mjs` | 条目的变迁、随状态变化的时间点与工作时段、预估与计划时间，以及按编号定位条目。 |
+| `scripts/lib/schema.mjs` | 版本 6 的跟踪库：三张索引表（条目、条目关联的文件、条目之间的链接）由 `sync` 按文档重建；六张随账本同步的历史表（计划及其成员、变迁、预留编号、每一轮的用量、工作时段）；两张只留在本地的表（看板的会话、会话记录读取用量的进度）。旧版本的库被拒绝运行。 |
+| `scripts/lib/tracking.mjs` | 条目的变迁、随状态变化的时间点与工作时段、最近活动时间与活动状态、两类预估、计划时间、执行的门槛，以及按编号定位条目与写它文档的 frontmatter。 |
 | `scripts/lib/ready.mjs` | 条目的依赖、它在等待什么、现在能否开始，以及可以开始的条目的顺序。 |
 | `scripts/lib/files.mjs` | 需求套件的文件：类型，按目录约定或文档链接归属到条目，以及跟踪库对这些关联的维护。 |
 | `scripts/lib/codes.mjs` | 四种编号（`REQ001`、`FT01`、`TASK1.1`、`STEP1.1.1`）的解析、格式化与取号。 |
-| `scripts/lib/docs.mjs` | 从文档里读出需求套件；按“文档路径 + 编号”定位条目。 |
-| `scripts/lib/status.mjs` | 状态值、符号与状态行，以及保持文档与跟踪库一致的三方比较。 |
-| `scripts/lib/ledger.mjs` | 把跟踪库导出为 JSON Lines，并按修订号规则导入。 |
-| `scripts/lib/progress.mjs` | Plan 的状态行与进度概要。 |
+| `scripts/lib/docs.mjs` | 按新布局从文档里读出需求套件（一个特性一个目录、一个任务一份文档、一个 Hotfix 条目一份文档）、每份文档的 frontmatter、步骤的子项与实测记录；按「文档路径 + 编号」定位条目。 |
+| `scripts/lib/frontmatter.mjs` | 把文档读成 frontmatter 与正文，只改 frontmatter（正文逐字节不变），以及 frontmatter 的固定写法。 |
+| `scripts/lib/dictionary.mjs` | 数据字典：七种文档、frontmatter 的四段字段顺序、每个字段在各种文档里的要求，以及按字典检查 frontmatter。 |
+| `scripts/lib/revision.mjs` | 文档计划内容的指纹，以及它是否在评审通过后被改动。 |
+| `scripts/lib/vocab.mjs` | 工作区可配置的两张取值表的读取、建议、确认与写入。 |
+| `scripts/lib/status.mjs` | 状态值、符号与文案——Hotfix 条目用自己的说法。 |
+| `scripts/lib/ledger.mjs` | 账本（JSON Lines）：每次写入之后导出历史表，只追加、不修订；导入时补上存储没有的记录，账本陈述更晚的时间时才覆盖。 |
+| `scripts/lib/progress.mjs` | Plan 两个标记之间的进度概要——两张六列的表（特性及其任务、Hotfix 条目），取自文档的 frontmatter。 |
 | `scripts/lib/backlogs.mjs` | 计划（名称、说明、时间周期与状态）与工作区的名称和说明：新建、修改、删除计划，把需求放入计划与移出计划。 |
 | `scripts/lib/actions.mjs` | 看板动作的定义、agent 结论与方案的解析、硬规则拒绝原因的文案。 |
 | `scripts/lib/agent.mjs` | 经 ACP 启动 agent 命令行、握手、一轮对话与它的时限、结束进程并复查。 |

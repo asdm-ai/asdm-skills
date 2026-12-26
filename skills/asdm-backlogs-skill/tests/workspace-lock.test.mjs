@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CommandError } from '../scripts/lib/options.mjs';
 import { lockFile, withWorkspaceLock } from '../scripts/lib/workspace-lock.mjs';
-import { FEATURE_DOC, makeSuite, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { LEGACY_FEATURE, makeSuite, makeWorkspace, NEEDS_SQLITE, reconfirm } from './helpers.mjs';
 
 const CLI = fileURLToPath(new URL('../scripts/asdm-backlogs.mjs', import.meta.url));
 const LOCK = fileURLToPath(new URL('../scripts/lib/workspace-lock.mjs', import.meta.url));
@@ -65,11 +65,12 @@ test('a lock another process holds is waited for: the one that comes later write
   const suite = await makeSuite(t);
   const holder = await holdElsewhere({ data: join(suite.root, '.asdm', 'workspace', '.data') }, 800);
   t.after(() => holder.kill());
+  const before = suite.read(suite.task1);
   const began = Date.now();
   const later = await start(suite.root, ['status', 'STEP1.1.1', 'done']);
   assert.equal(later.code, 0, later.stderr);
-  // Only the step the command names is checked in the document.
-  assert.equal(suite.read(suite.feature), FEATURE_DOC.replace(/^- \[ \] \*\*STEP1\.1\.1\*\*/m, '- [x] **STEP1.1.1**'));
+  // Only the box of the step the command names is checked in the document of its task — and, as it is the first step, the status of the task; nothing else in the document changes.
+  assert.equal(suite.read(suite.task1), before.replace('status: "todo"', 'status: "doing"').replace('- [ ] **STEP1.1.1**', '- [x] **STEP1.1.1**'));
   // It waited for the other process to release the lock: close to the 800 milliseconds that one holds it.
   assert.ok(Date.now() - began >= 500, `the command ended after ${Date.now() - began} milliseconds`);
   assert.equal((await holder).exitCode, 0);
@@ -114,37 +115,55 @@ test('a lock file left behind by a process that exited is taken away, a young on
   assert.equal(existsSync(file), true);
 });
 
-/** A feature document of REQ001 with five tasks of eight steps each, all not started. */
-const WIDE_DOC = `# REQ001 特性 1：并发写入
+/** A task of REQ001 with forty steps, all not started: a document eight processes write into at once. */
+const WIDE_TASK = `---
+schema: 1
+kind: "task"
+code: "TASK1.3"
+title: "并发写入"
+status: "todo"
+review: "confirmed"
+reviewed_at: "2026-12-19T10:00:00.000Z"
+reviewed_by: "user"
+decision: "DECISION1"
+feature: "FT01"
+depends_on: []
+owner: "Lei Xu"
+assignee: "agent"
+estimate_agent_hours: 0
+estimate_human_hours: 0
+---
 
-> **状态：⏳ 待开始**
+# TASK1.3: 并发写入
 
-${[1, 2, 3, 4, 5]
-  .map((task) => `### TASK1.${task}: 第 ${task} 组\n\n**状态：⬜ 待开始**\n\n${[1, 2, 3, 4, 5, 6, 7, 8].map((step) => `- [ ] **STEP1.${task}.${step}**（静态·步骤）：步骤 ${task}.${step}。`).join('\n')}\n`)
-  .join('\n')}`;
+#### 执行和验收步骤
+
+${Array.from({ length: 40 }, (_, index) => `- [ ] **STEP1.3.${index + 1}** (static · 步骤)：步骤 1.3.${index + 1}。`).join('\n')}
+`;
 
 test('eight processes write eight different steps of the same document at once, five rounds: every round the document, the store and the ledger are complete', { skip: NEEDS_SQLITE }, async (t) => {
   const suite = await makeSuite(t);
-  writeFileSync(suite.feature, WIDE_DOC);
+  const wide = suite.file('FT01', 'TASK1.3-wide.md');
+  writeFileSync(wide, WIDE_TASK);
   assert.equal((await suite.run(['sync'])).code, 0);
+  // The document was confirmed with the fingerprint of its plan content, as the execution gate needs.
+  await reconfirm(suite, 'TASK1.3');
   const data = join(suite.root, '.asdm', 'workspace', '.data');
   for (let round = 1; round <= 5; round += 1) {
     // The processes start at once; each writes a check into the same document.
-    const results = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((step) => start(suite.root, ['status', `STEP1.${round}.${step}`, 'done'])));
+    const first = (round - 1) * 8 + 1;
+    const results = await Promise.all(Array.from({ length: 8 }, (_, index) => start(suite.root, ['status', `STEP1.3.${first + index}`, 'done'])));
     assert.deepEqual(results.map((result) => result.code), [0, 0, 0, 0, 0, 0, 0, 0], results.map((result) => result.stderr).join(''));
-    const document = suite.read(suite.feature);
-    const checked = (text) => (text.match(/^- \[x\] \*\*STEP1\./gm) ?? []).length;
-    const open = (text) => (text.match(/^- \[ \] \*\*STEP1\./gm) ?? []).length;
+    const document = suite.read(wide);
     // In the document every step of the round is checked, and nothing that was checked before is lost.
-    assert.equal((document.match(new RegExp(`^- \\[x\\] \\*\\*STEP1\\.${round}\\.`, 'gm')) ?? []).length, 8, `round ${round}: the document`);
-    assert.equal(checked(document), 8 * round);
-    assert.equal(open(document), 40 - 8 * round);
+    assert.equal((document.match(/^- \[x\] \*\*STEP1\.3\./gm) ?? []).length, 8 * round, `round ${round}: the document`);
+    assert.equal((document.match(/^- \[ \] \*\*STEP1\.3\./gm) ?? []).length, 40 - 8 * round);
     // In the store every step of the round is completed.
-    const done = suite.rows('item').filter((item) => item.kind === 'step' && item.status === 'done').length;
+    const done = suite.rows('item').filter((item) => item.kind === 'step' && item.status === 'done' && item.code.startsWith('STEP1.3.')).length;
     assert.equal(done, 8 * round, `round ${round}: the store`);
-    // In the ledger as well.
+    // In the history as well: every step of the round has its event of the status done.
     const ledger = suite.read(suite.ledger).trim().split('\n').map((line) => JSON.parse(line));
-    assert.equal(ledger.filter((record) => record.table === 'item' && /^STEP1\./.test(record.data.code) && record.data.status === 'done').length, 8 * round, `round ${round}: the ledger`);
+    assert.equal(ledger.filter((record) => record.table === 'event' && record.data.kind === 'status' && record.data.to_status === 'done' && record.data.code.startsWith('STEP1.3.')).length, 8 * round, `round ${round}: the ledger`);
     assert.equal(existsSync(join(data, 'backlogs.lock')), false);
   }
 });

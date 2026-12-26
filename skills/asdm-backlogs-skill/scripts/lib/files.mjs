@@ -32,12 +32,16 @@ export function typeOfFile(path) {
   return 'other';
 }
 
-// The directories of the artifacts of a requirement: one per feature and one per Hotfix entry.
+// The directories of the artifacts of a requirement: a feature is a directory
+// named by its code that holds its own `artifacts/`, and the artifacts of a
+// Hotfix entry lie under `hotfix/artifacts/`.
 const FEATURE_DIR = /^FT\d{2}[A-Z]?$/;
-const HOTFIX_DIR = /^hotfix([1-9]\d*)$/;
-const TASK_DIR = /^TASK\d+[A-Z]?\.\d+$/;
+const TASK_DIR = /^TASK\d+[A-Z]?\.\d+[A-Z]?$/;
+const HOTFIX_DIR_NEW = /^HOTFIX([1-9]\d*)$/;
+// The name of the document of a Hotfix entry.
+const HOTFIX_FILE = /^(HOTFIX[1-9]\d*)-[a-z0-9-]+\.md$/;
 // The prefix of a file name that names the entry the file belongs to.
-const TASK_PREFIX = /^(TASK\d+[A-Z]?\.\d+)-/;
+const TASK_PREFIX = /^(TASK\d+[A-Z]?\.\d+[A-Z]?)-/;
 const HOTFIX_PREFIX = /^(HOTFIX[1-9]\d*(?:\.\d+)?)-/;
 
 /**
@@ -47,16 +51,23 @@ const HOTFIX_PREFIX = /^(HOTFIX[1-9]\d*(?:\.\d+)?)-/;
  * of the requirement and `path` the path of the file, both as the store
  * writes them.
  *
- * - the Plan, the Solution, the Hotfix record, the review log and any other
- *   document in the directory of the requirement belong to the requirement;
- *   a feature document belongs to its feature;
+ * - the Plan, the Solution, the review log and any other document in the
+ *   directory of the requirement belong to the requirement;
  * - what lies under `assets/` belongs to the requirement;
- * - under `artifacts/`, a directory named for a feature holds its files: the
- *   test report and the screenshots belong to the feature, the files of a
- *   task's directory belong to the task, and a file named for a task
- *   belongs to that task;
- * - a directory named for a Hotfix entry holds the files of that entry, or
- *   of one of its verification steps when the file is named for it.
+ * - in the directory of a feature, the overview belongs to the feature and
+ *   the document of a task to that task; its `artifacts/` holds the files of
+ *   the feature — the files of a task's directory belong to the task, and a
+ *   file named for a task belongs to that task;
+ * - under `hotfix/`, the document of an entry belongs to it and any other
+ *   document to the requirement; `hotfix/artifacts/HOTFIX<n>/` holds the files
+ *   of the entry — or of one of its verification steps when the file is named
+ *   for it;
+ * - what lies under `artifacts/` at the top of the suite belongs to the requirement;
+ * - the documents under `decisions/` — the decisions that were ruled — belong to
+ *   the requirement.
+ *
+ * A feature document or a Hotfix record at the top of the suite — a file of
+ * the earlier layout, which `check` reports — belongs to the requirement.
  */
 export function conventionOf(db, suitePath, path) {
   if (!path.startsWith(`${suitePath}/`)) return null;
@@ -80,47 +91,82 @@ export function conventionOf(db, suitePath, path) {
     return null;
   }
   if (top === 'assets') return of(requirement, 'asset');
-  if (top === 'artifacts' && parts.length >= 2) {
-    if (HOTFIX_DIR.test(second)) {
-      const number = Number(HOTFIX_DIR.exec(second)[1]);
-      const prefix = HOTFIX_PREFIX.exec(parts.at(-1));
-      // A file named for a verification step of the entry belongs to that step when the store knows the step; else to the entry.
-      const step = prefix && Number(prefix[1].slice(6).split('.')[0]) === number ? entry(prefix[1]) : undefined;
-      return of(step ?? entry(`HOTFIX${number}`), 'evidence');
+  if (top === 'decisions') return of(requirement, 'document');
+  // What lies under `artifacts/` at the top of the suite belongs to the requirement.
+  if (top === 'artifacts') return of(requirement, 'evidence');
+  // The directory of a feature: its overview, the documents of its tasks and its artifacts.
+  if (isFeature(top)) {
+    if (parts.length === 2) {
+      const kind = classifyFile(second);
+      if (kind.type === 'feature' && kind.code === top) return of(entry(top), 'feature');
+      if (kind.type === 'task') return of(entry(kind.code), 'document');
+      return second.endsWith('.md') ? of(entry(top), 'document') : null;
     }
-    if (FEATURE_DIR.test(second) && kindOfCode(second) === 'ft') {
-      const feature = entry(second);
-      // A file at the top of the directory of the feature.
-      if (parts.length === 3) {
-        const prefix = TASK_PREFIX.exec(third);
-        if (prefix && entry(prefix[1])?.parent_id === feature?.id) return of(entry(prefix[1]), 'evidence');
-        if (third.startsWith('test-report-')) return of(feature, 'test-report');
-        if (third === 'screenshots.md') return of(feature, 'screenshots');
-        return of(feature, 'evidence');
-      }
-      // A file in the directory of a task.
-      if (parts.length === 4 && TASK_DIR.test(third)) return of(entry(third), 'evidence');
+    if (second === 'artifacts' && parts.length >= 3) return ofFeatureArtifacts(top, parts.slice(2));
+    return null;
+  }
+  // `hotfix/`: the documents of the Hotfix entries and their artifacts.
+  if (top === 'hotfix') {
+    if (parts.length === 2) {
+      const found = HOTFIX_FILE.exec(second);
+      if (found) return of(entry(found[1]), 'hotfix');
+      return second.endsWith('.md') ? of(requirement, 'document') : null;
     }
+    if (second === 'artifacts' && parts.length >= 3 && HOTFIX_DIR_NEW.test(third)) return ofHotfixArtifacts(`HOTFIX${HOTFIX_DIR_NEW.exec(third)[1]}`, parts.slice(3));
+    return null;
+  }
+  return null;
+
+  /** Whether a directory is named by the code of a feature. */
+  function isFeature(name) {
+    return FEATURE_DIR.test(name) && kindOfCode(name) === 'ft';
+  }
+
+  /** The files in the directory of artifacts of the Hotfix entry `code`; `inside` is what stands below that directory in the path. A file named for one of its verification steps belongs to that step when the store knows the step. */
+  function ofHotfixArtifacts(code, inside) {
+    const prefix = HOTFIX_PREFIX.exec(inside.at(-1));
+    const step = prefix && prefix[1].split('.')[0] === code ? entry(prefix[1]) : undefined;
+    return of(step ?? entry(code), 'evidence');
+  }
+
+  /** The files in the directory of artifacts of the feature `code`; `inside` is what stands below that directory in the path. At its top, a file named for a task belongs to that task, the test report and the screenshots to the feature; a file in the directory of a task belongs to the task. */
+  function ofFeatureArtifacts(code, inside) {
+    const feature = entry(code);
+    const name = inside[0];
+    if (inside.length === 1) {
+      const prefix = TASK_PREFIX.exec(name);
+      if (prefix && entry(prefix[1])?.parent_id === feature?.id) return of(entry(prefix[1]), 'evidence');
+      if (name.startsWith('test-report-')) return of(feature, 'test-report');
+      if (name === 'screenshots.md') return of(feature, 'screenshots');
+      return of(feature, 'evidence');
+    }
+    if (inside.length === 2 && TASK_DIR.test(name)) return of(entry(name), 'evidence');
+    return null;
   }
   return null;
 }
 
 /**
  * Whether a directory of the suite is one the convention knows: the
- * directory itself, `assets/`, `artifacts/`, a directory of a feature or of
- * a Hotfix entry under `artifacts/`, and the directory of a task under a
- * feature. `false` for anything else — what lies under it cannot be
+ * directory itself, `assets/`, `artifacts/`, `decisions/`, the directory of
+ * a feature with its `artifacts/` and the directories of its tasks under
+ * them, and `hotfix/` with its `artifacts/` and the directories of the
+ * Hotfix entries under them. `false` for anything else — what lies under it cannot be
  * attributed and is reported as a whole.
  */
 function knownDirectory(suitePath, path) {
   if (path === suitePath) return true;
   const parts = path.slice(suitePath.length + 1).split('/');
   const [top, second, third] = parts;
+  const feature = (name) => FEATURE_DIR.test(name) && kindOfCode(name) === 'ft';
   // What lies under `assets/` belongs to the requirement, at any depth.
-  if (top === 'assets') return true;
-  if (parts.length === 1) return top === 'artifacts';
-  if (top === 'artifacts' && parts.length === 2) return FEATURE_DIR.test(second) || HOTFIX_DIR.test(second);
-  if (top === 'artifacts' && parts.length === 3 && FEATURE_DIR.test(second)) return TASK_DIR.test(third);
+  if (top === 'assets' || top === 'decisions' || top === 'artifacts') return true;
+  if (parts.length === 1) return top === 'artifacts' || top === 'decisions' || top === 'hotfix' || feature(top);
+  // The artifacts inside the directory of a feature and inside `hotfix/`.
+  if (feature(top) && parts.length === 2) return second === 'artifacts';
+  if (feature(top) && parts.length === 3 && second === 'artifacts') return TASK_DIR.test(third);
+  if (top === 'hotfix' && parts.length === 2) return second === 'artifacts';
+  if (top === 'hotfix' && parts.length === 3 && second === 'artifacts') return HOTFIX_DIR_NEW.test(third);
   return false;
 }
 
@@ -237,13 +283,13 @@ export function expectedFiles(db, root, suitePath) {
     const convention = conventionOf(db, suitePath, path);
     if (convention) {
       rows.push({ path, source: 'convention', referrer: '', ...convention });
-      if (convention.type === 'doc' || convention.type === 'report') documents.set(path, convention.itemId);
+      if (convention.type === 'doc' || convention.type === 'report') documents.set(path, { itemId: convention.itemId, evidence: convention.type === 'report' });
     } else unattributed.push(path);
   }
   // A file or a directory no convention covers belongs to an entry once a command linked it; the report leaves it out from then on.
   const linked = new Set(db.prepare("SELECT path FROM item_file WHERE source = 'explicit' AND deleted_at IS NULL").all().map((row) => row.path));
   // The links of the documents: the entry of the document depends on the file that is linked.
-  for (const [document, itemId] of documents) {
+  for (const [document, { itemId, evidence }] of documents) {
     let text;
     try {
       text = readFileSync(join(root, document), 'utf8');
@@ -254,7 +300,8 @@ export function expectedFiles(db, root, suitePath) {
       const reached = targetOf(root, document, target);
       if (reached === null) continue;
       if (reached.missing) {
-        broken.push({ path: document, target });
+        // A link that reaches no file is reported — unless it lies in evidence: a record of a past run is kept as it was written, so its links are not maintained when documents move.
+        if (!evidence) broken.push({ path: document, target });
         continue;
       }
       const path = reached.path;
@@ -264,7 +311,9 @@ export function expectedFiles(db, root, suitePath) {
       rows.push({ path, source: 'link', referrer: document, itemId, role: convention?.role ?? 'evidence', type: typeOfFile(path) });
     }
   }
-  return { rows, unattributed: unattributed.filter((path) => !linked.has(path)), broken, pointers };
+  // A directory no convention covers is left out of the report once a command registered a file in it.
+  const registered = [...linked];
+  return { rows, unattributed: unattributed.filter((path) => !linked.has(path) && !registered.some((file) => file.startsWith(`${path}/`))), broken, pointers };
 }
 
 /**

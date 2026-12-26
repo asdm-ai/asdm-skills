@@ -70,7 +70,133 @@
   "hotfixWords": {
     "todo": "to triage",
     "doing": "being fixed",
-    "done": "landed"
+    "done": "landed",
+    "blocked": "blocked",
+    "cancelled": "cancelled"
+  },
+  "kinds": {
+    "requirement": "Requirement",
+    "solution": "Solution",
+    "draft": "Draft",
+    "feature": "Feature",
+    "task": "Task",
+    "hotfix": "Hotfix entry",
+    "document": "Document"
+  },
+  "reviews": {
+    "draft": "Draft",
+    "pending": "Pending review",
+    "confirmed": "Confirmed"
+  },
+  "reviewers": {
+    "user": "User",
+    "agent": "Agent"
+  },
+  "reporters": {
+    "user": "User",
+    "agent": "Agent"
+  },
+  "assignees": {
+    "agent": "Agent",
+    "user": "User",
+    "both": "User and agent"
+  },
+  "documentTypes": {
+    "reference": "Reference",
+    "design": "Design document",
+    "review-log": "Review log",
+    "test-report": "Test report",
+    "screenshots": "Screenshots",
+    "closing": "Closing record",
+    "record": "Record",
+    "decision": "Decision"
+  },
+  "rowTypes": {
+    "feature": "Feature",
+    "task": "Task",
+    "hotfix": "Hotfix",
+    "deliverable": "Deliverable"
+  },
+  "activity": {
+    "idle": "Not started",
+    "working": "In progress",
+    "active": "Active",
+    "stale": "Possibly stalled"
+  },
+  "stepCategories": {
+    "static": "Static",
+    "build": "Build gate",
+    "process": "Process",
+    "ui": "UI",
+    "ui_exempt": "UI exempt"
+  },
+  "stepParts": {
+    "verify": "Verification",
+    "expect": "Expected output",
+    "assert": "Assertion",
+    "record": "Recorded results"
+  },
+  "foundIn": {
+    "review": "At review",
+    "execution": "During execution",
+    "verification": "During verification",
+    "after-release": "After release",
+    "in-tool": "While using the tool"
+  },
+  "eventKinds": {
+    "created": "Created",
+    "status": "Status change",
+    "review": "Review",
+    "schedule": "Schedule change",
+    "estimate": "Estimate change",
+    "work": "Work session",
+    "deleted": "Deleted",
+    "restored": "Restored",
+    "verify": "Tool verification"
+  },
+  "operators": {
+    "agent": "Agent",
+    "human": "Human",
+    "unknown": "Unknown"
+  },
+  "sources": {
+    "cli": "Command line",
+    "board": "Board page",
+    "ui-agent": "Agent started from the board",
+    "document": "Document",
+    "ledger": "Ledger",
+    "migration": "Migration"
+  },
+  "linkTypes": {
+    "depends_on": "Depends on",
+    "relates_to": "Relates to"
+  },
+  "fileRoles": {
+    "solution": "Solution",
+    "plan": "Plan",
+    "feature": "Feature document",
+    "hotfix": "Hotfix record",
+    "review-log": "Review log",
+    "document": "Document",
+    "evidence": "Evidence",
+    "test-report": "Test report",
+    "screenshots": "Screenshots",
+    "asset": "Asset"
+  },
+  "linkSources": {
+    "convention": "Directory convention",
+    "link": "Link in a document",
+    "explicit": "Explicit command"
+  },
+  "testData": {
+    "temporary": "Temporary directory",
+    "real": "Real workspace",
+    "none": "None"
+  },
+  "production": {
+    "none": "None",
+    "read-only": "Read-only",
+    "write": "Writes"
   },
   "hotfix": "Hotfix",
   "autoScroll": "Auto-scroll",
@@ -384,5 +510,60 @@
   "concurrency": "Concurrency",
   "concurrencyEvaluating": "assessing {count}/{limit}",
   "concurrencyExecuting": "executing {count}/{limit}",
-  "concurrencyCommitting": "committing {count}"
+  "concurrencyCommitting": "committing {count}",
+  "propertiesTitle": "Properties of {code}",
+  "properties": {
+    "status": "Status",
+    "feature": "Feature",
+    "review": "Review",
+    "reviewedAt": "Review passed on",
+    "reviewedBy": "Passed by",
+    "decision": "Rests on decision",
+    "changed": "Changed after the review passed",
+    "reviewNote": "Review note",
+    "owner": "Owner",
+    "assignee": "Assignee",
+    "summary": "Description",
+    "hours": "Hours (estimate / actual)",
+    "hoursAgent": "Agent hours",
+    "hoursHuman": "Human hours",
+    "estimate": "estimate",
+    "actual": "actual",
+    "depends": "Depends on",
+    "planned": "Planned",
+    "environment": "Environment"
+  },
+  "propertiesChildren": "Entries below: {done} of {total} completed",
+  "reviewStates": {
+    "draft": "Draft",
+    "pending": "Pending review",
+    "confirmed": "Confirmed"
+  },
+  "reviewMark": {
+    "draft": "D",
+    "pending": "R"
+  },
+  "changedAfterReview": "changed after the review passed",
+  "recordsTitle": "Recorded results of {code}",
+  "recordOperators": {
+    "agent": "agent",
+    "user": "user",
+    "tool": "tool"
+  },
+  "recordAssertions": "assertions {passed}/{total}",
+  "recordClean": "working tree clean",
+  "recordDirty": "uncommitted changes",
+  "activityActor": "{actor}",
+  "lastActivity": "last activity {time}",
+  "yes": "yes",
+  "no": "no",
+  "none": "—",
+  "actors": {
+    "agent": "agent",
+    "human": "user"
+  },
+  "recordConclusions": {
+    "passed": "passed",
+    "failed": "failed"
+  }
 }

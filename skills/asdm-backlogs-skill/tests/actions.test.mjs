@@ -221,7 +221,7 @@ test('refusalFor：an entry with an entry under it that is not completed is refu
 test('refusalFor：an entry in progress with a work session that has not ended is refused with the kind claimed', { skip: NEEDS_SQLITE }, (t) => {
   const { db, first } = storeOf();
   t.after(() => db.close());
-  openWork(db, first.id);
+  openWork(db, first);
   const claimed = refusalFor(db, { ...first, status: 'doing' }, 'doing', 'zh-CN');
   assert.equal(claimed.kind, 'claimed');
   assert.equal(claimed.text, '它已是「进行中」，且有一个没有结束的工作时段——已被认领');

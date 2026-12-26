@@ -1442,6 +1442,11 @@ select {
 }
 
 /* The document is a container of its own width: whether the three tools of its head show their words is decided by the width of the document — it follows the window, the width of the tree at the left and whether the outline is folded —, not by the width of the window alone. The pane of the requirements of a plan is not a document and is left out. */
+/* A document whose text is still on its way takes the room its predecessor took: the page keeps its height and does not jump to its top. */
+.doc-pane.is-loading {
+  min-height: var(--doc-room, 0px);
+}
+
 .doc-pane:not(.plan-requirements) {
   container: document / inline-size;
 }
@@ -1905,6 +1910,7 @@ select {
 }
 
 .item-row {
+  position: relative;
   border-bottom: 1px solid var(--border);
 }
 
@@ -1919,8 +1925,10 @@ select {
 
 .row-main {
   display: flex;
+  /* What follows the title moves to a line of its own when it does not fit beside it: a line never grows wider than the list, which would bring a scrollbar across it. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
   padding: 8px 14px;
 }
 
@@ -2343,9 +2351,13 @@ input[type='checkbox'] {
 /* What the tracking holds about an entry stands on the line of its row, before the statistics of tasks and steps, in their style; what can be asked for is a button without a border. */
 .item-row .row-stats {
   display: inline-flex;
-  flex: none;
+  /* The statistics may grow narrower than what they hold, and their parts wrap among themselves then: the line stays within the width of the list. */
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
+  margin-left: auto;
   white-space: nowrap;
 }
 
@@ -3422,4 +3434,229 @@ input[type='checkbox'] {
 
 .diff-item.is-refused {
   color: var(--failure);
+}
+
+/* ---- The properties of an entry: above its document in the reading view, what the frontmatter states and what the service reads from it */
+.properties {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.properties.is-changed {
+  border-color: var(--blocked);
+}
+
+.properties.is-failed {
+  color: var(--failure);
+}
+
+.properties-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.properties-head .code {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--text-2);
+}
+
+.properties-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+}
+
+.property-name {
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.property-value {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.property-value.is-warning {
+  color: var(--blocked);
+  font-weight: 600;
+}
+
+.hours-group {
+  display: inline-flex;
+  gap: 6px;
+  margin-right: 12px;
+  white-space: nowrap;
+}
+
+.hours-pair {
+  color: var(--text-2);
+}
+
+.properties-children {
+  margin: 6px 0 0;
+  color: var(--text-2);
+}
+
+/* ---- The mark of the review on the line of an entry: confirmed with a tick, a draft or a pending review with a letter, and a warning when the document changed after the review passed */
+.review-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-2);
+}
+
+.review-mark.is-confirmed {
+  color: var(--done);
+}
+
+.review-mark.is-pending .review-dot,
+.review-mark.is-draft .review-dot {
+  display: inline-block;
+  min-width: 14px;
+  padding: 0 3px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+}
+
+.review-mark .review-warning {
+  color: var(--blocked);
+}
+
+/* ---- The recorded results of a step: above the document of its entry when the document is opened for the step, one line for each in the order of its time. The list of a requirement shows the title of a step alone */
+.step-records {
+  margin: 0 0 12px;
+  padding: 8px 12px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.step-records-title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.records {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 2px 0;
+  padding: 2px 8px;
+  border-left: 2px solid var(--border);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* A record takes one line until it is opened by a click: what does not fit is cut off with an ellipsis, and the whole of it is the tip of the line. */
+.record:not(.is-open) {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.record:not(.is-open) > * {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.record.is-raw {
+  border-left-style: dotted;
+}
+
+.record-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.record-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.record-conclusion.is-passed {
+  color: var(--done);
+}
+
+.record-captured {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.record-commit {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.record-dirty {
+  color: var(--blocked);
+}
+
+/* ---- How an entry in progress is being worked on: active moves, working and stale stand still */
+.activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--doing);
+}
+
+.activity.is-working {
+  color: var(--text-2);
+}
+
+.activity.is-stale {
+  color: var(--blocked);
+}
+
+.activity .activity-icon {
+  display: inline-flex;
+}
+
+.activity.is-active .activity-icon > svg {
+  animation: activity-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes activity-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+/* A user who asks for less motion gets the same information without the movement: the active entry is highlighted and stands still. */
+@media (prefers-reduced-motion: reduce) {
+  .activity.is-active .activity-icon > svg {
+    animation: none;
+  }
+
+  .activity.is-active {
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--doing-soft);
+  }
 }

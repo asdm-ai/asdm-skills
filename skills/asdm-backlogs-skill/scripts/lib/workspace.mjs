@@ -8,7 +8,7 @@ import { readManifest } from './manifest.mjs';
 import { CommandError } from './options.mjs';
 import { findWorkspaceRoot, MANAGER, workspacePaths } from './paths.mjs';
 import { exportLedger } from './ledger.mjs';
-import { getMeta, openDatabase } from './schema.mjs';
+import { getMeta, openDatabase, setMeta } from './schema.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
 
 /** The working languages of a workspace: the language of the documents the skill generates and of the words it writes into them. */
@@ -87,13 +87,17 @@ export function requireWorkspaceRoot(cwd = process.cwd()) {
 /**
  * Opens the workspace for a command: its root, its paths, the manifest, the
  * tracking store and the working language. The store has to exist — `init`
- * creates it — and is opened for reading only with `readOnly`.
+ * creates it — and is opened for reading only with `readOnly`. With
+ * `create` a store that is missing is made: the index of the store is built
+ * again out of the documents on every run of `sync`, and the history comes
+ * back from the ledger, so a store that was deleted is no loss — `sync` is
+ * the command that opens the workspace this way.
  */
-export function openWorkspace({ cwd, readOnly = false } = {}) {
+export function openWorkspace({ cwd, readOnly = false, create = false } = {}) {
   const root = requireWorkspaceRoot(cwd);
   const paths = workspacePaths(root);
   const manifest = readManifest(paths.config);
-  if (!existsSync(paths.store)) throw new CommandError(`the tracking store is missing at ${paths.store}; run \`asdm-backlogs init\` first`);
+  if (!existsSync(paths.store) && !create) throw new CommandError(`the tracking store is missing at ${paths.store}; run \`asdm-backlogs init\` first`);
   let db;
   try {
     db = openDatabase(paths.store, { readOnly });
@@ -102,6 +106,8 @@ export function openWorkspace({ cwd, readOnly = false } = {}) {
   }
   const settings = readSettings(paths.settings);
   const lang = getMeta(db, 'lang') ?? settings.lang;
+  // A store that was made now states the working language, as `init` makes it do.
+  if (!readOnly && getMeta(db, 'lang') === undefined && isLang(lang)) setMeta(db, 'lang', lang);
   return { root, paths, manifest, db, settings, lang: isLang(lang) ? lang : 'zh-CN', close() { db.close(); } };
 }
 

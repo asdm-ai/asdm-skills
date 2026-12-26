@@ -1,6 +1,11 @@
-# {{REQ_CODE}} 评审记录
-
-> **当前状态：⏳ 待评审**（{{DATE}} 建档）。
+---
+schema: 1
+kind: "document"
+code: "{{REQ_CODE}}"
+title: "评审记录"
+type: "review-log"
+date: "{{DATE}}"
+---
 
 每轮评审追加一节，发现的问题记入该节的表格，修订后写明并关闭。
 

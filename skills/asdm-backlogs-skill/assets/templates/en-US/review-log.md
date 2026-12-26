@@ -1,6 +1,11 @@
-# {{REQ_CODE}} Review log
-
-> **Current state: ⏳ Not reviewed yet** (opened on {{DATE}}).
+---
+schema: 1
+kind: "document"
+code: "{{REQ_CODE}}"
+title: "评审记录"
+type: "review-log"
+date: "{{DATE}}"
+---
 
 Each review round adds a section; its findings go into the table of that section and are closed once they are corrected.
 

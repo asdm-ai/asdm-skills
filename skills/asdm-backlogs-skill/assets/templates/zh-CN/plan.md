@@ -1,16 +1,21 @@
-# {{REQ_CODE}} Plan：{{TITLE}}
-
-> **状态：⏳ 待开始**
-
-> **设计日期**：{{DATE}}。
-> **编号说明**：需求 `{{REQ_CODE}}`、特性 `FTnn`、任务 `TASKn.n`、步骤 `STEPn.n.m`，都不带连字符。编号由 `asdm-backlogs` 分配或取自所在的文档，不手工编写。
-
 ---
+schema: 1
+kind: "requirement"
+code: "{{REQ_CODE}}"
+title: "{{TITLE}}"
+status: "todo"
+review: "draft"
+owner: "{{OWNER}}"
+estimate_agent_hours: {{AGENT_HOURS}}
+estimate_human_hours: {{HUMAN_HOURS}}
+---
+
+# {{REQ_CODE}} Plan：{{TITLE}}
 
 ## 接续执行
 
 1. 在「进度概要」里找第一个没有完成的任务，打开对应的特性文档，从该任务的「执行和验收步骤」继续。
-2. 每完成一个任务：在特性文档里勾选步骤、追加实测记录并更新任务的状态行，然后运行 `asdm-backlogs sync`——进度概要随特性文档的状态更新。
+2. 每完成一个任务：用 `asdm-backlogs status` 勾选步骤、把任务设为已完成，然后运行 `asdm-backlogs sync`——进度概要随文档的 frontmatter 更新。
 
 ## 引用文档
 

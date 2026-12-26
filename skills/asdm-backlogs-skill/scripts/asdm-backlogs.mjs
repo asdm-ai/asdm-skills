@@ -49,10 +49,11 @@ export function skillVersion() {
 // when its command runs, so that `--version` and `--help` do not load node:sqlite.
 const COMMANDS = [
   { words: ['init'], usage: 'init [--lang zh-CN | en-US] [--init-git]', description: 'Prepare the workspace for tracking and create its data directory', load: () => import('./lib/cli-init.mjs').then((module) => module.init) },
-  { words: ['req', 'create'], usage: 'req create --slug <slug> --title <title>', description: 'Allocate the next requirement number and create its documents', load: () => import('./lib/cli-create.mjs').then((module) => module.reqCreate) },
+  { words: ['req', 'create'], usage: 'req create --slug <slug> --title <title> [--agent <hours>] [--human <hours>]', description: 'Allocate the next requirement number and create its documents', load: () => import('./lib/cli-create.mjs').then((module) => module.reqCreate) },
+  { words: ['task', 'create'], usage: 'task create --feature <code> --slug <slug> --title <title> [--after <task>] [--assignee <agent|user|both>] [--agent <hours>] [--human <hours>] [--req REQnnn]', description: 'Create the document of a task of a feature with its frontmatter', load: () => import('./lib/cli-create.mjs').then((module) => module.taskCreate) },
   { words: ['req', 'reserve'], usage: 'req reserve <number> <slug>', description: 'Reserve a requirement number for a requirement that is to come', load: () => import('./lib/cli-create.mjs').then((module) => module.reqReserve) },
-  { words: ['ft', 'create'], usage: 'ft create --req REQnnn --slug <slug> --title <title> [--after FTnn]', description: 'Allocate the next feature number of a requirement, or the next letter after a feature, and create its document', load: () => import('./lib/cli-create.mjs').then((module) => module.ftCreate) },
-  { words: ['hotfix', 'create'], usage: 'hotfix create --req REQnnn [--title <title>]', description: 'Create the Hotfix record of a requirement and append an entry with the next number', load: () => import('./lib/cli-hotfix.mjs').then((module) => module.hotfixCreate) },
+  { words: ['ft', 'create'], usage: 'ft create --req REQnnn --slug <slug> --title <title> [--after FTnn] [--agent <hours>] [--human <hours>]', description: 'Allocate the next feature number of a requirement, or the next letter after a feature, and create its document', load: () => import('./lib/cli-create.mjs').then((module) => module.ftCreate) },
+  { words: ['hotfix', 'create'], usage: 'hotfix create --req REQnnn --title <title> [--slug <slug>]', description: 'Create the Hotfix record of a requirement and append an entry with the next number', load: () => import('./lib/cli-hotfix.mjs').then((module) => module.hotfixCreate) },
   { words: ['sync'], usage: 'sync', description: 'Import the ledger, register the documents, align the statuses and export the ledger', load: () => import('./lib/cli-sync.mjs').then((module) => module.sync) },
   { words: ['check'], usage: 'check', description: 'Report the problems of the workspace without changing anything', load: () => import('./lib/cli-inspect.mjs').then((module) => module.check) },
   { words: ['list'], usage: 'list [--req REQnnn] [--status <status>]', description: 'List the entries with their status', load: () => import('./lib/cli-inspect.mjs').then((module) => module.list) },
@@ -62,20 +63,27 @@ const COMMANDS = [
   { words: ['work', 'start'], usage: 'work start <code> [--note "<text>"]', description: 'Open a work session of an entry by hand', load: () => import('./lib/cli-status.mjs').then((module) => module.workStart) },
   { words: ['work', 'stop'], usage: 'work stop <code>', description: 'Close the work session of an entry by hand', load: () => import('./lib/cli-status.mjs').then((module) => module.workStop) },
   { words: ['work', 'list'], usage: 'work list [--open]', description: 'List the work sessions, or only the open ones', load: () => import('./lib/cli-status.mjs').then((module) => module.workList) },
-  { words: ['estimate'], usage: 'estimate <code> <hours>', description: 'Record the estimate of a task in hours', load: () => import('./lib/cli-track.mjs').then((module) => module.estimate) },
+  { words: ['estimate'], usage: 'estimate <code> --agent <hours> --human <hours>', description: 'Record the estimate of the agent hours and of the human hours of an entry', load: () => import('./lib/cli-track.mjs').then((module) => module.estimate) },
   { words: ['schedule'], usage: 'schedule <code> [--start <day>] [--end <day>]', description: 'Record the period an entry is planned for', load: () => import('./lib/cli-track.mjs').then((module) => module.schedule) },
-  { words: ['review', 'passed'], usage: 'review passed <code>', description: 'Record that the review of an entry passed', load: () => import('./lib/cli-track.mjs').then((module) => module.reviewPassed) },
+  { words: ['review', 'passed'], usage: 'review passed <code> [--decision <decision> --quote "<words>"]', description: 'Record that the review of a document passed — the conclusion of an agent, or the confirmation of a person', load: () => import('./lib/cli-track.mjs').then((module) => module.reviewPassed) },
+  { words: ['hours', 'confirm'], usage: 'hours confirm <code> [--human <hours>] [--req REQnnn]', description: 'Give the estimated human hours of an entry and record the number a person confirms', load: () => import('./lib/cli-status.mjs').then((module) => module.hoursConfirm) },
+  { words: ['verify'], usage: 'verify <step> [--req REQnnn]', description: 'Run the verification and the assertions of a step, keep the evidence and append the record the tool captured', load: () => import('./lib/cli-verify.mjs').then((module) => module.verify) },
+  { words: ['verify', 'passed'], usage: 'verify passed <code> [--req REQnnn]', description: 'Record that the verification before the implementation of a feature is completed', load: () => import('./lib/cli-track.mjs').then((module) => module.verifyPassed) },
   { words: ['show'], usage: 'show <code>', description: 'Show the status, the times, the hours, the dependencies and the events of an entry', load: () => import('./lib/cli-track.mjs').then((module) => module.show) },
   { words: ['dep', 'add'], usage: 'dep add <code> depends_on <other>', description: 'Make an entry depend on another one; a circle is refused', load: () => import('./lib/cli-dep.mjs').then((module) => module.depAdd) },
   { words: ['dep', 'remove'], usage: 'dep remove <code> depends_on <other>', description: 'Take a dependency away', load: () => import('./lib/cli-dep.mjs').then((module) => module.depRemove) },
   { words: ['dep', 'list'], usage: 'dep list [<code>]', description: 'List the dependencies, or those of one entry', load: () => import('./lib/cli-dep.mjs').then((module) => module.depList) },
-  { words: ['dep', 'import'], usage: 'dep import [--req REQnnn]', description: 'Turn the codes in the lines of dependencies of the documents into dependencies', load: () => import('./lib/cli-dep.mjs').then((module) => module.depImport) },
   { words: ['next'], usage: 'next [--req REQnnn]', description: 'List the entries that can be started now, in their order', load: () => import('./lib/cli-next.mjs').then((module) => module.next) },
+  { words: ['vocab', 'list'], usage: 'vocab list', description: 'State the values of the two tables a workspace configures', load: () => import('./lib/cli-vocab.mjs').then((module) => module.vocabList) },
+  { words: ['vocab', 'suggest'], usage: 'vocab suggest', description: 'Look at the documents and suggest the values they use that no table holds; write nothing', load: () => import('./lib/cli-vocab.mjs').then((module) => module.vocabSuggest) },
+  { words: ['vocab', 'add'], usage: 'vocab add <table> <code> --zh <text> --en <text>', description: 'Add a value to a table of the workspace', load: () => import('./lib/cli-vocab.mjs').then((module) => module.vocabAdd) },
+  { words: ['vocab', 'remove'], usage: 'vocab remove <table> <code>', description: 'Take a value out of a table of the workspace', load: () => import('./lib/cli-vocab.mjs').then((module) => module.vocabRemove) },
+  { words: ['paths'], usage: 'paths <code> [--req REQnnn]', description: 'State the document and the directory of artifacts of an entry', load: () => import('./lib/cli-files.mjs').then((module) => module.paths) },
   { words: ['files'], usage: 'files <code> [--req REQnnn]', description: 'List the files linked to an entry', load: () => import('./lib/cli-files.mjs').then((module) => module.files) },
-  { words: ['attach'], usage: 'attach <code> <path> [--role <role>] [--type <type>]', description: 'Link a file no convention covers to an entry', load: () => import('./lib/cli-files.mjs').then((module) => module.attach) },
+  { words: ['attach'], usage: 'attach <code> <path>', description: 'Link a file no convention covers to an entry', load: () => import('./lib/cli-files.mjs').then((module) => module.attach) },
   { words: ['detach'], usage: 'detach <code> <path>', description: 'Take the link away that a command made', load: () => import('./lib/cli-files.mjs').then((module) => module.detach) },
-  { words: ['remove'], usage: 'remove <code> --yes', description: 'Take an entry out of its documents and mark it as deleted', load: () => import('./lib/cli-remove.mjs').then((module) => module.remove) },
-  { words: ['restore'], usage: 'restore <code>', description: 'Take the mark of deletion away from an entry', load: () => import('./lib/cli-remove.mjs').then((module) => module.restore) },
+  { words: ['remove'], usage: 'remove <code> --yes', description: 'Delete the documents of an entry and record it', load: () => import('./lib/cli-remove.mjs').then((module) => module.remove) },
+  { words: ['restore'], usage: 'restore <code> --from <commit>', description: 'Take the documents of a deleted entry back from the history of Git', load: () => import('./lib/cli-remove.mjs').then((module) => module.restore) },
   { words: ['plan', 'create'], usage: 'plan create --name <name> [--start <day>] [--end <day>]', description: 'Create a plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.planCreate) },
   { words: ['plan', 'update'], usage: 'plan update <plan> [--name <name>] [--description <text>]', description: 'Change a plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.planUpdate) },
   { words: ['plan', 'remove'], usage: 'plan remove <plan>', description: 'Remove a plan', load: () => import('./lib/cli-plan.mjs').then((module) => module.planRemove) },
@@ -113,7 +121,7 @@ function resolve(argv) {
  * directory and returns the exit code: 0 when the command was carried out,
  * 1 when it could not be, and 2 for a command line that is not well formed.
  */
-export async function run(argv, { stdout = process.stdout, stderr = process.stderr, stdin = process.stdin, cwd = process.cwd() } = {}) {
+export async function run(argv, { stdout = process.stdout, stderr = process.stderr, stdin = process.stdin, cwd = process.cwd(), env = process.env } = {}) {
   try {
     if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) {
       stdout.write(`asdm-backlogs ${skillVersion()}\n`);
@@ -125,7 +133,7 @@ export async function run(argv, { stdout = process.stdout, stderr = process.stde
     }
     const resolved = resolve(argv);
     if (!resolved) throw usage(`unknown command or option: ${argv.join(' ')}`);
-    return await (await resolved.command.load())({ args: resolved.args, cwd, stdin, stdout, stderr });
+    return await (await resolved.command.load())({ args: resolved.args, cwd, stdin, stdout, stderr, env });
   } catch (error) {
     if (!(error instanceof CommandError)) throw error;
     stderr.write(`asdm-backlogs: ${error.message}\n${error.exitCode === 2 ? `${USAGE}\n` : ''}`);

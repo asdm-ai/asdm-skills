@@ -6,6 +6,52 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Changed — an incompatible upgrade / 变更——不兼容的升级
+
+- The documents take a new layout: a feature is a directory named by its code under the directory of its requirement, with its overview and one document per task; a Hotfix entry is a document under `hotfix/`; every `.md` document that enters the backlogs carries a frontmatter, and the frontmatter is the one source of the snapshot of an entry — its status, its review, its owner, its estimates, its dependencies and its plan. The tracking store is an index that `sync` builds again out of the documents; its structure is of version 6.
+  文档换成新的布局：特性是需求目录下以编号命名的目录，里面是它的概览与每个任务各自的文档；Hotfix 条目是 `hotfix/` 下的一份文档；进入 backlogs 的每份 `.md` 文档都带 frontmatter，frontmatter 是条目快照的唯一来源——状态、评审、责任人、预估、依赖与计划。跟踪库是由 `sync` 按文档重建的索引，表结构是版本 6。
+- **This version no longer reads the data of an earlier one.** A tracking store, a ledger or settings written by an earlier version are refused with a hint to create a new workspace; nothing is migrated. Documents of the earlier layout are reported by `check` — when they are to be kept, they are rearranged by hand with the conversion rules of the user guide.
+  **新版本不再读取旧版本的数据。** 遇到旧版本写出的跟踪库、账本或设置时拒绝运行，并提示新建工作区，不做迁移。旧布局的文档由 `check` 报告——需要保留时，按使用手册里的转换规则手工整理。
+- The commands write the frontmatter of the documents instead of status lines: `status`, `estimate --agent --human`, `schedule`, `review passed` (the conclusion of an agent, or the confirmation of a person with a decision and their words), `dep add` and `dep remove`, `attach` and `detach`; new commands `task create`, `paths`, `verify <step>`, `verify passed`, `hours confirm` and the four `vocab` commands; `restore` takes the documents of a deleted entry back from the history of Git with `--from <commit>`.
+  命令改写文档的 frontmatter，不再改状态行；新增 `task create`、`paths`、`verify <步骤>`、`verify passed`、`hours confirm` 与四个 `vocab` 命令；`restore` 用 `--from <提交>` 从 Git 的历史里取回文档。
+- The gate of the execution is the confirmation of a person; the identity of who runs a command is declared with `ASDM_ACTOR`, `ASDM_AGENT` and `ASDM_USER`; an entry carries two estimates — the agent hours and the human hours — and the human hours actually spent come from the estimate, a timer a person starts, or the number a person confirms.
+  执行的门槛是人已确认；命令怎样分清人和 agent 由 `ASDM_ACTOR`、`ASDM_AGENT` 与 `ASDM_USER` 声明；条目带 agent 工时与人工时两个预估，实际的人工时来自预估、人的计时或人确认的数。
+- The board reads the new layout: the properties of an entry above its document, the recorded results of every step, the review mark on the line of an entry, and the four ways an entry in progress is shown — active, working, stale, or by its status alone.
+  看板读新布局：条目的属性显示在它的文档之上，步骤的实测记录逐条显示，条目行带评审标记，进行中的条目有四种显示（活跃、进行中、可能已停止，或只按状态显示）。
+
+### Fixed / 修复
+
+- `check` asks for no `expect` part on a verification step of a Hotfix entry that states no part at all — the way the Hotfix records were written before the documents took a frontmatter, the expected result after an arrow in the description —, and it no longer reports a link that reaches no file from within evidence: the record of a past run is kept as it was written, so its links are not maintained when documents move. A link of a task document is reported as before.
+  `check` 不再要求 Hotfix 条目里没有任何子项的验证步骤补 `expect`——文档带 frontmatter 之前 Hotfix 记录就是这样写的，期望结果写在说明里箭头之后——也不再报告证据文档里打不开的链接：历史实测的记录按写出时的原样保存，文档移动后其中的链接不再维护。任务文档里的链接照旧报告（REQ000 的 FT04G，转换真实工作区时发现）。
+- The board states a date alone — `2026-12-23` — as it was written; before, it read it as a moment — midnight of that day in UTC — and showed it in the time zone of the machine.
+  看板把只写了日期的值（`2026-12-23`）按原样显示；此前把它当成一个时刻（那一天 UTC 的零点），按机器的时区显示（REQ000 的 FT04G）。
+- The board shows the document of an entry without its frontmatter: the panel above the document states it as properties. Before, the raw frontmatter stood at the top of the document as text. A step is still found by the line of its file.
+  看板显示条目的文档时不再带上 frontmatter——它由文档之上的属性面板显示；此前文档开头是一段原样的 frontmatter 文字。步骤仍按它在文件里的行号定位（REQ000 的 FT04G）。
+- The estimate of the presence of a person no longer reads every record file of the workspace as text on every sync: a record file is read as bytes, a line is parsed only when it can be a message of the user, the decision documents are read from `decisions/` alone, and the board reads a record file again only once it changed. On a workspace with 424 MB of records a sync takes about 3 seconds less.
+  估计人的在场时，每次同步不再把工作区的每份会话记录都按文本读一遍：记录文件按字节读取，只有可能是用户消息的行才解析，决策文档只读 `decisions/` 下的，记录文件没有变化时看板不再重读。会话记录有 424 MB 的工作区上，每次同步少用约 3 秒（REQ000 的 FT04G）。
+- The board syncs the workspace before a read only when a file of the workspace changed since the last sync — a document, a file of the evidence, the ledger or the settings —; the usage of the conversations that ran outside the page is read again at the latest ten seconds later. The tree of the entries reads each document once, and sums the hours, the time worked and the estimates of an entry once from the entries under it. On the workspace the development ran on, opening an entry went from about 4 seconds to a few hundredths of a second, and reading the tree from about 3 seconds to under one.
+  看板在读取之前只在自上次同步后工作区的文件有变化时才同步（文档、证据、账本、设置）；页面之外的会话的用量最晚十秒后更新。条目树对每份文档只读一次，条目的工时、工作时长与预估由下级条目自底向上只汇总一次。在开发这个版本的工作区上，打开一个条目从约 4 秒降到百分之几秒，读取条目树从约 3 秒降到 1 秒以内（REQ000 的 FT04G）。
+- `check` reads a label of a step that states nothing — no text on its line and no content below — as no part, so a step whose expected output was lost is reported; before, the label alone counted as the part. The file the tool captured for a record of a step has to be in the directory of artifacts of its entry, and a record whose commit is `none` — the management area is no Git repository — is read as one the tool captured. The paths written in the parts of a step are no longer read as references to evidence: a verification command, an expected output and a record may name files under `artifacts/` of another workspace, a temporary copy where a command creates them; the links of a document and the deliverables of an entry are checked as before.
+  `check` 把单独成行、下面没有内容的子项标签当作没有这一项，期望输出丢失的步骤因此会被报告；此前只凭标签就算有这一项。工具捕获的实测记录所记的证据文件须在所属条目的 artifacts 目录里；提交号是 `none`（管理区不是 Git 仓库）的记录也读作工具记录。步骤各部分里写出的路径不再当作证据引用——验证命令、期望输出与实测记录都可能提到别的工作区（比如临时副本）`artifacts/` 下的文件，命令在那里创建它们；文档里的链接与条目的交付物照旧检查（REQ000 的 FT04G）。
+- The page names the requirement it shows when it asks for the handover, the properties or an action of an entry. The codes of the entries repeat from one requirement to the next — FT03 is a feature of REQ000 and of REQ003 —, so the request by the code alone was refused for the second workspace that held more than one requirement, and the properties of the entry stayed unread.
+  页面在请求条目的交接指令、属性或动作时带上页面所示的需求。条目的编号在各个需求里重复（FT03 在 REQ000 与 REQ003 里各是一个特性），工作区里有不止一个需求之后，只按编号发出的请求会被拒绝，条目的属性显示为「没有完成」（REQ000 的 FT04G）。
+
+- Clicking a step in the tree opens the document of its task at the step, and the bar of one line of the requirement stays where it was. Before, the tree stated no line for a step, so the document opened at its first line and the page jumped to its top — the bar gave way to the head of the requirement again; and a document whose text was still on its way let the page shrink to its top. A document that is being read now keeps the room of the one before it.
+  在条目树里点击步骤时，文档打开在步骤所在的位置，需求的一行标题栏保持原状。此前条目树不给步骤行号，文档打开在第一行、页面跳回顶部，一行标题栏又让位给需求的大标题；文字还在读取中的文档也会让页面缩回顶部。现在正在读取的文档保留前一份文档占的高度（REQ000 的 FT04G）。
+
+- The bar of one line of the requirement no longer slides in anew on every click: the page is drawn again when a step is opened and when the properties of the entry arrive, and the bar was drawn hidden each time and then shown with its transition. It is now drawn in the state it had.
+  需求的一行标题栏不再在每次点击时重新滑入：打开步骤、条目的属性到达时页面都会重画，此前标题栏每次都先按隐藏画出、再带着过渡效果显示出来。现在按它当时的状态画出（REQ000 的 FT04G）。
+
+- The board shows every document without its frontmatter, not only the document of an entry: evidence and other documents carry a frontmatter as well, and it stood at the top of the text as written. A first block that is no frontmatter is still shown as it was.
+  看板显示每份文档时都不再带上 frontmatter，不再只限于条目的文档：证据与其他文档也带 frontmatter，此前它按原样立在正文开头；不是 frontmatter 的开头块仍按原样显示。
+- The list of a requirement shows the title of a step alone; its recorded results stand above the document of the entry that holds the step, once the document is opened for the step — one line for each, however long: what does not fit is cut off, the whole text is the tip of the line, and a click unfolds the record.
+  需求列表里每个步骤只显示它的标题；步骤的实测记录显示在所属条目的文档之上，在文档为这个步骤打开的时候出现——每条一行，再长也是如此：放不下的截去，整段文字是这一行的提示，点击可以展开这一条（REQ000 的 FT04G）。
+
+- The page of a requirement has one scrollbar, the one of the page, and none across the list. Before, three things widened or lengthened it: the statistics that follow the title of an entry — more of them since the entries in progress state how they are being worked on —, which grew wider than the list instead of wrapping; the button that opens the document of a row for the keyboard, which lay outside its row and made the page scroll beside the list; and the records of the steps. The statistics now wrap, on a line of their own when they do not fit beside the title, and among themselves when they are longer than a line.
+  需求页只有页面自己的一个滚动条，列表不再出现横向滚动条。此前有三处把页面撑宽或撑长：标题后面的统计信息（进行中的条目说明工作方式之后变多了）不换行、比列表还宽；用键盘打开条目文档的按钮不在它所在的行里，让页面在列表之外又多出一个滚动条；步骤的实测记录。现在统计信息在标题旁放不下时另起一行，比一行还长时在内部换行（REQ000 的 FT04G）。
+
 ## [0.1.20261223-5] - 2026-12-23
 
 ### Fixed / 修复

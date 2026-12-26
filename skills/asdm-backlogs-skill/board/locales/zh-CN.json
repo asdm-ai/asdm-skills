@@ -70,7 +70,133 @@
   "hotfixWords": {
     "todo": "待排查",
     "doing": "修复中",
-    "done": "已落位"
+    "done": "已落位",
+    "blocked": "阻塞",
+    "cancelled": "已取消"
+  },
+  "kinds": {
+    "requirement": "需求",
+    "solution": "方案",
+    "draft": "草稿",
+    "feature": "特性",
+    "task": "任务",
+    "hotfix": "Hotfix 条目",
+    "document": "文档"
+  },
+  "reviews": {
+    "draft": "草稿",
+    "pending": "待评审",
+    "confirmed": "已确认"
+  },
+  "reviewers": {
+    "user": "用户",
+    "agent": "agent"
+  },
+  "reporters": {
+    "user": "用户",
+    "agent": "agent"
+  },
+  "assignees": {
+    "agent": "agent",
+    "user": "人",
+    "both": "人与 agent"
+  },
+  "documentTypes": {
+    "reference": "参考资料",
+    "design": "设计文档",
+    "review-log": "评审记录",
+    "test-report": "测试报告",
+    "screenshots": "截图集",
+    "closing": "收口记录",
+    "record": "过程记录",
+    "decision": "决策"
+  },
+  "rowTypes": {
+    "feature": "特性",
+    "task": "任务",
+    "hotfix": "Hotfix",
+    "deliverable": "交付物"
+  },
+  "activity": {
+    "idle": "未开始",
+    "working": "进行中",
+    "active": "活跃",
+    "stale": "可能已停止"
+  },
+  "stepCategories": {
+    "static": "静态",
+    "build": "编译门槛",
+    "process": "进程",
+    "ui": "界面",
+    "ui_exempt": "界面·豁免"
+  },
+  "stepParts": {
+    "verify": "验证动作",
+    "expect": "期望输出",
+    "assert": "断言",
+    "record": "实测记录"
+  },
+  "foundIn": {
+    "review": "评审时",
+    "execution": "执行工作时",
+    "verification": "验证时",
+    "after-release": "交付后",
+    "in-tool": "使用本工具时"
+  },
+  "eventKinds": {
+    "created": "创建",
+    "status": "状态变更",
+    "review": "评审",
+    "schedule": "计划时间变更",
+    "estimate": "预估工时变更",
+    "work": "工作时段",
+    "deleted": "删除",
+    "restored": "恢复",
+    "verify": "工具验证"
+  },
+  "operators": {
+    "agent": "agent",
+    "human": "人",
+    "unknown": "未知"
+  },
+  "sources": {
+    "cli": "命令行",
+    "board": "看板界面",
+    "ui-agent": "界面触发的 agent",
+    "document": "文档",
+    "ledger": "账本",
+    "migration": "迁移"
+  },
+  "linkTypes": {
+    "depends_on": "依赖",
+    "relates_to": "关联"
+  },
+  "fileRoles": {
+    "solution": "方案",
+    "plan": "Plan",
+    "feature": "特性文档",
+    "hotfix": "Hotfix 记录",
+    "review-log": "评审记录",
+    "document": "文档",
+    "evidence": "证据",
+    "test-report": "测试报告",
+    "screenshots": "截图集",
+    "asset": "素材"
+  },
+  "linkSources": {
+    "convention": "目录约定",
+    "link": "文档里的链接",
+    "explicit": "命令显式登记"
+  },
+  "testData": {
+    "temporary": "临时目录搭建",
+    "real": "真实工作区",
+    "none": "不涉及"
+  },
+  "production": {
+    "none": "不涉及",
+    "read-only": "只读",
+    "write": "会改动"
   },
   "hotfix": "Hotfix",
   "autoScroll": "自动滚动",
@@ -384,5 +510,60 @@
   "concurrency": "并发",
   "concurrencyEvaluating": "评估 {count}/{limit}",
   "concurrencyExecuting": "执行 {count}/{limit}",
-  "concurrencyCommitting": "写入 {count}"
+  "concurrencyCommitting": "写入 {count}",
+  "propertiesTitle": "{code} 的属性",
+  "properties": {
+    "status": "状态",
+    "feature": "所属特性",
+    "review": "评审状态",
+    "reviewedAt": "评审通过时间",
+    "reviewedBy": "评审通过者",
+    "decision": "依据的决策",
+    "changed": "评审通过后被改动",
+    "reviewNote": "评审意见",
+    "owner": "责任人",
+    "assignee": "执行方",
+    "summary": "说明",
+    "hours": "工时（预估 / 实际）",
+    "hoursAgent": "agent 工时",
+    "hoursHuman": "人工时",
+    "estimate": "预估",
+    "actual": "实际",
+    "depends": "依赖",
+    "planned": "计划日期",
+    "environment": "环境信息"
+  },
+  "propertiesChildren": "下级条目：已完成 {done} / {total}",
+  "reviewStates": {
+    "draft": "草稿",
+    "pending": "待评审",
+    "confirmed": "已确认"
+  },
+  "reviewMark": {
+    "draft": "草",
+    "pending": "评"
+  },
+  "changedAfterReview": "评审通过后被改动",
+  "recordsTitle": "{code} 的实测记录",
+  "recordOperators": {
+    "agent": "agent",
+    "user": "人",
+    "tool": "工具"
+  },
+  "recordAssertions": "断言 {passed}/{total}",
+  "recordClean": "工作区干净",
+  "recordDirty": "工作区有未提交的改动",
+  "activityActor": "{actor}",
+  "lastActivity": "上次活动 {time}",
+  "yes": "是",
+  "no": "否",
+  "none": "—",
+  "actors": {
+    "agent": "agent",
+    "human": "人"
+  },
+  "recordConclusions": {
+    "passed": "通过",
+    "failed": "未通过"
+  }
 }

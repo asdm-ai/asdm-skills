@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 import assert from 'node:assert/strict';
-import { readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createSessions, interruptSessions, OUTCOMES, recordSession, sessionOf } from '../scripts/lib/sessions.mjs';
 import { changeRow } from '../scripts/lib/schema.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
-import { call, HOTFIX_RECORD, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { updateDocument } from '../scripts/lib/frontmatter.mjs';
+import { activityOf, openWork, ACTIVE_WINDOW_MS, STALE_AFTER_MS, touchActivity } from '../scripts/lib/tracking.mjs';
+import { call, LEGACY_HOTFIX, makeWorkspace, NEEDS_SQLITE, writeFeatureDoc, writeHotfixRecord } from './helpers.mjs';
 
 const FEATURE = `# REQ001 特性 1：登录
 
@@ -18,13 +20,19 @@ const FEATURE = `# REQ001 特性 1：登录
 **状态：⬜ 待开始**
 
 - [ ] **STEP1.1.1**（静态·准备）：准备。
+  - 验证动作：test -f page.md
+  - 期望输出：文件存在
 - [ ] **STEP1.1.2**（静态·检查）：检查。
+  - 验证动作：test -f page.md
+  - 期望输出：文件存在
 
 ### TASK1.2: 联调
 
 **状态：⬜ 待开始**
 
 - [ ] **STEP1.2.1**（静态·联调）：联调。
+  - 验证动作：test -f page.md
+  - 期望输出：文件存在
 `;
 
 // A second feature under the same requirement: its entries lie neither above nor under those of the first one.
@@ -95,10 +103,11 @@ async function setup(t, { hooks = {}, agent = {} } = {}) {
   assert.equal((await call(made.root, ['init', '--lang', 'zh-CN'])).code, 0);
   assert.equal((await call(made.root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
   const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
-  const feature = join(suite, 'REQ001-FT01-login.md');
-  writeFileSync(feature, FEATURE);
-  writeFileSync(join(suite, 'REQ001-FT02-export.md'), OTHER);
-  writeFileSync(join(suite, 'REQ001-Hotfix-demo.md'), HOTFIX_RECORD);
+  const feature = join(suite, 'FT01', 'REQ001-FT01-login.md');
+  writeFeatureDoc(feature, FEATURE);
+  // The second feature lies in the directory named by its own code.
+  writeFeatureDoc(join(suite, 'FT02', 'REQ001-FT02-export.md'), OTHER);
+  writeHotfixRecord(join(suite, 'REQ001-Hotfix-demo.md'), LEGACY_HOTFIX);
   assert.equal((await call(made.root, ['sync'])).code, 0);
   const workspace = openWorkspace({ cwd: made.root });
   // The limits are read from the `agent` group of the settings when the sessions are made.
@@ -112,6 +121,9 @@ async function setup(t, { hooks = {}, agent = {} } = {}) {
     workspace,
     sessions,
     feature,
+    suite,
+    /** The document of a task of the first feature, as `writeFeatureDoc` wrote it. */
+    task: (code) => join(suite, 'FT01', `${code}-${{ 'TASK1.1': 'build-page', 'TASK1.2': 'integrate' }[code]}.md`),
     run: (argv) => call(made.root, argv),
     row,
     code,
@@ -156,8 +168,8 @@ test('会话：a session waits in the queue, is assessed, carried out, verified 
   assert.deepEqual(calls, [['evaluate', 'TASK1.1'], ['commit', 'TASK1.1'], ['verify', 'TASK1.1']]);
   // The request, the assessment, the commit, the verification and the end: one write for each change, and none for the five notes of progress.
   assert.equal(changes(), before + 5);
-  // What the assessment saw of the entry: its status, its revision number, the entries it depends on and the time its document was last modified.
-  assert.deepEqual(Object.keys(stored.detail.snapshot), ['status', 'rev', 'document', 'upstream', 'modifiedAt']);
+  // What the assessment saw of the entry: its status, the status its document stated, the entries it depends on and the time its document was last modified.
+  assert.deepEqual(Object.keys(stored.detail.snapshot), ['status', 'document', 'upstream', 'modifiedAt']);
   assert.deepEqual([stored.detail.snapshot.status, stored.detail.snapshot.upstream, typeof stored.detail.snapshot.modifiedAt], ['todo', [], 'number']);
 });
 
@@ -298,7 +310,7 @@ test('条目锁：cancelling a session frees its entry at once — a waiting one
 
 test('无需处理：when the turn of a session comes, the server says first whether the action is still worth an agent — an entry that has the status already, or that was deleted, ends the session without an assessment', { skip: NEEDS_SQLITE }, async (t) => {
   const evaluate = gate();
-  const { sessions, row, run, feature } = await setup(t, { hooks: { evaluate, evaluateTimeoutMs: 8000 }, agent: { evalConcurrency: 1 } });
+  const { sessions, row, run, task } = await setup(t, { hooks: { evaluate, evaluateTimeoutMs: 8000 }, agent: { evalConcurrency: 1 } });
   const blocker = sessions.trigger({ action: 'review', code: 'TASK2.1' }).session.id;
   await until(() => row(blocker).stage === 'evaluating', { what: 'the assessment' });
   const start = sessions.trigger({ action: 'start', code: 'TASK1.1' }).session.id;
@@ -306,7 +318,8 @@ test('无需处理：when the turn of a session comes, the server says first whe
   assert.equal(sessions.trigger({ action: 'review', code: 'STEP1.2.1' }).existing, 'same');
   // The entry is set in progress from the command line, and another one is taken out of its document, while both sessions wait.
   assert.equal((await run(['status', 'TASK1.1', 'doing'])).code, 0);
-  writeFileSync(feature, readFileSync(feature, 'utf8').replace('- [ ] **STEP1.2.1**（静态·联调）：联调。\n', ''));
+  // The step is taken out of the document of its task.
+  writeFileSync(task('TASK1.2'), readFileSync(task('TASK1.2'), 'utf8').replace(/^- \[ \] \*\*STEP1\.2\.1\*\*[^\n]*\n(?:  - [^\n]*\n)*/m, ''));
   assert.equal((await run(['sync'])).code, 0);
   evaluate.release('TASK2.1', { conclusion: 'do_not_execute' });
   await until(() => row(start).status === 'ended' && row(gone).status === 'ended', { what: 'the two sessions' });
@@ -336,7 +349,7 @@ test('提交之前重新核对：an entry that changed between the assessment an
   assert.deepEqual(assessed, ['TASK1.1', 'TASK2.1']);
   const before = row(second).detail.snapshot;
   // The entry changes from the command line meanwhile.
-  assert.equal((await run(['estimate', 'TASK2.1', '3'])).code, 0);
+  assert.equal((await run(['estimate', 'TASK2.1', '--agent', '3', '--human', '0'])).code, 0);
   commit.release('TASK1.1', { written: ['TASK1.1'] });
   await until(() => row(first).status === 'ended' && commit.calls.length === 2, { what: 'the first session and the second commit' });
   commit.release('TASK2.1', { written: ['TASK2.1'] });
@@ -344,10 +357,12 @@ test('提交之前重新核对：an entry that changed between the assessment an
   assert.deepEqual([row(first).detail.outcome, row(second).detail.outcome], ['success', 'success']);
   assert.deepEqual(assessed, ['TASK1.1', 'TASK2.1', 'TASK2.1']);
   assert.deepEqual(stages(second), ['waiting', 'evaluating', 'committing', 'waiting', 'evaluating', 'committing', 'verifying']);
-  assert.deepEqual([row(second).detail.reevaluations, row(second).detail.recheck.before.rev, row(second).detail.recheck.now.rev], [1, before.rev, before.rev + 1]);
+  // The entry changed in its document between the assessment and the commit: the time of its last modification moved.
+  const later = (snapshot) => snapshot.modifiedAt > before.modifiedAt;
+  assert.deepEqual([row(second).detail.reevaluations, row(second).detail.recheck.before.modifiedAt, later(row(second).detail.recheck.now)], [1, before.modifiedAt, true]);
   // The commit came after the second assessment, with what the entry was then.
   assert.deepEqual(codes(commit.calls), ['TASK1.1', 'TASK2.1']);
-  assert.equal(row(second).detail.snapshot.rev, before.rev + 1);
+  assert.equal(later(row(second).detail.snapshot), true);
 });
 
 test('状态已变化：an entry that changed again after the second assessment ends the session as changed, and nothing is written', { skip: NEEDS_SQLITE }, async (t) => {
@@ -363,26 +378,26 @@ test('状态已变化：an entry that changed again after the second assessment 
   const before = row(second).detail.snapshot;
   evaluate.release('TASK2.1');
   await until(() => row(second).stage === 'committing', { what: 'the second session at its commit' });
-  assert.equal((await run(['estimate', 'TASK2.1', '3'])).code, 0);
+  assert.equal((await run(['estimate', 'TASK2.1', '--agent', '3', '--human', '0'])).code, 0);
   commit.release('TASK1.1', { written: ['TASK1.1'] });
   // The entry changed since the assessment: the session goes back to the queue and is assessed once more.
   await until(() => row(second).detail.reevaluations === 1 && row(second).stage === 'evaluating', { what: 'the second assessment of the second session' });
   assert.equal(evaluate.calls.filter((call) => call.session.code === 'TASK2.1').length, 2);
-  assert.equal((await run(['estimate', 'TASK2.1', '4'])).code, 0);
+  assert.equal((await run(['estimate', 'TASK2.1', '--agent', '4', '--human', '0'])).code, 0);
   evaluate.release('TASK2.1');
   await until(() => row(second).status === 'ended', { what: 'the end of the second session' });
   assert.deepEqual([row(second).detail.outcome, sessions.get(second).attention], ['changed', false]);
-  assert.deepEqual([row(second).detail.recheck.before.rev, row(second).detail.recheck.now.rev], [before.rev + 1, before.rev + 2]);
+  assert.deepEqual([row(second).detail.recheck.before.modifiedAt > before.modifiedAt, row(second).detail.recheck.now.modifiedAt > row(second).detail.recheck.before.modifiedAt], [true, true]);
   assert.deepEqual(stages(second), ['waiting', 'evaluating', 'committing', 'waiting', 'evaluating', 'committing']);
   // Nothing was written for the second session; the first was committed and verified.
   assert.deepEqual(codes(commit.calls), ['TASK1.1']);
   assert.equal(row(first).detail.outcome, 'success');
 });
 
-test('提交之前重新核对：a session a person carried through with a reason is assessed once more when the document of its entry changed meanwhile — a sibling of the same document was committed first —, and goes on to the commit although the agent still advises against it: the decision of the person stands, with the reason', { skip: NEEDS_SQLITE }, async (t) => {
+test('提交之前重新核对：a session a person carried through with a reason is assessed once more when the document of its entry changed meanwhile — a step of the same task was committed first —, and goes on to the commit although the agent still advises against it: the decision of the person stands, with the reason', { skip: NEEDS_SQLITE }, async (t) => {
   const evaluate = gate();
   const commit = gate();
-  const { sessions, row, stages, feature } = await setup(t, { hooks: { evaluate, commit, verify: async () => ({ ok: true }) } });
+  const { sessions, row, stages, task } = await setup(t, { hooks: { evaluate, commit, verify: async () => ({ ok: true }) } });
   const first = sessions.trigger({ action: 'complete', code: 'TASK1.1' }).session.id;
   await until(() => evaluate.calls.length === 1, { what: 'the first assessment' });
   evaluate.release('TASK1.1');
@@ -393,11 +408,11 @@ test('提交之前重新核对：a session a person carried through with a reaso
   evaluate.release('TASK1.2', { conclusion: 'do_not_execute', reason: 'a step is open' });
   await until(() => row(second).status === 'ended', { what: 'the refusal of the second session' });
   assert.equal(row(second).detail.outcome, 'rejected');
-  sessions.force(second, { reason: 'the step was verified by hand' });
+  sessions.force(second, { reason: 'the step was verified by hand (DECISION1)' });
   await until(() => row(second).stage === 'committing', { what: 'the second session at its commit' });
-  // Meanwhile the document changes — as it does when the first session is committed — without the entry itself changing.
+  // Meanwhile the document of the entry changes — as it does when a step of the same task was committed first — without the entry itself changing.
   const later = new Date(Date.now() + 2000);
-  utimesSync(feature, later, later);
+  utimesSync(task('TASK1.2'), later, later);
   commit.release('TASK1.1', { written: ['TASK1.1'] });
   // The entry is compared with what it was when it was assessed: the document changed, so the session is assessed once more.
   await until(() => row(second).detail.reevaluations === 1 && row(second).stage === 'evaluating', { what: 'the second assessment of the carried-through session' });
@@ -405,7 +420,7 @@ test('提交之前重新核对：a session a person carried through with a reaso
   // The agent still advises against it; the person decided otherwise, and the commit follows with the reason.
   await until(() => commit.calls.length === 2, { what: 'the commit of the carried-through session' });
   assert.equal(row(second).stage, 'committing');
-  assert.deepEqual(row(second).detail.decision, { by: 'human', decision: 'force', reason: 'the step was verified by hand', at: row(second).detail.decision.at });
+  assert.deepEqual(row(second).detail.decision, { by: 'human', decision: 'force', reason: 'the step was verified by hand (DECISION1)', at: row(second).detail.decision.at });
   commit.release('TASK1.2', { written: ['TASK1.2'] });
   await until(() => row(second).status === 'ended', { what: 'the end of the second session' });
   assert.equal(row(second).detail.outcome, 'success');
@@ -608,7 +623,7 @@ test('写入：a session is put into the store as a script does it — one that 
 
 test('已中断：what the start of the board finds — a session that waited and one that ran — ends as interrupted with the verification of its entry; nothing is carried on and the entries are free', { skip: NEEDS_SQLITE }, async (t) => {
   const evaluate = gate();
-  const { workspace, sessions, row, feature, item } = await setup(t, { hooks: { evaluate, evaluateTimeoutMs: 8000 }, agent: { evalConcurrency: 1 } });
+  const { workspace, sessions, row, task, item } = await setup(t, { hooks: { evaluate, evaluateTimeoutMs: 8000 }, agent: { evalConcurrency: 1 } });
   // With one place of assessment, the first request runs and the second waits.
   const assessing = sessions.trigger({ action: 'review', code: 'TASK1.1' }).session.id;
   const waiting = sessions.trigger({ action: 'review', code: 'TASK1.2' }).session.id;
@@ -622,7 +637,7 @@ test('已中断：what the start of the board finds — a session that waited an
   assert.deepEqual(ended.map((session) => [session.id, session.status, session.stage, session.detail.outcome, session.ended_at !== null]), [[assessing, 'ended', null, 'interrupted', true], [waiting, 'ended', null, 'interrupted', true]]);
   for (const [id, stage] of [[waiting, 'waiting'], [assessing, 'evaluating']]) {
     const { at, stage: found, verification } = row(id).detail.interrupted;
-    assert.deepEqual([typeof at, found, verification.entry, verification.check.ok, verification.check.lines.at(-1)], ['string', stage, { consistent: true, how: 'none', status: 'todo' }, true, '待同步（运行 sync 处理）：状态 0 处、进度概要 0 份、删除标记 0 个、账本记录 0 条']);
+    assert.deepEqual([typeof at, found, verification.entry, verification.check.ok, verification.check.lines.at(-1)], ['string', stage, { consistent: true, how: 'none', status: 'todo' }, true, '没有发现问题。']);
   }
   // Nothing is carried on by the next start: it holds no session, nothing is locked, and the entries take a new request.
   const next = createSessions(workspace, { evaluate: async () => ({ conclusion: 'do_not_execute' }) });
@@ -633,12 +648,49 @@ test('已中断：what the start of the board finds — a session that waited an
   assert.equal(again.existing, null);
   await until(() => next.get(again.session.id).status === 'ended', { what: 'the end of the new session' });
   assert.equal(next.get(again.session.id).outcome, 'rejected');
-  // What the verification finds when the document and the store disagree: the entry, and what `check` reports.
-  writeFileSync(feature, readFileSync(feature, 'utf8').replace('### TASK1.2: 联调\n\n**状态：⬜ 待开始**', '### TASK1.2: 联调\n\n**状态：✅ 已完成**'));
+  // What the verification finds when the document and the index disagree: the entry — the document states what counts —, while `check` reports no problem: the next run of sync takes the status of the document.
+  writeFileSync(task('TASK1.2'), updateDocument(readFileSync(task('TASK1.2'), 'utf8'), { status: 'done' }));
   changeRow(workspace.db, 'item', item('TASK1.2').id, { status: 'doing' });
   const left = recordSession(workspace.db, { itemId: item('TASK1.2').id, action: 'complete', status: 'running', stage: 'committing', detail: {} });
   const [found] = interruptSessions(workspace);
-  assert.deepEqual([found.id, found.detail.interrupted.stage, found.detail.interrupted.verification.entry, found.detail.interrupted.verification.check.ok, found.detail.interrupted.verification.check.lines[0]], [left.id, 'committing', { consistent: false, how: 'conflict', document: 'done', store: 'doing' }, false, '状态冲突（1）']);
+  assert.deepEqual([found.id, found.detail.interrupted.stage, found.detail.interrupted.verification.entry, found.detail.interrupted.verification.check.ok, found.detail.interrupted.verification.check.lines.at(-1)], [left.id, 'committing', { consistent: false, how: 'document', document: 'done', store: 'doing' }, true, '没有发现问题。']);
   // Nothing is left to find.
   assert.deepEqual(interruptSessions(workspace), []);
+});
+
+test('活动状态：an entry with no open work session is idle; with one it is active while a session of the board executes it or a command touched it within fifteen minutes, working until two hours without activity, and stale from then on — and only the commands of the execution touch it', { skip: NEEDS_SQLITE }, async (t) => {
+  const made = await setup(t);
+  const { workspace, run } = made;
+  const db = workspace.db;
+  const task = () => db.prepare("SELECT * FROM item WHERE code = 'TASK1.1' AND deleted_at IS NULL").get();
+  const minute = 60 * 1000;
+  const now = Date.now();
+  const at = (ms) => new Date(ms).toISOString();
+  // No open work session: the entry is idle, whatever its status, and the page shows it by its status alone.
+  assert.deepEqual(activityOf(db, task(), { at: at(now) }), { activity: 'idle', lastActivityAt: null, startedAt: null, actor: null, running: false });
+  // A work session opened by an agent of the command line an hour ago and touched five minutes ago: active, with the time of the last activity, the beginning of the session and who works.
+  openWork(db, task(), { at: at(now - 60 * minute), actor: 'agent', source: 'cli' });
+  touchActivity(db, task(), { at: at(now - 5 * minute) });
+  assert.deepEqual(activityOf(db, task(), { at: at(now) }), { activity: 'active', lastActivityAt: at(now - 5 * minute), startedAt: at(now - 60 * minute), actor: 'agent', running: false });
+  // Fifteen minutes after the last activity the entry is still active; beyond that it is working — the session is open and nothing happens, for less than two hours.
+  assert.equal(activityOf(db, task(), { at: at(now - 5 * minute + ACTIVE_WINDOW_MS) }).activity, 'active');
+  assert.equal(activityOf(db, task(), { at: at(now - 5 * minute + ACTIVE_WINDOW_MS + 1000) }).activity, 'working');
+  // Two hours without activity make it stale; a stale entry is never working (Plan decision 64 ①).
+  assert.equal(activityOf(db, task(), { at: at(now - 5 * minute + STALE_AFTER_MS) }).activity, 'stale');
+  assert.equal(activityOf(db, task(), { at: at(now + 3 * 60 * minute) }).activity, 'stale');
+  // A session of the board executing the entry keeps it active however long nothing happened, and says that it runs.
+  assert.deepEqual(activityOf(db, task(), { at: at(now + 3 * 60 * minute), running: true }), { activity: 'active', lastActivityAt: at(now - 5 * minute), startedAt: at(now - 60 * minute), actor: 'agent', running: true });
+  // The commands of the execution touch the entry: an estimate moves the time of the last activity.
+  const before = activityOf(db, task(), { at: at(now) }).lastActivityAt;
+  assert.equal((await run(['estimate', 'TASK1.1', '--agent', '1', '--human', '1'])).code, 0);
+  const touched = activityOf(db, task(), { at: at(now + 10 * minute) });
+  assert.deepEqual([touched.lastActivityAt !== before, Date.parse(touched.lastActivityAt) > now], [true, true]);
+  // The commands that only arrange do not: a review passed for a person, a dependency and a registered file leave the time as it is — otherwise an entry a person confirmed would look active.
+  assert.equal((await run(['review', 'passed', 'TASK1.1'])).code, 0);
+  assert.equal((await run(['dep', 'add', 'TASK1.1', 'depends_on', 'TASK1.2'])).code, 0);
+  mkdirSync(join(made.suite, 'artifacts', 'TASK1.1'), { recursive: true });
+  writeFileSync(join(made.suite, 'artifacts', 'TASK1.1', 'report.md'), '# 报告\n');
+  const attached = await run(['attach', 'TASK1.1', '.asdm/workspace/backlogs/REQ001/artifacts/TASK1.1/report.md']);
+  assert.equal(attached.code, 0, `${attached.stdout}\n${attached.stderr}`);
+  assert.equal(activityOf(db, task(), { at: at(now + 10 * minute) }).lastActivityAt, touched.lastActivityAt);
 });

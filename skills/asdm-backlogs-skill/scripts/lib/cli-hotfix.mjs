@@ -1,133 +1,69 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The `hotfix create` command: the Hotfix record of a requirement, created from the template when it is missing, and an entry with the next number.
-import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+// The `hotfix create` command: a Hotfix entry of a requirement is a document under `hotfix/` of the requirement, made from the template with the next number.
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isReservation, requirementByCode, renderTemplate, slugOfReservation } from './cli-create.mjs';
-import { classifyFile, parseHotfixRecord } from './docs.mjs';
-import { formatCode, mustParseCode } from './codes.mjs';
-import { CommandError, parseOptions, required, usage } from './options.mjs';
-import { isDirectory, storePath } from './paths.mjs';
-import { insertRow, newGuid, transaction } from './schema.mjs';
-import { openWorkspace } from './workspace.mjs';
+import { ownerOf, renderTemplate } from './cli-create.mjs';
+import { CommandError, parseOptions, required } from './options.mjs';
+import { storePath } from './paths.mjs';
+import { recordEvent, resolveEntry } from './tracking.mjs';
+import { syncWorkspace } from './cli-sync.mjs';
+import { openWorkspace, writeLedger } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
 
-// The texts of the command in the working languages, and the skeleton of an entry it appends.
-const TEXT = {
-  'zh-CN': {
-    colon: '：',
-    planUpdated: 'Plan 的进度概要已随之更新。',
-    recordCreated: '已建出 Hotfix 记录',
-    entryRegistered: '已登记',
-    found: '（待补充）',
-    entry: ({ code, title, date, found }) => `\n## ${code}：${title}（${date} 立档 · 待排查）\n\n**日期**：${date}　**发现环节**：${found}　**状态**：待排查\n\n### 问题\n\n### 根因\n\n### 修复\n\n### 影响范围\n\n### 验证\n\n### 与特性的关系\n\n`,
-  },
-  'en-US': {
-    colon: ': ',
-    planUpdated: 'The progress summary of the Plan was updated with it.',
-    recordCreated: 'Hotfix record created',
-    entryRegistered: 'Registered',
-    found: '(to be stated)',
-    entry: ({ code, title, date, found }) => `\n## ${code}: ${title} (${date} · To triage)\n\n**Date**: ${date} **Found in**: ${found} **Status**: To triage\n\n### Problem\n\n### Root cause\n\n### Fix\n\n### Scope\n\n### Verification\n\n### Relation to the features\n\n`,
-  },
-};
-
-/** Today's date in the working directory's time zone, as the documents write it. */
-function today() {
-  const now = new Date();
-  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
-}
-
-/** The slug of a requirement as the name of its Plan states it; `requirement` when there is no Plan. */
-function slugOf(dir, reqCode) {
-  for (const file of readdirSync(dir)) {
-    const match = new RegExp(`^${reqCode}-Plan-([a-z0-9-]+)\\.md$`).exec(file);
-    if (match) return match[1];
+/** A slug for the document of a Hotfix entry: the one given, or `hotfix-<number>`. */
+function slugOf(given, number) {
+  if (given !== undefined) {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(given) || given.length > 64) throw new CommandError('asdm-backlogs hotfix create: --slug must be lower-case letters, digits and single hyphens, and at most 64 characters long', 2);
+    return given;
   }
-  return 'requirement';
-}
-
-/** The Hotfix record of a requirement in its directory: the file, or `null` when there is none. */
-function recordOf(dir, reqCode) {
-  return readdirSync(dir).find((file) => classifyFile(file).type === 'hotfix' && classifyFile(file).req === reqCode) ?? null;
+  return `hotfix-${number}`;
 }
 
 /**
- * Creates the Hotfix record of a requirement from the template when the
- * requirement has none, and — with a `title` — appends an entry with the next
- * number of the requirement, in the status "to triage", and registers it in
- * the tracking store in the same transaction. The next number is the largest
- * ever allocated plus one, read from the store and from the record. Returns
- * the path of the record, whether it was created, and the code of the entry;
- * the ledger is not written here.
+ * Creates the document of a Hotfix entry of a requirement under `hotfix/`
+ * with the next number, from the template; the entry belongs to the
+ * requirement like a feature does. Returns the code, the directory and the
+ * file.
  */
-export function createHotfix(workspace, options) {
-  return withWorkspaceLock(workspace.paths, () => createHotfixLocked(workspace, options), { lang: workspace.lang });
+export function createHotfix(workspace, { req, title, slug }) {
+  const lang = workspace.lang;
+  return withWorkspaceLock(workspace.paths, () => {
+    const { paths, db, root } = workspace;
+    const requirement = resolveEntry(db, req);
+    if (requirement.kind !== 'req') throw new CommandError(`${req} is not the code of a requirement`);
+    // The next number: the largest a document under hotfix/ or an event of the history states, plus one.
+    const documents = db.prepare("SELECT code FROM item WHERE kind = 'hotfix' AND req_code = ?").all(req);
+    const events = db.prepare("SELECT code FROM event WHERE req_code = ? AND kind IN ('created', 'deleted') AND code LIKE 'HOTFIX%'").all(req);
+    const number = [...documents, ...events].reduce((largest, row) => Math.max(largest, Number(/^HOTFIX(\d+)$/.exec(row.code)?.[1] ?? 0)), 0) + 1;
+    const code = `HOTFIX${number}`;
+    const today = new Date();
+    const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const values = { REQ_CODE: req, HF_NO: String(number), TITLE: title, DATE: date, LANG: lang, OWNER: ownerOf(workspace) ?? 'TODO' };
+    const dir = join(paths.backlogs, req, 'hotfix');
+    mkdirSync(dir, { recursive: true });
+    const file = `${code}-${slugOf(slug, number)}.md`;
+    const path = join(dir, file);
+    if (existsSync(path)) throw new CommandError(`${path} already exists`);
+    writeFileSync(path, renderTemplate(lang, 'hotfix', values));
+    recordEvent(db, { entry: { reqCode: req, code }, kind: 'created', toStatus: 'todo', actor: 'agent', source: 'cli' });
+    syncWorkspace(workspace);
+    writeLedger(workspace.paths, db);
+    return { code, dir, file };
+  }, { lang });
 }
 
-/** What `createHotfix` does while it holds the lock of the workspace. */
-function createHotfixLocked(workspace, { req, title = null, found }) {
-  const { root, db, lang } = workspace;
-  return transaction(db, () => {
-    const requirement = requirementByCode(db, req);
-    if (!requirement) throw new CommandError(`${req} is not registered in the tracking store; run \`asdm-backlogs sync\` first`);
-    if (isReservation(requirement)) throw new CommandError(`${req} is reserved for "${slugOfReservation(requirement)}" and has no documents yet`);
-    const dir = join(root, requirement.path);
-    if (!isDirectory(dir)) throw new CommandError(`the directory of ${req} is missing: ${requirement.path}`);
-    const file = recordOf(dir, req);
-    const path = join(dir, file ?? `${req}-Hotfix-${slugOf(dir, req)}.md`);
-    const created = file === null;
-    if (created) writeFileSync(path, renderTemplate(lang, 'hotfix', { REQ_CODE: req, SLUG: slugOf(dir, req) }));
-    if (title === null) return { path, created, code: null };
-    const text = readFileSync(path, 'utf8');
-    const numbers = [
-      ...db.prepare("SELECT code FROM item WHERE kind = 'hotfix' AND root_id = ?").all(requirement.id).map((row) => Number(row.code.slice(6))),
-      ...parseHotfixRecord(text).entries.map((entry) => Number(entry.code.slice(6))),
-    ];
-    const code = formatCode('hotfix', [Math.max(0, ...numbers) + 1]);
-    // The record ends with a line ending; the entry starts after a blank line and ends the same way.
-    appendFileSync(path, `${text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n'}${TEXT[lang].entry({ code, title, date: today(), found: found ?? TEXT[lang].found })}`);
-    insertRow(db, 'item', { id: newGuid(), kind: 'hotfix', parent_id: requirement.id, root_id: requirement.id, code, path: storePath(root, path), seq: Math.max(0, ...numbers) + 1, status: 'todo', doc_status: 'todo' });
-    return { path, created, code };
-  });
-}
-
-/**
- * `hotfix create --req REQnnn [--title <title>] [--found <where>]`: creates
- * the Hotfix record of a requirement from the template when it has none;
- * with a `title`, appends an entry with the next number and registers it,
- * then runs the sync that places its row in the progress summary of the Plan
- * and exports the ledger.
- */
-export async function hotfixCreate({ args = [], cwd, stdout }) {
-  const command = 'hotfix create';
-  const options = parseOptions(args, ['req', 'title', 'found'], command);
-  const code = mustParseCode(required(options, 'req', command));
-  if (code.kind !== 'req') throw usage('--req takes the code of a requirement, for example REQ001');
-  const title = options.title === undefined ? null : options.title.trim();
-  if (title !== null && (title === '' || /[\r\n]/.test(title) || title.length > 200)) throw usage('--title must be one line of text of at most 200 characters');
-  if (options.found !== undefined && /[\r\n]/.test(options.found)) throw usage('--found must be one line of text');
-  // The run of sync that follows registers the entry's steps and places its row in the progress summary of the Plan. It is loaded here so that the modules do not depend on each other at load time, and before the lock of the workspace is taken: nothing awaits inside a locked section.
-  const { hasProblems, problemLines, syncWorkspace } = await import('./cli-sync.mjs');
+/** `hotfix create --req REQnnn --title <title> [--slug <slug>]`: creates the document of a Hotfix entry with the next number. */
+export function hotfixCreate({ args = [], cwd, stdout }) {
+  const options = parseOptions(args, ['req', 'title', 'slug'], 'hotfix create');
+  const req = required(options, 'req', 'hotfix create');
+  const title = required(options, 'title', 'hotfix create');
   const workspace = openWorkspace({ cwd });
   try {
-    const { root, lang } = workspace;
-    const text = TEXT[lang];
-    // The record and its entry are written, and the sync that follows runs, inside the lock of the workspace.
-    const { created, report } = withWorkspaceLock(
-      workspace.paths,
-      () => {
-        const made = createHotfix(workspace, { req: formatCode('req', code.numbers), title, found: options.found?.trim() });
-        return { created: made, report: made.code === null ? null : syncWorkspace(workspace) };
-      },
-      { lang },
-    );
-    if (created.code === null) {
-      stdout.write(`${text.recordCreated}${text.colon}${storePath(root, created.path)}\n`);
-      return 0;
-    }
-    stdout.write([`${text.entryRegistered} ${created.code}${text.colon}${storePath(root, created.path)}`, text.planUpdated, ...problemLines(report, lang)].join('\n') + '\n');
-    return hasProblems(report) ? 1 : 0;
+    const made = createHotfix(workspace, { req, title, slug: options.slug });
+    const text = workspace.lang === 'zh-CN' ? ['已创建', '：'] : ['Created', ': '];
+    stdout.write(`${text[0]} ${made.code}${text[1]}${storePath(workspace.root, join(made.dir, made.file))}\n`);
+    return 0;
   } finally {
     workspace.close();
   }

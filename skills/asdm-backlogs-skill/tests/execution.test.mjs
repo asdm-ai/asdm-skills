@@ -4,14 +4,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { executionRequestOf } from '../scripts/lib/actions.mjs';
 import { createSessions, executionWork, followExecution, statusWork } from '../scripts/lib/sessions.mjs';
-import { openWork } from '../scripts/lib/tracking.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
-import { call, HOTFIX_RECORD, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
+import { call, LEGACY_HOTFIX, makeWorkspace, NEEDS_SQLITE, writeFeatureDoc, writeHotfixRecord } from './helpers.mjs';
 
 const FAKE = fileURLToPath(new URL('./fake-agent.mjs', import.meta.url));
 const SCRIPT = fileURLToPath(new URL('../scripts/asdm-backlogs.mjs', import.meta.url));
@@ -25,19 +24,25 @@ const FEATURE = `# REQ001 特性 1：登录
 **状态：⬜ 待开始**
 
 - [ ] **STEP1.1.1**（静态·准备）：准备。
+  - 验证动作：test -f page.md
+  - 期望输出：文件存在
 - [ ] **STEP1.1.2**（静态·检查）：检查。
+  - 验证动作：test -f page.md
+  - 期望输出：文件存在
 
 ### TASK1.2: 联调
 
 **状态：⬜ 待开始**
 
 - [ ] **STEP1.2.1**（静态·联调）：联调。
+  - 验证动作：test -f page.md
+  - 期望输出：文件存在
 `;
 
-/** The path of the document of the first feature as the store writes it. */
-const FEATURE_PATH = '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md';
-/** The Hotfix record of the requirement as the store writes it. */
-const RECORD_PATH = '.asdm/workspace/backlogs/REQ001/REQ001-Hotfix-demo.md';
+/** The path of the document of the first feature as the store writes it: the overview in the directory of the feature. */
+const FEATURE_PATH = '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md';
+/** The path of the Hotfix record of the requirement as the earlier layout wrote it; the request of a draft names the requirement. */
+const RECORD_PATH = '.asdm/workspace/backlogs/REQ001/hotfix';
 /** A second feature under the same requirement, with one task. */
 const OTHER = `# REQ001 特性 2：导出
 
@@ -48,12 +53,29 @@ const OTHER = `# REQ001 特性 2：导出
 **状态：⬜ 待开始**
 
 - [ ] **STEP2.1.1**（静态·准备）：准备。
+  - 验证动作：test -f export.md
+  - 期望输出：文件存在
 `;
-/** A Hotfix entry written the way the command hotfix create writes one, with its six sections and a verification step. */
-const HOTFIX_ENTRY = `
-## HOTFIX2：导出的文件名不对（2026-12-22 立档 · 待排查）
+/** The path of the document of the first task of the first feature as the store writes it. */
+const TASK_PATH = '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md';
+/** The document of a Hotfix entry as the command `hotfix create` writes one — its frontmatter, its six sections and a verification step —, which the agent of a draft writes under `hotfix/`. */
+const HOTFIX_PATH = '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX2-export-name.md';
+const HOTFIX_DOCUMENT = `---
+schema: 1
+kind: "hotfix"
+code: "HOTFIX2"
+title: "导出的文件名不对"
+status: "todo"
+review: "draft"
+relates_to:
+  - "FT02"
+owner: "Lei Xu"
+date: "2026-12-22"
+found_in: "verification"
+reported_by: "agent"
+---
 
-**日期**：2026-12-22　**发现环节**：验收　**状态**：待排查
+# HOTFIX2：导出的文件名不对
 
 ### 问题
 
@@ -69,14 +91,41 @@ const HOTFIX_ENTRY = `
 
 ### 验证
 
-- [ ] **HOTFIX2.1**（静态·演示）：演示。
-  - 验证动作：\`echo demo\`
-  - 期望输出：\`demo\`
+- [ ] **HOTFIX2.1**：演示。
+  - verify: echo demo
+  - expect: demo
 
 ### 与特性的关系
 
-特性 2 的导出页。
+与特性 FT02 的导出页有关。
 `;
+/** The document of a task as the command `task create` writes one, which the agent of a draft writes into the directory of the feature. */
+const NEW_TASK_PATH = '.asdm/workspace/backlogs/REQ001/FT01/TASK1.3-third.md';
+const TASK_DOCUMENT = `---
+schema: 1
+kind: "task"
+code: "TASK1.3"
+title: "第三页"
+status: "todo"
+review: "draft"
+feature: "FT01"
+depends_on: []
+owner: "Lei Xu"
+assignee: "agent"
+estimate_agent_hours: 0
+estimate_human_hours: 0
+---
+
+# TASK1.3: 第三页
+
+#### 执行和验收步骤
+
+- [ ] **STEP1.3.1** (ui · 演示)：演示。
+  - verify: test -f page.md
+  - expect: 文件存在
+`;
+/** The path of a file of the workspace as the store writes it. */
+const storePath = (root, file) => relative(root, file).split(sep).join('/');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -125,10 +174,11 @@ async function setup(t, { turns = [], env = {}, hooks = {}, agent = {}, usage = 
   assert.equal((await call(made.root, ['init', '--lang', 'zh-CN'])).code, 0);
   assert.equal((await call(made.root, ['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
   const suite = join(made.root, '.asdm', 'workspace', 'backlogs', 'REQ001');
-  const feature = join(suite, 'REQ001-FT01-login.md');
-  writeFileSync(feature, FEATURE);
-  writeFileSync(join(suite, 'REQ001-Hotfix-demo.md'), HOTFIX_RECORD);
-  writeFileSync(join(suite, 'REQ001-FT02-export.md'), OTHER);
+  const feature = join(suite, 'FT01', 'REQ001-FT01-login.md');
+  writeFeatureDoc(feature, FEATURE);
+  writeHotfixRecord(join(suite, 'REQ001-Hotfix-demo.md'), LEGACY_HOTFIX);
+  // The second feature lies in the directory named by its own code.
+  writeFeatureDoc(join(suite, 'FT02', 'REQ001-FT02-export.md'), OTHER);
   assert.equal((await call(made.root, ['sync'])).code, 0);
   const git = (...args) => execFileSync('git', ['-C', join(made.root, '.asdm'), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], { stdio: 'ignore' });
   git('init', '-q');
@@ -154,6 +204,8 @@ async function setup(t, { turns = [], env = {}, hooks = {}, agent = {}, usage = 
     workspace,
     sessions,
     feature,
+    /** The document of the first task of the first feature, as `writeFeatureDoc` wrote it. */
+    task: (code = 'TASK1.1') => join(suite, 'FT01', `${code}-${{ 'TASK1.1': 'build-page', 'TASK1.2': 'integrate' }[code]}.md`),
     run: (argv) => call(made.root, argv),
     row,
     view: (id) => sessions.get(id),
@@ -186,7 +238,7 @@ test('交给 agent 执行：the session claims the entry through the command lay
   const session = made.start();
   const ended = await made.ended(session.id);
   assert.equal(ended.status, 'ended');
-  assert.equal(ended.detail.outcome, 'success');
+  assert.equal(ended.detail.outcome, 'success', JSON.stringify(ended.detail));
   // The claim: the status, who brought it about, where it came from, and the session.
   assert.equal(made.item('TASK1.1').status, 'doing');
   const claim = made.events('TASK1.1').find((event) => event.kind === 'status' && event.to_status === 'doing');
@@ -194,7 +246,7 @@ test('交给 agent 执行：the session claims the entry through the command lay
   // The work session of the agent opened with the claim and closed when the agent ended.
   const work = made.work('TASK1.1');
   assert.equal(work.length, 1);
-  assert.deepEqual([work[0].actor, work[0].source, work[0].session_id, work[0].ended_at !== null], ['agent', 'ui-agent', session.id, true]);
+  assert.deepEqual([work[0].actor, work[0].source, work[0].session_id, work[0].ended_at !== null], ['agent', 'ui-agent', session.id, true], JSON.stringify({ work, ended: ended.detail }));
   // Nothing of the document was changed by the fake agent; the completion was checked and nothing was written, for the steps are not done.
   assert.deepEqual(made.item('TASK1.1').status === 'doing', true);
   assert.equal(ended.detail.completion.conclusion, null);
@@ -244,9 +296,11 @@ test('交给 agent 执行：once the agent ended, the board goes through the act
   const made = await setup(t, { turns: [{ text: '三个步骤都做完了' }] });
   assert.equal((await made.run(['status', 'STEP1.1.1', 'done'])).code, 0);
   assert.equal((await made.run(['status', 'STEP1.1.2', 'done'])).code, 0);
+  // Ticking the first step brought the task in progress from the command line; the work session of that command is ended, so that the entry is not claimed when the board comes to execute it.
+  assert.equal((await made.run(['work', 'stop', 'TASK1.1'])).code, 0);
   const session = made.start();
   const ended = await made.ended(session.id);
-  assert.equal(made.item('TASK1.1').status, 'done');
+  assert.equal(made.item('TASK1.1').status, 'done', JSON.stringify(ended.detail));
   const completion = made.events('TASK1.1').find((event) => event.kind === 'status' && event.to_status === 'done');
   assert.deepEqual([completion.from_status, completion.actor, completion.source, completion.session_id], ['doing', 'agent', 'ui-agent', session.id]);
   assert.equal(ended.detail.completion.by, 'children-done');
@@ -267,8 +321,8 @@ test('交给 agent 执行：when the agent makes no progress the turn runs out o
   const made = await setup(t, { turns: [{ hang: true }], agent: { noProgressTimeoutMs: 400, turnTimeoutMs: 2000 } });
   const session = made.start();
   await until(() => made.row(session.id)?.stage === 'executing', { what: 'the execution to begin' });
-  // What the agent wrote meanwhile stands in the document.
-  appendFileSync(made.feature, '\n实测记录（2026-12-22）：hang → **通过**\n');
+  // What the agent wrote meanwhile stands in the document of the task.
+  appendFileSync(made.task('TASK1.1'), '\n实测记录（2026-12-22）：hang → **通过**\n');
   const ended = await made.ended(session.id);
   assert.equal(ended.detail.outcome, 'timeout');
   assert.match(ended.detail.failure.message, /没有进展/);
@@ -276,10 +330,11 @@ test('交给 agent 执行：when the agent makes no progress the turn runs out o
   assert.equal(ended.detail.workSessionsClosed, 1);
   // The document the agent wrote, the Plan and the ledger changed; nothing outside the documents did.
   const changed = ended.detail.result.changed;
-  const diff = changed.find((file) => file.path === FEATURE_PATH)?.diff;
-  // The status line the claim wrote, and the record the agent wrote meanwhile.
-  assert.deepEqual([diff.added.includes('实测记录（2026-12-22）：hang → **通过**'), diff.removed.includes('**状态：⬜ 待开始**')], [true, true]);
-  assert.equal(changed.find((file) => file.path === FEATURE_PATH)?.document, true);
+  const taskPath = TASK_PATH;
+  const diff = changed.find((file) => file.path === taskPath)?.diff;
+  // The status the claim wrote into the frontmatter, and the record the agent wrote meanwhile.
+  assert.deepEqual([diff.added.includes('实测记录（2026-12-22）：hang → **通过**'), diff.removed.includes('status: "todo"')], [true, true]);
+  assert.equal(changed.find((file) => file.path === taskPath)?.document, true);
   assert.equal(ended.detail.result.outside.length, 0);
   assert.equal(ended.detail.result.ledger, true);
   assert.equal(alive(made.report().pid), false);
@@ -289,13 +344,13 @@ test('交给 agent 执行：a session that is cancelled while the agent works en
   const made = await setup(t, { turns: [{ ...writing(1), delayMs: 15000 }] });
   const session = made.start();
   await until(() => made.sessions.live().get(session.id)?.commands?.length === 1, { what: 'the first command of the agent' });
-  appendFileSync(made.feature, '\n实测记录（2026-12-22）：cancelled → **通过**\n');
+  appendFileSync(made.task('TASK1.1'), '\n实测记录（2026-12-22）：cancelled → **通过**\n');
   const cancelled = made.sessions.cancel(session.id);
   assert.deepEqual([cancelled.status, cancelled.outcome], ['ended', 'cancelled']);
   await until(() => made.row(session.id).detail.result !== undefined, { what: 'the record of what the work left' });
   const ended = made.row(session.id);
   assert.equal(made.work('TASK1.1')[0].ended_at !== null, true);
-  assert.equal(ended.detail.result.changed.some((file) => file.path === FEATURE_PATH), true);
+  assert.equal(ended.detail.result.changed.some((file) => file.path === TASK_PATH), true);
   assert.deepEqual(ended.detail.commands.map((command) => command.title), ['Write']);
   assert.equal(made.sessions.locked().length, 0);
   await until(() => !alive(made.report().pid), { what: 'the agent process to end' });
@@ -312,7 +367,7 @@ test('交给 agent 执行：an entry that is claimed by someone else is not clai
   assert.equal(made.view(session.id).attention, true);
   assert.equal(made.work('TASK1.1').length, 1);
   // Carried through with a reason: back to the queue, and the claim goes through.
-  const again = made.sessions.force(session.id, { reason: '演示放行' });
+  const again = made.sessions.force(session.id, { reason: '演示放行（DECISION1）' });
   assert.equal(again.status, 'queued');
   const ended = await made.ended(session.id);
   assert.equal(ended.detail.outcome, 'success');
@@ -346,37 +401,37 @@ test('交给 agent 执行：the request the agent receives names the script of t
 });
 
 test('起草文档：a draft of the Hotfix record has the agent write an entry into the record; once the session ended the entry is registered, and the result states the files that changed with the lines they gained and the entry the document gained', { skip: NEEDS_SQLITE }, async (t) => {
-  const made = await setup(t, { turns: [{ toolCalls: [{ toolCallId: 'w-1', title: 'Write', kind: 'edit', input: { file_path: RECORD_PATH }, output: 'ok', write: { file: RECORD_PATH, text: HOTFIX_ENTRY, append: true } }] }] });
-  // The record was changed before the session began — Git states it as changed already —; what the agent added is still told apart.
-  appendFileSync(join(made.root, RECORD_PATH), '\n已有的一行改动。\n');
+  const made = await setup(t, { turns: [{ toolCalls: [{ toolCallId: 'w-1', title: 'Write', kind: 'edit', input: { file_path: HOTFIX_PATH }, output: 'ok', write: { file: HOTFIX_PATH, text: HOTFIX_DOCUMENT, append: false } }] }] });
+  // Another document was changed before the session began — a step of a task was ticked, which Git states as a change already —; what the agent wrote is still told apart.
+  assert.equal((await made.run(['status', 'STEP1.2.1', 'done'])).code, 0);
   const { session } = made.sessions.trigger({ action: 'draft', code: 'REQ001' });
   const ended = await made.ended(session.id);
-  assert.equal(ended.detail.outcome, 'success');
+  assert.equal(ended.detail.outcome, 'success', JSON.stringify(ended.detail));
   // The work session of the agent opened with the draft and closed when it ended; no status was written.
   const work = made.work('REQ001');
   assert.deepEqual([work.length, work[0].actor, work[0].source, work[0].session_id, work[0].ended_at !== null], [1, 'agent', 'ui-agent', session.id, true]);
   assert.equal(made.events('REQ001').some((event) => event.kind === 'status' && event.session_id === session.id), false);
-  // The entry the agent wrote stands in the record and is registered by the run of sync that follows.
+  // The entry the agent wrote stands in its own document under `hotfix/` and is registered by the run of sync that follows.
   assert.equal(made.item('HOTFIX2')?.kind, 'hotfix');
   assert.deepEqual(ended.detail.result.entries.map((entry) => [entry.code, entry.kind, entry.title]), [
     ['HOTFIX2', 'hotfix', '导出的文件名不对'],
-    ['HOTFIX2.1', 'step', '演示'],
+    ['HOTFIX2.1', 'step', '演示。'],
   ]);
-  const record = ended.detail.result.changed.find((file) => file.path === RECORD_PATH);
-  assert.deepEqual([record.document, record.diff.added.includes('## HOTFIX2：导出的文件名不对（2026-12-22 立档 · 待排查）'), record.diff.added.includes('已有的一行改动。'), record.diff.removed.length], [true, true, false, 0]);
+  // The new document is stated with every line it gained; the document changed before the session is not told as a change of this session.
+  const written = ended.detail.result.changed.find((file) => file.path === HOTFIX_PATH);
+  assert.deepEqual([written.document, written.diff.added.includes('# HOTFIX2：导出的文件名不对'), written.diff.removed.length, ended.detail.result.changed.some((file) => file.path === storePath(made.root, made.task('TASK1.2')))], [true, true, 0, false]);
   assert.deepEqual([ended.detail.result.outside.length, ended.detail.result.check.ok, ended.detail.execution.turns, ended.detail.commands.length], [0, true, 2, 1]);
 });
 
-test('起草文档：a draft of a feature has the agent write the tasks and the steps into the document of the feature, and they are registered once the session ended', { skip: NEEDS_SQLITE }, async (t) => {
-  const text = '\n### TASK1.3: 第三页\n\n**状态：⬜ 待开始**\n\n- [ ] **STEP1.3.1**（静态·演示）：演示。\n';
-  const made = await setup(t, { turns: [{ toolCalls: [{ toolCallId: 'w-1', title: 'Edit', kind: 'edit', input: { file_path: FEATURE_PATH }, output: 'ok', write: { file: FEATURE_PATH, text, append: true } }] }] });
+test('起草文档：a draft of a feature has the agent write a task with its steps into a document of its own in the directory of the feature, and they are registered once the session ended', { skip: NEEDS_SQLITE }, async (t) => {
+  const made = await setup(t, { turns: [{ toolCalls: [{ toolCallId: 'w-1', title: 'Write', kind: 'edit', input: { file_path: NEW_TASK_PATH }, output: 'ok', write: { file: NEW_TASK_PATH, text: TASK_DOCUMENT, append: false } }] }] });
   const { session } = made.sessions.trigger({ action: 'draft', code: 'FT01' });
   const ended = await made.ended(session.id);
-  assert.equal(ended.detail.outcome, 'success');
+  assert.equal(ended.detail.outcome, 'success', JSON.stringify(ended.detail));
   assert.deepEqual([made.item('TASK1.3')?.kind, made.item('STEP1.3.1')?.kind], ['task', 'step']);
-  assert.deepEqual(ended.detail.result.entries.map((entry) => entry.code).sort(), ['STEP1.3.1', 'TASK1.3']);
-  const document = ended.detail.result.changed.find((file) => file.path === FEATURE_PATH);
-  assert.deepEqual([document.document, document.diff.added.includes('### TASK1.3: 第三页')], [true, true]);
+  assert.deepEqual(ended.detail.result.entries.map((entry) => entry.code).sort(), ['STEP1.3.1', 'TASK1.3'], JSON.stringify(ended.detail.result));
+  const document = ended.detail.result.changed.find((file) => file.path === NEW_TASK_PATH);
+  assert.deepEqual([document.document, document.diff.added.includes('# TASK1.3: 第三页')], [true, true]);
 });
 
 test('起草文档：when the agent has nothing to draft it writes nothing, and the session ends as a success with no change to the documents', { skip: NEEDS_SQLITE }, async (t) => {
@@ -387,14 +442,13 @@ test('起草文档：when the agent has nothing to draft it writes nothing, and 
   assert.equal(ended.detail.execution.text, '没有可以起草的条目');
 });
 
-test('起草文档：when check reports a problem after the agent wrote, the session ends as failed and needs a person, and its result carries what check said', { skip: NEEDS_SQLITE }, async (t) => {
-  const made = await setup(t, { turns: [{ toolCalls: [{ toolCallId: 'w-1', title: 'Write', kind: 'edit', input: { file_path: RECORD_PATH }, output: 'ok', write: { file: RECORD_PATH, text: HOTFIX_ENTRY, append: true } }] }] });
-  // A work session open for more than a day is what check reports.
-  openWork(made.workspace.db, made.item('TASK1.2').id, { at: new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString() });
+test('起草文档：when check reports a problem after the agent wrote — a verification step without its expected output —, the session ends as failed and needs a person, and its result carries what check said', { skip: NEEDS_SQLITE }, async (t) => {
+  // The document the agent writes lacks the expected output of its verification step: that is what check reports.
+  const made = await setup(t, { turns: [{ toolCalls: [{ toolCallId: 'w-1', title: 'Write', kind: 'edit', input: { file_path: HOTFIX_PATH }, output: 'ok', write: { file: HOTFIX_PATH, text: HOTFIX_DOCUMENT.replace(/^  - expect: demo\n/m, ''), append: false } }] }] });
   const { session } = made.sessions.trigger({ action: 'draft', code: 'REQ001' });
   const ended = await made.ended(session.id);
-  assert.deepEqual([ended.detail.outcome, ended.detail.failure.kind, ended.detail.result.check.ok, made.view(session.id).attention], ['failed', 'verification', false, true]);
-  assert.ok(ended.detail.result.check.lines.some((line) => line.includes('TASK1.2') && line.includes('超过 24 小时')), JSON.stringify(ended.detail.result.check.lines));
+  assert.deepEqual([ended.detail.outcome, ended.detail.failure.kind, ended.detail.result.check.ok, made.view(session.id).attention], ['failed', 'verification', false, true], JSON.stringify(ended.detail));
+  assert.ok(ended.detail.result.check.lines.some((line) => line.includes('HOTFIX2.1') && line.includes('期望输出')), JSON.stringify(ended.detail.result.check.lines));
   assert.deepEqual(ended.detail.failure.lines, ended.detail.result.check.lines);
 });
 
@@ -429,7 +483,7 @@ test('同一特性只跑一个：executions of two features run at once — each
     await sleep(10);
   }
   assert.equal(together, 2);
-  assert.deepEqual([made.row(one.id).detail.outcome, made.row(two.id).detail.outcome], ['success', 'success']);
+  assert.deepEqual([made.row(one.id).detail.outcome, made.row(two.id).detail.outcome], ['success', 'success'], JSON.stringify([made.row(one.id).detail.failure, made.row(two.id).detail.failure, made.row(two.id).detail.result?.check]));
 });
 
 test('对话记录的保留：an execution keeps the record file of its conversation and states where it lies; a status action is told of its record to read the usage from and keeps no record — that is the place the usage is read from', { skip: NEEDS_SQLITE }, async (t) => {

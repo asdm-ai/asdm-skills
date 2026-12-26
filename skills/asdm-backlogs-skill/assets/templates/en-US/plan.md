@@ -1,11 +1,16 @@
-# {{REQ_CODE}} Plan: {{TITLE}}
-
-> **Status: ⏳ Not started**
-
-> **Date of design**: {{DATE}}.
-> **Codes**: the requirement is `{{REQ_CODE}}`, a feature is `FTnn`, a task `TASKn.n` and a step `STEPn.n.m`, none with a hyphen. Codes are allocated by `asdm-backlogs` or read from the document that holds them; they are never typed by hand.
-
 ---
+schema: 1
+kind: "requirement"
+code: "{{REQ_CODE}}"
+title: "{{TITLE}}"
+status: "todo"
+review: "draft"
+owner: "{{OWNER}}"
+estimate_agent_hours: {{AGENT_HOURS}}
+estimate_human_hours: {{HUMAN_HOURS}}
+---
+
+# {{REQ_CODE}} Plan: {{TITLE}}
 
 ## How to continue
 

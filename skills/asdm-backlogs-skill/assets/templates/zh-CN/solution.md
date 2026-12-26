@@ -1,10 +1,12 @@
-# {{REQ_CODE}} Solution：{{TITLE}}
-
-> **状态：⏳ 待开始**
-
-> 创建日期：{{DATE}}；工作语言：{{LANG}}。
-
 ---
+schema: 1
+kind: "solution"
+code: "{{REQ_CODE}}"
+title: "{{TITLE}}"
+review: "draft"
+---
+
+# {{REQ_CODE}} Solution：{{TITLE}}
 
 ## 引用文档
 
