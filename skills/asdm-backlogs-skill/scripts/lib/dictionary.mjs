@@ -46,7 +46,7 @@ export const ROW_TYPES = ['feature', 'task', 'hotfix', 'deliverable'];
 export const PLAN_STATUSES = ['planning', 'active', 'closed'];
 
 /** The kinds of the events of an entry; the tracking store holds them. */
-export const EVENT_KINDS = ['created', 'status', 'review', 'schedule', 'estimate', 'work', 'deleted', 'restored'];
+export const EVENT_KINDS = ['created', 'status', 'review', 'schedule', 'estimate', 'work', 'deleted', 'restored', 'verify'];
 
 /** Who made a change; the tracking store holds it. */
 export const OPERATORS = ['agent', 'human', 'unknown'];

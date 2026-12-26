@@ -108,7 +108,7 @@ test('the values the tool fixes are those of the data dictionary', () => {
   assert.deepEqual(DOCUMENT_TYPES, ['reference', 'design', 'review-log', 'test-report', 'screenshots', 'closing', 'record', 'decision']);
   assert.deepEqual(ROW_TYPES, ['feature', 'task', 'hotfix', 'deliverable']);
   assert.deepEqual(PLAN_STATUSES, ['planning', 'active', 'closed']);
-  assert.deepEqual(EVENT_KINDS, ['created', 'status', 'review', 'schedule', 'estimate', 'work', 'deleted', 'restored']);
+  assert.deepEqual(EVENT_KINDS, ['created', 'status', 'review', 'schedule', 'estimate', 'work', 'deleted', 'restored', 'verify']);
   assert.deepEqual(OPERATORS, ['agent', 'human', 'unknown']);
   assert.deepEqual(SOURCES, ['cli', 'board', 'ui-agent', 'document', 'ledger', 'migration']);
   assert.deepEqual(LINK_TYPES, ['depends_on', 'relates_to']);

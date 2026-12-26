@@ -201,7 +201,7 @@ CREATE TABLE IF NOT EXISTS event (
   req_code    TEXT,
   code        TEXT,
   item_id     TEXT REFERENCES item (id),
-  kind        TEXT NOT NULL CHECK (kind IN ('created', 'status', 'review', 'schedule', 'estimate', 'work', 'deleted', 'restored')),
+  kind        TEXT NOT NULL CHECK (kind IN ('created', 'status', 'review', 'schedule', 'estimate', 'work', 'deleted', 'restored', 'verify')),
   from_status TEXT CHECK (from_status IS NULL OR from_status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
   to_status   TEXT CHECK (to_status IS NULL OR to_status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
   at          TEXT NOT NULL,

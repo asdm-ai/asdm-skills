@@ -48,6 +48,7 @@ asdm-backlogs estimate <code> --agent <hours> --human <hours>   # the estimate o
 asdm-backlogs schedule <code> [--start <day>] [--end <day>]    # the planned period of an entry
 asdm-backlogs review passed <code> [--decision <decision> --quote "<words>"]   # the review passed: the conclusion of an agent, or the confirmation of a person
 asdm-backlogs verify passed <code> [--req REQnnn]             # the verification before the implementation of a feature is completed
+asdm-backlogs verify <step> [--req REQnnn]                   # run the verification and the assertions of a step, keep the evidence, append the record the tool captured
 asdm-backlogs hours confirm <code> [--human <hours>]         # the estimated human hours, and the number a person confirms
 asdm-backlogs show <code>                                      # the status, the times, the hours, the dependencies and the events of an entry
 asdm-backlogs files <code> [--req REQnnn]                        # the files linked to an entry, by their type

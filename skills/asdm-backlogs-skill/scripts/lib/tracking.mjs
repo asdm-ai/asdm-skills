@@ -268,6 +268,38 @@ export function setStepDone(workspace, entry, done) {
 }
 
 /**
+ * Appends a recorded result to a step in the document that holds it: the
+ * line goes to the end of the part of the step labelled `record` — in the
+ * block form, one item on a line —, and the part is made when the step has
+ * none. Nothing else in the document changes.
+ */
+export function appendStepRecord(workspace, entry, line) {
+  const file = documentPathOf(workspace, entry);
+  const text = readFileSync(file, 'utf8');
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  const pattern = stepLineOf(entry.code);
+  const start = lines.findIndex((line) => pattern.test(line));
+  if (start === -1) throw new CommandError(`${entry.code} is not in the document ${entry.path}; run \`asdm-backlogs sync\` first`);
+  // The block of the step: the lines indented under it.
+  let end = start + 1;
+  while (end < lines.length && (/^\s+\S/.test(lines[end]) || (lines[end] === '' && end + 1 < lines.length && /^\s+\S/.test(lines[end + 1])))) end += 1;
+  let record = -1;
+  for (let index = start + 1; index < end; index += 1) if (/^\s+[-*]\s+record\b/.test(lines[index])) record = index;
+  const indent = '      ';
+  if (record === -1) {
+    // No part of the step holds its results yet: one is made at the end of the block, after a blank line of the frontmatter's body when there is none.
+    lines.splice(end, 0, '  - record:', `${indent}- ${line}`);
+  } else {
+    // The end of the part: the last line indented under it before the next part of the step.
+    let last = record + 1;
+    while (last < end && !/^\s+[-*]\s+(verify|expect|assert)\b/.test(lines[last])) last += 1;
+    lines.splice(last, 0, `${indent}- ${line}`);
+  }
+  writeFileSync(file, lines.join(eol));
+}
+
+/**
  * The documents the execution of an entry depends on for Plan decision 69:
  * the overview of its feature and the document of its task — the entry
  * itself when it is one of them. A step names the task that holds it.

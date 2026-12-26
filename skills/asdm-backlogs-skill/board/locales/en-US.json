@@ -151,7 +151,8 @@
     "estimate": "Estimate change",
     "work": "Work session",
     "deleted": "Deleted",
-    "restored": "Restored"
+    "restored": "Restored",
+    "verify": "Tool verification"
   },
   "operators": {
     "agent": "Agent",

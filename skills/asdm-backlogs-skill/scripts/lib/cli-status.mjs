@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // The commands that change the status of an entry and that keep the work sessions: `status`, which writes the status into the tracking store, records the event, writes it back into the document and exports the ledger — the command line and the board both call it —, and `work`, which opens and closes a work session by hand and lists the sessions.
+import { existsSync, readFileSync } from 'node:fs';
 import { refusalText } from './actions.mjs';
+import { parseDocument } from './frontmatter.mjs';
+import { parseSteps } from './docs.mjs';
 import { parentCode } from './codes.mjs';
 import { statusFromWords } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { STEP_STATUSES, STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from './status.mjs';
 import { ACTORS, SOURCES, changeRow, getRow } from './schema.mjs';
-import { changeStatus, checkedHours, citesDecision, clock, closeWork, confirmHumanHours, displayTime, durationLabel, gateOf, humanHoursOf, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry, setStepDone, writeFrontmatter } from './tracking.mjs';
+import { changeStatus, checkedHours, citesDecision, clock, closeWork, confirmHumanHours, displayTime, documentPathOf, durationLabel, gateOf, humanHoursOf, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry, setStepDone, writeFrontmatter } from './tracking.mjs';
 import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
@@ -23,6 +26,7 @@ const TEXT = {
     rewritten: (code, label) => `${code}：文档重新写入 ${label}（跟踪库已是这个状态）`,
     carry: '确实需要放行时，用 --force --reason "<原因>"',
     carryDecision: '确实需要放行时，用 --force --reason "<原因>"，原因里要引用一条决策（DECISION<编号>，或转换之前的 #<编号>）',
+    needsVerify: (code, latest) => `${code} 带断言，勾选之前要先运行 asdm-backlogs verify ${code}，并且最近一条工具捕获的实测记录是「通过」${latest === null ? '（现在还没有工具捕获的记录）' : `（最近一条是「${latest}」）`}`,
     reasonCitesDecision: 'the reason of --force has to cite a decision: DECISION<number>, or #<number> for one ruled before the documents were converted',
     humanNeedsName: 'ASDM_ACTOR is human: name the person in ASDM_USER',
     humanOnly: (command) => `${command} is for a person: declare it on the command line with ASDM_ACTOR=human and ASDM_USER=<name>`,
@@ -60,6 +64,7 @@ const TEXT = {
     rewritten: (code, label) => `${code}: the document was written again with ${label} (the store has it already)`,
     carry: 'to carry it through after all, use --force --reason "<why>"',
     carryDecision: 'to carry it through after all, use --force --reason "<why>" with a reason that cites a decision (DECISION<number>, or #<number> for one ruled before the documents were converted)',
+    needsVerify: (code, latest) => `${code} states assertions: run asdm-backlogs verify ${code} before it is ticked, and the latest record the tool captured has to say "passed"${latest === null ? ' (there is no record the tool captured yet)' : ` (the latest one says "${latest}")`}`,
     reasonCitesDecision: 'the reason of --force has to cite a decision: DECISION<number>, or #<number> for one ruled before the documents were converted',
     humanNeedsName: 'ASDM_ACTOR is human: name the person in ASDM_USER',
     humanOnly: (command) => `${command} is for a person: declare it on the command line with ASDM_ACTOR=human and ASDM_USER=<name>`,
@@ -174,6 +179,12 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
   const rules = refusalFor(db, item, status, lang) ?? (task !== null && status === 'done' && task.status === 'todo' ? refusalFor(db, task, 'doing', lang) : null);
   // The execution gate: a task set in progress, a feature set in progress, a step ticked.
   const open = (item.kind === 'step' ? status === 'done' : status === 'doing') ? gateOf(workspace, item) : [];
+  // A step that states assertions is ticked only after the tool ran them and they passed (Plan decision 69): the latest record the tool captured has to say so.
+  if (item.kind === 'step' && status === 'done' && !force) {
+    const captured = toolRecordsOf(workspace, item);
+    if (captured.assertions > 0 && captured.latest !== '通过') throw new CommandError(text.refused(item.code, label, text.needsVerify(item.code, captured.latest), text.carryDecision));
+  }
+  if (item.kind === 'step' && status === 'done' && force && toolRecordsOf(workspace, item).assertions > 0 && toolRecordsOf(workspace, item).latest !== '通过' && !citesDecision(reason)) throw new CommandError(text.reasonCitesDecision, 2);
   if ((open.length > 0 || rules !== null) && !force) throw new CommandError(text.refused(item.code, label, [...open.map((document) => text.gate[document.reason](document)), ...(rules === null ? [] : [rules.text])].join(text.separator), text.carryDecision));
   // A status is carried through only with a reason that cites a decision (Plan decision 69).
   if ((open.length > 0 || rules !== null) && !citesDecision(reason)) throw new CommandError(text.reasonCitesDecision, 2);
@@ -252,6 +263,27 @@ export function status({ args = [], cwd, stdout, env = process.env }) {
   } finally {
     workspace.close();
   }
+}
+
+/**
+ * What the tool captured of a step: how many assertions the step states
+ * and the conclusion of the latest record the tool captured — `null` when
+ * there is none. A step whose document cannot be read states no assertions.
+ */
+function toolRecordsOf(workspace, item) {
+  let text;
+  try {
+    text = readFileSync(documentPathOf(workspace, item), 'utf8');
+  } catch {
+    return { assertions: 0, latest: null };
+  }
+  const document = parseDocument(text);
+  const firstLine = text.slice(0, text.length - document.body.length).split(/\r\n|\n|\r/).length - 1;
+  const { steps } = parseSteps(document.body, { owner: parentCode(item.code), path: item.path, firstLine });
+  const step = steps.find((found) => found.code === item.code);
+  if (step === undefined) return { assertions: 0, latest: null };
+  const captured = step.records.filter((record) => record.operator === 'tool');
+  return { assertions: step.assertions.length, latest: captured.at(-1)?.conclusion ?? null };
 }
 
 /** `hours confirm <code> [--human <hours>] [--req REQnnn]`: gives the human hours estimated for an entry and records the number a person confirms — the estimate, or the one the person corrects it to — as the actual human hours. Only a person confirms: the command line has to declare a person. */

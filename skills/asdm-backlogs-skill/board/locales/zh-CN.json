@@ -151,7 +151,8 @@
     "estimate": "预估工时变更",
     "work": "工作时段",
     "deleted": "删除",
-    "restored": "恢复"
+    "restored": "恢复",
+    "verify": "工具验证"
   },
   "operators": {
     "agent": "agent",
