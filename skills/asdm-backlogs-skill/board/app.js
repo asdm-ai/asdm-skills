@@ -2301,6 +2301,16 @@ function docTool(testid, icon, key, onclick) {
   return h('button', { type: 'button', class: 'link', 'data-testid': testid, title: label, 'aria-label': label, onclick }, svgIcon(ICONS[icon]), h('span', { class: 'doc-tool-text' }, label));
 }
 
+/** The text of the document of an entry as the page shows it: its frontmatter is left out — the panel above the document states it as properties —, and the number of lines it took is told apart, for a line of the file to be found in the text. A document that is no entry is shown as it is. */
+function shownText(doc) {
+  const text = doc.text ?? '';
+  if (doc.code === null || doc.code === undefined || !/^---[ \t]*\r?\n/.test(text)) return { text, offset: 0 };
+  const lines = text.split(/\r?\n/);
+  const end = lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line));
+  if (end === -1) return { text, offset: 0 };
+  return { text: lines.slice(end + 1).join('\n'), offset: end + 1 };
+}
+
 /**
  * The document at the right of the tree: the name of the file, the ways to
  * open it elsewhere or to copy its path, the way back to the list, and the
@@ -2312,7 +2322,12 @@ function documentPane() {
   const doc = state.doc;
   const kind = doc.kind ?? 'markdown';
   let body;
-  if (kind === 'markdown') body = doc.text === undefined ? emptyNote(t('loadingDoc')) : doc.text === null ? emptyNote(t('failed', { message: doc.error ?? '' })) : renderMarkdown(doc.text);
+  if (kind === 'markdown') {
+    // The frontmatter of the document of an entry is left out of the text: the panel above states it as properties.
+    const shown = shownText(doc);
+    doc.offset = shown.offset;
+    body = doc.text === undefined ? emptyNote(t('loadingDoc')) : doc.text === null ? emptyNote(t('failed', { message: doc.error ?? '' })) : renderMarkdown(shown.text);
+  }
   else if (kind === 'text') body = doc.text === undefined ? emptyNote(t('loadingDoc')) : textBody(doc);
   else if (kind === 'image') body = imageBody(doc);
   else if (kind === 'pdf') body = pdfBody(doc);
@@ -2753,9 +2768,11 @@ function locateInDocument() {
   const body = main.querySelector('[data-testid=doc-body]');
   if (!body) return;
   const blocks = [...body.querySelectorAll('[data-line]')].map((node) => ({ node, line: Number(node.dataset.line) })).sort((left, right) => left.line - right.line);
+  // The lines of the text are numbered without the frontmatter of the document of an entry; a line of the file is sought by its number in the text.
+  const line = doc.line - (doc.offset ?? 0);
   let target = blocks[0]?.node ?? null;
   for (const block of blocks) {
-    if (block.line > doc.line) break;
+    if (block.line > line) break;
     target = block.node;
   }
   if (!target) {
@@ -2764,7 +2781,7 @@ function locateInDocument() {
   }
   markTarget(target);
   // A document opened at its first line is shown from the top of the page.
-  if (doc.line <= 1) {
+  if (line <= 1) {
     scrollProgrammatically(() => main.scrollTo({ top: 0, behavior: 'auto' }));
     return;
   }

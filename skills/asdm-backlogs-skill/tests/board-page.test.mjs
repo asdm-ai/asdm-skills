@@ -947,7 +947,7 @@ test('页面：the tree at the left of the document shows the entries or the fil
 
 test('页面：the document stands alone — the list of the files beside it is gone, and so is the list of the files under a row', () => {
   assert.doesNotMatch(source, /browser-split|is-browsing|fileList\(|file-list/);
-  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc: { path: 'a.md', kind: 'markdown', text: '' } }, renderMarkdown: () => ({ tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'ft', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
+  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc: { path: 'a.md', kind: 'markdown', text: '' } }, shownText: vm.runInNewContext(`(${partOf('function shownText(doc) {', '}')})`, {}), renderMarkdown: () => ({ tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'ft', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
   assert.deepEqual(pane.children.map((child) => child.tag), ['header', 'article']);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   assert.doesNotMatch(style, /browser-split|is-browsing|\.file-list/);
@@ -1757,4 +1757,23 @@ test('页面：a date alone is stated as it was written — it names a day and i
   assert.equal(typeof zh, 'string');
   assert.equal(zh === en, false);
   assert.equal(new Date('2026-12-23T08:15:00.000Z').toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' }), en);
+});
+
+test('页面：the document of an entry is shown without its frontmatter — the panel above states it as properties — and the lines it took are told apart, for a line of the file to be found in the text; a document that is no entry is shown as it is', () => {
+  const shownText = vm.runInNewContext(`(${partOf('function shownText(doc) {', '}')})`, {});
+  const file = '---\nschema: 1\nkind: "task"\ncode: "TASK1.1"\n---\n\n# TASK1.1: 建页\n\n正文。\n';
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(shownText({ code: 'TASK1.1', text: file })), { text: '\n# TASK1.1: 建页\n\n正文。\n', offset: 5 });
+  // A document that is no entry, an entry whose document has no frontmatter, and one whose frontmatter is not closed are shown as they are.
+  assert.deepEqual(plain(shownText({ code: null, text: file })), { text: file, offset: 0 });
+  assert.deepEqual(plain(shownText({ code: 'TASK1.1', text: '# 标题\n' })), { text: '# 标题\n', offset: 0 });
+  assert.deepEqual(plain(shownText({ code: 'TASK1.1', text: '---\nschema: 1\n# 没有闭合\n' })), { text: '---\nschema: 1\n# 没有闭合\n', offset: 0 });
+  assert.deepEqual(plain(shownText({ code: 'TASK1.1' })), { text: '', offset: 0 });
+  // The pane renders the text without the frontmatter and keeps the number of lines it took.
+  const doc = { path: 'a.md', kind: 'markdown', text: file, code: 'TASK1.1' };
+  let rendered = null;
+  const pane = vm.runInNewContext(`(${partOf('function documentPane() {', '}')})`, { state: { doc, properties: new Map() }, shownText, renderMarkdown: (text) => (rendered = text, { tag: 'div', attrs: {}, children: [] }), emptyNote: () => null, levelIcon: () => 'task', svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }), t: (key) => key, isEcho: () => false, backToList: () => {}, openPath: () => {}, copyPath: () => {}, docTool: (testid, icon, key) => ({ tag: 'button', attrs: { 'data-testid': testid }, children: [key] }), h: fakeH })();
+  assert.equal(pane.children.length, 2);
+  assert.equal(rendered.startsWith('---'), false);
+  assert.equal(doc.offset, 5);
 });
