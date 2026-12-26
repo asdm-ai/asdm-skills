@@ -6,6 +6,13 @@
 Notable changes of `asdm-ke-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-ke-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Fixed / 修复
+
+- The examples of a call chain in `SKILL.md`, in the command reference and in the analysis guide now name a method with its parameter types (`mtd:…login(:String)`): without them `ke link` returns an empty array and no error, so an agent took "no callers" for an answer. `SKILL.md` now states the rule, describes the result of `ke import start` as the indented JSON block at the end of stdout (not as its last line), reads the pinned snapshot ID before its first query in the initialization code block, and names `ke server connect --url --token` next to `ke login`.
+  `SKILL.md`、命令参考与分析指南里的调用链示例改为带参数类型的方法 ID（`mtd:…login(:String)`）——不带时 `ke link` 返回空数组而不报错，agent 会误以为没有调用方。`SKILL.md` 写明了这条规则，把 `ke import start` 的结果描述为 stdout 末尾那段缩进的 JSON（而不是末行），在初始化代码块里先读取固定的快照 ID 再执行第一条查询，并在 `ke login` 旁边写明作用相同的 `ke server connect --url --token`。
+
 ## [0.1.20261226-1] - 2026-12-26
 
 ### Added / 新增
