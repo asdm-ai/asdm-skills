@@ -244,15 +244,18 @@ function readStepLabel(text, step) {
   step.description = cut ? cut[2].trim() || null : null;
 }
 
-/** Reads the parts of `step` once its lines are known: the text of each part, and its items when the content is a list. */
+/** Reads the parts of `step` once its lines are known: the text of each part, and its items when the content is a list. A label that states nothing — no text on its line and no content below — is no part. */
 function readParts(step) {
-  for (const part of [...step.parts.verify, ...step.parts.expect, ...step.parts.assert, ...step.parts.record]) {
-    // The content below the label loses the indentation it has in common; the fences of a block of code are not content.
-    const content = dedent(part.lines).filter((line) => !FENCE_MARK.test(line));
-    part.text = [part.first, ...content].filter((text) => text !== '').join('\n');
-    part.items = content.length > 0 && content.every((line) => LIST_ITEM.test(line)) ? content.map((line) => line.replace(LIST_ITEM, '').trim()) : null;
-    delete part.first;
-    delete part.lines;
+  for (const label of PART_LABELS) {
+    step.parts[label] = step.parts[label].filter((part) => {
+      // The content below the label loses the indentation it has in common; the fences of a block of code are not content.
+      const content = dedent(part.lines).filter((line) => !FENCE_MARK.test(line));
+      part.text = [part.first, ...content].filter((text) => text !== '').join('\n');
+      part.items = content.length > 0 && content.every((line) => LIST_ITEM.test(line)) ? content.map((line) => line.replace(LIST_ITEM, '').trim()) : null;
+      delete part.first;
+      delete part.lines;
+      return part.text !== '';
+    });
   }
   const lines = (part) => (part.items ?? part.text.split('\n')).filter((text) => text.trim() !== '');
   // The assertions of a step are the lines of its parts labelled `assert`; its records are the items of its parts labelled `record`.

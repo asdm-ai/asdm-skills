@@ -195,7 +195,8 @@ export function inspect(workspace) {
       if (step.parts.expect.length === 0 && !described) problem('step-part', text.stepPart(path, step.line, step.code, 'expect'));
       if (!hotfix && step.parts.verify.length === 0) problem('step-part', text.stepPart(path, step.line, step.code, 'verify'));
       if (step.category !== null && !categories.has(step.category)) problem('category', text.category(path, step.line, step.code, step.category));
-      for (const part of [...step.parts.verify, ...step.parts.expect, ...step.parts.assert]) {
+      // The evidence a step names in what it expects, asserts or recorded has to exist; a verification command is code — it may create or name files under `artifacts/` of another workspace, a temporary copy for example —, so its paths are not read as references.
+      for (const part of [...step.parts.expect, ...step.parts.assert, ...step.parts.record]) {
         for (const match of part.text.matchAll(EVIDENCE)) if (!existsSync(join(suite.path, match[1]))) problem('evidence', text.evidence(path, step.line, step.code, match[1]));
       }
       for (const record of step.records) if (record.operator === undefined) notice('record', text.record(path, step.code, record.raw));

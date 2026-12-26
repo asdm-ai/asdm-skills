@@ -27,6 +27,8 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   `check` 不再要求 Hotfix 条目里没有任何子项的验证步骤补 `expect`——文档带 frontmatter 之前 Hotfix 记录就是这样写的，期望结果写在说明里箭头之后——也不再报告证据文档里打不开的链接：历史实测的记录按写出时的原样保存，文档移动后其中的链接不再维护。任务文档里的链接照旧报告（REQ000 的 FT04G，转换真实工作区时发现）。
 - The board states a date alone — `2026-12-23` — as it was written; before, it read it as a moment — midnight of that day in UTC — and showed it in the time zone of the machine.
   看板把只写了日期的值（`2026-12-23`）按原样显示；此前把它当成一个时刻（那一天 UTC 的零点），按机器的时区显示（REQ000 的 FT04G）。
+- `check` reads a label of a step that states nothing — no text on its line and no content below — as no part, so a step whose expected output was lost is reported; before, the label alone counted as the part. The evidence a step names is looked for in what it expects, asserts and recorded, no longer in its verification command: a command may create or name files under `artifacts/` of another workspace, a temporary copy for example.
+  `check` 把单独成行、下面没有内容的子项标签当作没有这一项，期望输出丢失的步骤因此会被报告；此前只凭标签就算有这一项。步骤引用的证据只在期望输出、断言与实测记录里查找，不再在验证命令里查找——命令可能在别的工作区（比如临时副本）的 `artifacts/` 下创建或命名文件（REQ000 的 FT04G）。
 ## [0.1.20261223-5] - 2026-12-23
 
 ### Fixed / 修复

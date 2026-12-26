@@ -89,6 +89,31 @@ test('check：a document changed after its review passed is reported with the co
   assert.ok(listed.stdout.includes('TASK1.1：') && listed.stdout.includes('放行执行，理由「按 DECISION1 放行」'), listed.stdout);
 });
 
+test('check：a verification command may name a file under artifacts/ of another workspace — a temporary copy, where it creates the file — and is not read as a reference to evidence; the same path in a record of the step is', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await settled(t);
+  const edit = (path, change) => writeFileSync(path, change(readFileSync(path, 'utf8')));
+  const step = /^(- \[[ x]\] \*\*STEP1\.2\.1\*\*[^\n]*\n)/m;
+  // A command creates a file under artifacts/ of a temporary copy of the workspace; the file is not in this suite.
+  edit(suite.task2, (text) => text.replace(step, '$1  - verify:\n      printf "x" > FT01/artifacts/TASK1.2/created-elsewhere.txt\n'));
+  assert.equal((await call(suite.root, ['sync'])).code, 0);
+  const command = await call(suite.root, ['check']);
+  assert.equal(command.stdout.includes('created-elsewhere.txt'), false, command.stdout);
+  // The same path in a record of the step names evidence that is not there.
+  edit(suite.task2, (text) => text.replace(step, '$1  - record:\n      - 2026-12-26 10:00+08:00 · agent · 通过 · 见 FT01/artifacts/TASK1.2/created-elsewhere.txt\n'));
+  assert.equal((await call(suite.root, ['sync'])).code, 0);
+  const record = await call(suite.root, ['check']);
+  assert.ok(record.stdout.includes('STEP1.2.1 引用的证据文件 FT01/artifacts/TASK1.2/created-elsewhere.txt 不存在'), record.stdout);
+});
+
+test('check：a label of a part that states nothing — no text on its line and no content below — is no part: the step is reported as lacking the part', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await settled(t);
+  // The label of the expected output of the first step stands alone, its lines below taken out: a conversion that kept the labels and lost the text would write this.
+  writeFileSync(suite.task2, readFileSync(suite.task2, 'utf8').replace(/^  - expect:\n(?:      [^\n]*\n)+/m, '  - expect:\n'));
+  assert.equal((await call(suite.root, ['sync'])).code, 0);
+  const result = await call(suite.root, ['check']);
+  assert.ok(result.stdout.includes('STEP1.2.1 没有期望输出（expect）'), result.stdout);
+});
+
 test('check：a verification step of a Hotfix entry that states no part tells what passed in its description and is no problem; a dead link inside evidence is not reported, one in a document of an entry is', { skip: NEEDS_SQLITE }, async (t) => {
   const suite = await makeSuite(t);
   // The way the Hotfix records were written before the documents took a frontmatter: the action and the expected result in one line, no part under it.
