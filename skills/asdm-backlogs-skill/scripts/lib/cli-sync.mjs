@@ -384,7 +384,8 @@ function syncLocked(workspace) {
   const report = newReport();
   // The two tables of the values the workspace configures, as codes for the check of the frontmatter.
   const merged = readVocab(paths.settings);
-  const ctx = { db, root, report, vocab: { found_in: codesOf(merged, 'found_in'), step_category: codesOf(merged, 'step_category') } };
+  // The language of the workspace states the words of the progress summary the sync writes into the Plans.
+  const ctx = { db, root, report, lang, vocab: { found_in: codesOf(merged, 'found_in'), step_category: codesOf(merged, 'step_category') } };
   transaction(db, () => {
     // 1. The ledger.
     if (existsSync(paths.ledger)) {
