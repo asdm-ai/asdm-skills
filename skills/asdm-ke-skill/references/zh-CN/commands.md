@@ -111,11 +111,11 @@ ke link contains --src repo:my-project --snapshot "$SNAPSHOT_ID"
 # 包 → 类
 ke link contains --src pkg:com.example.controller --snapshot "$SNAPSHOT_ID"
 
-# 方法调用链
-ke link calls --src mtd:com.example.UserService.login --snapshot "$SNAPSHOT_ID"
+# 方法调用链（方法 ID 带参数类型：先用 ke query Method --where "name=login" 取完整 ID）
+ke link calls --src "mtd:com.example.UserService.login(:String)" --snapshot "$SNAPSHOT_ID"
 
 # 反向调用链（谁调用了指定方法）
-ke link calledBy --src mtd:com.example.UserService.login --snapshot "$SNAPSHOT_ID"
+ke link calledBy --src "mtd:com.example.UserService.login(:String)" --snapshot "$SNAPSHOT_ID"
 
 # 类继承（正向：类 → 父类）
 ke link extends --src cls:com.example.AdminUserService
@@ -170,7 +170,7 @@ ke link apiToBackend --src "api:GET:/user/list"                # 前端调用点
 ke link backendToApi --src mtd:com.example.UserController.list # 后端方法 → 前端调用点
 ```
 
-> **对象 ID 格式**：`table:<表名>`（如 `table:oms_cart_item`）、`mapper:<XML namespace>`（如 `mapper:com.macro.mall.mapper.OmsCartItemMapper`）、`cls:<全限定类名>`、`mtd:<全限定名>.<方法名>(:<参数类型>)`、前端对象 `mod:<文件路径>` / `comp:<组件名>` / `fn:<文件路径>:<函数名>` / `store:<名称>` / `route:<路由路径>` / `api:<METHOD>:<路径>`（多仓聚合模式下 ID 带仓库名前缀，如 `comp:shop-web-ui/UserList`）。
+> **对象 ID 格式**：`table:<表名>`（如 `table:oms_cart_item`）、`mapper:<XML namespace>`（如 `mapper:com.macro.mall.mapper.OmsCartItemMapper`）、`cls:<全限定类名>`、`mtd:<全限定名>.<方法名>(:<参数类型>)`、前端对象 `mod:<文件路径>` / `comp:<组件名>` / `fn:<文件路径>:<函数名>` / `store:<名称>` / `route:<路由路径>` / `api:<METHOD>:<路径>`（多仓聚合模式下 ID 带仓库名前缀，如 `comp:shop-web-ui/UserList`）。方法 ID 带参数类型，如 `mtd:com.example.UserService.login(:String)`：先用 `ke query Method --where "name=<方法名>"` 取完整 ID，因为不带参数类型时 `link` 返回的是空数组而不是报错。
 
 ## action — 执行受控动作
 

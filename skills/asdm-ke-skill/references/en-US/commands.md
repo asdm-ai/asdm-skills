@@ -111,11 +111,11 @@ ke link contains --src repo:my-project --snapshot "$SNAPSHOT_ID"
 # Package → class
 ke link contains --src pkg:com.example.controller --snapshot "$SNAPSHOT_ID"
 
-# Method call chain
-ke link calls --src mtd:com.example.UserService.login --snapshot "$SNAPSHOT_ID"
+# Method call chain (a method ID carries its parameter types: look the full ID up first with ke query Method --where "name=login")
+ke link calls --src "mtd:com.example.UserService.login(:String)" --snapshot "$SNAPSHOT_ID"
 
 # Reverse call chain (who calls the given method)
-ke link calledBy --src mtd:com.example.UserService.login --snapshot "$SNAPSHOT_ID"
+ke link calledBy --src "mtd:com.example.UserService.login(:String)" --snapshot "$SNAPSHOT_ID"
 
 # Class inheritance (forward: class → superclass)
 ke link extends --src cls:com.example.AdminUserService
@@ -170,7 +170,7 @@ ke link apiToBackend --src "api:GET:/user/list"                # Front-end call 
 ke link backendToApi --src mtd:com.example.UserController.list # Backend method → front-end call site
 ```
 
-> **Object ID formats**: `table:<table name>` (e.g. `table:oms_cart_item`), `mapper:<XML namespace>` (e.g. `mapper:com.macro.mall.mapper.OmsCartItemMapper`), `cls:<fully qualified class name>`, `mtd:<fully qualified name>.<method name>(:<parameter types>)`, and for front-end objects `mod:<file path>` / `comp:<component name>` / `fn:<file path>:<function name>` / `store:<name>` / `route:<route path>` / `api:<METHOD>:<path>` (in multi-repo aggregate mode the ID carries a repository-name prefix, e.g. `comp:shop-web-ui/UserList`).
+> **Object ID formats**: `table:<table name>` (e.g. `table:oms_cart_item`), `mapper:<XML namespace>` (e.g. `mapper:com.macro.mall.mapper.OmsCartItemMapper`), `cls:<fully qualified class name>`, `mtd:<fully qualified name>.<method name>(:<parameter types>)`, and for front-end objects `mod:<file path>` / `comp:<component name>` / `fn:<file path>:<function name>` / `store:<name>` / `route:<route path>` / `api:<METHOD>:<path>` (in multi-repo aggregate mode the ID carries a repository-name prefix, e.g. `comp:shop-web-ui/UserList`). A method ID carries its parameter types, as in `mtd:com.example.UserService.login(:String)`: look the full ID up with `ke query Method --where "name=<method name>"` first, because `link` returns an empty array — not an error — for an ID without them.
 
 ## action — Running controlled actions
 

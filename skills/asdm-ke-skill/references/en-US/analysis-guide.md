@@ -32,10 +32,10 @@ After modifying a method, use `calledBy` to trace all upstream callers in revers
 
 ```bash
 # See who calls this method
-ke link calledBy --src mtd:com.example.UserService.login
+ke link calledBy --src "mtd:com.example.UserService.login(:String)"
 
 # Then recursively look at the callers of the callers
-ke link calledBy --src mtd:com.example.AuthController.authenticate
+ke link calledBy --src "mtd:com.example.AuthController.authenticate(:String)"
 ```
 
 Among the results returned by the `calls` link, objects with `isExternal: true` represent external library method calls (such as Spring/Hutool), and the `externalClassName` field holds the fully qualified class name in the external library.

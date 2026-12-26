@@ -32,10 +32,10 @@
 
 ```bash
 # 查看谁调用了该方法
-ke link calledBy --src mtd:com.example.UserService.login
+ke link calledBy --src "mtd:com.example.UserService.login(:String)"
 
 # 再递归查看上游的上游
-ke link calledBy --src mtd:com.example.AuthController.authenticate
+ke link calledBy --src "mtd:com.example.AuthController.authenticate(:String)"
 ```
 
 `calls` 链接返回的结果中，`isExternal: true` 的对象表示外部库方法调用（如 Spring/Hutool），`externalClassName` 字段为外部库全限定类名。
