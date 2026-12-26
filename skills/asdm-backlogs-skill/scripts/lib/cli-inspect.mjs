@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ISSUE_LINES } from './cli-sync.mjs';
+import { parentCode } from './codes.mjs';
 import { STATUSES, scanSuite, statusFromWords } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { fieldsOutOfOrder, validateFrontmatter } from './dictionary.mjs';
@@ -195,9 +196,15 @@ export function inspect(workspace) {
       if (step.parts.expect.length === 0 && !described) problem('step-part', text.stepPart(path, step.line, step.code, 'expect'));
       if (!hotfix && step.parts.verify.length === 0) problem('step-part', text.stepPart(path, step.line, step.code, 'verify'));
       if (step.category !== null && !categories.has(step.category)) problem('category', text.category(path, step.line, step.code, step.category));
-      // The evidence a step names in what it expects, asserts or recorded has to exist; a verification command is code — it may create or name files under `artifacts/` of another workspace, a temporary copy for example —, so its paths are not read as references.
-      for (const part of [...step.parts.expect, ...step.parts.assert, ...step.parts.record]) {
+      // The evidence a step names in what it expects or asserts has to exist. A verification command is code, and a record is narrative: both may name files under `artifacts/` of another workspace — a temporary copy where the command creates them —, so their paths are not read as references. The file the tool captured for a record of the step lies in the directory of artifacts of the entry that holds the step; it has to be there.
+      for (const part of [...step.parts.expect, ...step.parts.assert]) {
         for (const match of part.text.matchAll(EVIDENCE)) if (!existsSync(join(suite.path, match[1]))) problem('evidence', text.evidence(path, step.line, step.code, match[1]));
+      }
+      const holder = parentCode(step.code);
+      const artifacts = hotfix ? join('hotfix', 'artifacts', holder) : join(parentCode(holder), 'artifacts', holder);
+      for (const record of step.records) {
+        if (record.evidence === undefined) continue;
+        if (!existsSync(join(suite.path, artifacts, record.evidence))) problem('evidence', text.evidence(path, step.line, step.code, record.evidence));
       }
       for (const record of step.records) if (record.operator === undefined) notice('record', text.record(path, step.code, record.raw));
       if (step.assertions.length > 0 && !step.records.some((record) => record.operator === 'tool')) notice('unverified', text.unverified(step.code));

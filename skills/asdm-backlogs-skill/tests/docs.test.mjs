@@ -568,6 +568,9 @@ test('步骤：a record that has the form of a line of a log is read into its ti
   // A record of the tool without assertions states their number as none out of none.
   const unasserted = readRecord('2026-12-25 11:20+08:00 · tool · 未断言 · 断言 0/0；证据 TASK1.1-verify-STEP1.1.1-20261225-1120.log；提交 0f825b2；工作区 干净');
   assert.deepEqual([unasserted.conclusion, unasserted.passed, unasserted.total, unasserted.evidence], ['未断言', 0, 0, 'TASK1.1-verify-STEP1.1.1-20261225-1120.log']);
+  // A management area that is no Git repository gives the record no commit: the tool writes `none`, and the record is read as one the tool captured all the same.
+  const uncommitted = readRecord('2026-12-26 10:05+08:00 · tool · 通过 · 断言 1/1；证据 TASK1.2-verify-STEP1.2.1-20261226-1005.txt；提交 none；工作区 干净');
+  assert.deepEqual([uncommitted.evidence, uncommitted.commit, uncommitted.clean], ['TASK1.2-verify-STEP1.2.1-20261226-1005.txt', 'none', true]);
   // A line of any other form is kept as it is: a day without a time, a time without its zone, an operator that is not known, no middle dots.
   for (const raw of ['2026-12-25 · agent · 通过 · 只有日期', '2026-12-25 10:30 · agent · 通过 · 没有时区', '2026-12-25 10:30+08:00 · robot · 通过 · 操作者不认识', '全部通过。', '2026-12-25 10:30+08:00 · agent · 通过']) assert.deepEqual(readRecord(raw), { raw }, raw);
   assert.deepEqual(readRecord(''), { raw: '' });

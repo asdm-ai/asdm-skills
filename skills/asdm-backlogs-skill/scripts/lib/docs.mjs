@@ -190,8 +190,8 @@ const FENCE_MARK = /^\s*(`{3,}|~{3,})/;
 const LIST_ITEM = /^\s*[-*]\s+/;
 // A record in the form of a line of a log: the date and the time with its zone, the operator, the conclusion and the text, separated by middle dots.
 const RECORD_LINE = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s*·\s*(agent|user|tool)\s*·\s*([^·]*?)\s*·\s*(.*)$/;
-// What the record the tool captured states after its conclusion: the assertions that passed out of their number, the file of the evidence, the commit and whether the working tree was clean.
-const TOOL_RECORD = /^断言\s*(\d+)\s*\/\s*(\d+)；证据\s*(.+?)；提交\s*([0-9a-f]{7,40})；工作区\s*(干净|有未提交的改动)$/;
+// What the record the tool captured states after its conclusion: the assertions that passed out of their number, the file of the evidence, the commit — `none` when the management area is no Git repository — and whether the working tree was clean.
+const TOOL_RECORD = /^断言\s*(\d+)\s*\/\s*(\d+)；证据\s*(.+?)；提交\s*([0-9a-f]{7,40}|none)；工作区\s*(干净|有未提交的改动)$/;
 
 /** The number of columns a line is indented by. */
 function indentOf(line) {

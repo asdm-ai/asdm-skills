@@ -188,6 +188,8 @@ test('约定（新布局）：in the directory of a feature the overview belongs
   assert.deepEqual(conventionOf(suite, 'TASK1.2'), [
     ['FT01/TASK1.2-integrate.md', 'document', 'doc'],
     ['FT01/artifacts/TASK1.2-extra.md', 'evidence', 'report'],
+    // The evidence the tool captured for the record of its step, as the sample states it.
+    ['FT01/artifacts/TASK1.2/TASK1.2-verify-STEP1.2.1-20261225-1120.log', 'evidence', 'evidence'],
   ]);
   // A step holds no file of its own: the files in the directory of its task belong to the task.
   assert.deepEqual(conventionOf(suite, 'STEP1.1.1'), []);
