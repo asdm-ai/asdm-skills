@@ -131,7 +131,7 @@ export function check({ args = [], cwd, stdout }) {
     if (existsSync(paths.ledger)) {
       let records;
       try {
-        records = parseLedger(readFileSync(paths.ledger, 'utf8'));
+        records = parseLedger(readFileSync(paths.ledger, 'utf8')).records;
       } catch (error) {
         report.issues.push({ type: 'ledger-unreadable', message: error.message });
       }

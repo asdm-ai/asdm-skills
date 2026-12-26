@@ -4,10 +4,11 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
-import { compareCodes } from './codes.mjs';
+import { compareCodes, kindOfCode } from './codes.mjs';
 import { CommandError } from './options.mjs';
 import { changeRow, deleteRow, getRow, insertRow, listRows, newGuid, nowIso, transaction } from './schema.mjs';
-import { workedMs } from './tracking.mjs';
+import { hoursTotalOf, keyById, recordHumanEstimate, HUMAN_GAP_LIMIT_MS } from './tracking.mjs';
+import { scanSuite } from './docs.mjs';
 
 /** How long to wait before a record file is read once more when it holds fewer usage records than the turn made model calls: the command line writes a record when its call ends, and the last one may still be on its way. */
 export const REREAD_WAIT_MS = 500;
@@ -197,12 +198,8 @@ export async function readUsage(recordFile, conversationRequestId, modelCalls = 
   return { ok: true, usage: turnOf(found.calls), complete };
 }
 
-/** The requirement an entry belongs to: itself for a requirement, the one it lies under otherwise; `null` when the entry is not in the store. */
-export function rootOf(db, itemId) {
-  const item = itemId === null || itemId === undefined ? undefined : getRow(db, 'item', itemId);
-  if (item === undefined) return null;
-  return item.kind === 'req' ? item.id : item.root_id;
-}
+/** The key a record of the usage carries for an entry, as the totals are kept by it: the code of the requirement and the code of the entry. */
+const usageKey = (row) => `${row.req_code}|${row.code}`;
 
 /**
  * Writes the usage of a turn of a conversation into the usage table, once per
@@ -216,10 +213,13 @@ export function rootOf(db, itemId) {
  * kept when a run of sync reads the turn again: only the numbers are
  * completed then. `complete` states whether every call of the turn was read.
  */
-export function writeTurn(db, { id = newGuid(), itemId = null, rootId = null, sessionId = null, agentSessionId, requestId, turn, source, complete = true, startedAt, endedAt, model = null, modelCalls, inputTokens, cacheHitTokens, cacheMissTokens, outputTokens, thinkingTokens, credit = null, modelMs }) {
+export function writeTurn(db, { id = newGuid(), entry = null, sessionId = null, agentSessionId, requestId, turn, source, complete = true, startedAt, endedAt, model = null, modelCalls, inputTokens, cacheHitTokens, cacheMissTokens, outputTokens, thinkingTokens, credit, modelMs }) {
+  // An entry is named by the code of its requirement and its own code; a turn that counted for a requirement alone names the requirement only.
+  const reqCode = entry?.reqCode ?? entry?.req_code ?? null;
+  if (entry !== null && entry !== undefined && typeof reqCode !== 'string') throw new TypeError(`an entry is named by the code of its requirement: ${JSON.stringify(entry)}`);
   const data = {
-    item_id: itemId,
-    root_id: rootId,
+    req_code: reqCode,
+    code: entry?.code ?? null,
     session_id: sessionId,
     agent_session_id: agentSessionId,
     request_id: requestId,
@@ -241,7 +241,7 @@ export function writeTurn(db, { id = newGuid(), itemId = null, rootId = null, se
   const existing = db.prepare('SELECT * FROM usage WHERE agent_session_id = ? AND request_id = ?').get(agentSessionId, requestId);
   if (existing === undefined) return insertRow(db, 'usage', { id, ...data });
   // The board wrote this turn: where it is attributed stands; the number of the turn stands in every case.
-  const kept = new Set(['turn', ...(existing.source === 'ui-agent' && source === 'cli' ? ['item_id', 'root_id', 'session_id', 'source'] : [])]);
+  const kept = new Set(['turn', ...(existing.source === 'ui-agent' && source === 'cli' ? ['req_code', 'code', 'session_id', 'source'] : [])]);
   const changed = Object.keys(data).filter((column) => !kept.has(column) && (data[column] ?? null) !== (existing[column] ?? null));
   return changed.length === 0 ? existing : changeRow(db, 'usage', existing.id, Object.fromEntries(changed.map((column) => [column, data[column]])));
 }
@@ -296,7 +296,7 @@ export function usageReader(workspace, { home = homedir(), waitMs = REREAD_WAIT_
     if (result.usage !== null) {
       // The model of the turn as the agent stated it in the protocol stands in when the record states none.
       const stated = typeof model === 'string' && model !== '' ? model : model?.responseModelId ?? model?.requestModelId ?? null;
-      const row = writeTurn(db, { itemId: session.itemId, rootId: rootOf(db, session.itemId), sessionId: session.id, agentSessionId, requestId, turn, source: 'ui-agent', complete: result.complete, ...result.usage, model: result.usage.model ?? stated });
+      const row = writeTurn(db, { entry: keyById(db, session.itemId), sessionId: session.id, agentSessionId, requestId, turn, source: 'ui-agent', complete: result.complete, ...result.usage, model: result.usage.model ?? stated });
       return { ...result, row, ...(keep ? {} : { removed: removeRecord(recordFile) }) };
     }
     return result;
@@ -326,17 +326,21 @@ export function attributeTurn(db, { agentSessionId, startedAt, endedAt }) {
   const start = Date.parse(startedAt);
   const end = Date.parse(endedAt);
   const open = db
-    .prepare('SELECT work_log.*, item.root_id, item.status, item.done_at FROM work_log JOIN item ON item.id = work_log.item_id WHERE item.deleted_at IS NULL')
+    .prepare('SELECT work_log.*, item.status, item.done_at FROM work_log JOIN item ON item.req_code = work_log.req_code AND item.code = work_log.code')
     .all()
+    // What states human hours is no span of work.
+    .filter((work) => work.source !== 'estimate' && work.source !== 'confirm')
     .filter((work) => Date.parse(work.started_at) <= end && (work.ended_at === null || Date.parse(work.ended_at) >= start))
     .filter((work) => !(['done', 'cancelled'].includes(work.status) && work.done_at !== null && Date.parse(work.done_at) <= start));
-  if (open.length === 0) return { itemId: null, rootId: null };
+  if (open.length === 0) return { reqCode: null, code: null };
   const choose = (sessions) => {
-    const items = new Set(sessions.map((work) => work.item_id));
-    if (items.size === 1) return { itemId: sessions[0].item_id, rootId: sessions[0].root_id };
-    const roots = new Set(sessions.map((work) => work.root_id));
-    return { itemId: null, rootId: roots.size === 1 ? [...roots][0] : null };
+    const keys = new Set(sessions.map((work) => `${work.req_code}|${work.code}`));
+    if (keys.size === 1) return { reqCode: sessions[0].req_code, code: sessions[0].code };
+    // Several entries of one requirement are attributed to the requirement alone.
+    const roots = new Set(sessions.map((work) => work.req_code));
+    return { reqCode: roots.size === 1 ? [...roots][0] : null, code: null };
   };
+  // The entry a work session that names the conversation claimed comes first: the agent opened it while it worked in this conversation.
   const own = open.filter((work) => work.session_id === agentSessionId);
   return own.length > 0 ? choose(own) : choose(open);
 }
@@ -395,7 +399,10 @@ export function collectUsage(workspace, { home = workspace.usageHome ?? homedir(
   for (const note of notes) {
     if (note.failed !== null && (note.file === null || !existsSync(note.file))) deleteRow(db, 'usage_progress', note.agent_session_id);
   }
-  if (dir === null || !existsSync(dir)) return report;
+  if (dir === null || !existsSync(dir)) {
+    report.human = estimateHumanPresence(workspace, { home });
+    return report;
+  }
   const files = readdirSync(dir)
     .filter((name) => name.endsWith('.jsonl'))
     .sort();
@@ -446,7 +453,7 @@ export function collectUsage(workspace, { home = workspace.usageHome ?? homedir(
         const known = db.prepare('SELECT id FROM usage WHERE agent_session_id = ? AND request_id = ?').get(conversation, turn.id);
         const number = known === undefined ? db.prepare('SELECT COUNT(*) AS count FROM usage WHERE agent_session_id = ?').get(conversation).count + 1 : null;
         // The number of a turn the store holds already is the one it was written with.
-        writeTurn(db, { ...attribution, agentSessionId: conversation, requestId: turn.id, turn: number ?? 0, source: 'cli', complete: true, ...usage });
+        writeTurn(db, { entry: attribution.reqCode === null ? null : attribution, agentSessionId: conversation, requestId: turn.id, turn: number ?? 0, source: 'cli', complete: true, ...usage });
         if (known === undefined) count += 1;
       }
       return count;
@@ -461,7 +468,103 @@ export function collectUsage(workspace, { home = workspace.usageHome ?? homedir(
   }
   // What could not be read: by this run, or by the board after a turn — every note that states a failure.
   report.failed = listRows(db, 'usage_progress').filter((note) => note.failed !== null).length;
+  // The presence of a person between their actions, estimated from what the workspace states — the last thing a run does with the records.
+  report.human = estimateHumanPresence(workspace, { home });
   return report;
+}
+
+// ---- The presence of a person: estimated from their actions when the workspace is synced
+
+/** Whether a time as a document states it names a time of day and not a day alone. */
+const isTime = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value);
+
+/**
+ * The actions of a person in the workspace, by their time: the changes a
+ * person made — the events whose actor is a person —, the decisions a person
+ * ruled — the time of ruling of the documents that record a decision, when
+ * they state a time and not a day alone —, and the messages a person sent to
+ * a conversation, in the record files the command line keeps. An action
+ * names the entry it concerns when it concerns one; a message names its
+ * conversation and concerns the entry the conversation claimed.
+ */
+export function humanActionsOf(workspace, { home = workspace.usageHome ?? homedir() } = {}) {
+  const { db, paths, root } = workspace;
+  const actions = [];
+  for (const event of db.prepare("SELECT at, req_code, code FROM event WHERE actor = 'human' AND req_code IS NOT NULL").all()) {
+    const at = Date.parse(event.at);
+    if (!Number.isNaN(at)) actions.push({ at, entry: { reqCode: event.req_code, code: event.code }, agentSessionId: null });
+  }
+  let names = [];
+  try {
+    names = readdirSync(paths.backlogs, { withFileTypes: true }).filter((found) => found.isDirectory() && kindOfCode(found.name) === 'req').map((found) => found.name);
+  } catch {
+    names = [];
+  }
+  for (const name of names) {
+    for (const document of scanSuite(join(paths.backlogs, name)).documents) {
+      if (document.data?.type !== 'decision' || !isTime(document.data.ruled_at)) continue;
+      const at = Date.parse(document.data.ruled_at);
+      if (!Number.isNaN(at)) actions.push({ at, entry: { reqCode: name, code: name }, agentSessionId: null });
+    }
+  }
+  const dir = recordDirOf(root, { home });
+  if (dir !== null && existsSync(dir)) {
+    for (const name of readdirSync(dir).filter((entry) => entry.endsWith('.jsonl')).sort()) {
+      let text;
+      try {
+        text = readFileSync(join(dir, name), 'utf8');
+      } catch {
+        continue;
+      }
+      for (const line of completeLines(Buffer.from(text, 'utf8'))) {
+        let record;
+        try {
+          record = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        // A message of the user: the record states it on the line or in the message it carries.
+        const user = record?.type === 'message' && (record.role === 'user' || record.message?.role === 'user');
+        if (!user || typeof record.timestamp !== 'number') continue;
+        actions.push({ at: record.timestamp, entry: null, agentSessionId: record.sessionId ?? name.slice(0, -'.jsonl'.length) });
+      }
+    }
+  }
+  return actions.sort((one, other) => one.at - other.at);
+}
+
+/** The entry the work sessions of a conversation claimed — one entry, or none when the conversation claimed several or none. */
+function entryClaimedBy(db, agentSessionId) {
+  if (agentSessionId === null || agentSessionId === undefined) return null;
+  const rows = db.prepare("SELECT DISTINCT req_code, code FROM work_log WHERE session_id = ? AND source NOT IN ('estimate', 'confirm')").all(agentSessionId);
+  return rows.length === 1 ? { reqCode: rows[0].req_code, code: rows[0].code } : null;
+}
+
+/**
+ * Estimates the presence of a person between their actions and records it:
+ * the time between two actions of a person that lie no more than half an
+ * hour apart counts as human presence, and is attributed to the entry the
+ * later action concerns — or the earlier one, or the entry the conversation
+ * claimed —; a longer gap counts as no presence. Every span is recorded
+ * once, however often the run is made again. Returns how many actions were
+ * found and how many spans were recorded by this run.
+ */
+export function estimateHumanPresence(workspace, { home = workspace.usageHome ?? homedir() } = {}) {
+  const { db } = workspace;
+  const actions = humanActionsOf(workspace, { home });
+  let written = 0;
+  transaction(db, () => {
+    for (let index = 1; index < actions.length; index += 1) {
+      const earlier = actions[index - 1];
+      const later = actions[index];
+      const gap = later.at - earlier.at;
+      if (gap <= 0 || gap > HUMAN_GAP_LIMIT_MS) continue;
+      const entry = later.entry ?? earlier.entry ?? entryClaimedBy(db, later.agentSessionId ?? earlier.agentSessionId);
+      if (entry === null) continue;
+      if (recordHumanEstimate(db, { entry, startedAt: new Date(earlier.at).toISOString(), endedAt: new Date(later.at).toISOString(), sessionId: later.agentSessionId ?? earlier.agentSessionId }) !== null) written += 1;
+    }
+  });
+  return { actions: actions.length, written };
 }
 
 /**
@@ -526,16 +629,16 @@ const totalsOfRow = (row) => ({ turns: 1, calls: row.model_calls, inputTokens: r
  * what the page and the export add up over an entry and the entries under it.
  */
 export function usageTotals(db) {
-  const byItem = new Map();
-  const byRoot = new Map();
+  const byEntry = new Map();
+  const byRequirement = new Map();
   const loose = noTotals();
-  for (const row of db.prepare('SELECT item_id, root_id, model_calls, input_tokens, cache_hit_tokens, cache_miss_tokens, output_tokens, thinking_tokens, credit, model_ms FROM usage').all()) {
+  for (const row of db.prepare('SELECT req_code, code, model_calls, input_tokens, cache_hit_tokens, cache_miss_tokens, output_tokens, thinking_tokens, credit, model_ms FROM usage').all()) {
     const totals = totalsOfRow(row);
-    if (row.item_id !== null) byItem.set(row.item_id, addTotals(byItem.get(row.item_id), totals));
-    else if (row.root_id !== null) byRoot.set(row.root_id, addTotals(byRoot.get(row.root_id), totals));
+    if (row.req_code !== null && row.code !== null) byEntry.set(usageKey(row), addTotals(byEntry.get(usageKey(row)), totals));
+    else if (row.req_code !== null) byRequirement.set(row.req_code, addTotals(byRequirement.get(row.req_code), totals));
     else addTotalsInto(loose, totals);
   }
-  return { byItem, byRoot, loose };
+  return { byEntry, byRequirement, loose };
 }
 
 /** Adds `part` into `total`, which is changed and returned. */
@@ -579,9 +682,6 @@ const csvCell = (value) => {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
-/** A number of hours as the export states it: up to four decimals, without trailing zeros. */
-const hours = (ms) => String(Number((ms / HOUR_MS).toFixed(4)));
-
 /**
  * The usage of every entry as CSV, UTF-8 with a header — one line for the
  * requirement, each of its features, tasks and steps, and its Hotfix entries
@@ -598,35 +698,34 @@ export function exportUsage(workspace, { req = null, lang = workspace.lang } = {
   const { db } = workspace;
   const text = CSV[lang] ?? CSV['zh-CN'];
   const totals = usageTotals(db);
-  const root = req === null ? null : db.prepare("SELECT id FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL").get(req)?.id ?? null;
-  if (req !== null && root === null) throw new CommandError(`${req} is not registered in the tracking store`);
-  const rows = listRows(db, 'item').filter((item) => item.deleted_at === null && !String(item.path).startsWith('reserved:') && (req === null || item.id === root || item.root_id === root));
+  if (req !== null && db.prepare("SELECT 1 FROM item WHERE kind = 'req' AND code = ?").get(req) === undefined) throw new CommandError(`${req} is not in the index of the tracking store; run \`asdm-backlogs sync\` first`);
+  const rows = listRows(db, 'item').filter((item) => item.req_code !== null && !String(item.path).startsWith('reserved:') && (req === null || item.req_code === req));
   const children = new Map();
   for (const item of rows) {
     if (!children.has(item.parent_id)) children.set(item.parent_id, []);
     children.get(item.parent_id).push(item);
   }
   for (const group of children.values()) group.sort((one, other) => compareCodes(one.code, other.code));
-  const memo = new Map();
   // What an entry states: its own usage and that of the entries under it — by attribution —, and for a requirement the usage that counted for it alone.
+  const memo = new Map();
   const usageOf = (item) => {
     if (memo.has(item.id)) return memo.get(item.id);
     const under = (children.get(item.id) ?? []).map(usageOf);
-    const own = addTotals(totals.byItem.get(item.id), ...(item.kind === 'req' ? [totals.byRoot.get(item.id)] : []));
-    const sum = addTotals(own, ...under);
-    memo.set(item.id, sum);
-    return sum;
+    const own = addTotals(totals.byEntry.get(`${item.req_code}|${item.code}`), ...(item.kind === 'req' ? [totals.byRequirement.get(item.code)] : []));
+    return memo.set(item.id, addTotals(own, ...under)).get(item.id);
   };
-  const workedOf = (item) => (children.get(item.id) ?? []).reduce((sum, child) => sum + workedOf(child), workedMs(db, item));
-  const line = (item) => {
+  const line = (item, hours) => {
     const usage = usageOf(item);
-    return [item.code, text.levels[item.kind], usage.turns, usage.calls, usage.inputTokens, usage.cacheHitTokens, usage.cacheMissTokens, usage.outputTokens, usage.thinkingTokens, usage.credit ?? '', hours(workedOf(item)), hours(usage.modelMs)].map(csvCell).join(',');
+    // The hours are stated up to four decimals; what is not stated is left empty.
+    const stated = (value) => (value === null || value === undefined ? '' : Number(value.toFixed(4)));
+    return [item.code, text.levels[item.kind], usage.turns, usage.calls, usage.inputTokens, usage.cacheHitTokens, usage.cacheMissTokens, usage.outputTokens, usage.thinkingTokens, usage.credit ?? '', stated(hours.agent.estimate), stated(hours.human.estimate), stated(hours.agent.actual), stated(hours.human.actual)].map(csvCell).join(',');
   };
   const lines = [text.header.map(csvCell).join(',')];
-  // An entry nothing of whose scope — itself, the entries under it, and for a requirement what counted for it alone — was used states no line: without any usage the header alone is written.
+  // An entry nothing of whose scope was used, and no hours of any kind are stated for, states no line: without any the header alone is written.
   const walk = (item) => {
+    const hours = hoursTotalOf(db, item);
     const usage = usageOf(item);
-    if (usage.turns > 0) lines.push(line(item));
+    if (usage.turns > 0 || Object.values(hours).some((kind) => kind.estimate !== null || kind.actual !== null)) lines.push(line(item, hours));
     for (const child of children.get(item.id) ?? []) walk(child);
   };
   for (const root of rows.filter((item) => item.kind === 'req')) walk(root);
@@ -636,11 +735,11 @@ export function exportUsage(workspace, { req = null, lang = workspace.lang } = {
 /** The texts of the CSV in the working languages. */
 const CSV = {
   'zh-CN': {
-    header: ['编号', '层级', '轮次', '模型调用次数', '输入 token', '其中缓存命中', '其中缓存未命中', '输出 token', '其中思考', '额度', '工作时段（小时）', '模型调用耗时（小时）'],
+    header: ['编号', '层级', '轮次', '模型调用次数', '输入 token', '其中缓存命中', '其中缓存未命中', '输出 token', '其中思考', '额度', 'agent 预估（小时）', '人工预估（小时）', 'agent 实际（小时）', '人工实际（小时）'],
     levels: { req: '需求', ft: '特性', task: '任务', step: '步骤', hotfix: 'Hotfix' },
   },
   'en-US': {
-    header: ['Code', 'Level', 'Turns', 'Model calls', 'Input tokens', 'of which cache hits', 'of which cache misses', 'Output tokens', 'of which reasoning', 'Credit', 'Work sessions (hours)', 'Model calls (hours)'],
+    header: ['Code', 'Level', 'Turns', 'Model calls', 'Input tokens', 'of which cache hits', 'of which cache misses', 'Output tokens', 'of which reasoning', 'Credit', 'Agent estimate (hours)', 'Human estimate (hours)', 'Agent actual (hours)', 'Human actual (hours)'],
     levels: { req: 'requirement', ft: 'feature', task: 'task', step: 'step', hotfix: 'Hotfix' },
   },
 };

@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { changeRow, getRow, insertRow, listRows } from '../scripts/lib/schema.mjs';
-import { changeStatus } from '../scripts/lib/tracking.mjs';
+import { changeStatus, closeWork, confirmHumanHours, hoursOf, hoursTotalOf, openWork, recordEvent, recordHumanEstimate } from '../scripts/lib/tracking.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
-import { attributeTurn, callOf, collectUsage, noteFailure, readUsage, recordDirOf, recordPathOf, removeRecord, turnOf, usageReader, writeTurn } from '../scripts/lib/usage.mjs';
+import { attributeTurn, callOf, collectUsage, estimateHumanPresence, exportUsage, humanActionsOf, noteFailure, readUsage, recordDirOf, recordPathOf, removeRecord, turnOf, usageReader, usageTotals, writeTurn } from '../scripts/lib/usage.mjs';
 import { addItem, makeSuite, NEEDS_SQLITE, openStore } from './helpers.mjs';
 
 // The record files of the tests: made after the format of the command line, with the fields and the numbers alone.
@@ -143,12 +143,13 @@ test('用量：the reader the board hooks into its sessions writes the usage of 
   const kept = await read(session, { agentSessionId: 'fixture-session-1', requestId: 'turn-1', model: { requestModelId: 'glm-5.4', requestModelName: 'GLM-5.4' }, recordFile: file, keep: false, turn: 1, modelCalls: 3 });
   assert.deepEqual([kept.ok, kept.complete, kept.removed, existsSync(file), existsSync(join(dir, 'fixture-session-1'))], [true, true, { file: true, directory: true }, false, false]);
   const row = listRows(db, 'usage')[0];
-  assert.deepEqual([row.item_id, row.root_id, row.session_id, row.agent_session_id, row.request_id, row.turn, row.source, row.complete, row.rev], [task.id, requirement.id, 'sess-1', 'fixture-session-1', 'turn-1', 1, 'ui-agent', 1, 1]);
+  assert.deepEqual([row.req_code, row.code, row.session_id, row.agent_session_id, row.request_id, row.turn, row.source, row.complete], ['REQ001', 'TASK1.1', 'sess-1', 'fixture-session-1', 'turn-1', 1, 'ui-agent', 1,]);
   assert.deepEqual([row.model, row.model_calls, row.input_tokens, row.cache_hit_tokens, row.cache_miss_tokens, row.output_tokens, row.thinking_tokens, row.credit, row.model_ms, row.started_at, row.ended_at], ['glm-5.4', 3, 63000, 57000, 6000, 790, 270, 7, 9929, at(1797800001071), at(1797800015000)]);
   // A run that reads the same turn again — a kept record file read by sync — finds the record stating the same and leaves it, so that the ledger stays as it is.
-  assert.equal(writeTurn(db, { itemId: task.id, rootId: requirement.id, sessionId: 'sess-1', agentSessionId: 'fixture-session-1', requestId: 'turn-1', turn: 1, source: 'ui-agent', complete: true, ...kept.usage }).rev, 1);
+  // A record read again with the same numbers leaves the row as it is.
+  assert.equal(writeTurn(db, { entry: task, sessionId: 'sess-1', agentSessionId: 'fixture-session-1', requestId: 'turn-1', turn: 1, source: 'ui-agent', complete: true, ...kept.usage }).id, row.id);
   // A turn that was read again with more calls replaces the record.
-  assert.equal(writeTurn(db, { agentSessionId: 'fixture-session-1', requestId: 'turn-1', turn: 1, source: 'ui-agent', ...kept.usage, modelCalls: 4, complete: false }).rev, 2);
+  assert.equal(writeTurn(db, { agentSessionId: 'fixture-session-1', requestId: 'turn-1', turn: 1, source: 'ui-agent', ...kept.usage, modelCalls: 4, complete: false }).id, row.id);
   assert.deepEqual([getRow(db, 'usage', row.id).model_calls, getRow(db, 'usage', row.id).complete], [4, 0]);
   // An execution or a draft keeps the conversation: the usage is written and the record stays.
   const { file: other, dir: otherDir } = recordOf(t, 'usage-one-call.jsonl');
@@ -196,27 +197,27 @@ test('用量：a turn of a conversation nobody started from the page is attribut
   const { db, requirement, task, other, elsewhere, task2, work } = workingStore();
   const turn = { agentSessionId: 'conversation-1', startedAt: at(1797800001071), endedAt: at(1797800005000) };
   // Nobody worked while the turn ran: the usage counts for the workspace alone.
-  assert.deepEqual(attributeTurn(db, turn), { itemId: null, rootId: null });
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: null, code: null });
   // One work session was open: the turn is attributed to its entry.
   work(task, at(1797799000000), at(1797800100000));
-  assert.deepEqual(attributeTurn(db, turn), { itemId: task.id, rootId: requirement.id });
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: 'TASK1.1' });
   // Two work sessions of the requirement are open and neither names the conversation: the entry cannot be told, the requirement can.
   work(other, at(1797799500000), at(1797800200000));
-  assert.deepEqual(attributeTurn(db, turn), { itemId: null, rootId: requirement.id });
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: null });
   // A work session that names the conversation comes first among the ones that are open.
   work(other, at(1797799600000), at(1797800200000), 'conversation-1');
-  assert.deepEqual(attributeTurn(db, turn), { itemId: other.id, rootId: requirement.id });
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: 'TASK1.2' });
   // Work sessions of several requirements are open: the usage counts for the workspace alone.
   work(task2, at(1797799700000), at(1797800200000));
-  assert.deepEqual(attributeTurn(db, { ...turn, agentSessionId: 'conversation-9' }), { itemId: null, rootId: null });
+  assert.deepEqual(attributeTurn(db, { ...turn, agentSessionId: 'conversation-9' }), { reqCode: null, code: null });
   // The usage of an entry counts until it is completed: a turn that begins after the completion is not attributed to it, even when its work session stayed open — as one does that somebody left open by hand.
   changeStatus(db, getRow(db, 'item', other.id), 'done', { at: at(1797800002000) });
   const reopened = db.prepare('SELECT id FROM work_log WHERE item_id = ?').get(other.id).id;
   changeRow(db, 'work_log', reopened, { ended_at: null });
   const later = { agentSessionId: 'conversation-1', startedAt: at(1797800003000), endedAt: at(1797800004000) };
-  assert.deepEqual(attributeTurn(db, later), { itemId: null, rootId: null });
+  assert.deepEqual(attributeTurn(db, later), { reqCode: null, code: null });
   // A turn that ran while a work session of another requirement alone was open is that requirement's.
-  assert.deepEqual(attributeTurn(db, { ...later, startedAt: at(1797800110000), endedAt: at(1797800120000) }), { itemId: task2.id, rootId: elsewhere.id });
+  assert.deepEqual(attributeTurn(db, { ...later, startedAt: at(1797800110000), endedAt: at(1797800120000) }), { reqCode: 'REQ002', code: 'TASK2.1' });
 });
 
 test('用量：sync collects the turns of the record files of the workspace from where the last run stopped, attributes them by time, and counts no turn twice', { skip: NEEDS_SQLITE }, async (t) => {
@@ -238,10 +239,10 @@ test('用量：sync collects the turns of the record files of the workspace from
   // TASK1.1 was being worked on while the first turn ran, by the same conversation; the second turn ran after the work session ended.
   insertRow(db, 'work_log', { id: 'work-1', item_id: task.id, actor: 'agent', source: 'cli', started_at: at(1797800000000), ended_at: at(1797800006000), session_id: 'fixture-session-1' });
   const collected = collectUsage(workspace);
-  assert.deepEqual(collected, { files: 2, turns: 2, failed: 0 });
+  assert.deepEqual([collected.files, collected.turns, collected.failed], [2, 2, 0]);
   const rows = db.prepare('SELECT * FROM usage ORDER BY started_at').all();
-  assert.deepEqual(rows.map((row) => [row.agent_session_id, row.request_id, row.turn, row.item_id, row.root_id, row.session_id, row.source, row.model_calls, row.input_tokens]), [
-    ['fixture-session-1', 'turn-1', 1, task.id, requirement.id, null, 'cli', 1, 20000],
+  assert.deepEqual(rows.map((row) => [row.agent_session_id, row.request_id, row.turn, row.req_code, row.code, row.session_id, row.source, row.model_calls, row.input_tokens]), [
+    ['fixture-session-1', 'turn-1', 1, 'REQ001', 'TASK1.1', null, 'cli', 1, 20000],
     ['fixture-session-1', 'turn-2', 2, null, null, null, 'cli', 2, 61000],
   ]);
   // The record of the conversation of another directory was read and contributed nothing.
@@ -260,15 +261,15 @@ test('用量：sync collects the turns of the record files of the workspace from
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM usage').get().count, 2);
   // The record file grows by a turn: the next run reads it alone.
   appendFileSync(file, `${JSON.stringify({ id: 'x1', parentId: null, timestamp: 1797800100000, type: 'message', role: 'user', providerData: { conversationRequestId: 'turn-3' }, sessionId: 'fixture-session-1', cwd: made.root })}\n${JSON.stringify({ id: 'x2', parentId: 'x1', timestamp: 1797800105000, type: 'message', role: 'assistant', providerData: { conversationRequestId: 'turn-3', messageId: 'm-9', model: 'glm-5.4', rawUsage: { prompt_tokens: 1000, completion_tokens: 10, model_calls: [{ attempt_no: 1, duration_ms: 500, result: 'success', model: 'glm-5.4' }] } }, sessionId: 'fixture-session-1', cwd: made.root })}\n`);
-  assert.deepEqual(collectUsage(workspace), { files: 1, turns: 1, failed: 0 });
+  assert.deepEqual(((c) => [c.files, c.turns, c.failed])(collectUsage(workspace)), [1, 1, 0]);
   assert.deepEqual(db.prepare('SELECT turn, input_tokens FROM usage WHERE agent_session_id = ? ORDER BY turn').all('fixture-session-1').map((row) => [row.turn, row.input_tokens]), [[1, 20000], [2, 61000], [3, 1000]]);
   // The last turn of a file goes on between two runs: the next run reads it from its beginning and the record of the turn takes what it states then — it is not a second row.
   appendFileSync(file, `${JSON.stringify({ id: 'x3', parentId: 'x2', timestamp: 1797800109000, type: 'message', role: 'assistant', providerData: { conversationRequestId: 'turn-3', messageId: 'm-10', model: 'glm-5.4', rawUsage: { prompt_tokens: 2000, completion_tokens: 20, model_calls: [{ attempt_no: 1, duration_ms: 500, result: 'success', model: 'glm-5.4' }] } }, sessionId: 'fixture-session-1', cwd: made.root })}\n`);
-  assert.deepEqual(collectUsage(workspace), { files: 1, turns: 0, failed: 0 });
-  assert.deepEqual({ ...db.prepare('SELECT turn, input_tokens, model_calls, rev FROM usage WHERE agent_session_id = ? AND request_id = ?').get('fixture-session-1', 'turn-3') }, { turn: 3, input_tokens: 3000, model_calls: 2, rev: 2 });
+  assert.deepEqual(((c) => [c.files, c.turns, c.failed])(collectUsage(workspace)), [1, 0, 0]);
+  assert.deepEqual({ ...db.prepare('SELECT turn, input_tokens, model_calls FROM usage WHERE agent_session_id = ? AND request_id = ?').get('fixture-session-1', 'turn-3') }, { turn: 3, input_tokens: 3000, model_calls: 2 });
   // A record file that was written again from its beginning is read again the same way, and no turn is counted twice.
   writeFileSync(file, readFileSync(fixture('usage-two-turns.jsonl'), 'utf8'));
-  assert.deepEqual(collectUsage(workspace), { files: 1, turns: 0, failed: 0 });
+  assert.deepEqual(((c) => [c.files, c.turns, c.failed])(collectUsage(workspace)), [1, 0, 0]);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM usage').get().count, 3);
 });
 
@@ -285,7 +286,7 @@ test('用量：a record file that cannot be read is skipped when sync runs and n
   const broken = recordFor('usage-malformed.jsonl', dir, made.root);
   const good = recordFor('usage-one-call.jsonl', dir, made.root, 'fixture-session-2');
   const collected = collectUsage(workspace);
-  assert.deepEqual(collected, { files: 2, turns: 1, failed: 1 });
+  assert.deepEqual([collected.files, collected.turns, collected.failed], [2, 1, 1]);
   const note = getRow(db, 'usage_progress', 'fixture-session-1');
   assert.deepEqual([note.offset, note.failed !== null], [0, true]);
   assert.match(note.failed, /fixture-session-1\.jsonl: the record at byte \d+ is not JSON/);
@@ -296,13 +297,13 @@ test('用量：a record file that cannot be read is skipped when sync runs and n
   // The record file is repaired: the next run reads it from its beginning and the note goes away.
   recordFor('usage-one-call.jsonl', dir, made.root);
   // The other file did not grow and is not looked at again.
-  assert.deepEqual(collectUsage(workspace), { files: 1, turns: 1, failed: 0 });
+  assert.deepEqual(((c) => [c.files, c.turns, c.failed])(collectUsage(workspace)), [1, 1, 0]);
   assert.equal(getRow(db, 'usage_progress', 'fixture-session-1').failed, null);
   // The record file of a conversation that could not be read disappears: nothing is left to read again, and the note is dropped.
   copyFileSync(fixture('usage-malformed.jsonl'), broken);
   collectUsage(workspace);
   rmSync(broken);
-  assert.deepEqual(collectUsage(workspace), { files: 0, turns: 0, failed: 0 });
+  assert.deepEqual(((c) => [c.files, c.turns, c.failed])(collectUsage(workspace)), [0, 0, 0]);
   assert.equal(getRow(db, 'usage_progress', 'fixture-session-1'), undefined);
 });
 
@@ -320,19 +321,19 @@ test('用量：the record of an execution the board kept is read by sync without
   const task = made.item('TASK1.1');
   const requirement = made.item('REQ001');
   // The board wrote the first turn after it ended, with fewer calls than the turn made — the record was still being written.
-  writeTurn(db, { itemId: task.id, rootId: requirement.id, sessionId: 'sess-1', agentSessionId: 'fixture-session-1', requestId: 'turn-1', turn: 1, source: 'ui-agent', complete: false, ...turnOf([{ at: 1797800005000, input: 20000, hit: 16000, miss: 4000, output: 100, thinking: 40, credit: 4.32, modelMs: 2929, model: 'glm-5.4' }]) });
-  assert.deepEqual(collectUsage(workspace), { files: 1, turns: 1, failed: 0 });
+  writeTurn(db, { entry: task, sessionId: 'sess-1', agentSessionId: 'fixture-session-1', requestId: 'turn-1', turn: 1, source: 'ui-agent', complete: false, ...turnOf([{ at: 1797800005000, input: 20000, hit: 16000, miss: 4000, output: 100, thinking: 40, credit: 4.32, modelMs: 2929, model: 'glm-5.4' }]) });
+  assert.deepEqual(((c) => [c.files, c.turns, c.failed])(collectUsage(workspace)), [1, 1, 0]);
   const rows = db.prepare('SELECT * FROM usage ORDER BY turn').all();
   // The turn the board wrote takes the numbers as the record states them now, and keeps its entry, its requirement, its session and its source; the other turn comes from the command line and is attributed by time — to nobody here.
-  assert.deepEqual(rows.map((row) => [row.turn, row.item_id, row.root_id, row.session_id, row.source, row.complete, row.rev]), [[1, task.id, requirement.id, 'sess-1', 'ui-agent', 1, 2], [2, null, null, null, 'cli', 1, 1]]);
+  assert.deepEqual(rows.map((row) => [row.turn, row.req_code, row.code, row.session_id, row.source, row.complete]), [[1, 'REQ001', 'TASK1.1', 'sess-1', 'ui-agent', 1], [2, null, null, null, 'cli', 1]]);
   assert.equal(rows[0].model_calls, 1);
 });
 
 // ---- The export
 
 /** A usage row for the tests of the sums: a turn of `agent` with `input` tokens, of which `hit` came from the cache, and `output` tokens, taking `ms` of model time. */
-function turnRow(db, { agent, requestId = 'turn-1', itemId = null, rootId = null, sessionId = null, source = 'cli', input = 1000, hit = 800, output = 100, ms = 60000, credit = 1 }) {
-  return writeTurn(db, { itemId, rootId, sessionId, agentSessionId: agent, requestId, turn: 1, source, startedAt: at(1797800000000), endedAt: at(1797800006000), model: 'glm-5.4', modelCalls: 1, inputTokens: input, cacheHitTokens: hit, cacheMissTokens: input - hit, outputTokens: output, thinkingTokens: 10, credit, modelMs: ms });
+function turnRow(db, { agent, requestId = 'turn-1', entry = null, sessionId = null, source = 'cli', input = 1000, hit = 800, output = 100, ms = 60000, credit = 1 }) {
+  return writeTurn(db, { entry, sessionId, agentSessionId: agent, requestId, turn: 1, source, startedAt: at(1797800000000), endedAt: at(1797800006000), model: 'glm-5.4', modelCalls: 1, inputTokens: input, cacheHitTokens: hit, cacheMissTokens: input - hit, outputTokens: output, thinkingTokens: 10, credit, modelMs: ms });
 }
 
 test('用量：usage export writes a line for the requirement, each feature, task and step with the tokens and the two kinds of agent hours, each the sum of what the usage table holds for it and the entries under it; without usage the header alone', { skip: NEEDS_SQLITE }, async (t) => {
@@ -344,13 +345,12 @@ test('用量：usage export writes a line for the requirement, each feature, tas
   // Without any usage the header alone is written.
   const empty = await made.run(['usage', 'export']);
   assert.equal(empty.code, 0, empty.stderr);
-  assert.equal(empty.stdout, '编号,层级,轮次,模型调用次数,输入 token,其中缓存命中,其中缓存未命中,输出 token,其中思考,额度,工作时段（小时）,模型调用耗时（小时）\n');
+  assert.equal(empty.stdout, '编号,层级,轮次,模型调用次数,输入 token,其中缓存命中,其中缓存未命中,输出 token,其中思考,额度,agent 预估（小时）,人工预估（小时）,agent 实际（小时）,人工实际（小时）\n');
   // A turn the board wrote for a session about TASK1.1, a turn of a conversation nobody started from the page attributed to a step of it, one attributed to no entry but counted for the requirement, and one that counts for the workspace alone.
-  turnRow(db, { agent: 'board-1', itemId: task.id, rootId: requirement.id, sessionId: 'sess-1', source: 'ui-agent', input: 3000, hit: 2000, output: 300, ms: 180000, credit: 2.5 });
-  turnRow(db, { agent: 'ide-1', itemId: step.id, rootId: requirement.id, input: 1000, hit: 800, output: 100, ms: 60000 });
-  turnRow(db, { agent: 'ide-2', rootId: requirement.id, input: 500, hit: 0, output: 50, ms: 30000, credit: null });
+  turnRow(db, { agent: 'board-1', entry: task, sessionId: 'sess-1', source: 'ui-agent', input: 3000, hit: 2000, output: 300, ms: 180000, credit: 2.5 });
+  turnRow(db, { agent: 'ide-1', entry: step, input: 1000, hit: 800, output: 100, ms: 60000 });
+  turnRow(db, { agent: 'ide-2', entry: { reqCode: 'REQ001', code: null }, input: 500, hit: 0, output: 50, ms: 30000, credit: null });
   turnRow(db, { agent: 'ide-3', input: 200, hit: 200, output: 20, ms: 10000 });
-  insertRow(db, 'work_log', { id: 'work-1', item_id: task.id, actor: 'agent', source: 'cli', started_at: at(1797800000000), ended_at: at(1797800100000) });
   const exported = await made.run(['usage', 'export', '--req', 'REQ001']);
   assert.equal(exported.code, 0, exported.stderr);
   const lines = exported.stdout.trimEnd().split('\n');
@@ -359,19 +359,106 @@ test('用量：usage export writes a line for the requirement, each feature, tas
   assert.equal(lines.some((line) => line.startsWith('TASK1.2,')), false);
   // The line of a task sums its own usage and that of its steps; the line of the requirement counts what was attributed to no entry of it as well; the hours of the work sessions are those of the entry and the entries under it, the hours of the model calls those of its usage.
   const rowOf = (code) => lines.find((line) => line.startsWith(`${code},`)).split(',');
-  assert.deepEqual(rowOf('STEP1.1.1'), ['STEP1.1.1', '步骤', '1', '1', '1000', '800', '200', '100', '10', '1', '0', '0.0167']);
-  assert.deepEqual(rowOf('TASK1.1'), ['TASK1.1', '任务', '2', '2', '4000', '2800', '1200', '400', '20', '3.5', '0.0278', '0.0667']);
-  assert.deepEqual(rowOf('REQ001'), ['REQ001', '需求', '3', '3', '4500', '2800', '1700', '450', '30', '3.5', '0.0278', '0.075']);
+  assert.deepEqual(rowOf('STEP1.1.1'), ['STEP1.1.1', '步骤', '1', '1', '1000', '800', '200', '100', '10', '1', '', '', '0.0167', '']);
+  assert.deepEqual(rowOf('TASK1.1'), ['TASK1.1', '任务', '2', '2', '4000', '2800', '1200', '400', '20', '3.5', '', '', '0.0667', '']);
+  assert.deepEqual(rowOf('REQ001'), ['REQ001', '需求', '3', '3', '4500', '2800', '1700', '450', '30', '3.5', '', '', '0.075', '']);
   // Without --req every requirement is exported, and the turn that counts for the workspace alone is in no line of an entry.
   const all = await made.run(['usage', 'export']);
   assert.equal(all.stdout.trimEnd().split('\n').length, lines.length);
   assert.equal(all.stdout.includes('200,200,0,20'), false);
   // An English workspace writes the header and the levels in English.
   const english = await makeSuite(t, { lang: 'en-US' });
-  assert.match((await english.run(['usage', 'export'])).stdout, /^Code,Level,Turns,Model calls,Input tokens,of which cache hits,of which cache misses,Output tokens,of which reasoning,Credit,Work sessions \(hours\),Model calls \(hours\)\n$/);
+  assert.match((await english.run(['usage', 'export'])).stdout, /^Code,Level,Turns,Model calls,Input tokens,of which cache hits,of which cache misses,Output tokens,of which reasoning,Credit,Agent estimate \(hours\),Human estimate \(hours\),Agent actual \(hours\),Human actual \(hours\)ons \(hours\),Model calls \(hours\)\n$/);
   // A requirement that is not registered is an error, and an option that is not known is a usage error.
   const missing = await made.run(['usage', 'export', '--req', 'REQ009']);
   assert.deepEqual([missing.code, missing.stdout], [1, '']);
-  assert.match(missing.stderr, /REQ009 is not registered in the tracking store/);
+  assert.match(missing.stderr, /REQ009 is not in the index of the tracking store; run `asdm-backlogs sync` first/);
   assert.equal((await made.run(['usage', 'export', '--csv'])).code, 2);
+});
+
+test('用量：the usage of a turn is attributed to the entry a work session of the conversation claimed before any other that was open at the time', { skip: NEEDS_SQLITE }, () => {
+  const { db, task, other, work } = workingStore();
+  // Another entry was being worked on while the turn ran, by another conversation; the conversation of the turn claimed TASK1.2.
+  work(task, at(1797800000000), at(1797800100000), 'conversation-1');
+  work(other, at(1797800000000), at(1797800100000), 'conversation-2');
+  assert.deepEqual(attributeTurn(db, { agentSessionId: 'conversation-2', startedAt: at(1797800001000), endedAt: at(1797800002000) }), { reqCode: 'REQ001', code: 'TASK1.2' });
+  assert.deepEqual(attributeTurn(db, { agentSessionId: 'conversation-1', startedAt: at(1797800001000), endedAt: at(1797800002000) }), { reqCode: 'REQ001', code: 'TASK1.1' });
+  // The totals are kept by the codes of the entry.
+  writeTurn(db, { entry: task, agentSessionId: 'conversation-1', requestId: 'turn-1', turn: 1, source: 'cli', startedAt: at(1797800000000), endedAt: at(1797800006000), modelCalls: 1, inputTokens: 10, cacheHitTokens: 0, cacheMissTokens: 10, outputTokens: 1, thinkingTokens: 0, credit: null, modelMs: 5000 });
+  assert.deepEqual(usageTotals(db).byEntry.get('REQ001|TASK1.1').modelMs, 5000);
+  assert.equal(usageTotals(db).byEntry.has('REQ001|TASK1.2'), false);
+});
+
+test('人工时：the presence of a person is estimated between their actions — the messages of a conversation, the changes they made and the decisions they ruled — and recorded once', { skip: NEEDS_SQLITE }, async (t) => {
+  const made = await makeSuite(t);
+  const workspace = openWorkspace({ cwd: made.root });
+  t.after(() => workspace.close());
+  const { db } = workspace;
+  const home = mkdtempSync(join(tmpdir(), 'asdm-backlogs-usage-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  workspace.usageHome = home;
+  const dir = recordDirOf(made.root, { home });
+  mkdirSync(dir, { recursive: true });
+  // The conversation claimed TASK1.1; a person sent three messages — ten minutes apart, then two hours later.
+  const task = made.item('TASK1.1');
+  openWork(db, task, { at: at(1797800000000), sessionId: 'talk-1' });
+  const message = (id, timestamp) => `${JSON.stringify({ id, parentId: null, timestamp, type: 'message', role: 'user', providerData: { conversationRequestId: `turn-${id}` }, sessionId: 'talk-1', message: { role: 'user', content: '' }, cwd: made.root })}\n`;
+  writeFileSync(join(dir, 'talk-1.jsonl'), message('m1', 1797800000000) + message('m2', 1797800600000) + message('m3', 1797807800000));
+  // A person changed the status of TASK1.2 on the board, and ruled a decision at a stated time.
+  recordEvent(db, { entry: made.item('TASK1.2'), kind: 'status', fromStatus: 'doing', toStatus: 'todo', at: at(1797800660000), actor: 'human', source: 'board' });
+  const first = estimateHumanPresence(workspace);
+  assert.deepEqual(first, { actions: 4, written: 2 });
+  const estimates = db.prepare("SELECT req_code, code, hours, source, actor, session_id FROM work_log WHERE source = 'estimate' ORDER BY started_at").all();
+  // Ten minutes between the two messages, attributed to the entry the conversation claimed; a minute between the second message and the change the person made, attributed to the entry of the change.
+  assert.deepEqual(estimates.map((row) => [row.req_code, row.code, Math.round(row.hours * 60), row.actor, row.session_id]), [['REQ001', 'TASK1.1', 10, 'human', 'talk-1'], ['REQ001', 'TASK1.2', 1, 'human', 'talk-1']]);
+  // The two hours until the third message count as no presence.
+  assert.equal(estimates.length, 2);
+  // Running it again records nothing twice.
+  assert.deepEqual(estimateHumanPresence(workspace), { actions: 4, written: 0 });
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM work_log WHERE source = 'estimate'").get().count, 2);
+  // The estimate is the actual human hours of the entry until a person times or confirms them.
+  assert.deepEqual(hoursOf(db, task).human, { estimate: null, actual: 0.16666666666666666, from: 'estimate' });
+  // The decision a person ruled at a stated time counts as well: a document of the workspace records it.
+  const dir2 = join(made.suite, 'decisions');
+  const decision = join(dir2, 'DECISION1-confirm-sample.md');
+  const text = readFileSync(decision, 'utf8');
+  writeFileSync(decision, text.replace('ruled_at: "2026-12-18"', 'ruled_at: "2026-12-26T01:00:00.000Z"'));
+  assert.equal((await made.run(['sync'])).code, 0);
+  // The time of the ruling is one action among the others; the messages of the record file lie in 2026 and the ruling in 2026-12 — far apart, so nothing more is estimated between them.
+  assert.equal(humanActionsOf(workspace).some((action) => action.entry?.code === 'REQ001' && action.agentSessionId === null), true);
+});
+
+test('工时：the agent hours and the human hours of an entry — the estimates as its document states them, the actual hours from the usage and from what states the presence of a person; a total is the entry and the entries under it', { skip: NEEDS_SQLITE }, async (t) => {
+  const made = await makeSuite(t);
+  const workspace = openWorkspace({ cwd: made.root });
+  t.after(() => workspace.close());
+  const { db } = workspace;
+  // The documents state the two estimates; the index holds them.
+  const edit = (path, change) => writeFileSync(path, change(readFileSync(path, 'utf8')));
+  edit(made.feature, (text) => text.replace('summary: ', 'estimate_agent_hours: 10\nestimate_human_hours: 4\nsummary: '));
+  edit(made.task1, (text) => text.replace('feature: "FT01"', 'feature: "FT01"\nestimate_agent_hours: 3\nestimate_human_hours: 1'));
+  assert.equal((await made.run(['sync'])).code, 0);
+  const task = made.item('TASK1.1');
+  const feature = made.item('FT01');
+  assert.deepEqual(hoursOf(db, task), { agent: { estimate: 3, actual: null }, human: { estimate: 1, actual: null, from: null } });
+  // A turn attributed to the step of the task: its model calls are the agent hours of the step, and of the task with what lies under it.
+  writeTurn(db, { entry: made.item('STEP1.1.1'), agentSessionId: 'ide-1', requestId: 'turn-1', turn: 1, source: 'cli', startedAt: at(1797800000000), endedAt: at(1797800006000), modelCalls: 1, inputTokens: 10, cacheHitTokens: 0, cacheMissTokens: 10, outputTokens: 1, thinkingTokens: 0, credit: null, modelMs: 1800000 });
+  assert.deepEqual(hoursTotalOf(db, task).agent, { estimate: 3, actual: 0.5 });
+  // The human hours: an estimate of the presence, then a timer a person started, then a number a person confirmed — each takes precedence over the one before.
+  recordHumanEstimate(db, { entry: task, startedAt: at(1797800000000), endedAt: at(1797801800000) });
+  assert.deepEqual(hoursOf(db, task).human, { estimate: 1, actual: 0.5, from: 'estimate' });
+  openWork(db, task, { at: at(1797800000000), actor: 'human', source: 'cli' });
+  closeWork(db, task, { at: at(1797803600000) });
+  assert.deepEqual(hoursOf(db, task).human, { estimate: 1, actual: 1, from: 'timer' });
+  confirmHumanHours(db, task, 1.25, { at: at(1797803700000) });
+  assert.deepEqual(hoursOf(db, task).human, { estimate: 1, actual: 1.25, from: 'confirm' });
+  // A later confirmation replaces the earlier one; the hours have to be a number of 0 or more.
+  confirmHumanHours(db, task, 2, { at: at(1797803800000) });
+  assert.throws(() => confirmHumanHours(db, task, -1), /the human hours of TASK1\.1 are a number of hours of 0 or more: -1/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM work_log WHERE source = 'confirm'").get().count, 1);
+  assert.equal(hoursOf(db, task).human.actual, 2);
+  // The feature states its own estimate; its actual agent hours are its own — none — and those of the entries under it; the human hours are summed on their own.
+  assert.deepEqual(hoursTotalOf(db, feature), { agent: { estimate: 13, actual: 0.5 }, human: { estimate: 5, actual: 2 } });
+  // The actual hours are written into no document.
+  assert.equal(readFileSync(made.task1, 'utf8').includes('actual'), false);
 });

@@ -113,7 +113,7 @@ const TEXT = {
     filesChanged: (result) => `新增 ${result.added}、恢复 ${result.restored}、更新 ${result.changed}、标记删除 ${result.deleted}`,
     issues: '文档问题',
     unreadable: '读不出的状态',
-    usage: (turns, failed) => `用量${failed > 0 ? `：新增 ${turns} 轮，${failed} 个会话记录读取失败（详见 check）` : `：新增 ${turns} 轮`}`,
+    usage: (turns, failed, human) => `用量${failed > 0 ? `：新增 ${turns} 轮，${failed} 个会话记录读取失败（详见 check）` : `：新增 ${turns} 轮`}${human > 0 ? `；人工时估计 ${human} 段` : ''}`,
   },
   'en-US': {
     colon: ': ',
@@ -144,7 +144,7 @@ const TEXT = {
     filesChanged: (result) => `${result.added} added, ${result.restored} restored, ${result.changed} changed, ${result.deleted} marked as deleted`,
     issues: 'Document issues',
     unreadable: 'a status that cannot be read',
-    usage: (turns, failed) => `Usage${failed > 0 ? `: ${turns} turn(s) added, ${failed} record file(s) could not be read (see check)` : `: ${turns} turn(s) added`}`,
+    usage: (turns, failed, human) => `Usage${failed > 0 ? `: ${turns} turn(s) added, ${failed} record file(s) could not be read (see check)` : `: ${turns} turn(s) added`}${human > 0 ? `; human presence estimated in ${human} span(s)` : ''}`,
   },
 };
 
@@ -263,9 +263,9 @@ function indexSuite(ctx, suite) {
         changeStatus(db, previous, status, { actor: 'unknown', source: 'document' });
         report.adopted += 1;
       }
-      db.prepare('UPDATE item SET parent_id = ?, path = ?, seq = ? WHERE id = ?').run(parentId, storePath(root, entry.path), order, id);
+      db.prepare('UPDATE item SET parent_id = ?, path = ?, seq = ?, estimate_agent_hours = ?, estimate_human_hours = ? WHERE id = ?').run(parentId, storePath(root, entry.path), order, entry.data?.estimate_agent_hours ?? null, entry.data?.estimate_human_hours ?? null, id);
     } else {
-      insertRow(db, 'item', { id, kind: entry.kind, parent_id: parentId, root_id: rootId, req_code: suite.code, code: entry.code, path: storePath(root, entry.path), seq: order, status });
+      insertRow(db, 'item', { id, kind: entry.kind, parent_id: parentId, root_id: rootId, req_code: suite.code, code: entry.code, path: storePath(root, entry.path), seq: order, status, estimate_agent_hours: entry.data?.estimate_agent_hours ?? null, estimate_human_hours: entry.data?.estimate_human_hours ?? null });
       report.registered[entry.kind] += 1;
       // What was created since the last run is recorded when the index knew the requirement already.
       if (known) recordEvent(db, { entry: { reqCode: suite.code, code: entry.code }, kind: 'created', toStatus: status, actor: 'unknown', source: 'document' });
@@ -420,7 +420,7 @@ export function reportLines(report, lang) {
   lines.push(...problemLines(report, lang));
   if (Object.values(report.files).some((count) => count > 0)) lines.push(`${text.files}${text.colon}${text.filesChanged(report.files)}`);
   // The usage is stated when a run collected any or could not read a record file, so that a workspace without records reads as before.
-  if (report.usage !== null && (report.usage.turns > 0 || report.usage.failed > 0)) lines.push(text.usage(report.usage.turns, report.usage.failed));
+  if (report.usage !== null && (report.usage.turns > 0 || report.usage.failed > 0 || report.usage.human.written > 0)) lines.push(text.usage(report.usage.turns, report.usage.failed, report.usage.human.written));
   return lines;
 }
 

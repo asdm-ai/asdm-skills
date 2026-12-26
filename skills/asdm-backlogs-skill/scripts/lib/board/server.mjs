@@ -251,7 +251,7 @@ function tree(ctx) {
   const usageOf = (item) => {
     if (usageMemo.has(item.id)) return usageMemo.get(item.id);
     // A requirement counts the usage that was attributed to no entry of it as well: it counts for the requirement alone.
-    const sum = addTotals(usage.byItem.get(item.id), ...(item.kind === 'req' ? [usage.byRoot.get(item.id)] : []), ...kids(item.id).map(usageOf));
+    const sum = addTotals(usage.byEntry.get(`${item.req_code}|${item.code}`), ...(item.kind === 'req' ? [usage.byRequirement.get(item.code)] : []), ...kids(item.id).map(usageOf));
     usageMemo.set(item.id, sum);
     return sum;
   };

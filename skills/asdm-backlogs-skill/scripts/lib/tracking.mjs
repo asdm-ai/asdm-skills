@@ -4,7 +4,7 @@
 import { backlogOf } from './backlogs.mjs';
 import { compareCodes, kindOfCode } from './codes.mjs';
 import { CommandError } from './options.mjs';
-import { changeRow, getRow, insertRow, newGuid, nowIso, transaction } from './schema.mjs';
+import { changeRow, entryId, getRow, insertRow, newGuid, nowIso, transaction } from './schema.mjs';
 
 /** How long a work session may stay open before `check` reports it: a day, in milliseconds. */
 export const OPEN_SESSION_LIMIT_MS = 24 * 60 * 60 * 1000;
@@ -191,6 +191,102 @@ export function plannedOf(db, entry) {
 
 /** Whether a code is the code of a step — of a task or a verification step of a Hotfix entry. */
 export const isStepCode = (code) => kindOfCode(code) === 'step';
+
+/** The key of the entry of the index an identifier names — while a caller still holds one (see the note on the version in `schema.mjs`); `null` when the index holds no such entry. */
+export function keyById(db, id) {
+  const row = db.prepare('SELECT * FROM item WHERE id = ?').get(id);
+  return row === undefined ? null : keyOf(row);
+}
+
+/** How long a person may be taken to have stayed between two of their actions: half an hour. A longer gap counts as no presence. */
+export const HUMAN_GAP_LIMIT_MS = 30 * 60 * 1000;
+
+/**
+ * Records that a person was present between two of their actions — an
+ * estimate a run of sync makes, not a measurement: the span is written once,
+ * however often the run is made again. The session states the hours of the
+ * span; `sessionId` names the conversation the actions lie in when they do.
+ */
+export function recordHumanEstimate(db, { entry, startedAt, endedAt, sessionId = null }) {
+  const key = keyOf(entry);
+  const start = Date.parse(startedAt);
+  const end = Date.parse(endedAt);
+  if (!(end > start)) return null;
+  // The identifier is worked out of what the record states, so that the next run finds it there.
+  const id = entryId(`estimate/${key.reqCode}/${key.code}`, `${start}/${end}`);
+  if (getRow(db, 'work_log', id) !== undefined) return null;
+  return insertRow(db, 'work_log', { id, req_code: key.reqCode, code: key.code, actor: 'human', source: 'estimate', started_at: startedAt, ended_at: endedAt, last_activity_at: endedAt, hours: (end - start) / HOUR_MS, session_id: sessionId });
+}
+
+/**
+ * Records the human hours of an entry a person confirmed — the number the
+ * tool estimated, or the one the person corrected it to. There is one
+ * confirmation for an entry: a later one replaces the earlier. It is the
+ * number that counts as the actual human hours of the entry.
+ */
+export function confirmHumanHours(db, entry, hours, { at = clock(), actor = 'human' } = {}) {
+  const key = keyOf(entry);
+  const value = Number(hours);
+  if (!Number.isFinite(value) || value < 0) throw new CommandError(`the human hours of ${key.code} are a number of hours of 0 or more: ${hours}`, 2);
+  const id = entryId(`confirm/${key.reqCode}`, key.code);
+  const data = { req_code: key.reqCode, code: key.code, actor, source: 'confirm', started_at: at, ended_at: at, last_activity_at: at, hours: value };
+  return getRow(db, 'work_log', id) === undefined ? insertRow(db, 'work_log', { id, ...data }) : changeRow(db, 'work_log', id, data);
+}
+
+/**
+ * The actual human hours of an entry and where they come from. A number a
+ * person confirmed comes first; then the timers a person started and ended
+ * on the entry — a timer that goes on takes the time to `at`; then the
+ * presence a run of sync estimated between the actions of a person. An entry
+ * with none of them has no actual human hours: `from` is `null`.
+ */
+export function humanHoursOf(db, entry, { at = clock() } = {}) {
+  const key = keyOf(entry);
+  const rows = db.prepare('SELECT * FROM work_log WHERE req_code = ? AND code = ? AND actor = ?').all(key.reqCode, key.code, 'human');
+  const confirmed = rows.filter((row) => row.source === 'confirm');
+  if (confirmed.length > 0) return { hours: confirmed.reduce((sum, row) => sum + (row.hours ?? 0), 0), from: 'confirm' };
+  const timed = rows.filter((row) => row.source === 'cli' || row.source === 'board');
+  if (timed.length > 0) return { hours: timed.reduce((sum, row) => sum + Math.max(0, Date.parse(row.ended_at ?? at) - Date.parse(row.started_at)), 0) / HOUR_MS, from: 'timer' };
+  const estimated = rows.filter((row) => row.source === 'estimate');
+  if (estimated.length > 0) return { hours: estimated.reduce((sum, row) => sum + (row.hours ?? 0), 0), from: 'estimate' };
+  return { hours: 0, from: null };
+}
+
+/**
+ * The hours of an entry itself — what the design, the discussion and the
+ * planning cost is recorded on the entry it was spent on, not spread over
+ * the entries under it: the estimate of the agent hours and of the human
+ * hours as the document of the entry states them, and the actual hours —
+ * the agent hours as the time the model calls of the turns attributed to
+ * the entry took, the human hours as `humanHoursOf` reads them. The actual
+ * hours are not written into any document.
+ */
+export function hoursOf(db, entry, { at = clock() } = {}) {
+  const key = keyOf(entry);
+  // The agent hours are the time the model calls of the turns attributed to the entry took; an entry no turn was attributed to has none.
+  // A turn that counted for a requirement alone — attributed to no entry of it — is an agent hour of the requirement.
+  const turns = key.code === key.reqCode
+    ? db.prepare("SELECT COUNT(*) AS turns, SUM(model_ms) AS total FROM usage WHERE req_code = ? AND (code = ? OR code IS NULL)").get(key.reqCode, key.code)
+    : db.prepare('SELECT COUNT(*) AS turns, SUM(model_ms) AS total FROM usage WHERE req_code = ? AND code = ?').get(key.reqCode, key.code);
+  const human = humanHoursOf(db, entry, { at });
+  return {
+    agent: { estimate: entry.estimate_agent_hours ?? null, actual: turns.turns > 0 ? (turns.total ?? 0) / HOUR_MS : null },
+    human: { estimate: entry.estimate_human_hours ?? null, actual: human.from === null ? null : human.hours, from: human.from },
+  };
+}
+
+/** The hours of an entry with those of the entries under it: the agent hours and the human hours, the estimates and the actual hours, each added up on its own. */
+export function hoursTotalOf(db, entry, { at = clock() } = {}) {
+  const own = hoursOf(db, entry, { at });
+  const total = { agent: { estimate: own.agent.estimate, actual: own.agent.actual }, human: { estimate: own.human.estimate, actual: own.human.actual } };
+  for (const child of childrenOf(db, entry)) {
+    const under = hoursTotalOf(db, child, { at });
+    for (const kind of ['agent', 'human']) {
+      for (const part of ['estimate', 'actual']) if (under[kind][part] !== null) total[kind][part] = (total[kind][part] ?? 0) + under[kind][part];
+    }
+  }
+  return total;
+}
 
 /**
  * Reads the arguments of a command: the first `count` arguments are its

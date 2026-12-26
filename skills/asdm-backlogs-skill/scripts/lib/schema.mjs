@@ -66,8 +66,8 @@ export const EVENT_KINDS = ['created', 'status', 'review', 'schedule', 'estimate
 /** Who brought about an event or a work session: an agent, a person — or unknown, as for a change that was read in a document. */
 export const ACTORS = ['agent', 'human', 'unknown'];
 
-/** Where an event or a work session comes from: the command line, the page of the board, an agent that the page set to work, a document, the ledger or the migration of the store. */
-export const SOURCES = ['cli', 'board', 'ui-agent', 'document', 'ledger', 'migration'];
+/** Where an event or a work session comes from: the command line, the page of the board, an agent that the page set to work, a document, the ledger or the migration of the store; a work session also comes from an estimate of the presence of a person between two of their actions, or from the hours of work a person confirmed. */
+export const SOURCES = ['cli', 'board', 'ui-agent', 'document', 'ledger', 'migration', 'estimate', 'confirm'];
 
 /** The types of a file that is linked to an item, by what the file holds. */
 export const FILE_TYPES = ['doc', 'report', 'evidence', 'image', 'other'];
@@ -111,6 +111,8 @@ const ITEM_TRACKING_COLUMNS = [
   ['reviewed_at', 'TEXT'],
   ['started_at', 'TEXT'],
   ['done_at', 'TEXT'],
+  ['estimate_agent_hours', 'REAL'],
+  ['estimate_human_hours', 'REAL'],
 ];
 
 const ITEM_TRACKING = ITEM_TRACKING_COLUMNS.map(([name, type]) => `  ${name.padEnd(15)} ${type}`).join(',\n');
@@ -204,7 +206,7 @@ CREATE TABLE IF NOT EXISTS event (
   to_status   TEXT CHECK (to_status IS NULL OR to_status IN ('todo', 'doing', 'done', 'blocked', 'cancelled')),
   at          TEXT NOT NULL,
   actor       TEXT NOT NULL CHECK (actor IN ('agent', 'human', 'unknown')),
-  source      TEXT NOT NULL CHECK (source IN ('cli', 'board', 'ui-agent', 'document', 'ledger', 'migration')),
+  source      TEXT NOT NULL CHECK (source IN ('cli', 'board', 'ui-agent', 'document', 'ledger', 'migration', 'estimate', 'confirm')),
   session_id  TEXT,
   reason      TEXT
 );
@@ -213,17 +215,18 @@ CREATE INDEX IF NOT EXISTS event_entry ON event (req_code, code);
 CREATE INDEX IF NOT EXISTS event_item ON event (item_id);
 CREATE INDEX IF NOT EXISTS event_at ON event (at);
 
--- A work session of an item: when it began and when it ended — the end is empty while it goes on —, who worked, where the session came from, a note, and the session of the board or of an agent it belongs to when there is one. The sessions of an item add up to the time actually worked on it. The column of the session is the last one: the migration of version 5 appends it to the stores that exist, and a store that is created now is to hold its columns in the same order.
+-- A work session of an item: when it began and when it ended — the end is empty while it goes on —, who worked, where the session came from, a note, and the session of the board or of an agent it belongs to when there is one. The sessions of an item add up to the time actually worked on it. The column of the session is the last one: the migration of version 5 appends it to the stores that exist, and a store that is created now is to hold its columns in the same order. A session with the source estimate or confirm states human hours in the column hours instead of a span: the presence a run of sync estimated between two actions of a person, or the human hours a person confirmed.
 CREATE TABLE IF NOT EXISTS work_log (
   id               TEXT PRIMARY KEY,
   req_code         TEXT,
   code             TEXT,
   item_id          TEXT REFERENCES item (id),
   actor            TEXT NOT NULL CHECK (actor IN ('agent', 'human', 'unknown')),
-  source           TEXT NOT NULL CHECK (source IN ('cli', 'board', 'ui-agent', 'document', 'ledger', 'migration')),
+  source           TEXT NOT NULL CHECK (source IN ('cli', 'board', 'ui-agent', 'document', 'ledger', 'migration', 'estimate', 'confirm')),
   started_at       TEXT NOT NULL,
   ended_at         TEXT,
   last_activity_at TEXT,
+  hours            REAL,
   note             TEXT NOT NULL DEFAULT '',
   session_id       TEXT
 );
