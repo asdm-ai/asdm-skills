@@ -12,7 +12,7 @@ import { hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
 import { compareCodes, compareItems, kindOfCode, parentCode } from '../codes.mjs';
 import { parseSteps } from '../docs.mjs';
 import { parseDocument } from '../frontmatter.mjs';
-import { activityOf, documentPathOf, frontmatterOf, hoursTotalOf } from '../tracking.mjs';
+import { activityOf, documentPathOf, frontmatterOf, hoursOf, hoursTotalOf, workedMs } from '../tracking.mjs';
 import { drift } from '../revision.mjs';
 import { handoverOf } from '../handover.mjs';
 import { ensureDataIgnored } from '../manifest.mjs';
@@ -20,7 +20,7 @@ import { CommandError, parseOptions, usage } from '../options.mjs';
 import { storePath } from '../paths.mjs';
 import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
 import { STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
-import { citesDecision, estimateOf, HOUR_MS, openSessions, plannedOf, resolveEntry, workedTotalMs } from '../tracking.mjs';
+import { citesDecision, HOUR_MS, openSessions, plannedOf, resolveEntry } from '../tracking.mjs';
 import { isReady, waitingFor, WORK_KINDS } from '../ready.mjs';
 import { filesOf, isLfsPointer, typeOfFile } from '../files.mjs';
 import { readyEntries } from '../ready.mjs';
@@ -243,10 +243,73 @@ function dayOf(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/** How long the usage of the conversations that ran outside the page may stay as it was read last, when nothing else changed. */
+const USAGE_REFRESH_MS = 10_000;
+
+/**
+ * The state of the files of the workspace the board reads, as a text that
+ * changes when one of them changes: every file below `backlogs/` — the
+ * documents and the evidence —, the ledger and the settings. The tracking
+ * store is left out: the commands write it and the ledger together.
+ */
+function fingerprintOf(paths) {
+  const parts = [];
+  const walk = (directory) => {
+    let entries;
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((one, other) => (one.name < other.name ? -1 : 1))) {
+      const file = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        walk(file);
+        continue;
+      }
+      try {
+        const stats = statSync(file);
+        parts.push(`${file}:${stats.size}:${stats.mtimeMs}`);
+      } catch {
+        // A file that went away while it was read is not there to be read.
+      }
+    }
+  };
+  walk(paths.backlogs);
+  for (const file of [paths.ledger, paths.settings]) {
+    if (!existsSync(file)) continue;
+    const stats = statSync(file);
+    parts.push(`${file}:${stats.size}:${stats.mtimeMs}`);
+  }
+  return parts.join('\n');
+}
+
+/**
+ * Keeps the workspace in step as `sync` does — before a read and after a
+ * write —, but runs the sync only when something changed since the last
+ * one: a file of the documents or of the evidence, the ledger or the
+ * settings; the usage of the conversations that ran outside the page is
+ * read again at the latest after `USAGE_REFRESH_MS`, for their record files
+ * are not watched. A sync builds the index of every requirement again and
+ * takes the better part of a second on a workspace of this size, while the
+ * page reads more than once for one click. Returns the report of the last
+ * sync.
+ */
+function keepInStep(ctx) {
+  const now = Date.now();
+  const fresh = ctx.fresh;
+  if (fresh !== undefined && fresh.fingerprint === fingerprintOf(ctx.workspace.paths) && now - fresh.at < USAGE_REFRESH_MS) return fresh.report;
+  const report = syncWorkspace(ctx.workspace);
+  ctx.syncs = (ctx.syncs ?? 0) + 1;
+  // The sync writes the ledger when its content changed: the state is taken after it.
+  ctx.fresh = { fingerprint: fingerprintOf(ctx.workspace.paths), at: now, report };
+  return report;
+}
+
 /** `GET /api/tree`: the requirements with their features, tasks and steps, their Hotfix entries with the verification steps, the plan each requirement is in and its progress, after the workspace was kept in step; the problems the run found go along. */
 function tree(ctx) {
   const { db, root, paths, lang } = ctx.workspace;
-  const report = syncWorkspace(ctx.workspace);
+  const report = keepInStep(ctx);
   const titles = titlesOf(paths, root);
   const plans = new Map();
   for (const requirement of db.prepare("SELECT * FROM item WHERE kind = 'req'").all()) {
@@ -271,12 +334,19 @@ function tree(ctx) {
     return recordsMemo.get(holder.id).get(step.code) ?? [];
   };
   const workspace = ctx.workspace;
+  // The frontmatter of a document is read once: the steps of a task or of a Hotfix entry share the document of the entry that holds them.
+  const documents = new Map();
   const propertiesOf = (item) => {
+    const file = documentPathOf(workspace, item);
+    if (documents.has(file)) return documents.get(file);
+    let data;
     try {
-      return frontmatterOf(workspace, item);
+      data = frontmatterOf(workspace, item);
     } catch {
-      return null;
+      data = null;
     }
+    documents.set(file, data);
+    return data;
   };
   const changedOf = (item, data) => (data !== null && data.review === 'confirmed' && data.reviewed_by === 'user' ? drift(documentPathOf(workspace, item)) !== null : false);
   const children = new Map();
@@ -300,13 +370,40 @@ function tree(ctx) {
     usageMemo.set(item.id, sum);
     return sum;
   };
+  // The hours, the time worked and the estimate of an entry are its own and those of the entries under it. The page asks them of every entry, so they are summed once from the leaves up instead of once for every entry over its whole tree; the period of the plan is read once for a requirement.
+  const totals = new Map();
+  const totalsOf = (item) => {
+    if (totals.has(item.id)) return totals.get(item.id);
+    const own = hoursOf(db, item);
+    const under = kids(item.id).map(totalsOf);
+    const sum = (part) => {
+      let total = part(own);
+      for (const entry of under) {
+        const value = part(entry.hours);
+        if (value !== null) total = (total ?? 0) + value;
+      }
+      return total;
+    };
+    const hours = { agent: { estimate: sum((hours) => hours.agent.estimate), actual: sum((hours) => hours.agent.actual) }, human: { estimate: sum((hours) => hours.human.estimate), actual: sum((hours) => hours.human.actual) } };
+    const estimate = item.estimate_agent_hours !== null || item.estimate_human_hours !== null ? (item.estimate_agent_hours ?? 0) + (item.estimate_human_hours ?? 0) : item.estimate_hours !== null && item.estimate_hours !== undefined ? item.estimate_hours : under.reduce((total, entry) => total + entry.estimate, 0);
+    const value = { hours, estimate, workedMs: workedMs(db, item) + under.reduce((total, entry) => total + entry.workedMs, 0) };
+    totals.set(item.id, value);
+    return value;
+  };
+  const periods = new Map();
+  const periodOf = (item) => {
+    if (item.planned_start_at !== null || item.planned_end_at !== null) return plannedOf(db, item);
+    if (!periods.has(item.req_code)) periods.set(item.req_code, plannedOf(db, item));
+    return periods.get(item.req_code);
+  };
   const tracking = (item) => {
+    const files = filesView(item);
     const waiting = waitingFor(db, item).filter((other) => other.status !== 'done' && other.status !== 'cancelled');
     const open = openSessions(db, item);
-    const planned = plannedOf(db, item);
+    const planned = periodOf(item);
     return {
-      estimate: estimateOf(db, item),
-      worked: workedTotalMs(db, item) / HOUR_MS,
+      estimate: totalsOf(item).estimate,
+      worked: totalsOf(item).workedMs / HOUR_MS,
       // The usage of the entry and of the entries under it: the turns, the model calls, the tokens and the time the calls took; the time worked is the other way of counting the hours of an agent.
       usage: usageOf(item),
       startedAt: item.started_at,
@@ -318,8 +415,8 @@ function tree(ctx) {
       workStartedAt: open.length === 0 ? null : open.map((session) => session.started_at).sort()[0],
       // The work session that is open — the one that began first when there are several —, with who works, where the session came from, the session it belongs to and what happened to the entry last.
       work: open.length === 0 ? null : workView(db, open[0]),
-      files: filesView(item),
-      fileCount: filesView(item).length,
+      files,
+      fileCount: files.length,
     };
   };
   const view = (item) => {
@@ -344,7 +441,7 @@ function tree(ctx) {
       owner: data?.owner ?? null,
       assignee: data?.assignee ?? null,
       activity: activityOf(db, item, { running: executing.has(item.id) }),
-      hours: hoursTotalOf(db, item),
+      hours: totalsOf(item).hours,
       ...tracking(item),
     };
   };
@@ -400,13 +497,13 @@ function nextOf(workspace) {
 
 /** `GET /api/next`: the entries that can be started now, in the order of the `next` command, after the workspace was kept in step. */
 function nextEntries(ctx) {
-  syncWorkspace(ctx.workspace);
+  keepInStep(ctx);
   return { next: nextOf(ctx.workspace).next };
 }
 
 /** `GET /api/work`: the work sessions that are open, after the workspace was kept in step. */
 function workSessions(ctx) {
-  syncWorkspace(ctx.workspace);
+  keepInStep(ctx);
   return { work: nextOf(ctx.workspace).work };
 }
 
@@ -482,7 +579,7 @@ const NAMED_ON_PAGE = { analyze: 'start', 'analyze-deps': 'analyze-dependencies'
 
 function triggerAction(ctx, body) {
   // The workspace is kept in step first, as before every other write: an entry a document holds since the last read is found.
-  syncWorkspace(ctx.workspace);
+  keepInStep(ctx);
   const optional = (name) => (body[name] === undefined || body[name] === null ? null : textOf(body, name, { required: false }) ?? null);
   const asked = textOf(body, 'action');
   const action = NAMED_ON_PAGE[asked] ?? asked;
@@ -570,7 +667,7 @@ function handover(ctx, url) {
   const code = url.searchParams.get('code');
   const req = url.searchParams.get('req') ?? undefined;
   if (typeof code !== 'string' || code === '') throw badRequest('code names the entry to hand over');
-  syncWorkspace(ctx.workspace);
+  keepInStep(ctx);
   let item;
   try {
     item = resolveEntry(db, code, { req });
@@ -600,7 +697,7 @@ function properties(ctx, url) {
   const { db, root, lang } = ctx.workspace;
   const code = url.searchParams.get('code');
   if (typeof code !== 'string' || code === '') throw badRequest('code names the entry');
-  syncWorkspace(ctx.workspace);
+  keepInStep(ctx);
   let item;
   try {
     item = resolveEntry(db, code, { req: url.searchParams.get('req') ?? undefined });
@@ -642,7 +739,7 @@ function properties(ctx, url) {
 /** The requirement a call names, after the workspace was kept in step; one that is not registered cannot be addressed. */
 function requirementOf(ctx, req) {
   if (kindOfCode(req) !== 'req') throw badRequest('req must be the code of a requirement, for example REQ001');
-  syncWorkspace(ctx.workspace);
+  keepInStep(ctx);
   const requirement = requirementByCode(ctx.workspace.db, req);
   if (!requirement) throw notFound(`${req} is not registered in the tracking store`);
   return requirement;
@@ -665,7 +762,7 @@ function requirementOf(ctx, req) {
  */
 function setStatus(ctx, body) {
   const { db, lang } = ctx.workspace;
-  syncWorkspace(ctx.workspace);
+  keepInStep(ctx);
   const req = textOf(body, 'req', { required: false }) ?? undefined;
   const code = textOf(body, 'code');
   const status = textOf(body, 'status');
@@ -716,7 +813,7 @@ function createPlan(ctx, body) {
   const status = textOf(body, 'status', { required: false }) ?? 'planning';
   // The same operation the command line `plan create` carries out.
   const backlog = createPlanOn(ctx.workspace, { name, description, startsOn, endsOn, status });
-  const report = syncWorkspace(ctx.workspace);
+  const report = keepInStep(ctx);
   return { backlog: planOf(backlog), problems: problemLines(report, lang) };
 }
 
@@ -727,7 +824,7 @@ function changePlan(ctx, body) {
   const plan = getRow(db, 'backlog', id);
   if (plan === undefined || plan.deleted_at !== null) throw notFound(`there is no plan with the identifier ${id}`);
   const backlog = updatePlanOn(ctx.workspace, id, planChanges(body, plan));
-  const report = syncWorkspace(ctx.workspace);
+  const report = keepInStep(ctx);
   return { backlog: planOf(backlog), problems: problemLines(report, lang) };
 }
 
@@ -738,7 +835,7 @@ function deletePlan(ctx, body) {
   const plan = getRow(db, 'backlog', id);
   if (plan === undefined || plan.deleted_at !== null) throw notFound(`there is no plan with the identifier ${id}`);
   const requirements = removePlanOn(ctx.workspace, id);
-  const report = syncWorkspace(ctx.workspace);
+  const report = keepInStep(ctx);
   return { removed: { id: plan.id, name: plan.name }, requirements, problems: problemLines(report, lang) };
 }
 
@@ -755,7 +852,7 @@ function assign(ctx, body) {
   if (backlogId !== null && typeof backlogId !== 'string') throw badRequest('backlog is the identifier of a plan, or null to leave every plan');
   const requirement = requirementOf(ctx, req);
   const plan = assignRequirement(ctx.workspace, { itemId: requirement.id, backlogId });
-  const report = syncWorkspace(ctx.workspace);
+  const report = keepInStep(ctx);
   return { req, backlog: plan ? { id: plan.id, name: plan.name } : null, problems: problemLines(report, lang) };
 }
 
@@ -764,9 +861,9 @@ function order(ctx, body) {
   const { db, lang } = ctx.workspace;
   const reqs = body.reqs;
   if (!Array.isArray(reqs) || !reqs.every((code) => typeof code === 'string')) throw badRequest('reqs must be the codes of the requirements, in their order');
-  syncWorkspace(ctx.workspace);
+  keepInStep(ctx);
   const result = orderRequirementsOn(ctx.workspace, reqs);
-  const report = syncWorkspace(ctx.workspace);
+  const report = keepInStep(ctx);
   return { order: result, problems: problemLines(report, lang) };
 }
 
@@ -775,9 +872,9 @@ function createReq(ctx, body) {
   const { root, lang } = ctx.workspace;
   const slug = checkedSlug(textOf(body, 'slug'));
   const title = checkedTitle(textOf(body, 'title'));
-  syncWorkspace(ctx.workspace);
+  keepInStep(ctx);
   const created = createRequirement(ctx.workspace, { slug, title });
-  const report = syncWorkspace(ctx.workspace);
+  const report = keepInStep(ctx);
   return { code: created.code, path: storePath(root, created.dir), reservation: created.reservation, problems: problemLines(report, lang) };
 }
 
@@ -853,7 +950,7 @@ function documentOf(ctx, url) {
   const code = url.searchParams.get('code');
   if (typeof code === 'string' && code !== '') {
     const { db, root } = ctx.workspace;
-    syncWorkspace(ctx.workspace);
+    keepInStep(ctx);
     let item;
     try {
       item = resolveEntry(db, code, { req: url.searchParams.get('req') ?? undefined });
@@ -1186,6 +1283,8 @@ function createBoard(workspace, { openDocument, agentCheck = checkAgent, session
     handle: (req, res) => handle(ctx, req, res),
     /** Tells the pages that are open of a change of the files of the workspace. */
     notify: () => notify(ctx),
+    /** How many times the board synced the workspace since it started. */
+    syncs: () => ctx.syncs ?? 0,
     /** How many channels of the page are open. */
     connections: () => ctx.streams.size,
     /** Ends every open channel of the page. */
@@ -1262,6 +1361,8 @@ export async function startBoard(workspace, { port = BOARD_PORT, host = BOARD_HO
     port: address.port,
     host: address.address,
     connections: board.connections,
+    /** How many times the board synced the workspace since it started. */
+    syncs: board.syncs,
     /** Settled once the check of the agent command line ended. */
     agentChecked: board.agentChecked,
     /** States that the agent command line is not available after its handshake failed. */

@@ -1308,3 +1308,29 @@ test('读取：GET /api/tree states the usage of every entry — its own and tha
   const unread = (await callApi(board, '/api/sessions')).json.groups.ended.find((session) => session.id === 'sess-unread');
   assert.deepEqual(unread.usage, { turns: [], failure: 'there is no record file for the turn: /records/agent-unread.jsonl' });
 });
+
+test('同步：the board syncs the workspace before a read only when something changed since the last sync — a document, a file of the evidence, the ledger or the settings —; a read that follows another with nothing changed in between does not sync again, and a change is read at once', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, root, feature } = await setup(t);
+  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  // Nothing changed since: the reads that follow do not sync again.
+  const syncs = board.syncs();
+  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  assert.equal((await callApi(board, '/api/properties?code=TASK1.1')).status, 200);
+  assert.equal(board.syncs(), syncs);
+  // A document changed by hand: the next read syncs and states the change.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  writeFileSync(feature, readFileSync(feature, 'utf8').replace(/^status: "[a-z]+"$/m, 'status: "done"'));
+  const changed = await callApi(board, '/api/properties?code=FT01');
+  assert.equal(changed.status, 200, changed.text);
+  assert.equal(changed.json.frontmatter.status, 'done');
+  assert.equal(board.syncs(), syncs + 1);
+  // A file of the evidence appeared: the next read syncs, and the file is linked to its task.
+  const evidence = join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'FT01', 'artifacts', 'TASK1.1', 'TASK1.1-new.txt');
+  mkdirSync(join(evidence, '..'), { recursive: true });
+  writeFileSync(evidence, 'new\n');
+  const tree = await callApi(board, '/api/tree');
+  assert.equal(tree.status, 200, tree.text);
+  const requirement = tree.json.requirements.find((entry) => entry.code === 'REQ001');
+  const task = requirement.features.flatMap((entry) => entry.tasks).find((entry) => entry.code === 'TASK1.1');
+  assert.equal(task.files.some((file) => file.path.endsWith('TASK1.1-new.txt')), true, JSON.stringify(task.files));
+});
