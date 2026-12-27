@@ -76,6 +76,8 @@ const state = {
   foldOpen: false,
   // The entry whose menu of actions stands open at the right end of its row, by its code; `null` when none does.
   rowMenu: null,
+  // The entries the user picked in the tree lists, by their code — with Ctrl+click on a row away from its link, or with the box of the row (Plan decision 90); kept while the page stands, not beyond.
+  picked: new Set(),
   // How the page is put after it is drawn: `top` puts it at its top when the view opens, `keep` leaves it where the user put it, `auto` — after every drawing — leaves it where it stood.
   scrollMode: 'auto',
   programmaticScroll: 0,
@@ -441,22 +443,24 @@ function requirementRow(requirement, index, list) {
   };
   // The order of the requirements changes only while every requirement of the plan is folded: a requirement moves with everything under it, and what moves is to be seen as a whole.
   const mayReorder = () => list.every((candidate) => !hasChildren(candidate) || isFolded(candidate));
+  const picked = state.picked.has(requirement.code);
   return h(
     'li',
     {
-      class: `item-row level-${'req'}${requirement.reserved ? ' is-reserved' : ''}${folded ? ' is-folded' : ''}`,
+      class: `item-row level-${'req'}${requirement.reserved ? ' is-reserved' : ''}${folded ? ' is-folded' : ''}${picked ? ' is-selected' : ''}`,
       'data-testid': 'req-row',
+      'data-picked': String(picked),
       // The code of the requirement, as every row of an entry carries it.
       'data-code': requirement.code,
       'data-activity': requirement.activity?.activity ?? 'idle',
       'data-req': requirement.code,
       'data-status': requirement.status,
-      tabindex: '0',
-      'aria-label': `${requirement.code} ${requirement.title ?? t('reserved', { slug: requirement.slug })}`,
-      // A row is dragged from anywhere on it but its controls.
+      // A row is dragged from anywhere on it but its controls; with Ctrl or Command held, the press picks the requirement instead.
       onmousedown: (event) => {
+        if (pickOnPress(event, requirement.code)) return;
         if (!event.target.closest('button, input, select, textarea, a, label')) event.currentTarget.draggable = true;
       },
+      oncontextmenu: refuseMenuAfterPick,
       ondragstart: (event) => {
         // A drag that begins on an entry under the requirement is that entry's: its own handler decides.
         if (event.target !== event.currentTarget) return;
@@ -504,25 +508,23 @@ function requirementRow(requirement, index, list) {
         event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
         reorder(draggedRequirement(event), requirement, above);
       },
-      // Only a click on the line of the requirement itself opens its page: not a click on one of its controls, nor one on an entry under it — that opens the page of the entry.
-      onclick: (event) => {
-        if (!event.currentTarget.querySelector(':scope > .row-main')?.contains(event.target) || event.target.closest('button, input, select, textarea, a, label')) return;
-        open();
-      },
-      onkeydown: (event) => {
-        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-          event.preventDefault();
-          open();
-        }
-      },
     },
     h(
       'div',
       { class: 'row-main tree-grid', 'data-depth': '0' },
+      pickCell(requirement.code, picked),
       h('span', { class: 'cell cell-order', 'data-testid': 'req-order' }, String(index + 1)),
       h('span', { class: 'cell cell-type' }, typeLabel('req')),
       // A requirement that holds entries folds like a node; one that holds none — a number kept for a requirement to come — has no button. The way to fold comes before the words; the code and the title follow (Plan decisions 88 and 89).
-      h('span', { class: 'cell cell-title' }, foldable ? foldButton(requirement, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), h('span', { class: 'code' }, requirement.code), h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? (requirement.reserved ? t('reserved', { slug: requirement.slug }) : t('noTitle')))),
+      // The code and the title are one link to the reading view of the requirement (Plan decision 90); a number kept for a requirement to come has no page, and states them as plain words.
+      h(
+        'span',
+        { class: 'cell cell-title' },
+        foldable ? foldButton(requirement, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }),
+        requirement.reserved
+          ? h('span', { class: 'entry-plain' }, h('span', { class: 'code' }, requirement.code), h('span', { class: 'title' }, t('reserved', { slug: requirement.slug })))
+          : h('a', { class: 'entry-link', 'data-testid': 'entry-link', href: routeOf(requirement.code), onclick: (event) => { event.preventDefault(); event.stopPropagation(); open(); } }, h('span', { class: 'code' }, requirement.code), h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? t('noTitle'))),
+      ),
       h('span', { class: 'cell cell-status' }, h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word))),
       h('span', { class: 'cell cell-review' }, reviewMark(requirement)),
       h('span', { class: 'cell cell-tasks' }, taskCell(requirement, 'req')),
@@ -606,6 +608,8 @@ function treeHead(testid) {
   return h(
     'div',
     { class: 'list-head tree-grid tree-head', 'data-testid': testid },
+    // The column of the boxes names nothing; it only takes the room the boxes need (Plan decision 90).
+    h('span', { class: 'cell cell-select', 'aria-hidden': 'true' }),
     h('span', { class: 'cell cell-order' }, '#'),
     h('span', { class: 'cell cell-type' }, t('columnType')),
     h('span', { class: 'cell cell-title' }, t('columnTitle')),
@@ -1280,8 +1284,8 @@ function entryRowsOf(requirement) {
       state.browser = false;
       openEntryOf(requirement, entry, level);
     };
-    const under = entry.level === 'ft' ? entry.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 2 })), { open: () => openEntryOf(requirement, task, 'task'), depth: 1 })) : entry.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 1 }));
-    return row(entry, entry.level, under, { order: at + 1, open: open(entry.level), openFiles: openFiles(entry.level), list: top, depth: 0 });
+    const under = entry.level === 'ft' ? entry.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 2, href: entryAddress(requirement, step, 'step') })), { open: () => openEntryOf(requirement, task, 'task'), depth: 1, href: entryAddress(requirement, task, 'task') })) : entry.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 1, href: entryAddress(requirement, step, 'step') }));
+    return row(entry, entry.level, under, { order: at + 1, open: open(entry.level), openFiles: openFiles(entry.level), list: top, depth: 0, href: entryAddress(requirement, entry, entry.level) });
   });
 }
 
@@ -1298,6 +1302,17 @@ function openPlanOf(requirement) {
   }
   navigate(routeOf(requirement.code));
   showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' });
+}
+
+/**
+ * The address of the page of an entry of the requirement `requirement` in the
+ * reading view — the tree of the entries at the left and the document of the
+ * entry at the right —, for the link of its row. A step has no page of its
+ * own: the page is the one of the entry that holds it.
+ */
+function entryAddress(requirement, entry, level) {
+  const holder = level === 'step' ? parentOf(requirement, entry) : null;
+  return routeOfEntry(requirement.code, (holder ?? entry).code);
 }
 
 /**
@@ -1580,19 +1595,21 @@ function foldButton(entry, folded) {
  * the order, once every entry at the top of its tree is folded; it is opened
  * with a click: its document.
  */
-function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0 } = {}) {
+function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null } = {}) {
   const foldable = children.length > 0;
   const folded = foldable && isFolded(entry);
+  const picked = state.picked.has(entry.code);
   const parts = trackingOf(entry, level);
   // How an entry in progress is being worked on is a state of the entry, not a way to act on it: it stays before its title; everything else the tracking holds stands in the menu of the row.
   const stage = parts.filter((part) => part.classList?.contains('row-stage'));
   return h(
     'li',
     {
-      class: `item-row level-${level}${folded ? ' is-folded' : ''}`,
+      class: `item-row level-${level}${folded ? ' is-folded' : ''}${picked ? ' is-selected' : ''}`,
       'data-testid': 'item-row',
       'data-code': entry.code,
       'data-level': level,
+      'data-picked': String(picked),
       'data-status': entry.status,
       // How the entry is being worked on — idle, active, working or stale — as the service states it; the page draws the entry tree and the list of what is next by it.
       'data-activity': entry.activity?.activity ?? 'idle',
@@ -1602,22 +1619,30 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
       'data-ready': String(entry.ready === true),
       // Only the rows at the top of the tree are dragged, to change the order within their section — and only while every row at the top of their tree is folded.
       ...(list === null ? {} : dragSource(entry, list, { allowed: () => list.every((candidate) => !hasChildren(candidate) || isFolded(candidate)), refused: t('reorderFeaturesFolded') })),
-      // Only a click on the line of the entry itself opens its document — beside the tree of the entries of its requirement, or in the reading view of its requirement when the row stands in the list of a plan —: not a click on one of its controls, nor one on an entry below it.
-      onclick: (event) => {
-        const line = event.currentTarget.querySelector(':scope > .row-main');
-        if (!line?.contains(event.target) || event.target.closest('button, input, select, textarea, a, label')) return;
-        // A click that ends a selection of text is not meant to open the document.
-        if (entry.path && String(document.getSelection?.() ?? '') === '') (open ?? (() => showDocument(entry)))();
-      },
+      // A click on the line away from its link and its controls does not open anything; its document opens from its link alone. The pick is made on the press (Plan decision 90), see `pickOnPress`.
+      oncontextmenu: refuseMenuAfterPick,
     },
     h(
       'div',
       { class: 'row-main tree-grid', 'data-depth': String(depth) },
+      pickCell(entry.code, picked),
       h('span', { class: 'cell cell-order', 'data-testid': 'entry-order' }, order === null ? '' : String(order)),
       // The column of the type names the level of the entry (Plan decision 88); its code stands before its title.
       h('span', { class: 'cell cell-type' }, typeLabel(level)),
-      // The way to fold what stands under the entry comes before its words (Plan decision 88); the code and the title follow, with no mark between them (Plan decision 89). A title too long for the column is cut off with an ellipsis; its whole text is the tip of the title.
-      h('span', { class: 'cell cell-title' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), h('span', { class: 'code' }, entry.code), ...stage, h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle'))),
+      // The way to fold what stands under the entry comes before its words (Plan decision 88); the code and the title follow as one link, with no mark between them (Plans decisions 88, 89 and 90). A title too long for the column is cut off with an ellipsis; its whole text is the tip of the title.
+      h(
+        'span',
+        { class: 'cell cell-title' },
+        foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }),
+        // The link opens the document of the entry; a click on it is not a pick, and does not reach the row.
+        h(
+          'a',
+          { class: 'entry-link', 'data-testid': 'entry-link', href: href ?? (state.selected ? routeOfEntry(state.selected, entry.code) : null), onclick: (event) => { event.preventDefault(); event.stopPropagation(); (open ?? (() => showDocument(entry)))(); } },
+          h('span', { class: 'code' }, entry.code),
+          h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')),
+        ),
+        ...stage,
+      ),
       h('span', { class: 'cell cell-status' }, level === 'step' ? stepState(entry) : statusLabel(entry)),
       // The review of the entry's document stands in a column of its own, which stays whatever the width (Plan decision 84).
       h('span', { class: 'cell cell-review' }, level === 'step' ? null : reviewMark(entry)),
@@ -1632,7 +1657,58 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
   );
 }
 
-/** The name of the level of an entry with its picture — a requirement, a feature, a task, a step or a Hotfix entry —, as the column of the type states it (Plan decision 88). */
+/** Whether the press that was just made on a row picked its entry; the menu that press would ask for is refused while it is set. */
+let pickedOnPress = false;
+
+/**
+ * What a press on a row does before its click (Plan decision 90): with Ctrl
+ * or Command held, away from the link and the controls, the entry is picked
+ * or unpicked at once — on macOS Ctrl+click is the way to ask for a menu and
+ * no click follows, so the pick cannot wait for the click. The menu that
+ * press would ask for is refused for that press alone; a right click keeps
+ * its menu. Returns whether the press was a pick.
+ */
+function pickOnPress(event, code) {
+  pickedOnPress = false;
+  if (!(event.ctrlKey || event.metaKey) || event.button !== 0) return false;
+  const line = event.currentTarget.querySelector(':scope > .row-main');
+  if (!line?.contains(event.target) || event.target.closest('button, input, select, textarea, a, label')) return false;
+  event.preventDefault();
+  pickedOnPress = true;
+  togglePick(code);
+  return true;
+}
+
+/** Refuses the menu a pick's press would ask for, and nothing else. */
+function refuseMenuAfterPick(event) {
+  if (!pickedOnPress) return;
+  event.preventDefault();
+  pickedOnPress = false;
+}
+
+/**
+ * The box of a row of the tree lists, in the first column (Plan decision 90): it
+ * shows while the pointer is over its column, and from then on while the
+ * entry is picked; a click on it picks the entry or unpicks it, and does not
+ * reach the row.
+ */
+function pickCell(code, picked) {
+  return h(
+    'span',
+    { class: 'cell cell-select' },
+    h('input', { type: 'checkbox', 'data-testid': 'pick-box', checked: picked, 'aria-label': t('pickEntry', { code }), onclick: (event) => { event.stopPropagation(); togglePick(code); } }),
+  );
+}
+
+/** Picks an entry of the tree lists or unpicks it, and draws the page where it stands. */
+function togglePick(code) {
+  if (state.picked.has(code)) state.picked.delete(code);
+  else state.picked.add(code);
+  state.scrollMode = 'keep';
+  render();
+}
+
+/** The label of a type, placed before the function that draws the rows. */
 function typeLabel(level) {
   return withIcon({ req: 'req', ft: 'ft', task: 'task', step: 'box', hotfix: 'hotfix' }[level], t(`types.${level}`));
 }
@@ -1691,8 +1767,10 @@ function rowMenu(entry, items) {
 function dragSource(entry, list, { allowed, refused } = {}) {
   return {
     onmousedown: (event) => {
+      if (pickOnPress(event, entry.code)) return;
       if (!event.target.closest('button, input, select, textarea, a, label')) event.currentTarget.draggable = true;
     },
+    oncontextmenu: refuseMenuAfterPick,
     ondragstart: (event) => {
       // The order changes only when the list allows it — when every row at the top of the tree is folded, so that what moves is seen as a whole; otherwise the drag does not begin, and the reason is stated.
       if (allowed !== undefined && !allowed()) {
@@ -1781,6 +1859,7 @@ const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
  * below its row, folded or not as the user chose.
  */
 function entrySections(all, shown) {
+  const requirement = selected();
   const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
   return statuses.map((status) => {
     const rows = shown.filter((entry) => entry.status === status);
@@ -1790,7 +1869,7 @@ function entrySections(all, shown) {
       'ol',
       { class: 'list-section', 'data-testid': 'entry-section', 'data-status': status, 'aria-label': word },
       h('li', { class: 'list-section-head', 'data-testid': 'entry-section-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(rows.length))),
-      rows.map((entry, at) => row(entry, entry.level, entry.level === 'ft' ? entry.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step', [], { depth: 2 })), { depth: 1 })) : entry.steps.map((step) => row(step, 'step', [], { depth: 1 })), { order: at + 1, list: all, depth: 0 })),
+      rows.map((entry, at) => row(entry, entry.level, entry.level === 'ft' ? entry.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step', [], { depth: 2, href: entryAddress(requirement, step, 'step') })), { depth: 1 })) : entry.steps.map((step) => row(step, 'step', [], { depth: 1, href: entryAddress(requirement, step, 'step') })), { order: at + 1, list: all, depth: 0, href: entryAddress(requirement, entry, entry.level) })),
     );
   });
 }

@@ -265,6 +265,7 @@
   "columnReview": "Review",
   "columnCode": "Code",
   "columnType": "Type",
+  "pickEntry": "Pick {code}",
   "types": {"req":"Requirement","ft":"Feature","task":"Task","step":"Step","hotfix":"Hotfix"},
   "columnRequirement": "Requirement",
   "columnProgress": "Progress",

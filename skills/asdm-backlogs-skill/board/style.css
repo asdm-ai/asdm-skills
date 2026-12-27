@@ -4103,7 +4103,7 @@ input[type='checkbox'] {
 .tree-list {
   --w-status: 92px;
   --least-title: 200px;
-  --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 136px 52px 60px 44px 26px;
+  --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 136px 52px 60px 44px 26px;
 }
 
 :lang(en) .tree-list {
@@ -4137,7 +4137,42 @@ input[type='checkbox'] {
   white-space: nowrap;
 }
 
-/* What a cell holds stands centred under the centred words of its head in every column but the title (Plan decision 87). The place in the section: */
+/* What a cell holds stands centred under the centred words of its head in every column but the title (Plan decision 87). */
+
+/* The column of the boxes: a box shows while the pointer is over the column, and stays once it is ticked (Plan decision 90) */
+.tree-grid > .cell-select {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.tree-grid > .cell-select input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  visibility: hidden;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.tree-grid > .cell-select:hover input,
+.tree-grid > .cell-select input:checked,
+.tree-grid > .cell-select:focus-within input {
+  visibility: visible;
+}
+
+/* A row under the pointer is marked, and a picked row is marked more and stays marked (Plan decision 90) */
+.tree-list .item-row:hover > .row-main {
+  background: var(--surface-2);
+}
+
+.tree-list .item-row.is-selected > .row-main {
+  background: var(--highlight-soft);
+  box-shadow: inset 3px 0 0 var(--highlight);
+}
+
+/* The place in the section: */
 .tree-grid > .cell-order {
   color: var(--text-2);
   font-size: 13px;
@@ -4199,6 +4234,30 @@ input[type='checkbox'] {
 
 .tree-list .item-row:not(.is-folded) > .row-main .fold::before {
   margin-top: -2px;
+}
+
+.tree-grid > .cell-title .entry-link,
+.tree-grid > .cell-title .entry-plain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+/* The link of a row — its code and its title — is told as a link while the pointer is over it (Plan decision 90) */
+.tree-grid > .cell-title .entry-link:hover,
+.tree-grid > .cell-title .entry-link:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tree-grid > .cell-title .entry-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 4px;
 }
 
 .tree-grid > .cell-title .title {
@@ -4319,10 +4378,10 @@ input[type='checkbox'] {
   border-left: 0;
 }
 
-/* The lists of the tree as the room grows narrower: a column goes when the title would otherwise have less than its least width — the bar of the tasks first, then the duration, the hours, the tokens and the tasks; the place, the code, the title, the status, the review and the ways stay */
-@container tree (max-width: 874px) {
+/* The lists of the tree as the room grows narrower: a column goes when the title would otherwise have less than its least width — the bar of the tasks first, then the duration, the hours, the tokens and the tasks; the place, the type, the title, the status, the review and the ways stay */
+@container tree (max-width: 912px) {
   .tree-list {
-    --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 52px 60px 44px 26px;
+    --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 52px 60px 44px 26px;
   }
 
   .tree-grid .task-cell .progress-bar {
@@ -4330,9 +4389,9 @@ input[type='checkbox'] {
   }
 }
 
-@container tree (max-width: 816px) {
+@container tree (max-width: 854px) {
   .tree-list {
-    --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 52px 60px 26px;
+    --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 52px 60px 26px;
   }
 
   .tree-grid > .cell-duration {
@@ -4340,9 +4399,9 @@ input[type='checkbox'] {
   }
 }
 
-@container tree (max-width: 762px) {
+@container tree (max-width: 800px) {
   .tree-list {
-    --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 60px 26px;
+    --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 60px 26px;
   }
 
   .tree-grid > .cell-hours {
@@ -4350,9 +4409,9 @@ input[type='checkbox'] {
   }
 }
 
-@container tree (max-width: 700px) {
+@container tree (max-width: 738px) {
   .tree-list {
-    --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 26px;
+    --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 26px;
   }
 
   .tree-grid > .cell-tokens {
@@ -4360,9 +4419,9 @@ input[type='checkbox'] {
   }
 }
 
-@container tree (max-width: 630px) {
+@container tree (max-width: 668px) {
   .tree-list {
-    --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 26px;
+    --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 26px;
   }
 
   .tree-grid > .cell-tasks {

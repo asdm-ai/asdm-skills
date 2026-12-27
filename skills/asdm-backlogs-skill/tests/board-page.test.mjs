@@ -879,32 +879,53 @@ test('页面：a row of an entry stands in the columns every level of the tree s
     showDocument: () => {},
     // A row at the top of the tree can be dragged, and its ways stand behind a button; what those do is not at issue here.
     dragSource: () => ({}),
+    refuseMenuAfterPick: () => {},
     rowMenu: (entry, items) => ({ tag: 'div', attrs: { class: 'cell cell-actions' }, children: items }),
-    state: { rowMenu: null },
+    state: { rowMenu: null, picked: new Set() },
+    routeOfEntry: (requirement, code) => `/${requirement}/${code}`,
   };
+  context.pickCell = vm.runInNewContext(`(${partOf('function pickCell(code, picked) {', '}')})`, context);
   context.typeLabel = vm.runInNewContext(`(${partOf('function typeLabel(level) {', '}')})`, context);
   context.taskCell = vm.runInNewContext(`(${partOf('function taskCell(entry, level) {', '}')})`, context);
   context.entryMenu = vm.runInNewContext(`(${partOf('function entryMenu(entry, parts, openDocument, openFiles) {', '}')})`, context);
-  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0 } = {}) {', '}')})`, context);
+  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null } = {}) {', '}')})`, context);
   const columns = (drawn) => drawn.children[0].children.map((cell) => cell.attrs.class.split(' ')[1]);
   // The row of a step states its line alone, whatever results were recorded under it in its document.
   const stepRow = row({ code: 'STEP6.1.1', title: '建页', path: '.asdm/REQ001/FT06/TASK6.1-build.md', status: 'todo', records: [{ raw: '2026-12-26 18:33+08:00 · agent · 通过 · 输出 0' }] }, 'step', []);
   assert.equal(allOf(stepRow).some((element) => element.attrs?.['data-testid'] === 'records'), false);
   // The columns, from the left: the place, the code, the title, the status, the tasks, the hours, the tokens, the duration, the ways.
-  assert.deepEqual(columns(stepRow), ['cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
+  assert.deepEqual(columns(stepRow), ['cell-select', 'cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
   // A step has no place in a section — only the entries at the top of a tree are ordered by hand —, no tasks of its own, no hours and no duration; it states its tokens.
   assert.deepEqual(stepRow.children[0].children.filter((cell) => textOf(cell) !== '').map((cell) => cell.attrs.class.split(' ')[1]), ['cell-type', 'cell-title', 'cell-tokens', 'cell-actions']);
   const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', path: '.asdm/REQ001/FT06/REQ001-FT06-tools.md', worked: 12.5, startedAt: '2026-12-01T00:00:00.000Z', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', [{}], { order: 2, list: [], depth: 0 });
-  assert.deepEqual(columns(feature), ['cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
-  const [place, type, title, status, review, tasks, hours, tokens, duration, ways] = feature.children[0].children;
+  assert.deepEqual(columns(feature), ['cell-select', 'cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
+  const [, place, type, title, status, review, tasks, hours, tokens, duration, ways] = feature.children[0].children;
   // The review stands in a column of its own, between the status and the tasks; the status column holds the mark of the status alone.
   assert.equal(review.children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
   assert.equal(status.children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
   // The column of the type names the level; the code and the title stand one after the other, with no mark between them (Plan decisions 88 and 89), after the way to fold.
   assert.deepEqual([textOf(place), textOf(type), textOf(title)], ['2', 'types.ft:', 'FT06中心工作区的工具集、配置脱敏与命令']);
-  assert.equal(title.children.find((child) => child.attrs?.class === 'title')?.attrs.title, '中心工作区的工具集、配置脱敏与命令');
-  const rowSource = partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0 } = {}) {', '}');
+  // The code and the title are one link; its whole text is the tip of the title.
+  const link = title.children.find((child) => child.attrs?.class === 'entry-link');
+  assert.equal(link.attrs['data-testid'], 'entry-link');
+  // The address of the link is the page of the entry in the requirement the page shows; a list that names the requirement itself passes the address, and without one there is none to name.
+  assert.equal(link.attrs.href ?? undefined, undefined);
+  assert.equal(row({ code: 'FT06', title: 'T', path: 'x', tasks: [] }, 'ft', [], { href: '/requirements/REQ001/FT06' }).children[0].children[3].children.find((child) => child.attrs?.class === 'entry-link').attrs.href, '/requirements/REQ001/FT06');
+  assert.equal(link.children[1].attrs.title, '中心工作区的工具集、配置脱敏与命令');
+  const rowSource = partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null } = {}) {', '}');
   assert.equal(rowSource.indexOf('foldButton(entry, folded)') < rowSource.indexOf("h('span', { class: 'code' }, entry.code)"), true);
+  // Only the link opens the document: a click on the row away from its link and its controls does nothing. The pick is made on the press with Ctrl or Command held (`pickOnPress`), for on macOS no click follows such a press; its menu is refused for that press alone (Plan decision 90).
+  assert.match(partOf('function dragSource(entry, list, { allowed, refused } = {}) {', '}'), /onmousedown: \(event\) => \{\s*if \(pickOnPress\(event, entry\.code\)\) return;/);
+  assert.match(rowSource, /oncontextmenu: refuseMenuAfterPick,/);
+  assert.doesNotMatch(rowSource, /onclick: \(event\) => \{[^}]*togglePick/);
+  const press = partOf('function pickOnPress(event, code) {', '}');
+  assert.match(press, /if \(!\(event\.ctrlKey \|\| event\.metaKey\) \|\| event\.button !== 0\) return false;/);
+  assert.match(press, /event\.target\.closest\('button, input, select, textarea, a, label'\)\) return false;/);
+  assert.match(press, /event\.preventDefault\(\);\s*pickedOnPress = true;\s*togglePick\(code\);\s*return true;/);
+  assert.match(rowSource, /onclick: \(event\) => \{ event\.preventDefault\(\); event\.stopPropagation\(\); \(open \?\? \(\(\) => showDocument\(entry\)\)\)\(\); \} \}/);
+  // The box of the row picks it too, and does not reach the row.
+  assert.match(partOf('function pickCell(code, picked) {', '}'), /onclick: \(event\) => \{ event\.stopPropagation\(\); togglePick\(code\); \}/);
+  assert.equal(feature.attrs['data-picked'], 'false');
   // The tasks of a feature: how many are done out of how many, with the bar; the hours worked, the tokens, the duration as numbers.
   assert.deepEqual([tasks.children[0].attrs.title, textOf(tasks.children[0].children[1])], ['tasks:1,3', '1/3']);
   assert.equal(tasks.children[0].children[0].attrs['data-testid'], 'progress-bar');
@@ -916,9 +937,9 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   assert.equal(files.children[0].attrs['data-testid'], 'file-count');
   const source = partOf('function dragSource(entry, list, { allowed, refused } = {}) {', '}');
   assert.match(source, /if \(allowed !== undefined && !allowed\(\)\) \{\s*event\.preventDefault\(\);[\s\S]{0,120}toast\(refused, \{ failure: true \}\);/);
-  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0 } = {}) {', '}'), /dragSource\(entry, list, \{ allowed: \(\) => list\.every\(\(candidate\) => !hasChildren\(candidate\) \|\| isFolded\(candidate\)\), refused: t\('reorderFeaturesFolded'\) \}\)/);
+  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null } = {}) {', '}'), /dragSource\(entry, list, \{ allowed: \(\) => list\.every\(\(candidate\) => !hasChildren\(candidate\) \|\| isFolded\(candidate\)\), refused: t\('reorderFeaturesFolded'\) \}\)/);
   // No style is written into the page: the depth of a row is stated by an attribute.
-  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0 } = {}) {', '}'), /'data-depth': String\(depth\)/);
+  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null } = {}) {', '}'), /'data-depth': String\(depth\)/);
 });
 
 
@@ -1244,11 +1265,11 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   assert.equal(tokensOf({}), '—');
   // The head names the columns every level shares, in their order: the place, the code, the title, the status, the tasks, the hours, the tokens, the duration, and the ways — which stay in the narrowest layout, with the place, the code, the title and the status.
   const head = partOf('function treeHead(testid) {', '}');
-  assert.deepEqual([...head.matchAll(/class: 'cell (cell-[a-z]+)'/g)].map((found) => found[1]), ['cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
+  assert.deepEqual([...head.matchAll(/class: 'cell (cell-[a-z]+)'/g)].map((found) => found[1]), ['cell-select', 'cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   const narrowest = style.slice(style.lastIndexOf('@container tree'));
-  assert.match(narrowest, /--tree-columns: 26px 64px minmax\(var\(--least-title\), 1fr\) var\(--w-status\) 44px 26px;/);
-  assert.doesNotMatch(style, /\.tree-grid > \.(cell-order|cell-code|cell-title|cell-status|cell-review|cell-actions) \{\s*display: none/);
+  assert.match(narrowest, /--tree-columns: 28px 26px 64px minmax\(var\(--least-title\), 1fr\) var\(--w-status\) 44px 26px;/);
+  assert.doesNotMatch(style, /\.tree-grid > \.(cell-select|cell-order|cell-type|cell-title|cell-status|cell-review|cell-actions) \{\s*display: none/);
   // The title never has less than its least width: a column goes before the title would be narrower.
   assert.match(style, /--least-title: 200px;/);
 });
