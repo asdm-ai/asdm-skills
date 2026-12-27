@@ -4045,3 +4045,132 @@ input[type='checkbox'] {
 .tree-section-head {
   padding: 6px 20px 4px 12px;
 }
+
+/* ---- The loading panel: what shows while the page reads its texts and its workspace */
+
+/* A ring that turns: it tells that the page is at work, in any language */
+.spinner {
+  display: inline-block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--surface-2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Before the script runs: the spinner alone, in the middle of the page */
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40vh;
+}
+
+/* The panel: a card in the middle of the page with the title, the steps and the time spent */
+.loading-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: min(480px, calc(100% - 32px));
+  box-sizing: border-box;
+  margin: 12vh auto 0;
+  padding: 28px 36px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.loading-panel .spinner {
+  width: 36px;
+  height: 36px;
+}
+
+.loading-title {
+  margin: 0;
+  font-size: 18px;
+}
+
+.loading-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* The steps: a tick before the ones that are done, a hollow ring before the ones the page still waits for, a turning ring before the one that goes on alone */
+.loading-steps {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.loading-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.loading-step[data-state='done'] {
+  color: var(--text-2);
+}
+
+.loading-step[data-state='active'] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.loading-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  font-size: 13px;
+}
+
+.loading-step[data-state='waiting'] .loading-mark::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+}
+
+.loading-step[data-state='done'] .loading-mark {
+  color: var(--done);
+}
+
+.loading-step[data-state='done'] .loading-mark::before {
+  content: '✓';
+}
+
+.loading-step[data-state='active'] .loading-mark {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--surface-2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+.loading-elapsed {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

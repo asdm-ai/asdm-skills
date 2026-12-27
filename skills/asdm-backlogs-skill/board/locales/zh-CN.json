@@ -1,5 +1,9 @@
 {
   "title": "ASDM backlogs 看板",
+  "loadingElapsed": "已用时 {seconds} 秒",
+  "loadingSteps": {"settings":"读取工作区设置","tree":"读取条目树（需求、特性、任务与步骤）","backlogs":"读取计划","sessions":"读取活动会话","outside":"读取命令行里的对话","texts":"读取界面文案","draw":"绘制页面"},
+  "loadingNote": "数据来自本机的看板服务。工作区里的文档有改动时，看板会先同步一次，这可能需要几秒钟。",
+  "loadingTitle": "正在加载看板…",
   "trail": "所在位置",
   "planView": "计划",
   "links": "相关链接",

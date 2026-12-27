@@ -284,7 +284,7 @@ test('页面：the language of the page is the one the browser remembers, else t
   assert.match(source, /localStorage\.getItem\(CONFIG\.langKey\)/);
   // The page reads the list of the languages and the texts of its language before it draws the first time, and sets the language of the document.
   const start = partOf('async function start() {', '}');
-  assert.match(start, /await loadTexts\(\)\.catch\(\(\) => \{\}\);\n\s+\/\/ The page opens where its address stands/);
+  assert.match(start, /await loadTexts\(\)\.catch\(\(\) => \{\}\);\n\s+loadingStep\('texts', 'done'\);\n\s+loadingStep\('draw', 'active'\);\n\s+\/\/ The page opens where its address stands/);
   assert.match(partOf('async function loadTexts() {', '}'), /document\.documentElement\.lang = code/);
 });
 
@@ -392,7 +392,8 @@ test('页面：every text the page names is in the files of its languages, and n
   // The page as it lies before its script runs has no language of its own: a name, a mark or a blank, nothing else.
   const html = readFileSync(new URL('../board/index.html', import.meta.url), 'utf8');
   const shown = [...html.matchAll(/>([^<]*)</g)].map((match) => match[1].trim()).filter((text) => text !== '');
-  assert.deepEqual(shown, ['ASDM backlogs', 'ASDM backlogs', '…']);
+  // The placeholder before the script runs is a spinner alone: no word but the name of the board.
+  assert.deepEqual(shown, ['ASDM backlogs', 'ASDM backlogs']);
   assert.doesNotMatch(html, /\slang="|aria-label="[^"]+"|title="[^"]+"|placeholder="[^"]+"/);
 });
 

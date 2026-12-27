@@ -272,7 +272,15 @@ async function load() {
   const day = state.activity.date === null ? '' : `?date=${encodeURIComponent(state.activity.date)}`;
   // What changed in the workspace may have changed the properties of an entry: they are read again when a document is opened.
   state.properties.clear();
-  const [settings, tree, backlogs, sessions, outside] = await Promise.all([api('/settings'), api('/tree'), api('/backlogs'), api(`/sessions${day}`), api('/outside')]);
+  // Every call tells the loading panel when it is done, so that the user sees what the page waits for.
+  const read = async (step, path) => {
+    try {
+      return await api(path);
+    } finally {
+      loadingStep(step, 'done');
+    }
+  };
+  const [settings, tree, backlogs, sessions, outside] = await Promise.all([read('settings', '/settings'), read('tree', '/tree'), read('backlogs', '/backlogs'), read('sessions', `/sessions${day}`), read('outside', '/outside')]);
   state.workspaceLang = settings.lang ?? null;
   state.workspace = settings.workspace;
   state.version = settings.version ?? null;
@@ -281,6 +289,59 @@ async function load() {
   state.backlogs = backlogs.backlogs;
   state.sessions = sessions;
   state.outside = outside;
+}
+
+// ---- The loading panel: what the page does while it waits for its texts and its workspace
+
+/** The steps the page goes through before it is drawn, in the order the panel lists them; the calls of the interface are made together, and each one tells the panel when it is done. */
+const LOADING_STEPS = ['settings', 'tree', 'backlogs', 'sessions', 'outside', 'texts', 'draw'];
+
+/** The steps the panel knows to be done, by name. */
+const loadingDone = new Set();
+
+/** The clock of the panel: when it was shown, and the timer that states the time spent. */
+let loadingTimer = null;
+let loadingSince = 0;
+
+/**
+ * Shows the loading panel in place of the page: a spinner, a title, the steps
+ * the page goes through — each marked when it is done — and the time spent
+ * since the panel appeared. The panel speaks the language of the page, so the
+ * texts are read before it is shown.
+ */
+function drawLoading() {
+  loadingSince = Date.now();
+  main.replaceChildren(
+    h(
+      'section',
+      { class: 'loading-panel', 'data-testid': 'loading-panel', role: 'status', 'aria-live': 'polite' },
+      h('span', { class: 'spinner', 'aria-hidden': 'true' }),
+      h('h1', { class: 'loading-title' }, t('loadingTitle')),
+      h('p', { class: 'loading-note' }, t('loadingNote')),
+      h('ol', { class: 'loading-steps', 'data-testid': 'loading-steps' }, LOADING_STEPS.map((step) => h('li', { class: 'loading-step', 'data-testid': 'loading-step', 'data-step': step, 'data-state': loadingDone.has(step) ? 'done' : 'waiting' }, h('span', { class: 'loading-mark', 'aria-hidden': 'true' }), t(`loadingSteps.${step}`)))),
+      h('p', { class: 'loading-elapsed', 'data-testid': 'loading-elapsed' }, t('loadingElapsed', { seconds: '0' })),
+    ),
+  );
+  // The time spent is stated ten times a second: the number moving tells that the page is at work, not stuck.
+  clearInterval(loadingTimer);
+  loadingTimer = setInterval(() => {
+    const elapsed = main.querySelector('[data-testid=loading-elapsed]');
+    if (elapsed === null) return hideLoading();
+    elapsed.textContent = t('loadingElapsed', { seconds: String(Math.round((Date.now() - loadingSince) / 100) / 10) });
+  }, 100);
+}
+
+/** Marks a step of the loading panel — `done`, or `active` for the one that goes on alone, as the drawing of the page does. */
+function loadingStep(step, state) {
+  if (state === 'done') loadingDone.add(step);
+  const line = main.querySelector(`[data-testid=loading-step][data-step="${step}"]`);
+  if (line !== null) line.dataset.state = state;
+}
+
+/** Ends the loading panel: its clock stops. The page itself takes the place of the panel when it is drawn. */
+function hideLoading() {
+  clearInterval(loadingTimer);
+  loadingTimer = null;
 }
 
 /** What the page shows of the workspace at this moment, as one text: it is compared with what was drawn, and only a difference is drawn. */
@@ -361,10 +422,10 @@ let draggedCode = null;
 function requirementRow(requirement, index) {
   const { progress } = requirement;
   const work = workOf(requirement);
-  // Under the requirement stand its entries — the features and the Hotfix entries, and under them the tasks and the steps —, as the list of the requirement draws them; the requirement folds like any node.
-  const children = requirement.reserved ? [] : entryRowsOf(requirement);
-  const foldable = children.length > 0;
+  // Under the requirement stand its entries — the features and the Hotfix entries, and under them the tasks and the steps —, as the list of the requirement draws them; the requirement folds like any node. The rows are made when the requirement stands open: a folded one costs no rows, and the page opens the sooner.
+  const foldable = !requirement.reserved && shownEntries(topEntries(requirement)).length > 0;
   const folded = foldable && isFolded(requirement);
+  const children = foldable && !folded ? entryRowsOf(requirement) : [];
   // A click on the line of a requirement opens the reading view of the requirement at its Plan — the tree of the entries at the left, the document at the right; a requirement without a Plan opens its list.
   const open = () => {
     if (requirement.reserved) return;
@@ -3485,6 +3546,7 @@ function showNotice() {
 
 /** A page that shows one notice alone — the service does not answer —: the frame around the pages and the notice, in the language of the page. */
 function showNoticePage(text) {
+  hideLoading();
   document.title = t('title');
   drawFrame();
   main.replaceChildren(emptyNote(text));
@@ -3523,6 +3585,8 @@ function drawLangSwitch() {
 
 /** Draws the page from its state: the labels in the language of the page, the way to the page at the top, the notice and the view that is open. */
 function draw() {
+  // The page takes the place of the loading panel, if it stood there.
+  hideLoading();
   document.title = t('title');
   drawFrame();
   if (state.tree === null) return;
@@ -4278,6 +4342,11 @@ async function start() {
   connectEvents();
   // The activity page opens with the filters its address names, so that the sessions of the day it names are read.
   if (isActivityRoute()) state.activity = readFilters(new URLSearchParams(window.location.search));
+  // The texts come first — they are served with the page — so that the loading panel speaks the language of the page; when the working language of the workspace decides the language, the texts of that language are read again once the settings are in.
+  await loadTexts().catch(() => {});
+  // The texts are in when the panel appears: their step is done from the start.
+  loadingDone.add('texts');
+  drawLoading();
   try {
     await load();
   } catch (error) {
@@ -4285,8 +4354,9 @@ async function start() {
     showNoticePage(t('loadFailed', { message: error.message }));
     return;
   }
-  // The language of the page — see `chooseLang` — and its texts are read before the page is drawn the first time.
   await loadTexts().catch(() => {});
+  loadingStep('texts', 'done');
+  loadingStep('draw', 'active');
   // The page opens where its address stands: the plan page, or the page of a requirement.
   showRoute();
   applyPending();
