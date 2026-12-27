@@ -4137,11 +4137,11 @@ input[type='checkbox'] {
   white-space: nowrap;
 }
 
-/* The place in the section */
+/* What a cell holds stands centred under the centred words of its head in every column but the title (Plan decision 87). The place in the section: */
 .tree-grid > .cell-order {
   color: var(--text-2);
   font-size: 13px;
-  text-align: right;
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
@@ -4149,6 +4149,7 @@ input[type='checkbox'] {
 .tree-grid > .cell-code {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   overflow: visible;
 }
@@ -4188,6 +4189,7 @@ input[type='checkbox'] {
 .tree-grid > .cell-status {
   display: flex;
   align-items: center;
+  justify-content: center;
   overflow: hidden;
 }
 
@@ -4216,10 +4218,15 @@ input[type='checkbox'] {
 .tree-grid > .cell-review {
   display: flex;
   align-items: center;
+  justify-content: center;
   overflow: visible;
 }
 
-/* The tasks: how many are done out of how many, with a bar when the column has room for it */
+/* The tasks: how many are done out of how many, with a bar when the column has room for it — centred in the column like the words of its head */
+.tree-grid > .cell-tasks {
+  text-align: center;
+}
+
 .tree-grid > .cell-tasks .task-cell {
   display: inline-flex;
   align-items: center;
@@ -4238,14 +4245,14 @@ input[type='checkbox'] {
 .tree-grid > .cell-duration {
   color: var(--text-2);
   font-size: 13px;
-  text-align: right;
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
-/* The ways of the row stand at the right end, always */
+/* The ways of the row stand in their column, always */
 .tree-grid > .cell-actions {
   display: flex;
-  justify-content: flex-end;
+  justify-content: center;
   position: relative;
   overflow: visible;
 }
