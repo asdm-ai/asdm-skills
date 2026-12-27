@@ -975,39 +975,10 @@ select {
 
 /* When the pane is too narrow for every column, the progress is left out, the status is stated by its picture alone and the hours and the duration take less room, so that the title keeps its place */
 .plan-requirements-body {
-  container: requirements / inline-size;
+  /* The list is the container its columns are measured against: the style sheet takes columns away as it grows narrower (see the block of the tree lists). */
+  container: tree / inline-size;
 }
 
-@container requirements (max-width: 680px) {
-  .list-head .cell-progress,
-  .level-req > .row-main .req-progress,
-  .list-head .cell-tokens,
-  .level-req > .row-main .req-tokens {
-    display: none;
-  }
-
-  .level-req > .row-main .status {
-    min-width: 34px;
-    padding-right: 8px;
-    padding-left: 8px;
-  }
-
-  .list-head .cell-status {
-    min-width: 34px;
-    font-size: 0;
-  }
-
-  .level-req > .row-main .status-word {
-    display: none;
-  }
-
-  .list-head .cell-hours,
-  .level-req > .row-main .req-hours,
-  .list-head .cell-duration,
-  .level-req > .row-main .req-duration {
-    width: 5rem;
-  }
-}
 
 /* A requirement dragged over a row of the list shows where it would land: a line above or below the row */
 .level-req {
@@ -4124,4 +4095,229 @@ input[type='checkbox'] {
   border-radius: 3px;
   background: var(--accent);
   transition: width 0.25s ease;
+}
+
+/* ---- The tree lists (Plan decision 83): every level in the same columns, set in by depth inside the title */
+
+/* The columns, from the left: the place in the section, the code, the title — which takes the room that is left —, the status, the tasks, the hours worked, the tokens, the duration, and the ways of the row. The widths are the least that hold the longest content without wrapping; the status takes more in English, whose words are longer. */
+.tree-list {
+  --w-status: 92px;
+  --tree-columns: 26px 98px minmax(0, 1fr) var(--w-status) 116px 52px 60px 44px 26px;
+}
+
+:lang(en) .tree-list {
+  --w-status: 124px;
+}
+
+.row-main.tree-grid,
+.item-row.level-req > .row-main.tree-grid,
+.list-head.tree-grid {
+  display: grid;
+  grid-template-columns: var(--tree-columns);
+  column-gap: 10px;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 6px 12px;
+}
+
+.tree-grid > .cell {
+  display: block;
+  flex: none;
+  width: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The place in the section */
+.tree-grid > .cell-order {
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The code, with the way to fold what stands under the entry before it */
+.tree-grid > .cell-code {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: visible;
+}
+
+.tree-grid > .cell-code .fold,
+.tree-grid > .cell-code .fold-space {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.tree-grid > .cell-code .code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The title is set in by the depth of the entry — one step for every level under the top —, and takes the room that is left; the depth is stated by an attribute, for the page carries no style of its own */
+.tree-grid[data-depth='1'] > .cell-title {
+  padding-left: 16px;
+}
+
+.tree-grid[data-depth='2'] > .cell-title {
+  padding-left: 32px;
+}
+
+.tree-grid[data-depth='3'] > .cell-title {
+  padding-left: 48px;
+}
+
+.tree-grid > .cell-title .title {
+  display: inline;
+  overflow: visible;
+}
+
+/* The status: a compact mark with the picture of the status on the colour of the status, and the mark of the review beside it */
+.tree-grid > .cell-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: visible;
+}
+
+.tree-grid .status {
+  min-width: 0;
+  padding: 1px 7px;
+  border: 0;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.tree-grid .status .status-icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* The tasks: how many are done out of how many, with a bar when the column has room for it */
+.tree-grid > .cell-tasks .task-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tree-grid .task-cell .progress-bar {
+  flex: none;
+  width: 64px;
+  margin: 0;
+}
+
+/* The numbers of the hours, the tokens and the duration — the head names what each one is */
+.tree-grid > .cell-hours,
+.tree-grid > .cell-tokens,
+.tree-grid > .cell-duration {
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The ways of the row stand at the right end, always */
+.tree-grid > .cell-actions {
+  display: flex;
+  justify-content: flex-end;
+  position: relative;
+  overflow: visible;
+}
+
+/* The head names the columns over the place each one takes */
+.list-head.tree-grid {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.tree-head > .cell {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.tree-head > .cell-order,
+.tree-head > .cell-hours,
+.tree-head > .cell-tokens,
+.tree-head > .cell-duration,
+.tree-head > .cell-actions {
+  text-align: right;
+}
+
+/* No background tells rows apart: a folded row and an open row, a task and a feature, look alike */
+.tree-list .item-row > .row-main {
+  background: transparent;
+}
+
+/* The rows under an entry are set in by their depth inside the title, not by a margin of their own: the columns line up on every level */
+.tree-list .children {
+  margin-left: 0;
+  border-left: 0;
+}
+
+.tree-list .item-row.level-req > .children,
+.tree-list .item-row.level-req > .children .children {
+  margin-left: 0;
+  border-left: 0;
+}
+
+/* The lists of the tree as the room grows narrower: the bar of the tasks goes first, then the duration, the hours, the tokens and the tasks; the place, the code, the title, the status and the ways stay */
+@container tree (max-width: 880px) {
+  .tree-list {
+    --tree-columns: 26px 98px minmax(0, 1fr) var(--w-status) 58px 52px 60px 44px 26px;
+  }
+
+  .tree-grid .task-cell .progress-bar {
+    display: none;
+  }
+}
+
+@container tree (max-width: 780px) {
+  .tree-list {
+    --tree-columns: 26px 98px minmax(0, 1fr) var(--w-status) 58px 52px 60px 26px;
+  }
+
+  .tree-grid > .cell-duration {
+    display: none;
+  }
+}
+
+@container tree (max-width: 700px) {
+  .tree-list {
+    --tree-columns: 26px 98px minmax(0, 1fr) var(--w-status) 58px 60px 26px;
+  }
+
+  .tree-grid > .cell-hours {
+    display: none;
+  }
+}
+
+@container tree (max-width: 620px) {
+  .tree-list {
+    --tree-columns: 26px 98px minmax(0, 1fr) var(--w-status) 58px 26px;
+  }
+
+  .tree-grid > .cell-tokens {
+    display: none;
+  }
+}
+
+@container tree (max-width: 540px) {
+  .tree-list {
+    --tree-columns: 26px 98px minmax(0, 1fr) var(--w-status) 26px;
+  }
+
+  .tree-grid > .cell-tasks {
+    display: none;
+  }
+}
+
+/* The list of a requirement is measured against the body it stands in, as the list of a plan is measured against its own */
+.detail-body {
+  container: tree / inline-size;
 }
