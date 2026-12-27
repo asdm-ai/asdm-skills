@@ -49,6 +49,7 @@ const TEXT = {
     lfs: (path) => `${path}：Git LFS 对象还没有下载，文件是指针文本`,
     openSession: (code, since) => `${code} 有一个未关闭的工作时段，开始于 ${since}`,
     usageFailed: (file, message) => `${file}：会话记录读取失败，下次运行 sync 会重试：${message}`,
+    neverInProgress: (code) => `${code} 已完成，但从未处于进行中：它的工作期间的用量没有记到它上面（先建出任务并置为进行中，再动手——Plan 决策 77）`,
     ledgerUnreadable: (message) => `账本无法读取：${message}`,
     planWithoutMarkers: (path) => `${path}：没有进度概要的两个标记，进度概要没有生成`,
   },
@@ -79,6 +80,7 @@ const TEXT = {
     lfs: (path) => `${path}: its Git LFS object was not downloaded; the file is the pointer`,
     openSession: (code, since) => `${code} has a work session open since ${since}`,
     usageFailed: (file, message) => `${file}: the record of the conversation could not be read; the next sync reads it again: ${message}`,
+    neverInProgress: (code) => `${code} is completed but was never in progress: the usage of the work on it could not be counted for it (make the task and set it in progress before the work starts — Plan decision 77)`,
     ledgerUnreadable: (message) => `the ledger cannot be read: ${message}`,
     planWithoutMarkers: (path) => `${path}: it has no markers of the progress summary, so none was written`,
   },
@@ -226,6 +228,12 @@ export function inspect(workspace) {
     if (Date.parse(clock()) - Date.parse(session.started_at) > OPEN_SESSION_LIMIT_MS) notice('open-session', text.openSession(session.code, session.started_at));
   }
   for (const note of listRows(db, 'usage_progress')) if (note.failed !== null) notice('usage-failed', text.usageFailed(note.file ?? note.agent_session_id, note.failed));
+  // A task that is completed but was never in progress: no work session was open while it was worked on, so the usage of that work could not be counted for it (Plan decision 77). What states human hours is no span of work.
+  const worked = new Set(listRows(db, 'work_log').filter((session) => session.source !== 'estimate' && session.source !== 'confirm').map((session) => session.item_id));
+  for (const item of listRows(db, 'item')) {
+    if (item.kind !== 'task' || item.status !== 'done' || item.deleted_at !== null || worked.has(item.id)) continue;
+    notice('never-in-progress', text.neverInProgress(item.code));
+  }
   // The ledger.
   if (existsSync(paths.ledger)) {
     try {

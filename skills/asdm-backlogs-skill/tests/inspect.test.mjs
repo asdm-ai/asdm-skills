@@ -209,7 +209,8 @@ test('检查：a status changed in the index alone is no conflict — the index 
   const before = workspace.snapshot();
   const result = await call(workspace.root, ['check']);
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(result.stdout, '没有发现问题。\n');
+  // The task was completed in the index alone and was never in progress: that is pointed out, and is no problem.
+  assert.equal(result.stdout, '提示（1）\n- TASK1.1 已完成，但从未处于进行中：它的工作期间的用量没有记到它上面（先建出任务并置为进行中，再动手——Plan 决策 77）\n没有发现问题。\n');
   assert.deepEqual(workspace.snapshot(), before);
   assert.equal((await call(workspace.root, ['sync'])).code, 0);
   assert.equal(workspace.items().find((item) => item.code === 'TASK1.1').status, 'todo');

@@ -89,6 +89,21 @@ test('check：a document changed after its review passed is reported with the co
   assert.ok(listed.stdout.includes('TASK1.1：') && listed.stdout.includes('放行执行，理由「按 DECISION1 放行」'), listed.stdout);
 });
 
+test('check：a task completed but never in progress is pointed out — the usage of the work on it could not be counted for it —; a task that was in progress before it was completed is not', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await settled(t);
+  const carry = ['--force', '--reason', '按 DECISION1 放行'];
+  // TASK1.2 is completed without ever being in progress: its steps are ticked, then the task is completed.
+  for (const code of ['STEP1.2.1', 'STEP1.2.2', 'TASK1.2']) assert.equal((await call(suite.root, ['status', code, 'done', ...carry])).code, 0);
+  // TASK1.1 is set in progress first, then completed the same way.
+  assert.equal((await call(suite.root, ['status', 'TASK1.1', 'doing', ...carry])).code, 0);
+  for (const code of ['STEP1.1.1', 'STEP1.1.2', 'TASK1.1']) assert.equal((await call(suite.root, ['status', code, 'done', ...carry])).code, 0);
+  const report = await call(suite.root, ['check']);
+  assert.ok(report.stdout.includes('TASK1.2 已完成，但从未处于进行中'), report.stdout);
+  assert.equal(report.stdout.includes('TASK1.1 已完成，但从未处于进行中'), false, report.stdout);
+  // It is a notice: a workspace with notices alone has no problem.
+  assert.equal(report.code, 0, report.stdout);
+});
+
 test('check：the file the tool captured for a record of a step has to be in the directory of artifacts of its entry; the paths written in the parts of a step are not read as references to evidence — a command, an expected output and a record may name files under artifacts/ of another workspace, a temporary copy where the command creates them', { skip: NEEDS_SQLITE }, async (t) => {
   const suite = await settled(t);
   const edit = (path, change) => writeFileSync(path, change(readFileSync(path, 'utf8')));
