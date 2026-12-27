@@ -1417,6 +1417,11 @@ select {
   font-size: 13px;
 }
 
+/* The way to make a plan takes the room of the way to make a requirement — the padding of every button —, so that the two look the same */
+.tree-pane-head .btn-add {
+  padding: 6px 14px;
+}
+
 /* The three buttons that fold or show the nodes of the tree, and the way back to the list */
 .tree-pane-tools {
   display: flex;
