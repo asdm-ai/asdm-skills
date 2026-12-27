@@ -763,21 +763,28 @@ select {
   font-weight: 600;
 }
 
-/* The way to choose the statuses the list shows: a button of the toolbar, pressed while a status is left out, and the list that hangs below it, aligned with the right end of the toolbar */
+/* The way to choose the statuses the list shows: a button like the other ways of the toolbar of the list — the same letters and a picture of the same size in the colour of the accent — and the list that hangs below it, aligned with the right end of the toolbar */
 .filter-wrap {
   position: relative;
   display: inline-flex;
   flex: none;
 }
 
-.filter-button svg {
-  width: 14px;
-  height: 14px;
+.filter-button {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.filter-button[aria-pressed='true'] {
-  background: var(--highlight-soft);
+.filter-button > svg {
+  width: 16px;
+  height: 16px;
   color: var(--highlight);
+}
+
+/* The list leaves out other statuses than the ones done — the user chose so: the button is pressed, as a pressed way of the tree is */
+.filter-button[data-filter='custom'] {
+  background: var(--highlight-soft);
 }
 
 .filter-item {

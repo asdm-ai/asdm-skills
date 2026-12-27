@@ -1163,7 +1163,7 @@ function statusFilter(requirements) {
   return h(
     'div',
     { class: 'filter-wrap', 'data-testid': 'status-filter' },
-    h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'status-filter-button', 'aria-haspopup': 'true', 'aria-expanded': String(state.filterOpen), 'aria-pressed': String(state.planHidden.size > 0), title: label, onclick: (event) => { event.stopPropagation(); state.filterOpen = !state.filterOpen; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.filter), label),
+    h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'status-filter-button', 'aria-haspopup': 'true', 'aria-expanded': String(state.filterOpen), 'aria-pressed': String(state.planHidden.size > 0), 'data-filter': defaultFilter() ? 'default' : 'custom', title: label, onclick: (event) => { event.stopPropagation(); state.filterOpen = !state.filterOpen; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.filter), label),
     state.filterOpen
       ? h(
           'div',
@@ -1183,6 +1183,9 @@ function statusFilter(requirements) {
       : null,
   );
 }
+
+/** Whether the list leaves out the statuses it leaves out when the page is first opened — the ones that are done — alone; the button of the filter looks pressed when it does not. */
+const defaultFilter = () => state.planHidden.size === 1 && state.planHidden.has('done');
 
 /** Shows the requirements of a status in the lists of the plans, or leaves them out, and keeps the choice on this browser. */
 function toggleStatusFilter(status, shown) {
