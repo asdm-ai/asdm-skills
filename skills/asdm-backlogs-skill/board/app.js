@@ -291,57 +291,61 @@ async function load() {
   state.outside = outside;
 }
 
-// ---- The loading panel: what the page does while it waits for its texts and its workspace
+// ---- The loading panel: what the page does while it waits for its workspace
 
-/** The steps the page goes through before it is drawn, in the order the panel lists them; the calls of the interface are made together, and each one tells the panel when it is done. */
-const LOADING_STEPS = ['settings', 'tree', 'backlogs', 'sessions', 'outside', 'texts', 'draw'];
+/**
+ * The steps the page goes through before it is drawn, in the order the panel
+ * names them, and how much of the bar each one takes: reading the tree of the
+ * entries is what the page waits for — it is the one call that takes time —;
+ * the other calls of the interface and the drawing take little. The calls of
+ * the interface are made together, and each one tells the panel when it is done.
+ */
+const LOADING_STEPS = [['settings', 5], ['tree', 60], ['backlogs', 5], ['sessions', 5], ['outside', 5], ['texts', 5], ['draw', 15]];
 
 /** The steps the panel knows to be done, by name. */
 const loadingDone = new Set();
 
-/** The clock of the panel: when it was shown, and the timer that states the time spent. */
-let loadingTimer = null;
-let loadingSince = 0;
-
 /**
- * Shows the loading panel in place of the page: a spinner, a title, the steps
- * the page goes through — each marked when it is done — and the time spent
- * since the panel appeared. The panel speaks the language of the page, so the
- * texts are read before it is shown.
+ * Shows the loading panel in place of the page: its title, a spinner, a line
+ * that names the step that goes on, and a bar that fills as the steps are
+ * done. The panel speaks the language of the page, so the texts are read
+ * before it is shown.
  */
 function drawLoading() {
-  loadingSince = Date.now();
   main.replaceChildren(
     h(
       'section',
       { class: 'loading-panel', 'data-testid': 'loading-panel', role: 'status', 'aria-live': 'polite' },
       h('span', { class: 'spinner', 'aria-hidden': 'true' }),
       h('h1', { class: 'loading-title' }, t('loadingTitle')),
-      h('p', { class: 'loading-note' }, t('loadingNote')),
-      h('ol', { class: 'loading-steps', 'data-testid': 'loading-steps' }, LOADING_STEPS.map((step) => h('li', { class: 'loading-step', 'data-testid': 'loading-step', 'data-step': step, 'data-state': loadingDone.has(step) ? 'done' : 'waiting' }, h('span', { class: 'loading-mark', 'aria-hidden': 'true' }), t(`loadingSteps.${step}`)))),
-      h('p', { class: 'loading-elapsed', 'data-testid': 'loading-elapsed' }, t('loadingElapsed', { seconds: '0' })),
+      h('p', { class: 'loading-what', 'data-testid': 'loading-what' }),
+      h('div', { class: 'loading-bar', 'data-testid': 'loading-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('div', { class: 'loading-bar-fill' })),
     ),
   );
-  // The time spent is stated ten times a second: the number moving tells that the page is at work, not stuck.
-  clearInterval(loadingTimer);
-  loadingTimer = setInterval(() => {
-    const elapsed = main.querySelector('[data-testid=loading-elapsed]');
-    if (elapsed === null) return hideLoading();
-    elapsed.textContent = t('loadingElapsed', { seconds: String(Math.round((Date.now() - loadingSince) / 100) / 10) });
-  }, 100);
+  refreshLoading();
 }
 
-/** Marks a step of the loading panel — `done`, or `active` for the one that goes on alone, as the drawing of the page does. */
-function loadingStep(step, state) {
+/**
+ * Notes that a step is done — or, with `active`, that the drawing began —
+ * and puts the panel in step: the line names the step that goes on, and the
+ * bar fills as far as the steps done take.
+ */
+function loadingStep(step, state = 'done') {
   if (state === 'done') loadingDone.add(step);
-  const line = main.querySelector(`[data-testid=loading-step][data-step="${step}"]`);
-  if (line !== null) line.dataset.state = state;
+  refreshLoading(state === 'active' ? step : null);
 }
 
-/** Ends the loading panel: its clock stops. The page itself takes the place of the panel when it is drawn. */
-function hideLoading() {
-  clearInterval(loadingTimer);
-  loadingTimer = null;
+/** Puts the loading panel in step, if it stands in the page: the line names `current` — or the first step not done — and the bar fills as far as the steps done take. */
+function refreshLoading(current = null) {
+  const what = main.querySelector('[data-testid=loading-what]');
+  if (what === null) return;
+  const going = current ?? LOADING_STEPS.find(([name]) => !loadingDone.has(name))?.[0] ?? null;
+  what.textContent = going === null ? '' : t('loadingDoing', { step: t(`loadingSteps.${going}`) });
+  const total = LOADING_STEPS.reduce((sum, [, weight]) => sum + weight, 0);
+  const done = LOADING_STEPS.reduce((sum, [name, weight]) => sum + (loadingDone.has(name) ? weight : 0), 0);
+  const bar = main.querySelector('[data-testid=loading-bar]');
+  bar.setAttribute('aria-valuenow', String(Math.round((done / total) * 100)));
+  bar.firstElementChild.style.width = `${(done / total) * 100}%`;
 }
 
 /** What the page shows of the workspace at this moment, as one text: it is compared with what was drawn, and only a difference is drawn. */
@@ -3546,7 +3550,6 @@ function showNotice() {
 
 /** A page that shows one notice alone — the service does not answer —: the frame around the pages and the notice, in the language of the page. */
 function showNoticePage(text) {
-  hideLoading();
   document.title = t('title');
   drawFrame();
   main.replaceChildren(emptyNote(text));
@@ -3585,8 +3588,6 @@ function drawLangSwitch() {
 
 /** Draws the page from its state: the labels in the language of the page, the way to the page at the top, the notice and the view that is open. */
 function draw() {
-  // The page takes the place of the loading panel, if it stood there.
-  hideLoading();
   document.title = t('title');
   drawFrame();
   if (state.tree === null) return;

@@ -1,8 +1,7 @@
 {
   "title": "ASDM backlogs board",
-  "loadingElapsed": "{seconds} seconds so far",
   "loadingSteps": {"settings":"Reading the settings of the workspace","tree":"Reading the tree of the entries (requirements, features, tasks and steps)","backlogs":"Reading the plans","sessions":"Reading the activity sessions","outside":"Reading the conversations of the command line","texts":"Reading the texts of the page","draw":"Drawing the page"},
-  "loadingNote": "The data comes from the board service of this machine. When the documents of the workspace changed, the board syncs once first, which can take a few seconds.",
+  "loadingDoing": "{step}…",
   "loadingTitle": "Loading the board…",
   "trail": "Where you are",
   "planView": "Plans",
