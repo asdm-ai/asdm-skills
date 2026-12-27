@@ -220,6 +220,23 @@ test('用量：a turn of a conversation nobody started from the page is attribut
   assert.deepEqual(attributeTurn(db, { ...later, startedAt: at(1797800110000), endedAt: at(1797800120000) }), { reqCode: 'REQ002', code: 'TASK2.1' });
 });
 
+test('用量：an entry that lies under another one whose work session is open too takes the usage — the feature while its tasks are being planned, the task once it exists and is in progress (Plan decision 77)', { skip: NEEDS_SQLITE }, () => {
+  const { db, requirement, feature, task, other, work } = workingStore();
+  const turn = { agentSessionId: 'conversation-1', startedAt: at(1797800001071), endedAt: at(1797800005000) };
+  // The feature alone is in progress — its tasks are being planned: the usage is the feature's.
+  work(feature, at(1797799000000), at(1797800100000));
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: 'FT01' });
+  // The feature and one of its tasks are in progress: the task takes the usage.
+  work(task, at(1797799500000), at(1797800200000));
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: 'TASK1.1' });
+  // The requirement above them is in progress as well: the task still does.
+  work(requirement, at(1797799500000), at(1797800200000));
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: 'TASK1.1' });
+  // A second task of the feature is in progress too: which of the two did the work cannot be told — the requirement alone.
+  work(other, at(1797799600000), at(1797800200000));
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: null });
+});
+
 test('用量：sync collects the turns of the record files of the workspace from where the last run stopped, attributes them by time, and counts no turn twice', { skip: NEEDS_SQLITE }, async (t) => {
   const made = await makeSuite(t);
   const workspace = openWorkspace({ cwd: made.root });

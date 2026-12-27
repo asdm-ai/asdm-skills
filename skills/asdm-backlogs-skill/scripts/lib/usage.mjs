@@ -315,28 +315,43 @@ const NEWLINE = 0x0a;
  * candidate; the usage of an entry counts until it is completed or
  * cancelled, so a work session that stayed open past that time is not one.
  * A work session that names the conversation comes first — it is the one the
- * agent opened while it worked in this conversation. One entry among the
- * candidates, or among those naming the conversation, is the entry the turn
- * is attributed to; several entries of one requirement are attributed to the
- * requirement alone, and so is a turn during which nobody worked; entries of
- * several requirements, or no work session at all, leave the turn to the
- * workspace alone.
+ * agent opened while it worked in this conversation. Among the candidates
+ * that remain, an entry that lies under another one — a task under its
+ * feature, a step under its task — takes the usage: the planning of a feature
+ * is counted for the feature until its tasks exist, and once a task exists
+ * the work done while it is in progress is counted for the task (Plan
+ * decision 77). One entry left, the turn is attributed to it; several
+ * entries of one requirement that do not lie under one another are
+ * attributed to the requirement alone, and so is a turn during which nobody
+ * worked; entries of several requirements, or no work session at all, leave
+ * the turn to the workspace alone.
  */
 export function attributeTurn(db, { agentSessionId, startedAt, endedAt }) {
   const start = Date.parse(startedAt);
   const end = Date.parse(endedAt);
   const open = db
-    .prepare('SELECT work_log.*, item.status, item.done_at FROM work_log JOIN item ON item.req_code = work_log.req_code AND item.code = work_log.code')
+    .prepare('SELECT work_log.*, item.status, item.done_at, item.parent_id FROM work_log JOIN item ON item.req_code = work_log.req_code AND item.code = work_log.code')
     .all()
     // What states human hours is no span of work.
     .filter((work) => work.source !== 'estimate' && work.source !== 'confirm')
     .filter((work) => Date.parse(work.started_at) <= end && (work.ended_at === null || Date.parse(work.ended_at) >= start))
     .filter((work) => !(['done', 'cancelled'].includes(work.status) && work.done_at !== null && Date.parse(work.done_at) <= start));
   if (open.length === 0) return { reqCode: null, code: null };
+  // Whether the entry of `work` lies under the entry of `other`: a parent of it, up from its own.
+  const under = (work, other) => {
+    for (let at = work.parent_id; at !== null && at !== undefined; ) {
+      if (at === other.item_id) return true;
+      at = db.prepare('SELECT parent_id FROM item WHERE id = ?').get(at)?.parent_id ?? null;
+    }
+    return false;
+  };
   const choose = (sessions) => {
     const keys = new Set(sessions.map((work) => `${work.req_code}|${work.code}`));
     if (keys.size === 1) return { reqCode: sessions[0].req_code, code: sessions[0].code };
-    // Several entries of one requirement are attributed to the requirement alone.
+    // The entries under which no other entry of the sessions lies take the usage — the task and not the feature above it: once a task exists and is in progress, its work is not counted for the feature.
+    const deepest = sessions.filter((work) => !sessions.some((other) => other !== work && under(other, work)));
+    if (deepest.length === 1 && deepest.length < sessions.length) return { reqCode: deepest[0].req_code, code: deepest[0].code };
+    // Several entries of one requirement that do not lie under one another are attributed to the requirement alone.
     const roots = new Set(sessions.map((work) => work.req_code));
     return { reqCode: roots.size === 1 ? [...roots][0] : null, code: null };
   };
