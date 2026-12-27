@@ -365,9 +365,11 @@ function requirementRow(requirement, index) {
   const children = requirement.reserved ? [] : entryRowsOf(requirement);
   const foldable = children.length > 0;
   const folded = foldable && isFolded(requirement);
+  // A click on the line of a requirement opens the reading view of the requirement at its Plan — the tree of the entries at the left, the document at the right; a requirement without a Plan opens its list.
   const open = () => {
     if (requirement.reserved) return;
-    navigate(routeOf(requirement.code));
+    if (requirement.plan) openPlanOf(requirement);
+    else navigate(routeOf(requirement.code));
   };
   return h(
     'li',
@@ -1196,6 +1198,21 @@ function entryRowsOf(requirement) {
       }),
     ];
   });
+}
+
+/**
+ * Opens the reading view of the requirement `requirement` at its Plan — the
+ * tree of the entries at the left and the document at the right —, wherever
+ * the click came from.
+ */
+function openPlanOf(requirement) {
+  // A requirement without a Plan — the tool opens its directory with the application of the system instead.
+  if (!requirement.plan) {
+    openDocument(undefined);
+    return;
+  }
+  navigate(routeOf(requirement.code));
+  showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' });
 }
 
 /**
@@ -2392,7 +2409,7 @@ function requirementToolbar(requirement) {
     // The filters stand in the list alone: the tree at the left of a document shows every entry.
     state.doc === null ? statusFilter(entries, { hidden: state.treeHidden, open: state.treeFilterOpen, openKey: 'treeFilterOpen', testid: 'tree-status-filter' }) : null,
     state.doc === null ? reviewFilter(entries) : null,
-    h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, svgIcon(ICONS.file), t('openDoc')),
+    h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'open-plan', onclick: () => openPlanOf(requirement) }, svgIcon(ICONS.file), t('openDoc')),
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'copy-plan-path', onclick: () => copyPath(requirement.path) }, svgIcon(ICONS.copy), t('copyPath')),
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'file-browser', 'aria-pressed': String(state.browser), onclick: (event) => (isEcho(event) ? undefined : toggleBrowser(requirement)) }, svgIcon(ICONS.folder), t('browseFiles')),
   );
