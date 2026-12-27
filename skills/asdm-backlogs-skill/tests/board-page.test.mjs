@@ -1106,7 +1106,7 @@ test('页面：the Hotfix entries of a requirement are one node that folds like 
   assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.group:not\(\.is-folded\) \.group-title \.fold::before/);
 });
 
-test('页面：the work on a requirement and on the workspace is stated as the hours the agents worked and the days since the first task was started; the list of the plan shows the progress by steps in a bar, with the hours and the duration beside it', () => {
+test('页面：the work on a requirement and on the workspace is stated as the hours the agents worked and the days since the first task was started; the list of the plan shows the progress by tasks, with the tokens of the requirement in a bar, with the hours and the duration beside it', () => {
   const context = {
     state: { backlogs: [], tree: { requirements: [] } },
     // The units of the tokens are the ones the page reads from the texts of a language.
@@ -1173,14 +1173,21 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   assert.deepEqual([stats[5][0], stats[5][1], stats[5][2], stats[5][3]['data-testid']], ['coins', 'statTokens:', '1k', 'usage-summary']);
   assert.equal(stats[6][1], 'statDuration:');
   assert.equal(context.daysText('2026-12-10T08:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '10.2');
-  // In the list of the plan the progress is a bar by steps — the part that is done out of the whole —, then the hours and the duration; the menu of the plans is gone from the row.
+  // In the list of the plan the progress is a bar by tasks — the part that is done out of the whole —, then the hours, the tokens and the duration; the menu of the plans is gone from the row.
   const row = partOf('function requirementRow(requirement, index, list) {', '}');
-  assert.match(row, /progress\.steps > 0 \? h\('progress', \{ class: 'progress-bar', 'data-testid': 'progress-bar', max: String\(progress\.steps\), value: String\(progress\.stepsDone\)/);
+  assert.match(row, /progress\.tasks > 0 \? h\('progress', \{ class: 'progress-bar', 'data-testid': 'progress-bar', max: String\(progress\.tasks\), value: String\(progress\.tasksDone\)/);
+  assert.match(row, /h\('span', \{ class: 'progress-text' \}, t\('tasks', \{ done: progress\.tasksDone, total: progress\.tasks \}\)\)/);
   assert.match(row, /'data-testid': 'req-hours'.*t\('unitHours', \{ hours: hoursText\(work\.hours\) \}\)/);
+  assert.match(row, /'data-testid': 'req-tokens'.*tokensOf\(requirement\)/);
   assert.match(row, /'data-testid': 'req-duration'.*work\.firstStartedAt === null \? '—' : t\('unitDays'/);
   assert.doesNotMatch(row, /moveMenu|class: 'move'/);
+  // The tokens of a row are the usage of its requirement — input and output together —, a dash without any usage.
+  const tokensOf = vm.runInNewContext(`(${partOf('function tokensOf(requirement) {', '}')})`, { tokensText: (count) => `${count} tokens` });
+  assert.equal(tokensOf({ usage: { turns: 0, inputTokens: 0, outputTokens: 0 } }), '—');
+  assert.equal(tokensOf({ usage: { turns: 2, inputTokens: 1000, outputTokens: 234 } }), '1234 tokens');
+  assert.equal(tokensOf({}), '—');
   const head = partOf('function requirementsHead() {', '}');
-  assert.match(head, /class: 'cell-hours' \}, t\('columnHours'\)\),\s*h\('span', \{ class: 'cell-duration' \}, t\('columnDuration'\)\)/);
+  assert.match(head, /class: 'cell-hours' \}, t\('columnHours'\)\),\s*h\('span', \{ class: 'cell-tokens' \}, t\('statTokens'\)\),\s*h\('span', \{ class: 'cell-duration' \}, t\('columnDuration'\)\)/);
   assert.doesNotMatch(head, /cell-actions/);
   assert.doesNotMatch(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /cell-actions/);
 });
@@ -1359,12 +1366,15 @@ test('页面：the three tools of the head of a document — to open it with the
 
 test('页面：the list of what can be started closes on a click anywhere else and on Escape, and hangs below its button without a style written into the page', () => {
   assert.match(source, /main\.addEventListener\('click'[\s\S]{0,200}state\.nextOpen && !event\.target\.closest\?\.\('\.next-wrap'\)[\s\S]{0,200}state\.nextOpen = false;/);
-  assert.match(source, /document\.addEventListener\('keydown'[\s\S]{0,120}event\.key === 'Escape' && state\.nextOpen[\s\S]{0,200}state\.nextOpen = false;/);
+  assert.match(source, /document\.addEventListener\('keydown'[\s\S]{0,120}event\.key === 'Escape' && \(state\.nextOpen \|\| state\.filterOpen\)[\s\S]{0,200}state\.nextOpen = false;[\s\S]{0,60}state\.filterOpen = false;/);
+  // The list of the statuses to show closes the same way: on a click anywhere but on it, and on Escape.
+  assert.match(source, /main\.addEventListener\('click'[\s\S]{0,400}state\.filterOpen && !event\.target\.closest\?\.\('\.filter-wrap'\)[\s\S]{0,200}state\.filterOpen = false;/);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   for (const [selector, property] of [
     ['.next-wrap', 'position: relative'],
     ['.next-menu', 'position: absolute'],
     ['.next-menu', 'top: calc(100% + 6px)'],
+    ['.filter-wrap', 'position: relative'],
   ]) {
     const rule = new RegExp(`${selector.replaceAll('.', '\\.')} \\{[^}]*${property.replaceAll(/[()+*]/g, '\\$&')};`).exec(style);
     assert.ok(rule, `${selector} does not state ${property}`);

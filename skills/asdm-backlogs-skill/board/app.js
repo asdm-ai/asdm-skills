@@ -11,6 +11,10 @@ const CONFIG = {
   autoScrollKey: 'asdm-backlogs.board.autoScroll',
   // The widths the user gave the panes at the left — the tree of the reading view and the list of the plans — by dragging their dividers.
   paneWidthKeys: { tree: 'asdm-backlogs.board.treeWidth', plan: 'asdm-backlogs.board.planWidth' },
+  // The plan the page opened last on this browser, whether the list of the plans is folded away, and the statuses of the requirements the list of a plan leaves out.
+  planKey: 'asdm-backlogs.board.plan',
+  planFoldKey: 'asdm-backlogs.board.planPaneFolded',
+  planFilterKey: 'asdm-backlogs.board.planFilter',
   // The language the user chose for the board on this browser, and where the texts of the page lie: a file per language and the list of the languages, served with the page.
   langKey: 'asdm-backlogs.board.lang',
   locales: '/locales',
@@ -35,8 +39,14 @@ const state = {
   workspace: null,
   // The version of the skill the service runs, for the foot of the page.
   version: null,
-  // The plan selected in the list of the plans, by its identifier; `null` for the requirements that are not scheduled, which is the plan the page opens with.
+  // The plan selected in the list of the plans, by its identifier; `null` for the requirements that are not scheduled. The page opens with the plan its address names, else the one it opened last on this browser — see `showRoute`.
   plan: null,
+  // Whether the list of the plans is folded away to the left, as the user left it on this browser.
+  planPaneFolded: readStoredFlag(CONFIG.planFoldKey, false),
+  // The statuses of the requirements the list of a plan leaves out, as the user chose on this browser; the ones that are done are left out until the user asks for them.
+  planHidden: readStoredStatuses(),
+  // Whether the list of the statuses to show hangs open below its button of the toolbar.
+  filterOpen: false,
   // The form of a plan that is open in the list of the plans: `null` when none is; otherwise the plan it changes, or `null` in `id` for a plan that is made.
   planForm: null,
   // The plan whose removal waits for a second look.
@@ -419,18 +429,26 @@ function requirementRow(requirement, index, list) {
       h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word)),
       h('span', { class: 'code' }, requirement.code),
       h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? (requirement.reserved ? t('reserved', { slug: requirement.slug }) : t('noTitle'))),
-      // The progress by steps: a bar that fills as the steps are done, and the count beside it.
+      // The progress by tasks: a bar that fills as the tasks are done, and the count beside it. The steps are counted on the page of the requirement.
       h(
         'span',
         { class: 'req-progress', 'data-testid': 'req-progress' },
-        // A requirement without steps has no bar: there is nothing to fill.
-        progress.steps > 0 ? h('progress', { class: 'progress-bar', 'data-testid': 'progress-bar', max: String(progress.steps), value: String(progress.stepsDone), 'aria-label': t('steps', { done: progress.stepsDone, total: progress.steps }) }) : null,
-        h('span', { class: 'progress-text' }, t('steps', { done: progress.stepsDone, total: progress.steps })),
+        // A requirement without tasks has no bar: there is nothing to fill.
+        progress.tasks > 0 ? h('progress', { class: 'progress-bar', 'data-testid': 'progress-bar', max: String(progress.tasks), value: String(progress.tasksDone), 'aria-label': t('tasks', { done: progress.tasksDone, total: progress.tasks }) }) : null,
+        h('span', { class: 'progress-text' }, t('tasks', { done: progress.tasksDone, total: progress.tasks })),
       ),
       h('span', { class: 'req-hours', 'data-testid': 'req-hours', title: t('statHours') }, t('unitHours', { hours: hoursText(work.hours) })),
+      // The tokens of the requirement: its own usage and that of the entries under it, input and output together; a dash when none was counted.
+      h('span', { class: 'req-tokens', 'data-testid': 'req-tokens', title: t('statTokensTitle') }, tokensOf(requirement)),
       h('span', { class: 'req-duration', 'data-testid': 'req-duration', title: t('statDuration') }, work.firstStartedAt === null ? '—' : t('unitDays', { days: daysText(work.firstStartedAt) })),
     ),
   );
+}
+
+/** The tokens a requirement used — input and output together, in the units of the language — or a dash when no usage was counted for it. */
+function tokensOf(requirement) {
+  const usage = requirement.usage ?? { turns: 0, inputTokens: 0, outputTokens: 0 };
+  return usage.turns > 0 ? tokensText(usage.inputTokens + usage.outputTokens) : '—';
 }
 
 /**
@@ -484,11 +502,77 @@ function requirementsHead() {
     h('span', { class: 'cell-title' }, t('columnRequirement')),
     h('span', { class: 'cell-progress' }, t('columnProgress')),
     h('span', { class: 'cell-hours' }, t('columnHours')),
+    h('span', { class: 'cell-tokens' }, t('statTokens')),
     h('span', { class: 'cell-duration' }, t('columnDuration')),
   );
 }
 
 // ---- The plan page: the workspace, the plans at the left and the requirements of the selected plan at the right
+
+/** A flag the page kept on this browser, or `fallback` when it kept none or what it kept cannot be read. */
+function readStoredFlag(key, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return value === null ? fallback : value === 'true';
+  } catch {
+    return fallback;
+  }
+}
+
+/** Keeps a flag on this browser; a browser that keeps nothing for the page keeps it until it is reloaded. */
+function storeFlag(key, value) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch {
+    // A browser that keeps nothing for the page keeps the choice until it is reloaded.
+  }
+}
+
+/** The statuses the list of a plan leaves out, as the browser kept them; the ones that are done are left out until the user asks for them. */
+function readStoredStatuses() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(CONFIG.planFilterKey) ?? 'null');
+    return new Set(Array.isArray(kept) ? kept.filter((status) => typeof status === 'string') : ['done']);
+  } catch {
+    return new Set(['done']);
+  }
+}
+
+/** Keeps the statuses the list of a plan leaves out on this browser. */
+function storeStatuses(hidden) {
+  try {
+    localStorage.setItem(CONFIG.planFilterKey, JSON.stringify([...hidden]));
+  } catch {
+    // A browser that keeps nothing for the page keeps the choice until it is reloaded.
+  }
+}
+
+/** The plan the page opened last on this browser, when the workspace still holds it; `null` otherwise. */
+function rememberedPlan() {
+  try {
+    const id = localStorage.getItem(CONFIG.planKey);
+    return id === null ? null : (state.backlogs.find((plan) => String(plan.id) === id)?.id ?? null);
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the plan the page opened last on this browser, so that the page opens there when its address names no plan. */
+function rememberPlan(id) {
+  try {
+    if (id === null) localStorage.removeItem(CONFIG.planKey);
+    else localStorage.setItem(CONFIG.planKey, String(id));
+  } catch {
+    // A browser that keeps nothing for the page keeps the plan until it is reloaded.
+  }
+}
+
+/** The plan the address of the page names — `?plan=<identifier>` — when the workspace holds it; `undefined` when the address names none. */
+function planParam() {
+  const value = new URLSearchParams(window.location.search).get('plan');
+  if (value === null) return undefined;
+  return state.backlogs.find((plan) => String(plan.id) === value)?.id ?? null;
+}
 
 /** The requirements that are in the plan `id` now, or — with `null` — the ones that are not scheduled. */
 const inPlan = (id) => state.tree.requirements.filter((requirement) => (requirement.backlog?.id ?? null) === id);
@@ -556,6 +640,60 @@ function dropTarget(attributes, id) {
   };
 }
 
+// The type a drag of a plan carries its identifier under — not `text/plain`, which carries the code of a requirement —, so that no card takes a plan for a requirement.
+const PLAN_TYPE = 'application/x-asdm-plan';
+
+/** What the card of a plan does while the plan is dragged: the drag carries the plan's identifier, and the card is drawn as the one being dragged. */
+function dragPlanSource(plan) {
+  return {
+    onmousedown: (event) => {
+      event.currentTarget.draggable = true;
+    },
+    ondragstart: (event) => {
+      event.dataTransfer.setData(PLAN_TYPE, String(plan.id));
+      event.dataTransfer.effectAllowed = 'move';
+      event.currentTarget.classList.add('is-dragging');
+    },
+    ondragend: (event) => {
+      event.currentTarget.classList.remove('is-dragging');
+      event.currentTarget.draggable = false;
+      // A change that was told while the card was dragged waits for the drag to be over.
+      applyPending();
+    },
+  };
+}
+
+/** What a group of plans does while a plan is dragged over it: it says so, and takes the drop — the plan then has the status of the group. A drag that carries no plan is left to the cards, which take requirements. */
+function planDropTarget(status) {
+  return {
+    ondragover: (event) => {
+      if (!event.dataTransfer.types.includes(PLAN_TYPE)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      event.currentTarget.classList.add('is-plan-over');
+    },
+    ondragleave: (event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.classList.remove('is-plan-over');
+    },
+    ondrop: (event) => {
+      if (!event.dataTransfer.types.includes(PLAN_TYPE)) return;
+      event.preventDefault();
+      event.currentTarget.classList.remove('is-plan-over');
+      movePlanTo(event.dataTransfer.getData(PLAN_TYPE), status);
+    },
+  };
+}
+
+/** Changes the status of the plan `id` to `status` — the status of the group it was dropped on; the group it went to is opened, so that the plan is seen where it went. A plan dropped on its own group changes nothing. */
+function movePlanTo(id, status) {
+  const plan = state.backlogs.find((candidate) => String(candidate.id) === id);
+  if (!plan || plan.status === status) return;
+  perform(() => api('/backlog', { method: 'POST', body: { id: plan.id, status } }), () => t('planMoved', { name: plan.name, status: t('planStatuses')[status] }), {
+    focus: `[data-plan="${plan.id}"]`,
+    done: () => state.planFold.delete(status),
+  });
+}
+
 // ---- Dialogs: the forms of the plan page open in a modal window
 
 // The shapes of the icons of the page, drawn with lines that follow the colour of the button.
@@ -592,6 +730,8 @@ const ICONS = {
   clock: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M8 4.5V8l2.5 1.5' }],
   workspace: [{ d: 'M2 2.5h12v11H2z' }, { d: 'M2 6.5h12' }, { d: 'M6.5 6.5v7' }],
   inbox: [{ d: 'M2 9.5l2-7h8l2 7v4H2z' }, { d: 'M2 9.5h4l1 2h2l1-2h4' }],
+  // A funnel: the way to choose what a list shows.
+  filter: [{ d: 'M2 3h12l-4.5 5.5V13l-3 1.5V8.5z' }],
   // The activity center: a pulse, as a monitor of activity shows it.
   activity: [{ d: 'M1.5 8.5h3l2-5 3 9.5 2-4.5h3' }],
   // A stack of coins: the tokens a turn of a conversation used.
@@ -843,6 +983,8 @@ function planCard({ id = null, name, status, description, requirements }) {
         tabindex: '0',
         'aria-label': name,
         'aria-current': current ? 'true' : undefined,
+        // A plan is dragged to a group of another status, which changes its status; the card of the requirements that are not scheduled is not dragged.
+        ...(plan ? dragPlanSource(plan) : {}),
         onclick: (event) => {
           if (event.target.closest('button')) return;
           selectPlan(id);
@@ -858,7 +1000,7 @@ function planCard({ id = null, name, status, description, requirements }) {
     h(
       'div',
       { class: 'plan-card-head' },
-      h('span', { class: 'plan-name' }, plan ? null : svgIcon(ICONS.inbox), name),
+      h('span', { class: 'plan-name', title: plan ? t('planDragHint') : undefined }, plan ? null : svgIcon(ICONS.inbox), name),
       status ? h('span', { class: `plan-status ${status}` }, statusIcon({ planning: 'todo', active: 'doing', closed: 'done' }[status], t('planStatuses')[status]), t('planStatuses')[status]) : null,
     ),
     description ? h('p', { class: 'plan-note', title: description }, description) : null,
@@ -879,7 +1021,7 @@ function planCard({ id = null, name, status, description, requirements }) {
   );
 }
 
-/** A group of the list of plans: the requirements that are not scheduled — one card at the top, which states its count —, or the plans of one status under a head with the statistics of the group. A group of plans is folded by a click on its head. */
+/** A group of the list of plans: the requirements that are not scheduled — one card at the top, which states its count —, or the plans of one status under a head with the statistics of the group. A group of plans is folded by a click on its head, and takes a plan dropped on it — from another group —, which then has the status of the group. */
 function planGroup(group) {
   const plans = group === 'unscheduled' ? [] : state.backlogs.filter((plan) => plan.status === group);
   const { requirements } = groupStats(group);
@@ -888,7 +1030,7 @@ function planGroup(group) {
   const head = { class: 'plan-group-head', 'data-testid': 'plan-group-head' };
   return h(
     'section',
-    { class: 'plan-group', 'data-testid': 'plan-group', 'data-group': group },
+    { class: 'plan-group', 'data-testid': 'plan-group', 'data-group': group, ...(group === 'unscheduled' ? {} : planDropTarget(group)) },
     // The requirements that are not scheduled are one card at the top; a group of plans has a head above its cards.
     group === 'unscheduled'
       ? null
@@ -927,19 +1069,39 @@ function toggleGroup(group) {
   render();
 }
 
-/** The list of the plans at the left: a toolbar to add a plan, then the groups of plans from the top down; every card takes a requirement that is dropped on it. It stays in the page while the requirements at the right scroll. */
+/** The list of the plans at the left: a toolbar to add a plan, then the groups of plans from the top down; every card takes a requirement that is dropped on it. It stays in the page while the requirements at the right scroll. Its button folds it away to the left, and the button that then remains brings it back; the choice is kept on this browser. */
 function planPane() {
+  const folded = state.planPaneFolded;
+  const label = t(folded ? 'planPaneShow' : 'planPaneFold');
+  const toggle = h('button', { type: 'button', class: 'icon-button', 'data-testid': folded ? 'plan-pane-show' : 'plan-pane-fold', title: label, 'aria-label': label, 'aria-expanded': folded ? 'false' : 'true', onclick: togglePlanPane }, svgIcon(ICONS[folded ? 'chevrons-right' : 'chevrons-left']));
+  if (folded) return h('aside', { class: 'tree-pane plan-pane is-folded', 'data-testid': 'plan-pane' }, h('header', { class: 'tree-pane-head' }, toggle));
   return h(
     'aside',
     { class: 'tree-pane plan-pane', 'data-testid': 'plan-pane' },
-    h('header', { class: 'tree-pane-head' }, withIcon('plan', t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-plan', onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id: null }; state.confirmRemove = null; }) }, svgIcon(ICONS.plus), t('newPlan')))),
+    h('header', { class: 'tree-pane-head' }, withIcon('plan', t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-plan', onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id: null }; state.confirmRemove = null; }) }, svgIcon(ICONS.plus), t('newPlan')), toggle)),
     h('nav', { class: 'tree-view plan-list', 'aria-label': t('plans') }, PLAN_GROUPS.map(planGroup)),
   );
 }
 
-/** The requirements of the plan that is selected at the right, as a list of rows like the list of a requirement: a row is dragged onto a plan at the left, onto another row of the list to change the order, moved with its menu, or opened; the head of the list names the columns. The head of the pane states how many there are and holds the way to make a requirement. */
+/** Folds the list of the plans away to the left, or shows it again; the choice is kept on this browser. */
+function togglePlanPane() {
+  state.planPaneFolded = !state.planPaneFolded;
+  storeFlag(CONFIG.planFoldKey, state.planPaneFolded);
+  render();
+}
+
+/** The order of the sections of the list of a plan by the status of the requirements: the ones in progress, the ones not started, the ones done; a status that is not named here follows them. */
+const SECTION_ORDER = ['doing', 'todo', 'done'];
+
+/** Every status a requirement can have, in the order the list of the statuses names them. */
+const REQUIREMENT_STATUSES = ['todo', 'doing', 'done', 'blocked', 'cancelled'];
+
+/**
+ * The requirements of the plan that is selected at the right, as a list of rows like the list of a requirement — in sections by status: the ones in progress, the ones not started, the ones done —, of the statuses the user did not leave out. A row is dragged onto a plan at the left, onto another row of the list to change the order, or opened; the head of the list names the columns. The head of the pane states how many of the requirements are done out of how many, holds the way to choose the statuses the list shows, and the way to make a requirement.
+ */
 function requirementsPane(plan) {
-  const requirements = inPlan(state.plan ?? null);
+  const all = inPlan(state.plan ?? null);
+  const shown = all.filter((requirement) => !state.planHidden.has(requirement.status));
   return h(
     'section',
     { class: 'doc-pane plan-requirements', 'data-testid': 'plan-requirements' },
@@ -954,16 +1116,80 @@ function requirementsPane(plan) {
         plan ? h('span', { class: `plan-status ${plan.status}` }, statusIcon({ planning: 'todo', active: 'doing', closed: 'done' }[plan.status], t('planStatuses')[plan.status]), t('planStatuses')[plan.status]) : null,
         plan ? h('span', { class: 'plan-period' }, svgIcon(ICONS.plan), periodText(plan)) : null,
       ),
-      h('span', { class: 'doc-tools' }, h('span', { class: 'count head-count', 'data-testid': 'req-count' }, svgIcon(ICONS.req), t('columnCount', { count: requirements.length })), h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, svgIcon(ICONS.plus), t('newReq'))),
+      h(
+        'span',
+        { class: 'doc-tools' },
+        statusFilter(all),
+        // How many of the requirements are done out of how many the plan holds — whatever the list shows.
+        h('span', { class: 'count head-count', 'data-testid': 'req-count', title: t('columnCount', { count: all.length }) }, svgIcon(ICONS.req), t('columnCountDone', { done: doneOf(all), total: all.length })),
+        h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, svgIcon(ICONS.plus), t('newReq')),
+      ),
     ),
     h(
       'div',
       { class: 'plan-requirements-body' },
-      requirements.length === 0
+      all.length === 0
         ? emptyNote(t('emptyPlan', { name: plan?.name ?? t('unscheduled') }))
-        : h('div', { class: 'tree' }, requirementsHead(), h('ol', { class: 'list-rows', 'data-testid': 'plan-req-list' }, requirements.map(requirementRow))),
+        : shown.length === 0
+          ? emptyNote(t('emptyFiltered'))
+          : h('div', { class: 'tree' }, requirementsHead(), h('div', { 'data-testid': 'plan-req-list' }, ...requirementSections(all, shown))),
     ),
   );
+}
+
+/**
+ * The requirements `shown` of a plan as the sections of its list: one section for each status, in the order of `SECTION_ORDER`, with a head that names the status and counts its rows; a status none of the requirements has is not drawn. The place of a row is its place in the whole list `all` — the priority a drag changes — not its place in its section.
+ */
+function requirementSections(all, shown) {
+  const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
+  return statuses.map((status) => {
+    const rows = shown.filter((requirement) => requirement.status === status);
+    if (rows.length === 0) return null;
+    const word = t('words')[status];
+    return h(
+      'ol',
+      { class: 'list-rows list-section', 'data-testid': 'plan-section', 'data-status': status, 'aria-label': word },
+      h('li', { class: 'list-section-head', 'data-testid': 'plan-section-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(rows.length))),
+      rows.map((requirement) => requirementRow(requirement, all.indexOf(requirement), all)),
+    );
+  });
+}
+
+/**
+ * The way to choose the statuses the list of a plan shows: a button of the toolbar that opens a list of every status with a box before it — a status whose box is not ticked is left out of the list. The requirements that are done are left out until they are ticked; the choice is kept on this browser.
+ */
+function statusFilter(requirements) {
+  const label = t('statusFilter');
+  return h(
+    'div',
+    { class: 'filter-wrap', 'data-testid': 'status-filter' },
+    h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'status-filter-button', 'aria-haspopup': 'true', 'aria-expanded': String(state.filterOpen), 'aria-pressed': String(state.planHidden.size > 0), title: label, onclick: (event) => { event.stopPropagation(); state.filterOpen = !state.filterOpen; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.filter), label),
+    state.filterOpen
+      ? h(
+          'div',
+          { class: 'next-menu filter-menu', 'data-testid': 'status-filter-menu', role: 'group', 'aria-label': label },
+          REQUIREMENT_STATUSES.map((status) => {
+            const word = t('words')[status];
+            return h(
+              'label',
+              { class: 'filter-item', 'data-testid': 'status-filter-item', 'data-status': status },
+              h('input', { type: 'checkbox', 'data-testid': 'status-filter-box', checked: !state.planHidden.has(status), onchange: (event) => { event.stopPropagation(); toggleStatusFilter(status, event.target.checked); } }),
+              statusIcon(status, word),
+              h('span', { class: 'filter-word' }, word),
+              h('span', { class: 'filter-count' }, String(requirements.filter((requirement) => requirement.status === status).length)),
+            );
+          }),
+        )
+      : null,
+  );
+}
+
+/** Shows the requirements of a status in the lists of the plans, or leaves them out, and keeps the choice on this browser. */
+function toggleStatusFilter(status, shown) {
+  if (shown) state.planHidden.delete(status);
+  else state.planHidden.add(status);
+  storeStatuses(state.planHidden);
+  render();
 }
 
 /** One number of the statistics, over its name with the picture of what is counted; `attributes` are set on the element as well — the usage names its element, so that it is told apart. */
@@ -1026,7 +1252,7 @@ function planView() {
   const workspace = state.workspace;
   // A plan that is gone — removed while it was selected — is replaced by the requirements that are not scheduled.
   if (state.plan !== null && !state.backlogs.some((plan) => plan.id === state.plan)) state.plan = null;
-  return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), h('div', { class: 'split is-plans', 'data-testid': 'split' }, planPane(), paneResizer('plan'), requirementsPane(selectedPlan())));
+  return h('section', { class: 'detail plan', 'data-testid': 'board' }, workspaceHead(workspace), h('div', { class: `split is-plans${state.planPaneFolded ? ' is-plan-folded' : ''}`, 'data-testid': 'split' }, planPane(), paneResizer('plan'), requirementsPane(selectedPlan())));
 }
 
 /**
@@ -3149,6 +3375,8 @@ function render({ route = 'replace' } = {}) {
   if (state.tree === null) return;
   document.title = pageTitle();
   writeRoute(route);
+  // The plan the page stands on is kept for the next time the page opens.
+  if (state.view !== 'detail') rememberPlan(state.plan);
   syncModal();
 }
 
@@ -3325,7 +3553,9 @@ function pageAddress() {
   const route = !requirement ? PLAN_ROUTE : entry ? routeOfEntry(requirement.code, entry.code) : routeOf(requirement.code);
   // A file that is shown, when it is not the document of the page's entry, is named in the address — by its path from the directory of the requirement —, so that a refresh stays on it.
   const file = state.doc?.path && requirement && state.doc.path !== entry?.path && state.doc.path.startsWith(`${requirement.path}/`) ? state.doc.path.slice(requirement.path.length + 1) : null;
-  return `${route}${file === null ? '' : `?doc=${encodeURIComponent(file)}`}`;
+  // The plan page names the plan that is selected in its address — `?plan=<identifier>` —, so that a refresh stays on it; the requirements that are not scheduled name no plan.
+  const query = file !== null ? `?doc=${encodeURIComponent(file)}` : requirement || state.plan === null ? '' : `?plan=${encodeURIComponent(String(state.plan))}`;
+  return `${route}${query}`;
 }
 
 /** The file the address names, as the page of a requirement is opened: its path from the directory of the requirement, or `null` when the address names none. */
@@ -3424,6 +3654,9 @@ function showRoute(line = undefined) {
     return;
   }
   state.page = null;
+  // The plan page opens with the plan its address names; when the address names none — the page was just opened, or the way back to the plans was taken —, with the plan it opened last on this browser, else with the requirements that are not scheduled.
+  const named = new URLSearchParams(window.location.search).get('plan');
+  state.plan = named === null ? rememberedPlan() : planParam();
   showView('plan', { route: 'replace' });
   if (route !== null) toast(t('noRequirement', { code: route.code }), { failure: true });
 }
@@ -3749,6 +3982,12 @@ async function start() {
       state.scrollMode = 'keep';
       render();
     }
+    // The list of the statuses to show closes the same way.
+    if (state.filterOpen && !event.target.closest?.('.filter-wrap')) {
+      state.filterOpen = false;
+      state.scrollMode = 'keep';
+      render();
+    }
     const link = event.target.closest?.('a[data-document]');
     if (!link) return;
     event.preventDefault();
@@ -3763,8 +4002,9 @@ async function start() {
   });
   // The list of the entries that can be started closes on Escape, wherever the page has the focus.
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && state.nextOpen) {
+    if (event.key === 'Escape' && (state.nextOpen || state.filterOpen)) {
       state.nextOpen = false;
+      state.filterOpen = false;
       state.scrollMode = 'keep';
       render();
     }
