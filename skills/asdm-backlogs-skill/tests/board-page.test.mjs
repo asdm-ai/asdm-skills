@@ -876,8 +876,8 @@ test('页面：a row is one line — the tokens, the files and the tasks of an e
     dragSource: () => ({}),
   };
   context.rowStats = vm.runInNewContext(`(${partOf('function rowStats(entry, level) {', '}')})`, context);
-  context.entryMenu = vm.runInNewContext(`(${partOf('function entryMenu(entry, parts) {', '}')})`, { ...menuContext, showDocument: () => {} });
-  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null } = {}) {', '}')})`, context);
+  context.entryMenu = vm.runInNewContext(`(${partOf('function entryMenu(entry, parts, openDocument) {', '}')})`, { ...menuContext });
+  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null, open = null } = {}) {', '}')})`, context);
   // The row of a step states its line alone, whatever results were recorded under it in its document.
   const stepRow = row({ code: 'STEP6.1.1', title: '建页', path: '.asdm/REQ001/FT06/TASK6.1-build.md', status: 'todo', records: [{ raw: '2026-12-26 18:33+08:00 · agent · 通过 · 输出 0' }] }, 'step', []);
   assert.equal(allOf(stepRow).some((element) => element.attrs?.['data-testid'] === 'records'), false);

@@ -4031,3 +4031,17 @@ input[type='checkbox'] {
 .req-toolbar .btn > svg {
   color: var(--highlight);
 }
+
+/* The list of a plan as a tracking tree: a requirement that holds entries has the button that folds them instead of the grip, and the column of the head takes the width of that button; the entries under a requirement keep the line of the list of a requirement */
+.list-head .grip-space {
+  width: 22px;
+}
+
+.item-row.level-req > .children {
+  margin-left: 40px;
+}
+
+/* The head of a section of the entries under a requirement of a plan: smaller than the head of a section of the list itself, and set in as far as the rows it names */
+.tree-section-head {
+  padding: 6px 20px 4px 12px;
+}

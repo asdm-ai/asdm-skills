@@ -361,6 +361,10 @@ let draggedCode = null;
 function requirementRow(requirement, index) {
   const { progress } = requirement;
   const work = workOf(requirement);
+  // Under the requirement stand its entries — the features and the Hotfix entries, and under them the tasks and the steps —, as the list of the requirement draws them; the requirement folds like any node.
+  const children = requirement.reserved ? [] : entryRowsOf(requirement);
+  const foldable = children.length > 0;
+  const folded = foldable && isFolded(requirement);
   const open = () => {
     if (requirement.reserved) return;
     navigate(routeOf(requirement.code));
@@ -368,7 +372,7 @@ function requirementRow(requirement, index) {
   return h(
     'li',
     {
-      class: `item-row level-req${requirement.reserved ? ' is-reserved' : ''}`,
+      class: `item-row level-req${requirement.reserved ? ' is-reserved' : ''}${folded ? ' is-folded' : ''}`,
       'data-testid': 'req-row',
       // The code of the requirement, as every row of an entry carries it.
       'data-code': requirement.code,
@@ -420,7 +424,11 @@ function requirementRow(requirement, index) {
         event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
         reorder(draggedRequirement(event), requirement, above);
       },
-      onclick: () => open(),
+      // Only a click on the line of the requirement itself opens its page: not a click on one of its controls, nor one on an entry under it — that opens the page of the entry.
+      onclick: (event) => {
+        if (!event.currentTarget.querySelector(':scope > .row-main')?.contains(event.target) || event.target.closest('button, input, select, textarea, a, label')) return;
+        open();
+      },
       onkeydown: (event) => {
         if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault();
@@ -432,7 +440,8 @@ function requirementRow(requirement, index) {
       'div',
       { class: 'row-main' },
       h('span', { class: 'order', 'data-testid': 'req-order' }, String(index + 1)),
-      h('span', { class: 'with-icon grip', 'aria-hidden': 'true', title: t('dragHint') }, svgIcon(ICONS.grip)),
+      // A requirement that holds entries folds like a node; one that holds none — a number kept for a requirement to come — states the grip alone. The row is dragged from anywhere on it either way.
+      foldable ? foldButton(requirement, folded) : h('span', { class: 'with-icon grip', 'aria-hidden': 'true', title: t('dragHint') }, svgIcon(ICONS.grip)),
       h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word)),
       h('span', { class: 'code' }, requirement.code),
       h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? (requirement.reserved ? t('reserved', { slug: requirement.slug }) : t('noTitle'))),
@@ -449,6 +458,8 @@ function requirementRow(requirement, index) {
       h('span', { class: 'req-tokens', 'data-testid': 'req-tokens', title: t('statTokensTitle') }, tokensOf(requirement)),
       h('span', { class: 'req-duration', 'data-testid': 'req-duration', title: t('statDuration') }, work.firstStartedAt === null ? '—' : t('unitDays', { days: daysText(work.firstStartedAt) })),
     ),
+    // The entries of the requirement, under its line, while it is not folded.
+    foldable ? h('ol', { class: 'children', 'data-testid': 'req-entries', hidden: folded }, children) : null,
   );
 }
 
@@ -1160,6 +1171,50 @@ function requirementsPane(plan) {
 }
 
 /**
+ * The rows of the entries of the requirement `requirement` as they stand
+ * under its row in the list of a plan: the entries at the top of its tree in
+ * sections by status — a head names the status and counts its rows, as in the
+ * list of the requirement —, numbered from one in their section, and only
+ * those the filters of that list leave in; under each the tasks and the
+ * steps, folded as the user chose. A click on one opens the reading view of
+ * the requirement at the entry (`openEntryOf`).
+ */
+function entryRowsOf(requirement) {
+  const shown = shownEntries(topEntries(requirement));
+  const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
+  return statuses.flatMap((status) => {
+    const entries = shown.filter((entry) => entry.status === status);
+    if (entries.length === 0) return [];
+    const word = t('words')[status];
+    return [
+      // The entries of one status stand together under a head that names the status and counts them, as in the list of the requirement; the numbers run from one under each head.
+      h('li', { class: 'list-section-head tree-section-head', 'data-testid': 'req-entries-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(entries.length))),
+      entries.map((entry, at) => {
+        const open = (level) => () => openEntryOf(requirement, entry, level);
+        const under = entry.level === 'ft' ? entry.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step') })), { open: () => openEntryOf(requirement, task, 'task') })) : entry.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step') }));
+        return row(entry, entry.level, under, { order: at + 1, open: open(entry.level) });
+      }),
+    ];
+  });
+}
+
+/**
+ * Opens the page of an entry of the requirement `requirement` in the reading
+ * view — the tree of the entries at the left and the document of the entry at
+ * the right —, wherever the click came from. A step has no page of its own:
+ * the document of the entry that holds it opens at the step's line.
+ */
+function openEntryOf(requirement, entry, level) {
+  if (!entry.path) return;
+  if (level === 'step') {
+    const holder = parentOf(requirement, entry);
+    if (holder) navigate(routeOfEntry(requirement.code, holder.code), entry.line ?? undefined);
+    return;
+  }
+  navigate(routeOfEntry(requirement.code, entry.code));
+}
+
+/**
  * The requirements `shown` of a plan as the sections of its list: one section for each status, in the order of `SECTION_ORDER`, with a head that names the status and counts its rows; a status none of the requirements has is not drawn. The place of a row is its place in its section, counted from 1 — the order a drag changes within the section alone.
  */
 function requirementSections(shown) {
@@ -1374,7 +1429,7 @@ function foldButton(entry, folded) {
  * its section — above or below it — to change the order; it is opened with a
  * click: its document.
  */
-function row(entry, level, children = [], { order = null, list = null } = {}) {
+function row(entry, level, children = [], { order = null, list = null, open = null } = {}) {
   const foldable = children.length > 0;
   const folded = foldable && isFolded(entry);
   const parts = trackingOf(entry, level);
@@ -1396,16 +1451,16 @@ function row(entry, level, children = [], { order = null, list = null } = {}) {
       'data-ready': String(entry.ready === true),
       // Only the rows at the top of the tree are dragged, to change the order within their section.
       ...(list === null ? {} : dragSource(entry, list)),
-      // Only a click on the line of the entry itself opens its document: not a click on one of its controls, nor one on an entry below it.
+      // Only a click on the line of the entry itself opens its document — beside the tree of the entries of its requirement, or in the reading view of its requirement when the row stands in the list of a plan —: not a click on one of its controls, nor one on an entry below it.
       onclick: (event) => {
         const line = event.currentTarget.querySelector(':scope > .row-main');
         if (!line?.contains(event.target) || event.target.closest('button, input, select, textarea, a, label')) return;
         // A click that ends a selection of text is not meant to open the document.
-        if (entry.path && String(document.getSelection?.() ?? '') === '') showDocument(entry);
+        if (entry.path && String(document.getSelection?.() ?? '') === '') (open ?? (() => showDocument(entry)))();
       },
     },
     // A title too long for the line is cut off with an ellipsis; its whole text is the tip of the title.
-    h('div', { class: 'row-main' }, order === null ? null : h('span', { class: 'order', 'data-testid': 'entry-order' }, String(order)), foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), level === 'step' ? null : reviewMark(entry), ...stage, h('span', { class: 'code' }, entry.code), h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')), rowStats(entry, level), entryMenu(entry, parts)),
+    h('div', { class: 'row-main' }, order === null ? null : h('span', { class: 'order', 'data-testid': 'entry-order' }, String(order)), foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), level === 'step' ? null : reviewMark(entry), ...stage, h('span', { class: 'code' }, entry.code), h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')), rowStats(entry, level), entryMenu(entry, parts, open ?? (() => showDocument(entry)))),
     // The recorded results of a step stand below its line, one after the other in the order of their time.
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
@@ -1434,12 +1489,12 @@ function rowStats(entry, level) {
  * document. One menu stands open at a time; a click anywhere else or the
  * Escape key closes it.
  */
-function entryMenu(entry, parts) {
+function entryMenu(entry, parts, openDocument) {
   const open = state.rowMenu === entry.code;
   const label = t('rowMenu');
   // The number of the files stands on the line of the row already.
   const items = parts.filter((part) => !part.classList?.contains('row-stage') && part.dataset?.testid !== 'file-count');
-  if (entry.path) items.push(h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc')));
+  if (entry.path) items.push(h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => openDocument() }, svgIcon(ICONS.file), t('openDoc')));
   return h(
     'div',
     { class: 'row-menu-wrap', 'data-testid': 'row-menu-wrap' },
