@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, isAbsolute, join, sep } from 'node:path';
-import { assignRequirement, backlogOf, checkedName, createPlanOn, listBacklogs, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
+import { assignRequirement, backlogOf, checkedName, createPlanOn, entryOrder, listBacklogs, orderEntriesOn, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
 import { hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
 import { compareCodes, compareItems, kindOfCode, parentCode } from '../codes.mjs';
@@ -490,6 +490,15 @@ function tree(ctx) {
         });
       const tasks = features.flatMap((feature) => feature.tasks);
       const steps = tasks.flatMap((task) => task.steps);
+      // The order the user gave the entries at the top of the tree — its features and its Hotfix entries —, as the board states it; an entry it does not name follows them by its code.
+      const given = entryOrder(db, item.code) ?? [];
+      const rank = (entry) => (given.includes(entry.code) ? given.indexOf(entry.code) : given.length);
+      const byOrder = (a, b) => rank(a) - rank(b) || compareCodes(a.code, b.code);
+      features.sort(byOrder);
+      const hotfixes = kids(item.id)
+        .filter((child) => child.kind === 'hotfix')
+        .map((entry) => ({ ...view(entry), steps: kids(entry.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(entry, step) })) }))
+        .sort(byOrder);
       return {
         ...view(item),
         title: reserved ? null : view(item).title,
@@ -499,11 +508,11 @@ function tree(ctx) {
         progress: { tasks: tasks.length, tasksDone: count(tasks, 'done'), steps: steps.length, stepsDone: count(steps, 'done') },
         // The Plan of the requirement, which states its status; `null` when there is none.
         plan: plans.get(item.code) ?? null,
+        // The entries at the top of the tree in the order the page lists them: the ones the user ordered first, in that order, then the others by their code.
+        entryOrder: [...given.filter((code) => features.some((feature) => feature.code === code) || hotfixes.some((entry) => entry.code === code)), ...[...features, ...hotfixes].map((entry) => entry.code).filter((code) => !given.includes(code))],
         features,
         // The Hotfix entries of the requirement with their verification steps.
-        hotfixes: kids(item.id)
-          .filter((child) => child.kind === 'hotfix')
-          .map((entry) => ({ ...view(entry), steps: kids(entry.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(entry, step) })) })),
+        hotfixes,
       };
     });
   // The usage of the whole workspace counts what was attributed to no requirement as well.
@@ -896,6 +905,16 @@ function order(ctx, body) {
   return { order: result, problems: problemLines(report, lang) };
 }
 
+/** `POST /api/entry-order` `{ req, entries }`: sets the order of the entries at the top of the tree of the requirement `req` — its features and its Hotfix entries — to the order the codes name, as the priority of the moment on this workspace; the ledger is exported. */
+function entryOrderWrite(ctx, body) {
+  const { lang } = ctx.workspace;
+  const req = textOf(body, 'req');
+  keepInStep(ctx);
+  const order = orderEntriesOn(ctx.workspace, req, body.entries);
+  const report = keepInStep(ctx);
+  return { order, problems: problemLines(report, lang) };
+}
+
 /** `POST /api/requirements` `{ slug, title }`: creates a requirement with its documents as `req create` does; the ledger is exported. */
 function createReq(ctx, body) {
   const { root, lang } = ctx.workspace;
@@ -1087,6 +1106,7 @@ async function route(ctx, req, url) {
     'POST /api/workspace': changeWorkspace,
     'POST /api/assign': assign,
     'POST /api/order': order,
+    'POST /api/entry-order': entryOrderWrite,
     'POST /api/requirements': createReq,
     'POST /api/open': openDocument,
   };

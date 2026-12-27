@@ -237,6 +237,8 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     progress: { tasks: 2, tasksDone: 0, steps: 3, stepsDone: 0 },
     hotfixes: [],
     plan: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md',
+    // No order was given to the entries at the top of the tree: they come by their code.
+    entryOrder: ['FT01'],
   });
   // What the frontmatter and the tracking hold about the requirement: its Plan is a draft that nobody passed, the owner the template left, no estimate and no work yet, no times, no period of its own, nothing it waits for, no work session open, and no activity.
   assert.deepEqual([reviewedAt, reviewedBy, decision, changed, owner, assignee, estimate, worked, startedAt, doneAt, planned, waiting, ready, workStartedAt, work], [null, null, null, false, 'TODO', null, 0, 0, null, null, { start: null, end: null, from: null }, [], false, null, null]);

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 // The plans of a workspace on the tracking store: creating one, changing it, removing it, putting a requirement into one and taking it out again, and the order of the requirements. What a plan is for is stated in its name and its description; a plan has no kind.
 import { CommandError } from './options.mjs';
-import { BACKLOG_STATUSES, changeRow, getRow, insertRow, listRows, newGuid, nowIso, transaction } from './schema.mjs';
+import { BACKLOG_STATUSES, changeRow, getMeta, getRow, insertRow, listRows, newGuid, nowIso, setMeta, transaction } from './schema.mjs';
 // The operations below export the ledger once they changed the store; the module of the workspace reads the description check of this one.
 import { writeLedger } from './workspace.mjs';
 
@@ -231,6 +231,54 @@ export function assignRequirement(workspace, { itemId, backlogId = null }) {
 /** Sets the order of the requirements of an open workspace and exports the ledger; returns their codes in that order. */
 export function orderRequirementsOn(workspace, codes) {
   const order = orderRequirements(workspace.db, codes);
+  writeLedger(workspace.paths, workspace.db);
+  return order;
+}
+
+// The order of the entries of a requirement — its features and its Hotfix entries, the entries at the top of its tree — is kept in the table of settings, by the code of the requirement: like the order of the requirements, it is the priority of the moment on this workspace, not a fact of the documents.
+const ENTRY_ORDER = 'entry-order:';
+
+/**
+ * The order of the entries of the requirement `reqCode` as the user gave it:
+ * the codes of its entries at the top of its tree, `null` when none was
+ * given. Codes of entries that are gone are left out.
+ */
+export function entryOrder(db, reqCode) {
+  const value = getMeta(db, `${ENTRY_ORDER}${reqCode}`);
+  if (value === undefined) return null;
+  try {
+    const codes = JSON.parse(value);
+    return Array.isArray(codes) ? codes.filter((code) => typeof code === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sets the order of the entries at the top of the tree of the requirement
+ * `reqCode` to the order `codes` names. Every entry of that requirement has
+ * to be named once and no code of another entry; a usage error otherwise.
+ */
+export function orderEntries(db, reqCode, codes) {
+  if (!Array.isArray(codes) || !codes.every((code) => typeof code === 'string')) throw new CommandError('the order of the entries is a list of their codes', 2);
+  if (new Set(codes).size !== codes.length) throw new CommandError('an entry is named twice in the order', 2);
+  return transaction(db, () => {
+    const entries = listRows(db, 'item').filter((item) => item.req_code === reqCode && item.deleted_at === null && (item.kind === 'ft' || item.kind === 'hotfix'));
+    const known = new Set(entries.map((item) => item.code));
+    for (const code of codes) {
+      if (!known.has(code)) throw new CommandError(`${code} is not an entry at the top of ${reqCode} in the tracking store; run \`asdm-backlogs sync\` first`);
+    }
+    for (const code of known) {
+      if (!codes.includes(code)) throw new CommandError(`${code} is missing from the order: every entry at the top of ${reqCode} is named`);
+    }
+    setMeta(db, `${ENTRY_ORDER}${reqCode}`, JSON.stringify(codes));
+    return codes;
+  });
+}
+
+/** Sets the order of the entries of a requirement on an open workspace and exports the ledger; returns their codes in that order. */
+export function orderEntriesOn(workspace, reqCode, codes) {
+  const order = orderEntries(workspace.db, reqCode, codes);
   writeLedger(workspace.paths, workspace.db);
   return order;
 }
