@@ -1174,7 +1174,22 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   assert.equal(stats[6][1], 'statDuration:');
   assert.equal(context.daysText('2026-12-10T08:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '10.2');
   // In the list of the plan the progress is a bar by tasks — the part that is done out of the whole —, then the hours, the tokens and the duration; the menu of the plans is gone from the row.
-  const row = partOf('function requirementRow(requirement, index, list) {', '}');
+  const row = partOf('function requirementRow(requirement, index) {', '}');
+  // The order of the rows changes within a section alone: a row of another status takes no drop, and the drop goes to `reorder` with the dragged requirement and the row it was dropped on.
+  assert.match(row, /reorder\(draggedRequirement\(event\), requirement, above\)/);
+  assert.match(row, /if \(dragged && dragged\.status !== requirement\.status\) \{[\s\S]{0,200}return;/);
+  // Reordering moves a requirement among the ones of its status alone: the places they take in the whole list stay, and only which of them takes each place changes.
+  const sent = [];
+  const list = [{ code: 'REQ001', status: 'doing' }, { code: 'REQ002', status: 'done' }, { code: 'REQ003', status: 'todo' }, { code: 'REQ004', status: 'todo' }];
+  const reorder = vm.runInNewContext(`(${partOf('function reorder(dragged, target, above) {', '}')})`, { inPlan: () => list, state: {}, perform: (write) => write(), api: (path, { body }) => sent.push(body.reqs), t: (key) => key });
+  reorder(list[3], list[2], true);
+  assert.deepEqual(sent, [['REQ001', 'REQ002', 'REQ004', 'REQ003']]);
+  // A drop on a row of another status, on the row itself, or that leaves the order as it is sends nothing.
+  sent.length = 0;
+  reorder(list[3], list[0], true);
+  reorder(list[3], list[3], true);
+  reorder(list[3], list[2], false);
+  assert.deepEqual(sent, []);
   assert.match(row, /progress\.tasks > 0 \? h\('progress', \{ class: 'progress-bar', 'data-testid': 'progress-bar', max: String\(progress\.tasks\), value: String\(progress\.tasksDone\)/);
   assert.match(row, /h\('span', \{ class: 'progress-text' \}, t\('tasks', \{ done: progress\.tasksDone, total: progress\.tasks \}\)\)/);
   assert.match(row, /'data-testid': 'req-hours'.*t\('unitHours', \{ hours: hoursText\(work\.hours\) \}\)/);

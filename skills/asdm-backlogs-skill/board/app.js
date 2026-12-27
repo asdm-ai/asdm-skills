@@ -350,16 +350,21 @@ function moveMenu(requirement) {
   );
 }
 
+/** The code of the requirement whose row is being dragged, or `null` while none is. */
+let draggedCode = null;
+
 /**
  * A requirement of the plan that is selected, as one row of a list — the rows
- * of the page of a plan: its place in the list, which only states the
- * priority of the moment; its status, which is not changed here; its code;
- * its title; its progress and the menu that moves it to another plan. The row
- * is dragged onto a plan at the left, or onto another row of the list — above
- * or below it — to change the order; it is opened with a click: the page of
- * the requirement.
+ * of the page of a plan: its place in its section, counted from 1 there,
+ * which only states the priority of the moment among the requirements of
+ * that status; its status, which is not changed here; its code; its title;
+ * its progress and the menu that moves it to another plan. The row is
+ * dragged onto a plan at the left, or onto another row of its own section —
+ * above or below it — to change the order; a row of another section takes
+ * no drop, for the status of a requirement follows the entries under it. It
+ * is opened with a click: the page of the requirement.
  */
-function requirementRow(requirement, index, list) {
+function requirementRow(requirement, index) {
   const { progress } = requirement;
   const work = workOf(requirement);
   const open = () => {
@@ -386,16 +391,24 @@ function requirementRow(requirement, index, list) {
         event.dataTransfer.setData('text/plain', requirement.code);
         event.dataTransfer.effectAllowed = 'move';
         event.currentTarget.classList.add('is-dragging');
+        // What is dragged is kept apart from the data of the drag, which a browser does not let be read while the drag is over a row.
+        draggedCode = requirement.code;
       },
       ondragend: (event) => {
         event.currentTarget.classList.remove('is-dragging');
         event.currentTarget.draggable = false;
+        draggedCode = null;
         // A change that was told while the row was dragged waits for the drag to be over.
         applyPending();
       },
-      // A requirement dragged over the row shows where it would land: above or below the row, by the place of the pointer.
+      // A requirement dragged over the row shows where it would land: above or below the row, by the place of the pointer. A row of another section takes no drop: the drag is left refused, so the pointer says that nothing can be dropped here.
       ondragover: (event) => {
         if (!event.dataTransfer.types.includes('text/plain')) return;
+        const dragged = state.tree.requirements.find((candidate) => candidate.code === draggedCode);
+        if (dragged && dragged.status !== requirement.status) {
+          event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+          return;
+        }
         event.preventDefault();
         event.dataTransfer.dropEffect = 'move';
         const { top, bottom } = event.currentTarget.getBoundingClientRect();
@@ -411,7 +424,7 @@ function requirementRow(requirement, index, list) {
         event.preventDefault();
         const above = event.currentTarget.classList.contains('is-drop-before');
         event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
-        reorder(draggedRequirement(event), requirement, above, list);
+        reorder(draggedRequirement(event), requirement, above);
       },
       onclick: () => open(),
       onkeydown: (event) => {
@@ -477,16 +490,27 @@ function workOfWorkspace() {
 
 /**
  * Puts the requirement `dragged` above — or, with `above` false, below — the
- * requirement `target` in the list `list`, and sends the order of the whole
- * list to the service. A drag that carries no requirement, a requirement
- * dropped on itself, or a drop that leaves the list as it is changes nothing.
+ * requirement `target` among the requirements of the same status, and sends
+ * the order of the whole list to the service. The list is drawn in sections
+ * by status, and the status of a requirement follows the entries under it —
+ * it is not changed here —, so a requirement is ordered within its section
+ * alone: the places the requirements of that status take in the whole list
+ * stay where they are, and only which of them takes each place changes. A
+ * drag that carries no requirement, a requirement dropped on itself, a
+ * target of another status, or a drop that leaves the order as it is
+ * changes nothing.
  */
-function reorder(dragged, target, above, list) {
-  if (!dragged || dragged.code === target.code) return;
-  const others = list.filter((requirement) => requirement.code !== dragged.code);
+function reorder(dragged, target, above) {
+  if (!dragged || dragged.status !== target.status || dragged.code === target.code) return;
+  const list = inPlan(state.plan ?? null);
+  const status = dragged.status;
+  const same = list.filter((requirement) => requirement.status === status);
+  const others = same.filter((requirement) => requirement.code !== dragged.code);
   const at = others.findIndex((requirement) => requirement.code === target.code) + (above ? 0 : 1);
-  const order = [...others.slice(0, at), dragged, ...others.slice(at)];
-  if (order.every((requirement, position) => requirement.code === list[position].code)) return;
+  const ordered = [...others.slice(0, at), dragged, ...others.slice(at)];
+  if (ordered.every((requirement, position) => requirement.code === same[position].code)) return;
+  let next = 0;
+  const order = list.map((requirement) => (requirement.status === status ? ordered[next++] : requirement));
   perform(() => api('/order', { method: 'POST', body: { reqs: order.map((requirement) => requirement.code) } }), () => t('reordered'));
 }
 
@@ -1132,15 +1156,15 @@ function requirementsPane(plan) {
         ? emptyNote(t('emptyPlan', { name: plan?.name ?? t('unscheduled') }))
         : shown.length === 0
           ? emptyNote(t('emptyFiltered'))
-          : h('div', { class: 'tree' }, requirementsHead(), h('div', { 'data-testid': 'plan-req-list' }, ...requirementSections(all, shown))),
+          : h('div', { class: 'tree' }, requirementsHead(), h('div', { 'data-testid': 'plan-req-list' }, ...requirementSections(shown))),
     ),
   );
 }
 
 /**
- * The requirements `shown` of a plan as the sections of its list: one section for each status, in the order of `SECTION_ORDER`, with a head that names the status and counts its rows; a status none of the requirements has is not drawn. The place of a row is its place in the whole list `all` — the priority a drag changes — not its place in its section.
+ * The requirements `shown` of a plan as the sections of its list: one section for each status, in the order of `SECTION_ORDER`, with a head that names the status and counts its rows; a status none of the requirements has is not drawn. The place of a row is its place in its section, counted from 1 — the order a drag changes within the section alone.
  */
-function requirementSections(all, shown) {
+function requirementSections(shown) {
   const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
   return statuses.map((status) => {
     const rows = shown.filter((requirement) => requirement.status === status);
@@ -1150,7 +1174,7 @@ function requirementSections(all, shown) {
       'ol',
       { class: 'list-rows list-section', 'data-testid': 'plan-section', 'data-status': status, 'aria-label': word },
       h('li', { class: 'list-section-head', 'data-testid': 'plan-section-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(rows.length))),
-      rows.map((requirement) => requirementRow(requirement, all.indexOf(requirement), all)),
+      rows.map((requirement, at) => requirementRow(requirement, at)),
     );
   });
 }
