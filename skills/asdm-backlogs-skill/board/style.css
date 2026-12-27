@@ -4256,17 +4256,22 @@ input[type='checkbox'] {
   padding-bottom: 8px;
 }
 
+/* The words of the head: centred over every column but the title, whose words start at the left as the titles under them do (Plan decision 86) */
 .tree-head > .cell {
   color: var(--text-2);
   font-size: 12px;
+  text-align: center;
 }
 
-.tree-head > .cell-order,
-.tree-head > .cell-hours,
-.tree-head > .cell-tokens,
-.tree-head > .cell-duration,
+.tree-head > .cell-title {
+  text-align: left;
+}
+
+.tree-head > .cell-code,
+.tree-head > .cell-status,
+.tree-head > .cell-review,
 .tree-head > .cell-actions {
-  text-align: right;
+  justify-content: center;
 }
 
 /* No background tells rows apart: a folded row and an open row, a task and a feature, look alike */
