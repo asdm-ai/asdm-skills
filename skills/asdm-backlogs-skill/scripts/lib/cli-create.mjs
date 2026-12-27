@@ -114,12 +114,13 @@ function reservationFor(db, slug) {
  */
 function numbersTaken(db, kind, { reqCode, feature = null }) {
   const [level, position] = { req: ['req', 0], ft: ['ft', 0], hotfix: ['hotfix', 0], task: ['task', 1] }[kind];
-  const featureNo = feature === null ? null : parseCode(feature).numbers[0];
+  // A feature is told by its number and, for one that was inserted, by its letter: `FT04J` is not `FT04`.
+  const featureCode = feature === null ? null : parseCode(feature);
   const of = (row) => {
     if (kindOfCode(row.code) !== level) return null;
     const parsed = parseCode(row.code);
     // A task is counted in its feature alone.
-    if (kind === 'task' && parsed.numbers[0] !== featureNo) return null;
+    if (kind === 'task' && (parsed.numbers[0] !== featureCode.numbers[0] || (parsed.letter ?? '') !== (featureCode.letter ?? ''))) return null;
     return parsed.numbers[position];
   };
   const items = kind === 'req' ? db.prepare("SELECT code FROM item WHERE kind = 'req'").all() : db.prepare('SELECT code FROM item WHERE kind = ? AND req_code = ?').all(level, reqCode);
@@ -306,11 +307,13 @@ export function createTask(workspace, { feature, slug, title, after = null, assi
     const reqCode = parent.req_code;
     if (after !== null && resolveEntry(db, after, { req: reqCode }) === undefined) throw new CommandError(`${after} is not in the index of the tracking store; run \`asdm-backlogs sync\` first`);
     const next = nextTaskNo(db, reqCode, feature, after);
-    const code = `TASK${parseCode(feature).numbers[0]}.${next.number}${next.letter ?? ''}`;
+    // The code of a task names its feature with its number and, for a feature that was inserted, its letter — `TASK4J.1` belongs to `FT04J` —, and so does the prefix of the steps the template lays out.
+    const featureNo = `${parseCode(feature).numbers[0]}${parseCode(feature).letter ?? ''}`;
+    const code = `TASK${featureNo}.${next.number}${next.letter ?? ''}`;
     const dir = join(paths.backlogs, reqCode, feature);
     const file = `${code}-${slug}.md`;
     if (existsSync(join(dir, file))) throw new CommandError(`${join(dir, file)} already exists`);
-    const values = valuesOf(workspace, { REQ_CODE: reqCode, FT_CODE: feature, TASK_CODE: code, STEP_PREFIX: `${parseCode(feature).numbers[0]}.${next.number}${next.letter ?? ''}`, TITLE: title, AGENT_HOURS: estimates.agent, HUMAN_HOURS: estimates.human, ASSIGNEE: assignee });
+    const values = valuesOf(workspace, { REQ_CODE: reqCode, FT_CODE: feature, TASK_CODE: code, STEP_PREFIX: `${featureNo}.${next.number}${next.letter ?? ''}`, TITLE: title, AGENT_HOURS: estimates.agent, HUMAN_HOURS: estimates.human, ASSIGNEE: assignee });
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, file), renderTemplate(lang, 'task', values));
     recordEvent(db, { entry: { reqCode: reqCode, code }, kind: 'created', toStatus: 'todo', actor: 'agent', source: 'cli' });

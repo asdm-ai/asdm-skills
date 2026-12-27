@@ -100,3 +100,31 @@ test('ft create：makes the directory of a feature with its overview; a feature 
   assert.equal(missing.code, 1);
   assert.ok(missing.stderr.includes('REQ009 is not in the index of the tracking store; run `asdm-backlogs sync` first'), missing.stderr);
 });
+
+test('task create：a task of a feature that was inserted takes the letter of its feature — TASK1A.1 for FT01A — and its number counts the tasks of that feature alone', { skip: NEEDS_SQLITE }, async (t) => {
+  const { run, backlogs } = await empty(t);
+  assert.equal((await run(['req', 'create', '--slug', 'demo', '--title', '演示'])).code, 0);
+  assert.equal((await run(['ft', 'create', '--req', 'REQ001', '--slug', 'login', '--title', '登录'])).code, 0);
+  assert.equal((await run(['ft', 'create', '--req', 'REQ001', '--slug', 'board', '--title', '看板'])).code, 0);
+  assert.equal((await run(['ft', 'create', '--req', 'REQ001', '--slug', 'extra', '--title', '补充', '--after', 'FT01'])).code, 0);
+  // Two tasks of FT01: their numbers are 1 and 2.
+  assert.equal((await run(['task', 'create', '--feature', 'FT01', '--slug', 'first', '--title', '第一'])).code, 0);
+  assert.equal((await run(['task', 'create', '--feature', 'FT01', '--slug', 'second', '--title', '第二'])).code, 0);
+  // The first task of the inserted feature FT01A names the feature with its letter, and counts from 1 — not after the tasks of FT01.
+  const inserted = await run(['task', 'create', '--feature', 'FT01A', '--slug', 'layout', '--title', '布局']);
+  assert.equal(inserted.code, 0, inserted.stderr);
+  assert.equal(inserted.stdout.split('\n')[0], '已创建 TASK1A.1：.asdm/workspace/backlogs/REQ001/FT01A/TASK1A.1-layout.md');
+  const document = readFileSync(join(backlogs, 'REQ001', 'FT01A', 'TASK1A.1-layout.md'), 'utf8');
+  assert.equal(parseDocument(document).data.feature, 'FT01A');
+  // The steps the template lays out name the task with the letter as well.
+  assert.match(document, /STEP1A\.1\.1/);
+  const again = await run(['task', 'create', '--feature', 'FT01A', '--slug', 'colours', '--title', '配色']);
+  assert.equal(again.stdout.split('\n')[0], '已创建 TASK1A.2：.asdm/workspace/backlogs/REQ001/FT01A/TASK1A.2-colours.md');
+  // The tasks of FT01 go on counting in FT01 alone.
+  const third = await run(['task', 'create', '--feature', 'FT01', '--slug', 'third', '--title', '第三']);
+  assert.equal(third.stdout.split('\n')[0], '已创建 TASK1.3：.asdm/workspace/backlogs/REQ001/FT01/TASK1.3-third.md');
+  const synced = await run(['sync']);
+  // Every task document the template lays out holds one step.
+  assert.match(synced.stdout, /^索引：需求 1、特性 3、任务 5、步骤 5、Hotfix 条目 0$/m);
+  assert.equal(synced.stdout.includes('文档问题'), false, synced.stdout);
+});
