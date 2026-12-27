@@ -1256,7 +1256,7 @@ function requirementsPane(plan) {
         ? emptyNote(t('emptyPlan', { name: plan?.name ?? t('unscheduled') }))
         : shown.length === 0
           ? emptyNote(t('emptyFiltered'))
-          : h('div', { class: 'tree tree-list', 'data-testid': 'plan-req-list' }, requirementsHead(), ...requirementSections(shown)),
+          : h('div', { class: 'tree tree-list', 'data-testid': 'plan-req-list' }, requirementsHead(), requirementList(shown)),
     ),
   );
 }
@@ -1368,23 +1368,18 @@ function foldControl() {
 }
 
 /**
- * The requirements `shown` of a plan as the sections of its list: one section for each status, in the order of `SECTION_ORDER`, with a head that names the status and counts its rows; a status none of the requirements has is not drawn. The place of a row is its place in its section, counted from 1 — the order a drag changes within the section alone.
+ * The requirements `shown` of a plan as one list (Plan decision 85): with no
+ * heads of sections by status — the status filter tells the statuses apart —,
+ * but still with the requirements of one status next to one another, in the
+ * order of `SECTION_ORDER`, for a requirement changes its place among the
+ * ones of its status alone; the places run on from one row to the next.
  */
-function requirementSections(shown) {
+function requirementList(shown) {
   // The whole list of the plan gives each row its place and tells whether the order may change; the rows drawn are the ones the filters leave in.
   const all = inPlan(state.plan ?? null);
   const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
-  return statuses.map((status) => {
-    const rows = shown.filter((requirement) => requirement.status === status);
-    if (rows.length === 0) return null;
-    const word = t('words')[status];
-    return h(
-      'ol',
-      { class: 'list-rows list-section', 'data-testid': 'plan-section', 'data-status': status, 'aria-label': word },
-      h('li', { class: 'list-section-head', 'data-testid': 'plan-section-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(rows.length))),
-      rows.map((requirement, at) => requirementRow(requirement, at, all)),
-    );
-  });
+  const rows = statuses.flatMap((status) => shown.filter((requirement) => requirement.status === status));
+  return h('ol', { class: 'list-rows', 'data-testid': 'plan-req-rows' }, rows.map((requirement, at) => requirementRow(requirement, at, all)));
 }
 
 /**
