@@ -4103,7 +4103,7 @@ input[type='checkbox'] {
 .tree-list {
   --w-status: 92px;
   --least-title: 200px;
-  --tree-columns: 26px 98px minmax(var(--least-title), 1fr) var(--w-status) 44px 116px 52px 60px 44px 26px;
+  --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 116px 52px 60px 44px 26px;
 }
 
 :lang(en) .tree-list {
@@ -4145,44 +4145,59 @@ input[type='checkbox'] {
   font-variant-numeric: tabular-nums;
 }
 
-/* The code, with the way to fold what stands under the entry before it */
-.tree-grid > .cell-code {
+/* The type of the entry: the name of its level with its picture */
+.tree-grid > .cell-type {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  overflow: visible;
+  color: var(--text-2);
+  font-size: 12px;
 }
 
-.tree-grid > .cell-code .fold,
-.tree-grid > .cell-code .fold-space {
+.tree-grid > .cell-type .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* The title is set in by the depth of the entry — one step for every level under the top, so that what stands under an open entry shows as its own —, and takes the room that is left; the depth is stated by an attribute, for the page carries no style of its own. The way to fold comes first, then the code, a dash, and the title (Plan decision 88) */
+.tree-grid > .cell-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tree-grid[data-depth='1'] > .cell-title {
+  padding-left: 20px;
+}
+
+.tree-grid[data-depth='2'] > .cell-title {
+  padding-left: 40px;
+}
+
+.tree-grid[data-depth='3'] > .cell-title {
+  padding-left: 60px;
+}
+
+.tree-grid > .cell-title .fold,
+.tree-grid > .cell-title .fold-space {
   flex: none;
   width: 20px;
   height: 20px;
 }
 
-.tree-grid > .cell-code .code {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.tree-grid > .cell-title .code {
+  flex: none;
 }
 
-/* The title is set in by the depth of the entry — one step for every level under the top —, and takes the room that is left; the depth is stated by an attribute, for the page carries no style of its own */
-.tree-grid[data-depth='1'] > .cell-title {
-  padding-left: 16px;
-}
-
-.tree-grid[data-depth='2'] > .cell-title {
-  padding-left: 32px;
-}
-
-.tree-grid[data-depth='3'] > .cell-title {
-  padding-left: 48px;
+.tree-grid > .cell-title .title-sep {
+  flex: none;
+  color: var(--text-2);
 }
 
 .tree-grid > .cell-title .title {
-  display: inline;
-  overflow: visible;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The status: a compact mark with the picture of the status on the colour of the status; it takes no more room than its column, whatever kind of row it stands in */
@@ -4274,7 +4289,7 @@ input[type='checkbox'] {
   text-align: left;
 }
 
-.tree-head > .cell-code,
+.tree-head > .cell-type,
 .tree-head > .cell-status,
 .tree-head > .cell-review,
 .tree-head > .cell-actions {
@@ -4297,7 +4312,7 @@ input[type='checkbox'] {
 /* The lists of the tree as the room grows narrower: a column goes when the title would otherwise have less than its least width — the bar of the tasks first, then the duration, the hours, the tokens and the tasks; the place, the code, the title, the status, the review and the ways stay */
 @container tree (max-width: 854px) {
   .tree-list {
-    --tree-columns: 26px 98px minmax(var(--least-title), 1fr) var(--w-status) 44px 58px 52px 60px 44px 26px;
+    --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 58px 52px 60px 44px 26px;
   }
 
   .tree-grid .task-cell .progress-bar {
@@ -4307,7 +4322,7 @@ input[type='checkbox'] {
 
 @container tree (max-width: 796px) {
   .tree-list {
-    --tree-columns: 26px 98px minmax(var(--least-title), 1fr) var(--w-status) 44px 58px 52px 60px 26px;
+    --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 58px 52px 60px 26px;
   }
 
   .tree-grid > .cell-duration {
@@ -4317,7 +4332,7 @@ input[type='checkbox'] {
 
 @container tree (max-width: 742px) {
   .tree-list {
-    --tree-columns: 26px 98px minmax(var(--least-title), 1fr) var(--w-status) 44px 58px 60px 26px;
+    --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 58px 60px 26px;
   }
 
   .tree-grid > .cell-hours {
@@ -4327,7 +4342,7 @@ input[type='checkbox'] {
 
 @container tree (max-width: 680px) {
   .tree-list {
-    --tree-columns: 26px 98px minmax(var(--least-title), 1fr) var(--w-status) 44px 58px 26px;
+    --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 58px 26px;
   }
 
   .tree-grid > .cell-tokens {
@@ -4337,7 +4352,7 @@ input[type='checkbox'] {
 
 @container tree (max-width: 610px) {
   .tree-list {
-    --tree-columns: 26px 98px minmax(var(--least-title), 1fr) var(--w-status) 44px 26px;
+    --tree-columns: 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 26px;
   }
 
   .tree-grid > .cell-tasks {

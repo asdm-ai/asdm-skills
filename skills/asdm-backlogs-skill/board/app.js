@@ -520,10 +520,9 @@ function requirementRow(requirement, index, list) {
       'div',
       { class: 'row-main tree-grid', 'data-depth': '0' },
       h('span', { class: 'cell cell-order', 'data-testid': 'req-order' }, String(index + 1)),
-      // A requirement that holds entries folds like a node; one that holds none — a number kept for a requirement to come — has no button.
-      h('span', { class: 'cell cell-code' }, foldable ? foldButton(requirement, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), h('span', { class: 'code' }, requirement.code)),
-      // A title too long for the column is cut off with an ellipsis; its whole text is the tip of the title.
-      h('span', { class: 'cell cell-title' }, h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? (requirement.reserved ? t('reserved', { slug: requirement.slug }) : t('noTitle')))),
+      h('span', { class: 'cell cell-type' }, typeLabel('req')),
+      // A requirement that holds entries folds like a node; one that holds none — a number kept for a requirement to come — has no button. The way to fold comes before the words; the code and the title follow as one text, `<code> - <title>`.
+      h('span', { class: 'cell cell-title' }, foldable ? foldButton(requirement, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), h('span', { class: 'code' }, requirement.code), h('span', { class: 'title-sep', 'aria-hidden': 'true' }, ' - '), h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? (requirement.reserved ? t('reserved', { slug: requirement.slug }) : t('noTitle')))),
       h('span', { class: 'cell cell-status' }, h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word))),
       h('span', { class: 'cell cell-review' }, reviewMark(requirement)),
       h('span', { class: 'cell cell-tasks' }, taskCell(requirement, 'req')),
@@ -608,7 +607,7 @@ function treeHead(testid) {
     'div',
     { class: 'list-head tree-grid tree-head', 'data-testid': testid },
     h('span', { class: 'cell cell-order' }, '#'),
-    h('span', { class: 'cell cell-code' }, t('columnCode')),
+    h('span', { class: 'cell cell-type' }, t('columnType')),
     h('span', { class: 'cell cell-title' }, t('columnTitle')),
     h('span', { class: 'cell cell-status' }, t('columnStatus')),
     h('span', { class: 'cell cell-review' }, t('columnReview')),
@@ -1615,9 +1614,10 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
       'div',
       { class: 'row-main tree-grid', 'data-depth': String(depth) },
       h('span', { class: 'cell cell-order', 'data-testid': 'entry-order' }, order === null ? '' : String(order)),
-      h('span', { class: 'cell cell-code' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), h('span', { class: 'code' }, entry.code)),
-      // A title too long for the column is cut off with an ellipsis; its whole text is the tip of the title.
-      h('span', { class: 'cell cell-title' }, ...stage, h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle'))),
+      // The column of the type names the level of the entry (Plan decision 88); its code stands before its title.
+      h('span', { class: 'cell cell-type' }, typeLabel(level)),
+      // The way to fold what stands under the entry comes before its words (Plan decision 88); the code and the title follow as one text, `<code> - <title>`. A title too long for the column is cut off with an ellipsis; its whole text is the tip of the title.
+      h('span', { class: 'cell cell-title' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), h('span', { class: 'code' }, entry.code), h('span', { class: 'title-sep', 'aria-hidden': 'true' }, ' - '), ...stage, h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle'))),
       h('span', { class: 'cell cell-status' }, level === 'step' ? stepState(entry) : statusLabel(entry)),
       // The review of the entry's document stands in a column of its own, which stays whatever the width (Plan decision 84).
       h('span', { class: 'cell cell-review' }, level === 'step' ? null : reviewMark(entry)),
@@ -1630,6 +1630,11 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
     // The rows under the entry stand below its line, set in by one depth, while it is not folded.
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
+}
+
+/** The name of the level of an entry with its picture — a requirement, a feature, a task, a step or a Hotfix entry —, as the column of the type states it (Plan decision 88). */
+function typeLabel(level) {
+  return withIcon({ req: 'req', ft: 'ft', task: 'task', step: 'box', hotfix: 'hotfix' }[level], t(`types.${level}`));
 }
 
 /** Whether an entry holds entries under it — tasks under a feature, steps under a task or a Hotfix entry, features under a requirement. */

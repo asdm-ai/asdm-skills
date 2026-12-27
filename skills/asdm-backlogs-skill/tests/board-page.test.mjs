@@ -882,6 +882,7 @@ test('页面：a row of an entry stands in the columns every level of the tree s
     rowMenu: (entry, items) => ({ tag: 'div', attrs: { class: 'cell cell-actions' }, children: items }),
     state: { rowMenu: null },
   };
+  context.typeLabel = vm.runInNewContext(`(${partOf('function typeLabel(level) {', '}')})`, context);
   context.taskCell = vm.runInNewContext(`(${partOf('function taskCell(entry, level) {', '}')})`, context);
   context.entryMenu = vm.runInNewContext(`(${partOf('function entryMenu(entry, parts, openDocument, openFiles) {', '}')})`, context);
   const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0 } = {}) {', '}')})`, context);
@@ -890,17 +891,20 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   const stepRow = row({ code: 'STEP6.1.1', title: '建页', path: '.asdm/REQ001/FT06/TASK6.1-build.md', status: 'todo', records: [{ raw: '2026-12-26 18:33+08:00 · agent · 通过 · 输出 0' }] }, 'step', []);
   assert.equal(allOf(stepRow).some((element) => element.attrs?.['data-testid'] === 'records'), false);
   // The columns, from the left: the place, the code, the title, the status, the tasks, the hours, the tokens, the duration, the ways.
-  assert.deepEqual(columns(stepRow), ['cell-order', 'cell-code', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
+  assert.deepEqual(columns(stepRow), ['cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
   // A step has no place in a section — only the entries at the top of a tree are ordered by hand —, no tasks of its own, no hours and no duration; it states its tokens.
-  assert.deepEqual(stepRow.children[0].children.filter((cell) => textOf(cell) !== '').map((cell) => cell.attrs.class.split(' ')[1]), ['cell-code', 'cell-title', 'cell-tokens', 'cell-actions']);
+  assert.deepEqual(stepRow.children[0].children.filter((cell) => textOf(cell) !== '').map((cell) => cell.attrs.class.split(' ')[1]), ['cell-type', 'cell-title', 'cell-tokens', 'cell-actions']);
   const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', path: '.asdm/REQ001/FT06/REQ001-FT06-tools.md', worked: 12.5, startedAt: '2026-12-01T00:00:00.000Z', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', [{}], { order: 2, list: [], depth: 0 });
-  assert.deepEqual(columns(feature), ['cell-order', 'cell-code', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
-  const [place, code, title, status, review, tasks, hours, tokens, duration, ways] = feature.children[0].children;
+  assert.deepEqual(columns(feature), ['cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
+  const [place, type, title, status, review, tasks, hours, tokens, duration, ways] = feature.children[0].children;
   // The review stands in a column of its own, between the status and the tasks; the status column holds the mark of the status alone.
   assert.equal(review.children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
   assert.equal(status.children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
-  assert.deepEqual([textOf(place), textOf(code), textOf(title)], ['2', 'FT06', '中心工作区的工具集、配置脱敏与命令']);
-  assert.equal(title.children[0].attrs.title, '中心工作区的工具集、配置脱敏与命令');
+  // The column of the type names the level; the code and the title stand as one text, `<code> - <title>`, after the way to fold (Plan decision 88).
+  assert.deepEqual([textOf(place), textOf(type), textOf(title)], ['2', 'types.ft:', 'FT06 - 中心工作区的工具集、配置脱敏与命令']);
+  assert.equal(title.children.find((child) => child.attrs?.class === 'title')?.attrs.title, '中心工作区的工具集、配置脱敏与命令');
+  const rowSource = partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0 } = {}) {', '}');
+  assert.equal(rowSource.indexOf('foldButton(entry, folded)') < rowSource.indexOf("h('span', { class: 'code' }, entry.code)"), true);
   // The tasks of a feature: how many are done out of how many, with the bar; the hours worked, the tokens, the duration as numbers.
   assert.deepEqual([tasks.children[0].attrs.title, textOf(tasks.children[0].children[1])], ['tasks:1,3', '1/3']);
   assert.equal(tasks.children[0].children[0].attrs['data-testid'], 'progress-bar');
@@ -1240,10 +1244,10 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   assert.equal(tokensOf({}), '—');
   // The head names the columns every level shares, in their order: the place, the code, the title, the status, the tasks, the hours, the tokens, the duration, and the ways — which stay in the narrowest layout, with the place, the code, the title and the status.
   const head = partOf('function treeHead(testid) {', '}');
-  assert.deepEqual([...head.matchAll(/class: 'cell (cell-[a-z]+)'/g)].map((found) => found[1]), ['cell-order', 'cell-code', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
+  assert.deepEqual([...head.matchAll(/class: 'cell (cell-[a-z]+)'/g)].map((found) => found[1]), ['cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   const narrowest = style.slice(style.lastIndexOf('@container tree'));
-  assert.match(narrowest, /--tree-columns: 26px 98px minmax\(var\(--least-title\), 1fr\) var\(--w-status\) 44px 26px;/);
+  assert.match(narrowest, /--tree-columns: 26px 64px minmax\(var\(--least-title\), 1fr\) var\(--w-status\) 44px 26px;/);
   assert.doesNotMatch(style, /\.tree-grid > \.(cell-order|cell-code|cell-title|cell-status|cell-review|cell-actions) \{\s*display: none/);
   // The title never has less than its least width: a column goes before the title would be narrower.
   assert.match(style, /--least-title: 200px;/);

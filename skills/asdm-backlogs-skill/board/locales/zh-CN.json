@@ -264,6 +264,8 @@
   "columnStatus": "状态",
   "columnReview": "评审",
   "columnCode": "编号",
+  "columnType": "类型",
+  "types": {"req":"需求","ft":"特性","task":"任务","step":"步骤","hotfix":"Hotfix"},
   "columnRequirement": "需求",
   "columnProgress": "进度",
   "columnActions": "操作",
