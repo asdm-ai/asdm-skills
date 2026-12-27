@@ -852,42 +852,58 @@ test('页面：an action is asked of the board with the action and the entry, an
   assert.equal(aligned({ session: { id: 's-4' }, existing: null }), 'actionSubmitted:actions.align-progress:,TASK1.1');
 });
 
-test('页面：a row is one line — what the tracking holds about the entry and the statistics of its tasks and steps stand after its title in one group, parted by dots; a long title is cut off and states its whole text as a tip', () => {
+test('页面：a row is one line — the tokens, the files and the tasks of an entry stand after its title, each in the room of its column, and the way to everything else about the entry after them; a long title is cut off and states its whole text as a tip', () => {
+  const text = (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`;
+  const icon = (name) => ({ icon: name });
+  const menuContext = { h: fakeH, t: text, svgIcon: icon, ICONS: new Proxy({}, { get: (_, name) => name }), state: { rowMenu: null } };
   const context = {
-    state: { filesOpen: new Set() },
-    h: fakeH,
-    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
-    svgIcon: (icon) => ({ icon }),
-    ICONS: new Proxy({}, { get: (_, name) => name }),
+    ...menuContext,
     withIcon: (name, ...children) => ({ tag: 'span', attrs: { class: 'with-icon', icon: name }, children }),
+    statButton: (attributes, name, ...children) => ({ tag: 'button', attrs: { ...attributes, icon: name }, children }),
     doneOf: (entries) => entries.filter((entry) => entry.status === 'done').length,
     isFolded: () => false,
     foldButton: () => null,
     stepState: () => null,
     statusLabel: () => ({ tag: 'span', attrs: { class: 'status' }, children: ['status'] }),
     // The mark of the review is the one of the page.
-    reviewMark: vm.runInNewContext(`(${partOf('function reviewMark(entry) {', '}')})`, { h: fakeH, t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`, wordOf: (key, code) => code, svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }) }),
+    reviewMark: vm.runInNewContext(`(${partOf('function reviewMark(entry) {', '}')})`, { h: fakeH, t: text, wordOf: (key, code) => code, svgIcon: icon, ICONS: menuContext.ICONS }),
+    // What the tracking holds about the entry: one item for an entry that is not a step, none for a step.
     trackingOf: (entry) => (entry.code.startsWith('STEP') ? [] : [{ tag: 'span', attrs: { 'data-testid': 'wait-for' }, children: ['waitFor:FT05'] }]),
+    tokensText: (count) => `${count} tokens`,
+    openFilesOf: () => {},
     showDocument: () => {},
+    // A row at the top of the tree can be dragged; what that does is not at issue here.
+    dragSource: () => ({}),
   };
-  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = []) {', '}')})`, context);
+  context.rowStats = vm.runInNewContext(`(${partOf('function rowStats(entry, level) {', '}')})`, context);
+  context.entryMenu = vm.runInNewContext(`(${partOf('function entryMenu(entry, parts) {', '}')})`, { ...menuContext, showDocument: () => {} });
+  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null } = {}) {', '}')})`, context);
   // The row of a step states its line alone, whatever results were recorded under it in its document.
   const stepRow = row({ code: 'STEP6.1.1', title: '建页', path: '.asdm/REQ001/FT06/TASK6.1-build.md', status: 'todo', records: [{ raw: '2026-12-26 18:33+08:00 · agent · 通过 · 输出 0' }] }, 'step', []);
   assert.equal(allOf(stepRow).some((element) => element.attrs?.['data-testid'] === 'records'), false);
-  const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', []);
-  const [foldSpace, status, code, title, stats] = feature.children[0].children;
-  assert.equal(foldSpace.attrs.class, 'fold-space');
+  const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', [{}], { order: 2, list: [] });
+  // An entry at the top of the tree states its place in its section first; what follows is its status, its code, its title, its statistics and the way to its menu.
+  const [order, status, code, title, stats, menu] = feature.children[0].children;
+  assert.deepEqual([order.attrs['data-testid'], textOf(order)], ['entry-order', '2']);
   // The mark of the review stands beside the status when the document states a review; this entry states none, so its line goes on with its code.
   assert.equal(feature.children[0].children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
   assert.deepEqual([status.attrs.class, textOf(code), title.attrs.title, textOf(title)], ['status', 'FT06', '中心工作区的工具集、配置脱敏与命令', '中心工作区的工具集、配置脱敏与命令']);
   assert.equal(stats.attrs['data-testid'], 'row-stats');
-  assert.equal(stats.attrs.class, 'progress-text row-stats');
-  assert.deepEqual(stats.children.map(textOf), ['waitFor:FT05', '·', 'tasks:1,3', '·', 'steps:2,3']);
+  // Without any usage the tokens are a dash; the tasks of a feature are counted; the steps are not counted on the line.
+  assert.deepEqual(stats.children.map(textOf), ['—', '·', 'tasks:1,3']);
+  assert.equal(menu.attrs['data-testid'], 'row-menu-wrap');
+  // What the tracking holds about the entry — here what it waits for — stands in the menu of the row, not on its line.
+  const menuItems = allOf(menu).filter((element) => element.attrs?.['data-testid'] === 'wait-for');
+  assert.equal(menuItems.length, 0);
   assert.equal(feature.children.some((child) => child.attrs?.class === 'row-meta'), false);
-  // A step has no statistics of its own and states nothing of its own: its line ends with its title.
+  // The files are counted on the line when there are any, and the tokens in the units of the language.
+  const files = context.rowStats({ usage: { turns: 1, inputTokens: 1200, outputTokens: 34 }, fileCount: 3 }, 'task');
+  assert.deepEqual(files.children.map(textOf), ['1234 tokens', '·', 'files:3']);
+  // A step states its tokens after its title, and the way to its menu after them.
   const step = row({ code: 'STEP1.1.1', title: '建分支' }, 'step', []);
-  assert.equal(step.children[0].children.at(-1).attrs.class, 'title');
+  assert.deepEqual(step.children[0].children.slice(-2).map((child) => child.attrs['data-testid']), ['row-stats', 'row-menu-wrap']);
 });
+
 
 test('页面：the tree at the left of the document shows the entries or the files of the requirement, as its head chooses; the way "Browse the files" shows the files and opens the Plan when no document is shown', () => {
   const calls = [];
@@ -1077,7 +1093,7 @@ test('页面：the file tree lists the folders first, each list in the order of 
   assert.match(style, /\.tree-view \{[^}]*padding: 6px 0 6px 10px;/);
 });
 
-test('页面：the Hotfix entries of a requirement are one node that folds like the others — by the choice of the user, by the mode of folding, and as done when every entry is done', () => {
+test('页面：the Hotfix entries of a requirement are one node that folds like the others in the tree at the left of a document — by the choice of the user, by the mode of folding, and as done when every entry is done — and stand in the sections by status in the list', () => {
   const state = { overrides: new Map(), foldMode: 'done' };
   const context = { state };
   context.isFolded = vm.runInNewContext(`(${partOf('function isFolded(entry) {', '}')})`, context);
@@ -1099,9 +1115,9 @@ test('页面：the Hotfix entries of a requirement are one node that folds like 
   assert.equal(hotfixGroupOf(requirement('todo')).folded, true);
   state.overrides.set('HOTFIX', true);
   assert.equal(hotfixGroupOf(requirement('done')).folded, false);
-  // The list and the tree give the group the button of a node, and hide its entries while it is folded.
-  const list = partOf('function detailView(requirement) {', '}');
-  assert.match(list, /'data-testid': 'hotfix' \}, h\('h2', \{ class: 'group-title' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), svgIcon\(ICONS\.hotfix\), t\('hotfix'\)\), h\('ol', \{ class: 'tree', hidden: hotfixGroup\.folded \}/);
+  // The list names the Hotfix entries among the entries at the top of the tree, in the sections by status; the tree gives the group the button of a node, and hides its entries while it is folded.
+  assert.match(partOf('function detailView(requirement) {', '}'), /entrySections\(entries, shown\)/);
+  assert.match(partOf('function topEntries(requirement) {', '}'), /requirement\.hotfixes\.map\(\(entry\) => \(\{ \.\.\.entry, level: 'hotfix' \}\)\)/);
   assert.match(partOf('function treePane(requirement) {', '}'), /'data-testid': 'tree-group' \}, h\('div', \{ class: 'tree-group-head' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), t\('hotfix'\)\), h\('ol', \{ class: 'children', hidden: hotfixGroup\.folded \}/);
   assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.group:not\(\.is-folded\) \.group-title \.fold::before/);
 });
@@ -1148,20 +1164,20 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   // The statistics of a requirement: tasks, steps, the hours of the agents, the tokens and the duration; without a start the duration is a dash, and without any usage the tokens are a dash.
   const plain = (value) => JSON.parse(JSON.stringify(value));
   const statsOf = plain(context.requirementStats(requirement));
-  assert.deepEqual(statsOf.slice(0, 3), [
+  // The steps are not counted among the statistics of a requirement: the page of an entry counts them.
+  assert.deepEqual(statsOf.slice(0, 2), [
     ['task', 'statTasks:', '1/2'],
-    ['list', 'statSteps:', '4/10'],
     ['clock', 'statHours:', '12.3'],
   ]);
   // The tokens are the usage of the requirement and of the entries under it — input and output together — in a statistic of their own; without any usage a dash.
-  assert.deepEqual(statsOf[3].slice(0, 3), ['coins', 'statTokens:', '—']);
-  assert.deepEqual(statsOf[3][3], { 'data-testid': 'usage-summary', title: 'statTokensTitle:' });
+  assert.deepEqual(statsOf[2].slice(0, 3), ['coins', 'statTokens:', '—']);
+  assert.deepEqual(statsOf[2][3], { 'data-testid': 'usage-summary', title: 'statTokensTitle:' });
   const used = { ...requirement, usage: { turns: 3, inputTokens: 1234567, outputTokens: 23456, modelMs: 3 * 60 * 60 * 1000 } };
-  assert.equal(plain(context.requirementStats(used))[3][2], '1.3M');
+  assert.equal(plain(context.requirementStats(used))[2][2], '1.3M');
   // The duration is counted to the moment of the page, so it is a number of days and grows.
-  assert.equal(statsOf[4].slice(0, 2).join(' '), 'plan statDuration:');
-  assert.match(statsOf[4][2], /^\d+(\.\d)?$/);
-  assert.equal(plain(context.requirementStats({ ...requirement, features: [{ tasks: [task(null)] }], hotfixes: [] }))[4][2], '—');
+  assert.equal(statsOf[3].slice(0, 2).join(' '), 'plan statDuration:');
+  assert.match(statsOf[3][2], /^\d+(\.\d)?$/);
+  assert.equal(plain(context.requirementStats({ ...requirement, features: [{ tasks: [task(null)] }], hotfixes: [] }))[3][2], '—');
   // The statistics of the workspace: the counts, then the hours of every requirement and the duration from the first task started anywhere.
   context.state.tree.requirements = [requirement, { ...requirement, code: 'REQ002', worked: 1, features: [{ tasks: [task('2026-12-10T08:00:00.000Z')] }], hotfixes: [] }, { ...requirement, code: 'REQ003', reserved: true, worked: 100 }];
   // The usage of the workspace is what the service states for it — every requirement and what counted for no requirement.
@@ -1207,15 +1223,17 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   assert.doesNotMatch(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /cell-actions/);
 });
 
-test('页面：the first entry that can be started is the first row that is ready and not folded away', () => {
-  const row = (ready, hidden) => ({ dataset: { ready: String(ready) }, closest: (selector) => (hidden && selector === '[hidden]' ? {} : null) });
-  const nextRow = (rows) => vm.runInNewContext(`(${partOf('function nextRow() {', '}')})`, { main: { querySelectorAll: () => rows } })();
-  // The first row that is ready and not folded away is the one, whatever stands above it.
-  assert.equal(nextRow([row(false, false), row(false, true), row(true, true), row(true, false)]).dataset.ready, 'true');
-  // A row folded away is not the one the page marks, nor is one that cannot be started; when nothing can, nothing is marked.
-  assert.equal(nextRow([row(true, true), row(true, true)]), null);
-  assert.equal(nextRow([row(false, false)]), null);
+test('页面：the page of a requirement does not move to the next entry that can be started — it opens at its top with every entry folded, and stands where it is after a change', () => {
+  // The ways that found and marked the next entry are gone.
+  for (const name of ['function nextRow() {', 'function markNext() {', 'function scrollToNext() {', 'function autoScrollSwitch() {', 'function pageMovedByUser() {']) assert.equal(source.includes(name), false, name);
+  assert.doesNotMatch(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.item-row\.is-next/);
+  // The page of a requirement opens with every entry folded, and at its top.
+  assert.match(partOf('function showView(view, { route = \'push\' } = {}) {', '}'), /view === 'detail' && previous !== 'detail'\) \{\s*state\.foldMode = 'all';\s*state\.overrides\.clear\(\);\s*state\.scrollMode = 'top';/);
+  assert.match(source, /foldMode: 'all',/);
+  // After a drawing the page stands where it stood, unless the view opened anew.
+  assert.match(partOf('function draw() {', '}'), /if \(state\.scrollMode === 'top' \|\| !anchor\) \{\s*scrollProgrammatically\(\(\) => \{\s*main\.scrollTop = 0;/);
 });
+
 
 test('页面：the plan page does not show what can be started now — the way to it stands in the toolbar of a requirement alone', () => {
   // The list names the tasks and Hotfix entries of the whole workspace, whatever plan is selected: on the plan page it had no relation to what the page shows.
@@ -1381,9 +1399,9 @@ test('页面：the three tools of the head of a document — to open it with the
 
 test('页面：the list of what can be started closes on a click anywhere else and on Escape, and hangs below its button without a style written into the page', () => {
   assert.match(source, /main\.addEventListener\('click'[\s\S]{0,200}state\.nextOpen && !event\.target\.closest\?\.\('\.next-wrap'\)[\s\S]{0,200}state\.nextOpen = false;/);
-  assert.match(source, /document\.addEventListener\('keydown'[\s\S]{0,120}event\.key === 'Escape' && \(state\.nextOpen \|\| state\.filterOpen\)[\s\S]{0,200}state\.nextOpen = false;[\s\S]{0,60}state\.filterOpen = false;/);
+  assert.match(source, /document\.addEventListener\('keydown'[\s\S]{0,120}event\.key === 'Escape' && \(state\.nextOpen \|\| state\.filterOpen \|\| state\.treeFilterOpen \|\| state\.reviewFilterOpen \|\| state\.rowMenu !== null\)[\s\S]{0,200}state\.nextOpen = false;[\s\S]{0,160}state\.rowMenu = null;/);
   // The list of the statuses to show closes the same way: on a click anywhere but on it, and on Escape.
-  assert.match(source, /main\.addEventListener\('click'[\s\S]{0,400}state\.filterOpen && !event\.target\.closest\?\.\('\.filter-wrap'\)[\s\S]{0,200}state\.filterOpen = false;/);
+  assert.match(source, /main\.addEventListener\('click'[\s\S]{0,600}\(state\.filterOpen \|\| state\.treeFilterOpen \|\| state\.reviewFilterOpen\) && !event\.target\.closest\?\.\('\.filter-wrap'\)[\s\S]{0,200}state\.filterOpen = false;/);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   for (const [selector, property] of [
     ['.next-wrap', 'position: relative'],

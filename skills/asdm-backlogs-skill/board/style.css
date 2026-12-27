@@ -1214,11 +1214,6 @@ select {
   font-size: 12px;
 }
 
-/* The row the page was scrolled to: the first entry that waits for work */
-.item-row.is-next > .row-main {
-  box-shadow: inset 3px 0 0 var(--highlight);
-}
-
 /* The view of a requirement takes the whole width of the page; its regions are separated by lines, not by blank space */
 .detail {
   display: flex;
@@ -3825,4 +3820,214 @@ input[type='checkbox'] {
     border-radius: 3px;
     background: var(--doing-soft);
   }
+}
+
+/* ---- The list of the entries of a requirement: sections by status, the place in the section, three statistics at the right end of a row and the menu of the row */
+
+/* The list of the entries stands in columns like the list of the requirements of a plan: its head names them over the place each one takes in a row */
+.entry-list-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.entry-list-head > span {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A section of the list is a list without numbers of its own: the place of an entry is stated by the column of the order */
+.list-section {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The place of an entry in its section: it states the priority of the moment among the entries of that status */
+.item-row > .row-main > .order,
+.entry-list-head .order {
+  flex: none;
+  width: 32px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.entry-list-head .grip-space {
+  width: 22px;
+}
+
+.entry-list-head .review-space {
+  width: 20px;
+}
+
+.entry-list-head .cell-code {
+  min-width: 72px;
+}
+
+.entry-list-head .cell-title {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* The statistics at the right end of the line — the tokens, the files and the tasks — each take the room of its column, so that the rows line up; the way to everything else about the row stands after them */
+.item-row > .row-main > .row-stats {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 0;
+  margin-left: auto;
+}
+
+.item-row > .row-main > .row-stats > .with-icon,
+.item-row > .row-main > .row-stats > .stat-button {
+  justify-content: flex-end;
+  width: 88px;
+}
+
+.entry-list-head .cell-tokens,
+.entry-list-head .cell-files,
+.entry-list-head .cell-tasks {
+  width: 88px;
+  text-align: right;
+}
+
+.entry-list-head .menu-space {
+  width: 26px;
+}
+
+/* The way to everything else about a row: a button at the right end of the line, and the list that hangs below it */
+.row-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  margin-left: 4px;
+}
+
+.row-menu-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.next-menu.row-menu {
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  width: auto;
+  min-width: 260px;
+  max-width: 420px;
+  padding: 6px;
+}
+
+.row-menu-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  white-space: normal;
+}
+
+.row-menu-item:hover {
+  background: var(--surface-2);
+}
+
+/* What can be asked of the entry is a way of the menu — a line of the list, not a button with a border */
+.row-menu-item > .stat-button,
+.row-menu-item > .action-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-menu-item > .stat-button:hover,
+.row-menu-item > .action-button:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.row-menu-item > .stat-button:disabled,
+.row-menu-item > .action-button:disabled {
+  color: var(--text-2);
+  cursor: default;
+}
+
+/* The status of a requirement stands beside its title, in the head and in the bar of one line */
+.detail-title h1,
+.compact-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.detail-title h1 .title-text,
+.compact-head h2 .title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compact-head .req-status {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+/* The statistics in the bar of one line: each on one line, the name and then the number */
+.compact-head .compact-stats {
+  flex: none;
+  gap: 16px;
+  margin-left: auto;
+}
+
+.compact-head .compact-stats .stat {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.compact-head .compact-stats .stat-label {
+  font-size: 12px;
+}
+
+.compact-head .compact-stats .stat-value {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* The buttons of the toolbar of a requirement look like the buttons of the toolbar of the list of a plan: the same letters, the same room, a picture in the colour of the accent */
+.req-toolbar .btn {
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.req-toolbar .btn > svg {
+  color: var(--highlight);
 }

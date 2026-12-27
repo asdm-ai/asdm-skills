@@ -15,6 +15,9 @@ const CONFIG = {
   planKey: 'asdm-backlogs.board.plan',
   planFoldKey: 'asdm-backlogs.board.planPaneFolded',
   planFilterKey: 'asdm-backlogs.board.planFilter',
+  // The statuses of the entries and the states of the review the list of a requirement leaves out.
+  treeFilterKey: 'asdm-backlogs.board.treeFilter',
+  reviewFilterKey: 'asdm-backlogs.board.reviewFilter',
   // The language the user chose for the board on this browser, and where the texts of the page lie: a file per language and the list of the languages, served with the page.
   langKey: 'asdm-backlogs.board.lang',
   locales: '/locales',
@@ -43,10 +46,6 @@ const state = {
   plan: null,
   // Whether the list of the plans is folded away to the left, as the user left it on this browser.
   planPaneFolded: readStoredFlag(CONFIG.planFoldKey, false),
-  // The statuses of the requirements the list of a plan leaves out, as the user chose on this browser; the ones that are done are left out until the user asks for them.
-  planHidden: readStoredStatuses(),
-  // Whether the list of the statuses to show hangs open below its button of the toolbar.
-  filterOpen: false,
   // The form of a plan that is open in the list of the plans: `null` when none is; otherwise the plan it changes, or `null` in `id` for a plan that is made.
   planForm: null,
   // The plan whose removal waits for a second look.
@@ -64,16 +63,25 @@ const state = {
   agent: null,
   // The filters of the activity page: the day of the history, the status, the action and the requirement chosen, whether only what needs a person is shown, the search, and the session whose detail is open. The address of the page names them, so that a refresh or another tab shows the same.
   activity: { date: null, status: 'all', action: 'all', req: 'all', attention: false, search: '', session: null },
-  // Whether the page scrolls to the next entry to work on by itself, and whether it may still do so: the user scrolling the page stops it until the requirement is opened again or the switch is turned on.
-  autoScroll: readAutoScroll(),
-  autoScrollArmed: true,
+  // The statuses of the requirements the list of a plan leaves out, and the statuses of the entries at the top of the tree of a requirement that the list of the requirement leaves out, as the user chose on this browser; the ones that are done are left out until the user asks for them.
+  planHidden: readStoredList(CONFIG.planFilterKey, ['done']),
+  treeHidden: readStoredList(CONFIG.treeFilterKey, ['done']),
+  // The states of the review the list of a requirement leaves out, as the user chose on this browser; none by default.
+  reviewHidden: readStoredList(CONFIG.reviewFilterKey, []),
+  // Whether the list of the statuses to show hangs open below its button of the toolbar of a plan, and whether the lists of the statuses and of the states of the review hang open below their buttons of the toolbar of a requirement.
+  filterOpen: false,
+  treeFilterOpen: false,
+  reviewFilterOpen: false,
+  // The entry whose menu of actions stands open at the right end of its row, by its code; `null` when none does.
+  rowMenu: null,
+  // How the page is put after it is drawn: `top` puts it at its top when the view opens, `keep` leaves it where the user put it, `auto` — after every drawing — leaves it where it stood.
   scrollMode: 'auto',
   programmaticScroll: 0,
   programmaticTimer: undefined,
   // What the user chose for a node that can be folded: `true` to show its children, `false` to fold them away.
   overrides: new Map(),
-  // How nodes without a choice are folded: `done` folds the nodes that are done and shows the others — the way the page starts —, `all` folds every node, `none` shows every node.
-  foldMode: 'done',
+  // How nodes without a choice are folded: `all` folds every node — the way the page of a requirement opens —, `done` folds the nodes that are done, `none` shows every node.
+  foldMode: 'all',
   // The document shown at the right of the tree of the entries: its path, the entry it was opened for, the line to show first, and its text once it was read.
   doc: null,
   // The room the document took when the view was drawn last: a document whose text is still on its way takes as much, so that the page does not jump.
@@ -336,21 +344,7 @@ const selected = () => state.tree?.requirements.find((requirement) => requiremen
 const moveTo = (code, id) =>
   perform(() => api('/assign', { method: 'POST', body: { req: code, backlog: id } }), () => (id === null ? t('leftPlan', { code }) : t('moved', { code, name: planName(id) })), { focus: `[data-move="${code}"]` });
 
-/** The menu that moves a requirement to a plan, or out of every plan. */
-function moveMenu(requirement) {
-  return h(
-    'select',
-    {
-      'data-move': requirement.code,
-      'aria-label': `${t('moveTo')} ${requirement.code}`,
-      onchange: (event) => moveTo(requirement.code, event.target.value || null),
-    },
-    h('option', { value: '', selected: requirement.backlog === null }, t('unscheduled')),
-    state.backlogs.map((plan) => h('option', { value: plan.id, selected: requirement.backlog?.id === plan.id }, plan.name)),
-  );
-}
-
-/** The code of the requirement whose row is being dragged, or `null` while none is. */
+/** The code of the entry whose row is being dragged — a requirement in the list of a plan, or an entry at the top of the tree of a requirement —, or `null` while none is. */
 let draggedCode = null;
 
 /**
@@ -552,20 +546,20 @@ function storeFlag(key, value) {
   }
 }
 
-/** The statuses the list of a plan leaves out, as the browser kept them; the ones that are done are left out until the user asks for them. */
-function readStoredStatuses() {
+/** A list of words the browser kept under `key`, or `fallback` when it kept none or what it kept is not a list of words. */
+function readStoredList(key, fallback) {
   try {
-    const kept = JSON.parse(localStorage.getItem(CONFIG.planFilterKey) ?? 'null');
-    return new Set(Array.isArray(kept) ? kept.filter((status) => typeof status === 'string') : ['done']);
+    const kept = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return new Set(Array.isArray(kept) ? kept.filter((item) => typeof item === 'string') : fallback);
   } catch {
-    return new Set(['done']);
+    return new Set(fallback);
   }
 }
 
-/** Keeps the statuses the list of a plan leaves out on this browser. */
-function storeStatuses(hidden) {
+/** Keeps a list of words under `key` on this browser. */
+function storeList(key, items) {
   try {
-    localStorage.setItem(CONFIG.planFilterKey, JSON.stringify([...hidden]));
+    localStorage.setItem(key, JSON.stringify([...items]));
   } catch {
     // A browser that keeps nothing for the page keeps the choice until it is reloaded.
   }
@@ -617,7 +611,6 @@ function selectPlan(id) {
   state.plan = id;
   state.planForm = null;
   state.confirmRemove = null;
-  state.autoScrollArmed = true;
   state.scrollMode = 'auto';
   render();
 }
@@ -755,6 +748,8 @@ const ICONS = {
   workspace: [{ d: 'M2 2.5h12v11H2z' }, { d: 'M2 6.5h12' }, { d: 'M6.5 6.5v7' }],
   inbox: [{ d: 'M2 9.5l2-7h8l2 7v4H2z' }, { d: 'M2 9.5h4l1 2h2l1-2h4' }],
   // A funnel: the way to choose what a list shows.
+  // Three dots one above the other: the way to everything else about a row.
+  more: [{ d: 'M8 3h.01M8 8h.01M8 13h.01' }],
   filter: [{ d: 'M2 3h12l-4.5 5.5V13l-3 1.5V8.5z' }],
   // The activity center: a pulse, as a monitor of activity shows it.
   activity: [{ d: 'M1.5 8.5h3l2-5 3 9.5 2-4.5h3' }],
@@ -1117,6 +1112,9 @@ function togglePlanPane() {
 /** The order of the sections of the list of a plan by the status of the requirements: the ones in progress, the ones not started, the ones done; a status that is not named here follows them. */
 const SECTION_ORDER = ['doing', 'todo', 'done'];
 
+/** The states of the review of a document, as the filter of the list of a requirement names them. */
+const REVIEW_STATES = ['draft', 'pending', 'confirmed'];
+
 /** Every status a requirement can have, in the order the list of the statuses names them. */
 const REQUIREMENT_STATUSES = ['todo', 'doing', 'done', 'blocked', 'cancelled'];
 
@@ -1180,27 +1178,27 @@ function requirementSections(shown) {
 }
 
 /**
- * The way to choose the statuses the list of a plan shows: a button of the toolbar that opens a list of every status with a box before it — a status whose box is not ticked is left out of the list. The requirements that are done are left out until they are ticked; the choice is kept on this browser.
+ * The way to choose the statuses a list shows — the requirements of a plan, or the entries at the top of the tree of a requirement: a button of the toolbar that opens a list of every status with a box before it and the number of entries of that status — a status whose box is not ticked is left out of the list. The requirements that are done are left out until they are ticked; the choice is kept on this browser.
  */
-function statusFilter(requirements) {
+function statusFilter(items, { hidden = state.planHidden, open = state.filterOpen, openKey = 'filterOpen', testid = 'status-filter' } = {}) {
   const label = t('statusFilter');
   return h(
     'div',
-    { class: 'filter-wrap', 'data-testid': 'status-filter' },
-    h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'status-filter-button', 'aria-haspopup': 'true', 'aria-expanded': String(state.filterOpen), 'aria-pressed': String(state.planHidden.size > 0), 'data-filter': defaultFilter() ? 'default' : 'custom', title: label, onclick: (event) => { event.stopPropagation(); state.filterOpen = !state.filterOpen; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.filter), label),
-    state.filterOpen
+    { class: 'filter-wrap', 'data-testid': testid },
+    h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': `${testid}-button`, 'aria-haspopup': 'true', 'aria-expanded': String(open), 'aria-pressed': String(hidden.size > 0), 'data-filter': hidden.size === 1 && hidden.has('done') ? 'default' : 'custom', title: label, onclick: (event) => { event.stopPropagation(); toggleFilterMenu(openKey); } }, svgIcon(ICONS.filter), label),
+    open
       ? h(
           'div',
-          { class: 'next-menu filter-menu', 'data-testid': 'status-filter-menu', role: 'group', 'aria-label': label },
+          { class: 'next-menu filter-menu', 'data-testid': `${testid}-menu`, role: 'group', 'aria-label': label },
           REQUIREMENT_STATUSES.map((status) => {
             const word = t('words')[status];
             return h(
               'label',
               { class: 'filter-item', 'data-testid': 'status-filter-item', 'data-status': status },
-              h('input', { type: 'checkbox', 'data-testid': 'status-filter-box', checked: !state.planHidden.has(status), onchange: (event) => { event.stopPropagation(); toggleStatusFilter(status, event.target.checked); } }),
+              h('input', { type: 'checkbox', 'data-testid': 'status-filter-box', checked: !hidden.has(status), onchange: (event) => { event.stopPropagation(); toggleStatusFilter(status, event.target.checked, hidden); } }),
               statusIcon(status, word),
               h('span', { class: 'filter-word' }, word),
-              h('span', { class: 'filter-count' }, String(requirements.filter((requirement) => requirement.status === status).length)),
+              h('span', { class: 'filter-count' }, String(items.filter((item) => item.status === status).length)),
             );
           }),
         )
@@ -1208,14 +1206,11 @@ function statusFilter(requirements) {
   );
 }
 
-/** Whether the list leaves out the statuses it leaves out when the page is first opened — the ones that are done — alone; the button of the filter looks pressed when it does not. */
-const defaultFilter = () => state.planHidden.size === 1 && state.planHidden.has('done');
-
-/** Shows the requirements of a status in the lists of the plans, or leaves them out, and keeps the choice on this browser. */
-function toggleStatusFilter(status, shown) {
-  if (shown) state.planHidden.delete(status);
-  else state.planHidden.add(status);
-  storeStatuses(state.planHidden);
+/** Shows the entries of a status in a list, or leaves them out, and keeps the choice on this browser: the requirements of a plan, or the entries at the top of the tree of a requirement. */
+function toggleStatusFilter(status, shown, hidden = state.planHidden) {
+  if (shown) hidden.delete(status);
+  else hidden.add(status);
+  storeList(hidden === state.treeHidden ? CONFIG.treeFilterKey : CONFIG.planFilterKey, hidden);
   render();
 }
 
@@ -1242,13 +1237,12 @@ function workspaceStats() {
   ];
 }
 
-/** The statistics of a requirement: its tasks and its steps, the hours the agents worked on it, the tokens of its usage, and its duration. */
+/** The statistics of a requirement: its tasks, the hours the agents worked on it, the tokens of its usage — its own and that of every entry under it —, and its duration; the steps are counted on the page of an entry. */
 function requirementStats(requirement) {
   const work = workOf(requirement);
   const usage = requirement.usage ?? { turns: 0, inputTokens: 0, outputTokens: 0 };
   return [
     ['task', t('statTasks'), `${requirement.progress.tasksDone}/${requirement.progress.tasks}`],
-    ['list', t('statSteps'), `${requirement.progress.stepsDone}/${requirement.progress.steps}`],
     ['clock', t('statHours'), hoursText(work.hours)],
     ['coins', t('statTokens'), usage.turns > 0 ? tokensText(usage.inputTokens + usage.outputTokens) : '—', { 'data-testid': 'usage-summary', title: t('statTokensTitle') }],
     ['plan', t('statDuration'), work.firstStartedAt === null ? '—' : daysText(work.firstStartedAt)],
@@ -1370,25 +1364,22 @@ function foldButton(entry, folded) {
 }
 
 /**
- * One line of the view of a requirement: a feature, a task, a Hotfix entry or
- * a step with its status and — for a node that has children — a button that
- * folds them away, with how many of them are done. Below the line, when
- * something is known about the entry, what the tracking holds about it
- * (`trackingOf`); below that, when they are shown, the files linked to it.
- * Below a node that is not folded, its children. A click on the line of an
- * entry opens its document in the reading view; the button that does the
- * same is for the keyboard and takes no place until it has the focus.
+ * An entry of the requirement as one row of its list — a feature, a task, a
+ * step or a Hotfix entry: for an entry at the top of the tree, its place in
+ * its section, counted from one there; the way to fold what stands under it;
+ * its status, which is not changed here; the mark of its review and how it is
+ * being worked on; its code; its title; and at the right end its tokens, its
+ * files and — for a feature — its tasks, then the way to everything else about
+ * it (`entryMenu`). A row at the top of the tree is dragged onto another row of
+ * its section — above or below it — to change the order; it is opened with a
+ * click: its document.
  */
-function row(entry, level, children = []) {
+function row(entry, level, children = [], { order = null, list = null } = {}) {
   const foldable = children.length > 0;
   const folded = foldable && isFolded(entry);
-  const tasks = level === 'ft' ? entry.tasks : children;
-  const steps = level === 'ft' ? tasks.flatMap((task) => task.steps) : [];
-  // A row is one line: what the tracking holds about the entry and the statistics of its tasks and steps stand after its title, in one style, parted by a dot.
-  const counts = level === 'step' ? [] : level === 'ft' ? [withIcon('task', t('tasks', { done: doneOf(tasks), total: tasks.length })), withIcon('list', t('steps', { done: doneOf(steps), total: steps.length }))] : [withIcon('list', t('steps', { done: doneOf(children), total: children.length }))];
-  const parts = [...trackingOf(entry, level), ...counts];
-  const stats = parts.length === 0 ? null : h('span', { class: 'progress-text row-stats', 'data-testid': 'row-stats' }, parts.flatMap((part, index) => (index === 0 ? [part] : [h('span', { 'aria-hidden': 'true' }, '·'), part])));
-  const open = entry.path ? h('button', { type: 'button', class: 'link row-open', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc')) : null;
+  const parts = trackingOf(entry, level);
+  // How an entry in progress is being worked on is a state of the entry, not a way to act on it: it stays on the line, after the mark of the review; everything else the tracking holds stands in the menu of the row.
+  const stage = parts.filter((part) => part.classList?.contains('row-stage'));
   return h(
     'li',
     {
@@ -1401,8 +1392,10 @@ function row(entry, level, children = []) {
       'data-activity': entry.activity?.activity ?? 'idle',
       // The review of the entry as its document states it: a draft, pending, or confirmed — and changed after the review passed.
       'data-review': entry.review ?? null,
-      // Whether the entry can be started now: the page marks the first entry that can.
+      // Whether the entry can be started now: the list "What is next" offers it.
       'data-ready': String(entry.ready === true),
+      // Only the rows at the top of the tree are dragged, to change the order within their section.
+      ...(list === null ? {} : dragSource(entry, list)),
       // Only a click on the line of the entry itself opens its document: not a click on one of its controls, nor one on an entry below it.
       onclick: (event) => {
         const line = event.currentTarget.querySelector(':scope > .row-main');
@@ -1412,9 +1405,172 @@ function row(entry, level, children = []) {
       },
     },
     // A title too long for the line is cut off with an ellipsis; its whole text is the tip of the title.
-    h('div', { class: 'row-main' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), level === 'step' ? null : reviewMark(entry), h('span', { class: 'code' }, entry.code), h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')), stats, open),
+    h('div', { class: 'row-main' }, order === null ? null : h('span', { class: 'order', 'data-testid': 'entry-order' }, String(order)), foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), level === 'step' ? stepState(entry) : statusLabel(entry), level === 'step' ? null : reviewMark(entry), ...stage, h('span', { class: 'code' }, entry.code), h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')), rowStats(entry, level), entryMenu(entry, parts)),
     // The recorded results of a step stand below its line, one after the other in the order of their time.
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
+  );
+}
+
+/**
+ * What stands at the right end of the line of a row: the tokens the entry used
+ * — its own and those of the entries under it —, the number of the files
+ * linked to it, which leads to the reading view where they are shown, and,
+ * for a feature, how many of its tasks are done. The count of the steps is not
+ * stated here: the page of the entry tells it.
+ */
+function rowStats(entry, level) {
+  const usage = entry.usage ?? { turns: 0, inputTokens: 0, outputTokens: 0 };
+  const parts = [h('span', { class: 'with-icon row-tokens', 'data-testid': 'row-tokens', title: t('statTokensTitle') }, svgIcon(ICONS.coins), usage.turns > 0 ? tokensText(usage.inputTokens + usage.outputTokens) : '—')];
+  if (entry.fileCount > 0) parts.push(statButton({ 'data-testid': 'file-count', onclick: (event) => { event.stopPropagation(); openFilesOf(entry); } }, 'file', t('files', { count: entry.fileCount })));
+  if (level === 'ft') parts.push(h('span', { class: 'with-icon row-tasks', 'data-testid': 'row-tasks' }, svgIcon(ICONS.task), t('tasks', { done: doneOf(entry.tasks), total: entry.tasks.length })));
+  return h('span', { class: 'progress-text row-stats', 'data-testid': 'row-stats' }, parts.flatMap((part, index) => (index === 0 ? [part] : [h('span', { 'aria-hidden': 'true' }, '·'), part])));
+}
+
+/**
+ * The way to everything else about an entry, at the right end of its row: a
+ * button that opens a list of what the tracking holds about the entry — its
+ * estimate, the time worked on it, what it waits for — and of what can be
+ * asked of it, as it stood on the line before, and the way to open its
+ * document. One menu stands open at a time; a click anywhere else or the
+ * Escape key closes it.
+ */
+function entryMenu(entry, parts) {
+  const open = state.rowMenu === entry.code;
+  const label = t('rowMenu');
+  // The number of the files stands on the line of the row already.
+  const items = parts.filter((part) => !part.classList?.contains('row-stage') && part.dataset?.testid !== 'file-count');
+  if (entry.path) items.push(h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => showDocument(entry) }, svgIcon(ICONS.file), t('openDoc')));
+  return h(
+    'div',
+    { class: 'row-menu-wrap', 'data-testid': 'row-menu-wrap' },
+    h('button', { type: 'button', class: 'icon-button row-menu-button', 'data-testid': 'row-menu-button', 'aria-haspopup': 'true', 'aria-expanded': String(open), title: label, 'aria-label': `${label} ${entry.code}`, onclick: (event) => { event.stopPropagation(); state.rowMenu = open ? null : entry.code; state.nextOpen = false; state.filterOpen = false; state.treeFilterOpen = false; state.reviewFilterOpen = false; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.more)),
+    open ? h('div', { class: 'next-menu row-menu', 'data-testid': 'row-menu', role: 'menu', 'aria-label': `${label} ${entry.code}` }, h('ol', { class: 'row-menu-list' }, items.map((item) => h('li', { class: 'row-menu-item' }, item)))) : null,
+  );
+}
+
+/**
+ * What a row at the top of the tree of a requirement does while it is dragged
+ * and while such a row is dragged over it: the drag carries the code of the
+ * entry, and the row takes the drop — above or below it — when the entry
+ * dragged is one of its own section. A row of another section takes no drop:
+ * the order changes within a section alone, for the status of an entry
+ * follows the entries under it.
+ */
+function dragSource(entry, list) {
+  return {
+    onmousedown: (event) => {
+      if (!event.target.closest('button, input, select, textarea, a, label')) event.currentTarget.draggable = true;
+    },
+    ondragstart: (event) => {
+      event.dataTransfer.setData('text/plain', entry.code);
+      event.dataTransfer.effectAllowed = 'move';
+      event.currentTarget.classList.add('is-dragging');
+      draggedCode = entry.code;
+    },
+    ondragend: (event) => {
+      event.currentTarget.classList.remove('is-dragging');
+      event.currentTarget.draggable = false;
+      draggedCode = null;
+      // A change that was told while the row was dragged waits for the drag to be over.
+      applyPending();
+    },
+    ondragover: (event) => {
+      if (!event.dataTransfer.types.includes('text/plain')) return;
+      const dragged = list.find((candidate) => candidate.code === draggedCode);
+      if (!dragged || dragged.status !== entry.status) {
+        event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+        return;
+      }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      const { top, bottom } = event.currentTarget.getBoundingClientRect();
+      const side = event.clientY < (top + bottom) / 2 ? 'is-drop-before' : 'is-drop-after';
+      if (event.currentTarget.classList.contains(side)) return;
+      event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+      event.currentTarget.classList.add(side);
+    },
+    ondragleave: (event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+    },
+    ondrop: (event) => {
+      event.preventDefault();
+      const above = event.currentTarget.classList.contains('is-drop-before');
+      event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
+      reorderEntries(list.find((candidate) => candidate.code === event.dataTransfer.getData('text/plain')) ?? null, entry, above, list);
+    },
+  };
+}
+
+/**
+ * Puts the entry `dragged` above — or, with `above` false, below — the entry
+ * `target` among the entries of the same status at the top of the tree, and
+ * sends the order of every entry at the top to the service: the places the
+ * entries of that status take stay where they are, and only which of them
+ * takes each place changes. A drag that carries no entry of the list, an
+ * entry dropped on itself, a target of another status, or a drop that leaves
+ * the order as it is changes nothing.
+ */
+function reorderEntries(dragged, target, above, list) {
+  if (!dragged || dragged.status !== target.status || dragged.code === target.code) return;
+  const same = list.filter((entry) => entry.status === dragged.status);
+  const others = same.filter((entry) => entry.code !== dragged.code);
+  const at = others.findIndex((entry) => entry.code === target.code) + (above ? 0 : 1);
+  const ordered = [...others.slice(0, at), dragged, ...others.slice(at)];
+  if (ordered.every((entry, position) => entry.code === same[position].code)) return;
+  let next = 0;
+  const entries = list.map((entry) => (entry.status === dragged.status ? ordered[next++].code : entry.code));
+  perform(() => api('/entry-order', { method: 'POST', body: { req: state.selected, entries } }), () => t('entriesReordered'));
+}
+
+/** The entries at the top of the tree of a requirement — its features and its Hotfix entries — in the order the page lists them: the order the user gave, then the others by their code; each carries the level that draws its row. */
+function topEntries(requirement) {
+  const entries = [...requirement.features.map((feature) => ({ ...feature, level: 'ft' })), ...requirement.hotfixes.map((entry) => ({ ...entry, level: 'hotfix' }))];
+  const order = requirement.entryOrder ?? [];
+  const rank = (entry) => (order.includes(entry.code) ? order.indexOf(entry.code) : order.length);
+  return entries.sort((a, b) => rank(a) - rank(b) || compareText(a.code, b.code));
+}
+
+/** How two codes or words are told apart when nothing else does: by their letters, the same way in every browser. */
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The entries `shown` at the top of the tree as the sections of the list of a
+ * requirement: one section for each status, in the order of `SECTION_ORDER`,
+ * with a head that names the status and counts its rows; a status none of the
+ * entries has is not drawn. The rows are numbered from one in their section,
+ * and the entries of a feature — its tasks, and under them their steps — stand
+ * below its row, folded or not as the user chose.
+ */
+function entrySections(all, shown) {
+  const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
+  return statuses.map((status) => {
+    const rows = shown.filter((entry) => entry.status === status);
+    if (rows.length === 0) return null;
+    const word = t('words')[status];
+    return h(
+      'ol',
+      { class: 'list-section', 'data-testid': 'entry-section', 'data-status': status, 'aria-label': word },
+      h('li', { class: 'list-section-head', 'data-testid': 'entry-section-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(rows.length))),
+      rows.map((entry, at) => row(entry, entry.level, entry.level === 'ft' ? entry.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step')))) : entry.steps.map((step) => row(step, 'step')), { order: at + 1, list: all })),
+    );
+  });
+}
+
+/** The head of the list of the entries of a requirement: the name of every column, over the place the column takes in a row. */
+function entryListHead() {
+  return h(
+    'div',
+    { class: 'list-head entry-list-head', 'data-testid': 'entry-list-head' },
+    h('span', { class: 'order' }, t('columnOrder')),
+    h('span', { class: 'grip-space', 'aria-hidden': 'true' }),
+    h('span', { class: 'cell-status' }, t('columnStatus')),
+    h('span', { class: 'review-space', 'aria-hidden': 'true' }),
+    h('span', { class: 'cell-code' }, t('columnCode')),
+    h('span', { class: 'cell-title' }, t('columnEntry')),
+    h('span', { class: 'cell-tokens' }, t('statTokens')),
+    h('span', { class: 'cell-files' }, t('columnFiles')),
+    h('span', { class: 'cell-tasks' }, t('statTasks')),
+    h('span', { class: 'menu-space', 'aria-hidden': 'true' }),
   );
 }
 
@@ -1986,23 +2142,6 @@ function openNext(code) {
 
 // ---- Scrolling of the view of a requirement
 
-/** Whether the page scrolls to the next entry to work on by itself; the switch keeps its state in this browser. */
-function readAutoScroll() {
-  try {
-    return localStorage.getItem(CONFIG.autoScrollKey) !== 'off';
-  } catch {
-    return true;
-  }
-}
-
-function storeAutoScroll(on) {
-  try {
-    localStorage.setItem(CONFIG.autoScrollKey, on ? 'on' : 'off');
-  } catch {
-    // A browser that keeps nothing for the page still works until it is reloaded.
-  }
-}
-
 /** Scrolls the page without taking it for a move of the user: the scroll events this causes are expected. */
 function scrollProgrammatically(change) {
   state.programmaticScroll += 1;
@@ -2011,33 +2150,6 @@ function scrollProgrammatically(change) {
   state.programmaticTimer = setTimeout(() => {
     state.programmaticScroll = 0;
   }, 250);
-}
-
-/** The first row of the view of a requirement that is not folded away and can be started now: not started, not blocked, and with every entry it depends on completed or cancelled. */
-function nextRow() {
-  for (const row of main.querySelectorAll('[data-testid=item-row]')) {
-    if (row.closest('[hidden]')) continue;
-    if (row.dataset.ready === 'true') return row;
-  }
-  return null;
-}
-
-/** Marks the first row that can be started, so that the user sees where the page stands; the row, or `null` when nothing can be started. */
-function markNext() {
-  main.querySelectorAll('.is-next').forEach((marked) => marked.classList.remove('is-next'));
-  const row = nextRow();
-  row?.classList.add('is-next');
-  return row ?? null;
-}
-
-/** Scrolls the view so that the first row that waits for work stands at the top of the page; whether there was one. */
-function scrollToNext() {
-  const row = markNext();
-  if (!row) return false;
-  const place = row.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 12;
-  const top = place - barHeight(place);
-  scrollProgrammatically(() => main.scrollTo({ top, behavior: 'auto' }));
-  return true;
 }
 
 /**
@@ -2100,14 +2212,6 @@ function restoreAnchor(anchor) {
   });
 }
 
-/** The user moved the page: it stops moving by itself until the requirement is opened again or the switch is turned on. */
-function pageMovedByUser() {
-  if (state.programmaticScroll > 0) return;
-  state.autoScrollArmed = false;
-}
-
-const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
-
 /** Opens the document of a requirement — its Plan — or of one of its entries with the application the system opens documents with; the path is stated either way. The page itself shows a document beside the tree of the entries (`showDocument`). */
 async function openDocument(code) {
   try {
@@ -2138,52 +2242,64 @@ async function copyPath(path) {
   }
 }
 
-/** The view of one requirement: its plan, its status, the way to its document and its entries by level. */
+/**
+ * The view of one requirement: its head — the code, the plan it is in, the
+ * title with the status beside it, and the statistics of the requirement —,
+ * the toolbar, and below them its entries in sections by status, each entry
+ * with what stands under it, folded as the user chose; once a document was
+ * opened, the entries shrink into a tree at the left and the document stands
+ * at the right. Once the head has scrolled away, a bar of one line takes its
+ * place that states the same.
+ */
 function detailView(requirement) {
-  const rows = requirement.features.map((feature) => row(feature, 'ft', feature.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step'))))));
-  const hotfixGroup = hotfixGroupOf(requirement);
+  const entries = topEntries(requirement);
+  const shown = shownEntries(entries);
+  const stats = requirementStats(requirement);
   return h(
     'section',
     { class: 'detail', 'data-testid': 'detail', 'data-req': requirement.code },
-    // Once the head has scrolled away, a bar of one line takes its place. It stands first, so that it is at the top of the page whenever it is shown.
+    // Once the head has scrolled away, a bar of one line takes its place. It stands first, so that it is at the top of the page whenever it is shown; it keeps the statistics, so that they stay in sight.
     h(
       'div',
       { class: `compact-head${state.compactShown ? ' is-shown' : ''}`, 'data-testid': 'compact-head' },
       h('button', { type: 'button', class: 'btn btn-ghost', 'aria-label': t('back'), title: t('back'), onclick: () => showView('plan') }, svgIcon(ICONS.back)),
       h('span', { class: 'head-code' }, requirement.code),
-      h('h2', {}, requirement.title ?? t('noTitle')),
-      h('span', { class: `req-status status-${requirement.status}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
+      h('h2', {}, h('span', { class: 'title-text' }, requirement.title ?? t('noTitle')), statusBadge(requirement)),
+      h('ul', { class: 'workspace-stats compact-stats', 'data-testid': 'compact-stats' }, stats.map(([icon, label, value, attributes]) => compactStat(icon, label, value, attributes))),
     ),
     h(
       'header',
-      // The head of the requirement is drawn like the head of the plan page: the code and the plan it is in, the title, the status, and at the right the statistics of the requirement.
-    { class: 'detail-head workspace-head' },
+      // The head of the requirement is drawn like the head of the plan page: the code and the plan it is in, the title with the status beside it, and at the right the statistics of the requirement.
+      { class: 'detail-head workspace-head' },
       h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back', onclick: () => showView('plan') }, svgIcon(ICONS.back), t('back')),
       h(
         'div',
         { class: 'detail-title' },
         h('div', { class: 'card-code' }, withIcon('req', requirement.code), h('span', { class: 'visually-hidden' }, '·'), withIcon('plan', `${t('inPlan')} ${requirement.backlog?.name ?? t('unscheduled')}`)),
-        h('h1', {}, requirement.title ?? t('noTitle')),
-        h('div', { class: `req-status status-${requirement.status}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word),
+        h('h1', {}, h('span', { class: 'title-text' }, requirement.title ?? t('noTitle')), statusBadge(requirement)),
       ),
-      h('ul', { class: 'workspace-stats', 'data-testid': 'requirement-stats' }, requirementStats(requirement).map(([icon, label, value, attributes]) => stat(icon, label, value, attributes))),
+      h('ul', { class: 'workspace-stats', 'data-testid': 'requirement-stats' }, stats.map(([icon, label, value, attributes]) => stat(icon, label, value, attributes))),
     ),
     // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
     requirementToolbar(requirement),
-    // By default the entries are the list; once a document was opened, they shrink into a tree at the left and the document stands at the right.
+    // By default the entries are the list, in sections by status; once a document was opened, they shrink into a tree at the left and the document stands at the right.
     state.doc === null
-      ? h(
-          'div',
-          { class: 'detail-body' },
-          rows.length === 0 && requirement.hotfixes.length === 0 ? emptyNote( t('emptyDetail')) : null,
-          rows.length === 0 ? null : h('ol', { class: 'tree' }, rows),
-          // The Hotfix entries of the requirement follow its features under a heading that folds like a node, each entry with the verification steps below it.
-          requirement.hotfixes.length === 0
-            ? null
-            : h('section', { class: `group${hotfixGroup.folded ? ' is-folded' : ''}`, 'data-testid': 'hotfix' }, h('h2', { class: 'group-title' }, foldButton(hotfixGroup, hotfixGroup.folded), svgIcon(ICONS.hotfix), t('hotfix')), h('ol', { class: 'tree', hidden: hotfixGroup.folded }, requirement.hotfixes.map((entry) => row(entry, 'hotfix', entry.steps.map((step) => row(step, 'step')))))),
-        )
+      ? h('div', { class: 'detail-body' }, entries.length === 0 ? emptyNote(t('emptyDetail')) : shown.length === 0 ? emptyNote(t('emptyFiltered')) : h('div', { class: 'tree' }, entryListHead(), ...entrySections(entries, shown)))
       : readingView(requirement),
   );
+}
+
+/** The status of a requirement as a label beside its title, in the head and in the bar of one line: it states the status and does not change it. */
+function statusBadge(requirement) {
+  return h('span', { class: `req-status status-${requirement.status}`, 'data-testid': 'req-status' }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word);
+}
+
+/** The entries at the top of the tree the list of a requirement shows: those whose status and whose state of review the user did not leave out. */
+const shownEntries = (entries) => entries.filter((entry) => !state.treeHidden.has(entry.status) && !state.reviewHidden.has(entry.review ?? 'none'));
+
+/** One statistic on one line, as the bar of one line states it: the name with the picture of what is counted, then the number. */
+function compactStat(icon, label, value, attributes = {}) {
+  return h('li', { class: 'stat', 'data-testid': 'stat', 'data-stat': label, ...attributes }, h('span', { class: 'stat-label' }, svgIcon(ICONS[icon]), label), h('span', { class: 'stat-value' }, String(value)));
 }
 
 /**
@@ -2202,11 +2318,14 @@ function hotfixGroupOf(requirement) {
 /**
  * The toolbar below the head of the requirement, in the list and in the
  * reading view alike: the three ways of folding the nodes at the left, the
- * way to the entries that can be started now, and the tools of the
- * requirement at the right — the plan it is in, its document and the way to
- * copy the path of that document.
+ * way to the entries that can be started now, the way to have the Hotfix
+ * record drafted, the two filters of the list — by status and by the state of
+ * the review —, and the tools of the requirement at the right: its document,
+ * the way to copy the path of that document and the way to browse its files.
+ * Its buttons look like the buttons of the toolbar of the list of a plan.
  */
 function requirementToolbar(requirement) {
+  const entries = state.doc === null ? topEntries(requirement) : [];
   return h(
     'div',
     { class: 'req-toolbar', 'data-testid': 'req-toolbar', role: 'toolbar', 'aria-label': t('toolbar') },
@@ -2214,32 +2333,62 @@ function requirementToolbar(requirement) {
     nextControl(requirement),
     // The Hotfix record of the requirement is drafted by an agent: its way stands here once, for the record is the requirement's and not an entry's.
     requirement.reserved ? null : h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'action-button', 'data-action': 'draft', 'data-code': requirement.code, title: t('draftTitle'), onclick: (event) => { event.stopPropagation(); triggerAction('draft', requirement); } }, svgIcon(ICONS.file), t('actions.draft')),
-    // In the reading view the page stands on the document, so the switch for scrolling by itself is not shown.
-    state.doc === null ? autoScrollSwitch() : null,
     h('span', { class: 'spacer' }),
-    h('label', { class: 'move' }, withIcon('move', t('moveTo')), moveMenu(requirement)),
-    h('button', { type: 'button', class: 'btn', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, svgIcon(ICONS.file), t('openDoc')),
+    // The filters stand in the list alone: the tree at the left of a document shows every entry.
+    state.doc === null ? statusFilter(entries, { hidden: state.treeHidden, open: state.treeFilterOpen, openKey: 'treeFilterOpen', testid: 'tree-status-filter' }) : null,
+    state.doc === null ? reviewFilter(entries) : null,
+    h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'open-plan', onclick: () => (requirement.plan ? showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' }) : openDocument(undefined)) }, svgIcon(ICONS.file), t('openDoc')),
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'copy-plan-path', onclick: () => copyPath(requirement.path) }, svgIcon(ICONS.copy), t('copyPath')),
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'file-browser', 'aria-pressed': String(state.browser), onclick: (event) => (isEcho(event) ? undefined : toggleBrowser(requirement)) }, svgIcon(ICONS.folder), t('browseFiles')),
   );
 }
 
-/** The switch that lets the page scroll to the next entry to work on by itself: its name first, then the switch; the state is kept in the browser. */
-function autoScrollSwitch() {
-  const input = h('input', {
-    type: 'checkbox',
-    'data-testid': 'auto-scroll',
-    checked: state.autoScroll,
-    onchange: () => {
-      state.autoScroll = input.checked;
-      storeAutoScroll(state.autoScroll);
-      if (state.autoScroll && state.view === 'detail') {
-        state.autoScrollArmed = true;
-        scrollToNext();
-      }
-    },
-  });
-  return h('label', { class: 'switch', 'data-testid': 'auto-scroll-switch', title: t('autoScrollTitle') }, h('span', { class: 'switch-label', 'data-testid': 'auto-scroll-label' }, svgIcon(ICONS.clock), t('autoScroll')), input, h('span', { class: 'switch-track', 'aria-hidden': 'true' }));
+/**
+ * The way to choose the states of the review the list of a requirement shows:
+ * a button of the toolbar that opens a list of every state with a box before
+ * it — a state whose box is not ticked is left out of the list. Every state is
+ * shown until the user leaves one out; the choice is kept on this browser.
+ */
+function reviewFilter(entries) {
+  const label = t('reviewFilter');
+  return h(
+    'div',
+    { class: 'filter-wrap', 'data-testid': 'review-filter' },
+    h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'review-filter-button', 'aria-haspopup': 'true', 'aria-expanded': String(state.reviewFilterOpen), 'aria-pressed': String(state.reviewHidden.size > 0), 'data-filter': state.reviewHidden.size === 0 ? 'default' : 'custom', title: label, onclick: (event) => { event.stopPropagation(); toggleFilterMenu('reviewFilterOpen'); } }, svgIcon(ICONS.boxChecked), label),
+    state.reviewFilterOpen
+      ? h(
+          'div',
+          { class: 'next-menu filter-menu', 'data-testid': 'review-filter-menu', role: 'group', 'aria-label': label },
+          REVIEW_STATES.map((review) => {
+            const word = wordOf(`reviewStates.${review}`, review);
+            return h(
+              'label',
+              { class: 'filter-item', 'data-testid': 'review-filter-item', 'data-review': review },
+              h('input', { type: 'checkbox', 'data-testid': 'review-filter-box', checked: !state.reviewHidden.has(review), onchange: (event) => { event.stopPropagation(); toggleReviewFilter(review, event.target.checked); } }),
+              h('span', { class: 'review-mark-mini', 'aria-hidden': 'true' }, review === 'confirmed' ? svgIcon(ICONS.check) : h('span', { class: 'review-dot' }, review === 'pending' ? t('reviewMark.pending') : t('reviewMark.draft'))),
+              h('span', { class: 'filter-word' }, word),
+              h('span', { class: 'filter-count' }, String(entries.filter((entry) => entry.review === review).length)),
+            );
+          }),
+        )
+      : null,
+  );
+}
+
+/** Shows the entries whose document is in a state of the review in the list of a requirement, or leaves them out, and keeps the choice on this browser. */
+function toggleReviewFilter(review, shown) {
+  if (shown) state.reviewHidden.delete(review);
+  else state.reviewHidden.add(review);
+  storeList(CONFIG.reviewFilterKey, state.reviewHidden);
+  render();
+}
+
+/** Opens one of the lists that hang below a button of a toolbar — the statuses of a plan, the statuses of the entries of a requirement or the states of their review — and closes the others; a second click closes it. */
+function toggleFilterMenu(name) {
+  for (const key of ['filterOpen', 'treeFilterOpen', 'reviewFilterOpen']) state[key] = key === name ? !state[key] : false;
+  state.rowMenu = null;
+  state.scrollMode = 'keep';
+  render();
 }
 
 // ---- The reading view: the tree of the entries and the document
@@ -3069,7 +3218,6 @@ function backToList() {
   state.doc = null;
   state.browser = false;
   state.zoom = null;
-  state.autoScrollArmed = true;
   state.scrollMode = 'auto';
   render();
 }
@@ -3372,19 +3520,12 @@ function draw() {
     state.scrollMode = 'auto';
     return;
   }
-  // The page moves to the next entry to work on when it may still do so — after the requirement was opened — and stays where it is otherwise: the user folded a node, or had moved the page.
-  // The next entry to work on is always marked, so that the user sees where the page stands.
-  if (state.autoScroll && state.autoScrollArmed && state.scrollMode !== 'keep') {
-    scrollToNext();
-  } else {
-    if (anchor) restoreAnchor(anchor);
-    else {
-      scrollProgrammatically(() => {
-        main.scrollTop = 0;
-      });
-    }
-    markNext();
-  }
+  // The page stands at its top when the view opens, or — after a change was drawn again, or the user folded a node or worked in a menu — where it stood.
+  if (state.scrollMode === 'top' || !anchor) {
+    scrollProgrammatically(() => {
+      main.scrollTop = 0;
+    });
+  } else restoreAnchor(anchor);
   updateCompactHead();
   state.scrollMode = 'auto';
 }
@@ -3593,6 +3734,7 @@ function docParam(requirement) {
 }
 /** Opens one view; a requirement that is open stays selected for the way back. A move between the pages adds an entry to the history of the browser. */
 function showView(view, { route = 'push' } = {}) {
+  const previous = state.view;
   state.view = view;
   state.form = null;
   state.planForm = null;
@@ -3606,10 +3748,11 @@ function showView(view, { route = 'push' } = {}) {
       state.doc = null;
     }
   }
-  // Opening a requirement lets the page move to the next entry to work on again.
-  if (view === 'detail') {
-    state.autoScrollArmed = true;
-    state.scrollMode = 'auto';
+  // The page of a requirement opens at its top with every entry folded, so that the requirement is seen as a whole first; the choices of folding the user makes stay while the page of a requirement stays open.
+  if (view === 'detail' && previous !== 'detail') {
+    state.foldMode = 'all';
+    state.overrides.clear();
+    state.scrollMode = 'top';
   }
   render({ route });
 }
@@ -3996,9 +4139,8 @@ async function start() {
   // The tree at the left of the reading view takes the width the user gave it on this browser.
   // The panes at the left take the widths the user gave them on this browser.
   for (const pane of ['tree', 'plan']) setPaneWidth(pane, readPaneWidth(pane));
-  // The page stops moving by itself once the user moves it. The outline follows the page.
+  // The outline follows the page.
   main.addEventListener('scroll', () => {
-    pageMovedByUser();
     updateCompactHead();
     updateOutline();
   });
@@ -4009,9 +4151,16 @@ async function start() {
       state.scrollMode = 'keep';
       render();
     }
-    // The list of the statuses to show closes the same way.
-    if (state.filterOpen && !event.target.closest?.('.filter-wrap')) {
+    // The lists of the statuses and of the states of the review close the same way, and so does the menu of a row.
+    if ((state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen) && !event.target.closest?.('.filter-wrap')) {
       state.filterOpen = false;
+      state.treeFilterOpen = false;
+      state.reviewFilterOpen = false;
+      state.scrollMode = 'keep';
+      render();
+    }
+    if (state.rowMenu !== null && !event.target.closest?.('.row-menu-wrap')) {
+      state.rowMenu = null;
       state.scrollMode = 'keep';
       render();
     }
@@ -4022,16 +4171,14 @@ async function start() {
   });
   // The room of the tree at the left of a document follows the size of the window.
   window.addEventListener('resize', updateCompactHead);
-  main.addEventListener('wheel', pageMovedByUser, { passive: true });
-  main.addEventListener('touchmove', pageMovedByUser, { passive: true });
-  main.addEventListener('keydown', (event) => {
-    if (SCROLL_KEYS.has(event.key)) pageMovedByUser();
-  });
   // The list of the entries that can be started closes on Escape, wherever the page has the focus.
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && (state.nextOpen || state.filterOpen)) {
+    if (event.key === 'Escape' && (state.nextOpen || state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen || state.rowMenu !== null)) {
       state.nextOpen = false;
       state.filterOpen = false;
+      state.treeFilterOpen = false;
+      state.reviewFilterOpen = false;
+      state.rowMenu = null;
       state.scrollMode = 'keep';
       render();
     }
