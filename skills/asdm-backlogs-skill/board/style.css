@@ -782,6 +782,16 @@ select {
   color: var(--highlight);
 }
 
+/* The button of the filter has no border in any state, and hovers like the way to make a requirement: the tint of the page, no border */
+.filter-button,
+.filter-button:hover {
+  border-color: transparent;
+}
+
+.filter-button:hover {
+  background: var(--highlight-soft);
+}
+
 /* The list leaves out other statuses than the ones done — the user chose so: the button is pressed, as a pressed way of the tree is */
 .filter-button[data-filter='custom'] {
   background: var(--highlight-soft);
