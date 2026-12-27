@@ -262,6 +262,7 @@
   "columnCountDone": "{done}/{total} 个需求",
   "columnOrder": "顺序",
   "columnStatus": "状态",
+  "columnReview": "评审",
   "columnCode": "编号",
   "columnRequirement": "需求",
   "columnProgress": "进度",

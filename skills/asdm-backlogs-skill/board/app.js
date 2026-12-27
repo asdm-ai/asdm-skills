@@ -525,6 +525,7 @@ function requirementRow(requirement, index, list) {
       // A title too long for the column is cut off with an ellipsis; its whole text is the tip of the title.
       h('span', { class: 'cell cell-title' }, h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? (requirement.reserved ? t('reserved', { slug: requirement.slug }) : t('noTitle')))),
       h('span', { class: 'cell cell-status' }, h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word))),
+      h('span', { class: 'cell cell-review' }, reviewMark(requirement)),
       h('span', { class: 'cell cell-tasks' }, taskCell(requirement, 'req')),
       // The hours the agents worked on the requirement; the number alone, for the column names the unit.
       h('span', { class: 'cell cell-hours', 'data-testid': 'req-hours', title: t('unitHours', { hours: hoursText(work.hours) }) }, hoursText(work.hours)),
@@ -610,6 +611,7 @@ function treeHead(testid) {
     h('span', { class: 'cell cell-code' }, t('columnCode')),
     h('span', { class: 'cell cell-title' }, t('columnTitle')),
     h('span', { class: 'cell cell-status' }, t('columnStatus')),
+    h('span', { class: 'cell cell-review' }, t('columnReview')),
     h('span', { class: 'cell cell-tasks' }, t('statTasks')),
     h('span', { class: 'cell cell-hours' }, t('columnHours')),
     h('span', { class: 'cell cell-tokens' }, 'Token'),
@@ -1270,26 +1272,17 @@ function requirementsPane(plan) {
  */
 function entryRowsOf(requirement) {
   const top = topEntries(requirement);
+  // The entries stand in the order of the list of the requirement — the sections by status follow one another —, but without the heads of the sections (Plan decision 84): the status filter tells the statuses apart, and the places run on from one entry to the next.
   const shown = shownEntries(top);
-  const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
-  return statuses.flatMap((status) => {
-    const entries = shown.filter((entry) => entry.status === status);
-    if (entries.length === 0) return [];
-    const word = t('words')[status];
-    return [
-      // The entries of one status stand together under a head that names the status and counts them, as in the list of the requirement; the numbers run from one under each head.
-      h('li', { class: 'list-section-head tree-section-head', 'data-testid': 'req-entries-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(entries.length))),
-      entries.map((entry, at) => {
-        const open = (level) => () => openEntryOf(requirement, entry, level);
-        const openFiles = (level) => () => {
-          state.filesOpen.add(entry.code);
-          state.browser = false;
-          openEntryOf(requirement, entry, level);
-        };
-        const under = entry.level === 'ft' ? entry.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 2 })), { open: () => openEntryOf(requirement, task, 'task'), depth: 1 })) : entry.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 1 }));
-        return row(entry, entry.level, under, { order: at + 1, open: open(entry.level), openFiles: openFiles(entry.level), list: top, depth: 0 });
-      }),
-    ];
+  return shown.map((entry, at) => {
+    const open = (level) => () => openEntryOf(requirement, entry, level);
+    const openFiles = (level) => () => {
+      state.filesOpen.add(entry.code);
+      state.browser = false;
+      openEntryOf(requirement, entry, level);
+    };
+    const under = entry.level === 'ft' ? entry.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 2 })), { open: () => openEntryOf(requirement, task, 'task'), depth: 1 })) : entry.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 1 }));
+    return row(entry, entry.level, under, { order: at + 1, open: open(entry.level), openFiles: openFiles(entry.level), list: top, depth: 0 });
   });
 }
 
@@ -1630,7 +1623,9 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
       h('span', { class: 'cell cell-code' }, foldable ? foldButton(entry, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }), h('span', { class: 'code' }, entry.code)),
       // A title too long for the column is cut off with an ellipsis; its whole text is the tip of the title.
       h('span', { class: 'cell cell-title' }, ...stage, h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle'))),
-      h('span', { class: 'cell cell-status' }, level === 'step' ? stepState(entry) : statusLabel(entry), level === 'step' ? null : reviewMark(entry)),
+      h('span', { class: 'cell cell-status' }, level === 'step' ? stepState(entry) : statusLabel(entry)),
+      // The review of the entry's document stands in a column of its own, which stays whatever the width (Plan decision 84).
+      h('span', { class: 'cell cell-review' }, level === 'step' ? null : reviewMark(entry)),
       h('span', { class: 'cell cell-tasks' }, taskCell(entry, level)),
       h('span', { class: 'cell cell-hours', 'data-testid': 'cell-hours', title: t('statHours') }, level === 'step' || !(entry.worked > 0) ? '' : hoursText(entry.worked)),
       h('span', { class: 'cell cell-tokens', 'data-testid': 'cell-tokens', title: t('statTokensTitle') }, tokensOf(entry)),

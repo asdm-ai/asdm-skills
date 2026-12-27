@@ -262,6 +262,7 @@
   "columnCountDone": "{done}/{total} requirement(s)",
   "columnOrder": "Order",
   "columnStatus": "Status",
+  "columnReview": "Review",
   "columnCode": "Code",
   "columnRequirement": "Requirement",
   "columnProgress": "Progress",
