@@ -6,6 +6,15 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Fixed / 修复
+
+- The progress summary `sync` writes into the Plan of a requirement is written in the working language of the workspace. Before, the words of the summary were always Chinese — the headings, the statuses and the counts —, so the Plan of a workspace that works in English held a Chinese table.
+  `sync` 写进 Plan 的进度概要按工作区的工作语言书写。此前表头、状态与计数总是中文，工作语言为英文的工作区里，Plan 中是一张中文的表（REQ000 的 FT04G）。
+- The tests state the time of a recorded review and of a record the tool captured in whatever time zone the machine is set to, and the evidence file the sample's tool record names is part of the repository: the test suite passes on a machine set to UTC, as the release workflow is.
+  测试里评审通过与工具记录的时间按机器所在的时区比较，样例的工具记录所指的证据文件随仓库一起发布：测试套件在时区为 UTC 的机器上（发布流程所用的机器）也能通过。
+
 ## [0.1.20261227-1] - 2026-12-27
 
 ### Changed — an incompatible upgrade / 变更——不兼容的升级
