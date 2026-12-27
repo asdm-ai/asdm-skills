@@ -266,6 +266,7 @@
   "columnCode": "编号",
   "columnType": "类型",
   "pickEntry": "选中 {code}",
+  "pickAll": "全选或取消全部选中",
   "types": {"req":"需求","ft":"特性","task":"任务","step":"步骤","hotfix":"Hotfix"},
   "columnRequirement": "需求",
   "columnProgress": "进度",

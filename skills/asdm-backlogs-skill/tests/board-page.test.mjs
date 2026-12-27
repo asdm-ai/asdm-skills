@@ -1265,7 +1265,15 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   assert.equal(tokensOf({}), '—');
   // The head names the columns every level shares, in their order: the place, the code, the title, the status, the tasks, the hours, the tokens, the duration, and the ways — which stay in the narrowest layout, with the place, the code, the title and the status.
   const head = partOf('function treeHead(testid) {', '}');
-  assert.deepEqual([...head.matchAll(/class: 'cell (cell-[a-z]+)'/g)].map((found) => found[1]), ['cell-select', 'cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
+  assert.deepEqual([...head.matchAll(/class: 'cell (cell-[a-z]+)'/g)].map((found) => found[1]), ['cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
+  // The first column is the column of the boxes: its head holds the box that picks every row drawn or unpicks them all (Plan decision 91).
+  assert.equal(head.indexOf('pickAllCell(),') < head.indexOf("class: 'cell cell-order'"), true);
+  const pickAll = partOf('function pickAllCell() {', '}');
+  assert.match(pickAll, /class: 'cell cell-select' \}, box\)/);
+  assert.match(pickAll, /'data-testid': 'pick-all', checked: picked > 0 && picked === drawn.length/);
+  assert.match(pickAll, /box\.indeterminate = picked > 0 && picked < drawn.length;/);
+  const toggle = partOf('function togglePickAll() {', '}');
+  assert.match(toggle, /if \(state\.picked\.size > 0\) state\.picked\.clear\(\);\s*else for \(const code of drawnCodes\(\)\) state\.picked\.add\(code\);/);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   const narrowest = style.slice(style.lastIndexOf('@container tree'));
   assert.match(narrowest, /--tree-columns: 28px 26px 64px minmax\(var\(--least-title\), 1fr\) var\(--w-status\) 44px 26px;/);

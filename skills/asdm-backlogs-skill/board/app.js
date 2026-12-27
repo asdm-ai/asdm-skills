@@ -608,8 +608,8 @@ function treeHead(testid) {
   return h(
     'div',
     { class: 'list-head tree-grid tree-head', 'data-testid': testid },
-    // The column of the boxes names nothing; it only takes the room the boxes need (Plan decision 90).
-    h('span', { class: 'cell cell-select', 'aria-hidden': 'true' }),
+    // The column of the boxes names nothing; while the pointer is over it, its box picks every row the list draws, or unpicks them all (Plan decision 91).
+    pickAllCell(),
     h('span', { class: 'cell cell-order' }, '#'),
     h('span', { class: 'cell cell-type' }, t('columnType')),
     h('span', { class: 'cell cell-title' }, t('columnTitle')),
@@ -1684,6 +1684,35 @@ function refuseMenuAfterPick(event) {
   if (!pickedOnPress) return;
   event.preventDefault();
   pickedOnPress = false;
+}
+
+/**
+ * The box of the head of the column of the boxes (Plan decision 91): it shows
+ * while the pointer is over the column, as the boxes of the rows do. Nothing
+ * picked: ticking it picks every row the list draws. Something picked:
+ * ticking it unpicks everything — in this list and in the other. It states
+ * a part picked as neither ticked nor clear, as a box of a group does.
+ */
+function pickAllCell() {
+  const drawn = drawnCodes();
+  const picked = drawn.filter((code) => state.picked.has(code)).length;
+  const box = h('input', { type: 'checkbox', 'data-testid': 'pick-all', checked: picked > 0 && picked === drawn.length, 'aria-label': t('pickAll'), onclick: (event) => { event.stopPropagation(); togglePickAll(); } });
+  // The state of a group that is partly picked is a property of the box, not an attribute.
+  box.indeterminate = picked > 0 && picked < drawn.length;
+  return h('span', { class: 'cell cell-select' }, box);
+}
+
+/** The codes of the rows the tree list draws now — the ones the filters and the folding leave in. */
+function drawnCodes() {
+  return [...main.querySelectorAll('.tree-list [data-picked]')].map((row) => row.dataset.code);
+}
+
+/** Picks every row the list draws when nothing is picked; unpicks everything otherwise (Plan decision 91). */
+function togglePickAll() {
+  if (state.picked.size > 0) state.picked.clear();
+  else for (const code of drawnCodes()) state.picked.add(code);
+  state.scrollMode = 'keep';
+  render();
 }
 
 /**
