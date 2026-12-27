@@ -900,8 +900,8 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   // The review stands in a column of its own, between the status and the tasks; the status column holds the mark of the status alone.
   assert.equal(review.children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
   assert.equal(status.children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
-  // The column of the type names the level; the code and the title stand as one text, `<code> - <title>`, after the way to fold (Plan decision 88).
-  assert.deepEqual([textOf(place), textOf(type), textOf(title)], ['2', 'types.ft:', 'FT06 - 中心工作区的工具集、配置脱敏与命令']);
+  // The column of the type names the level; the code and the title stand one after the other, with no mark between them (Plan decisions 88 and 89), after the way to fold.
+  assert.deepEqual([textOf(place), textOf(type), textOf(title)], ['2', 'types.ft:', 'FT06中心工作区的工具集、配置脱敏与命令']);
   assert.equal(title.children.find((child) => child.attrs?.class === 'title')?.attrs.title, '中心工作区的工具集、配置脱敏与命令');
   const rowSource = partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0 } = {}) {', '}');
   assert.equal(rowSource.indexOf('foldButton(entry, folded)') < rowSource.indexOf("h('span', { class: 'code' }, entry.code)"), true);
