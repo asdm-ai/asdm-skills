@@ -1860,7 +1860,47 @@ function entryMenu(entry, parts, openDocument, openFiles) {
   return rowMenu(entry, [...items, ...statusMenuItems(entry)]);
 }
 
-/** The button at the right end of the title of a row that opens the list of its ways, and the list that hangs below it while it is open; one list stands open at a time. The button shows while the pointer is over the row, while it has the focus and while its list is open (Plan decision 98). */
+/**
+ * Where the open menu of a row goes, by the place of its button in the
+ * window (Plan decision 100): the menu hangs below the button, flush with
+ * the right end of the button and kept away from the left edge of the
+ * window; when the room below is short for it and the room above is
+ * larger, it hangs above the button. Its height is at most the room there
+ * is on that side, and never less than `least`, so that a window too small
+ * still shows the beginning of the menu. `size` is what the menu measures:
+ * its width and the height it would take with no limit.
+ */
+function rowMenuPlace(button, size, { margin = 8, gap = 6, least = 120 } = {}) {
+  const width = Math.min(size.width, window.innerWidth - 2 * margin);
+  const left = Math.max(margin, Math.min(button.right - width, window.innerWidth - margin - width));
+  const below = window.innerHeight - margin - button.bottom - gap;
+  const above = button.top - gap - margin;
+  const upwards = below < size.height && above > below;
+  const room = upwards ? above : below;
+  return {
+    left,
+    maxHeight: Math.max(least, room),
+    upwards,
+    top: upwards ? null : button.bottom + gap,
+    bottom: upwards ? window.innerHeight - button.top + gap : null,
+  };
+}
+
+/**
+ * Places the open menu of a row by its button, fixed to the window so that
+ * no list around the row cuts it off (Plan decision 100): called after every
+ * drawing, while the page or a list in it scrolls and when the window
+ * changes size. It does nothing while no menu is open.
+ */
+function placeRowMenu() {
+  const menu = main.querySelector('[data-testid="row-menu"]');
+  if (menu === null) return;
+  const button = menu.closest('.row-menu-wrap').querySelector('[data-testid="row-menu-button"]').getBoundingClientRect();
+  const place = rowMenuPlace(button, { width: menu.offsetWidth, height: menu.scrollHeight });
+  Object.assign(menu.style, { position: 'fixed', left: `${place.left}px`, right: 'auto', top: place.top === null ? 'auto' : `${place.top}px`, bottom: place.bottom === null ? 'auto' : `${place.bottom}px`, maxHeight: `${place.maxHeight}px` });
+}
+
+/** The button at the right end of the title of a row that opens the list of its ways, and the list that hangs below it while it is open; one list stands open at a time. The button shows while the pointer is over the row, while the row is selected, while it has the focus and while its list is open (Plan decisions 98 and 99). */
 function rowMenu(entry, items) {
   const open = state.rowMenu === entry.code;
   const label = t('rowMenu');
@@ -3954,6 +3994,8 @@ function draw() {
  */
 function render({ route = 'replace' } = {}) {
   draw();
+  // The menu of a row stands where its button is in the window (Plan decision 100).
+  placeRowMenu();
   state.drawn = shown();
   if (state.tree === null) return;
   document.title = pageTitle();
@@ -4559,6 +4601,9 @@ async function start() {
     updateCompactHead();
     updateOutline();
   });
+  // While the page or a list in it scrolls, and when the window changes size, the menu of a row follows its button (Plan decision 100).
+  main.addEventListener('scroll', placeRowMenu, { capture: true, passive: true });
+  window.addEventListener('resize', placeRowMenu);
   main.addEventListener('click', (event) => {
     // The list of the entries that can be started closes on a click anywhere but on its own button and list; the click goes on to what it hit.
     if (state.nextOpen && !event.target.closest?.('.next-wrap')) {

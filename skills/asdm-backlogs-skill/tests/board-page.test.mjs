@@ -2017,3 +2017,19 @@ test('页面：the menu of a row offers the ways to pause, to block, to cancel a
   assert.match(step, /statusIcon\(step\.status/);
   assert.doesNotMatch(step, /ICONS\.box/);
 });
+
+test('页面：the open menu of a row is placed by its button in the window — below it, flush with its right end and kept inside the window; above it when the room below is short (Plan decision 100)', () => {
+  const place = vm.runInNewContext(`(${partOf('function rowMenuPlace(button, size, { margin = 8, gap = 6, least = 120 } = {}) {', '}')})`, { window: { innerWidth: 1080, innerHeight: 420 } });
+  // The values come from another context: they are compared as plain data.
+  const plain = (button, size) => JSON.parse(JSON.stringify(place(button, size)));
+  // Room below the button: the menu hangs under it, its right end at the right end of the button, as high as the room there is.
+  assert.deepEqual(plain({ top: 100, bottom: 126, right: 800 }, { width: 260, height: 300 }), { left: 540, maxHeight: 280, upwards: false, top: 132, bottom: null });
+  // A short room below and a larger one above: the menu hangs above the button.
+  assert.deepEqual(plain({ top: 300, bottom: 326, right: 800 }, { width: 260, height: 300 }), { left: 540, maxHeight: 286, upwards: true, top: null, bottom: 126 });
+  // A button near the left edge keeps the menu inside the window.
+  assert.equal(place({ top: 100, bottom: 126, right: 200 }, { width: 260, height: 100 }).left, 8);
+  // The place is taken after every drawing, while the page or a list in it scrolls, and when the window changes size.
+  assert.match(partOf("function render({ route = 'replace' } = {}) {", '}'), /draw\(\);\s*\/\/ The menu of a row stands[^\n]*\n\s*placeRowMenu\(\);/);
+  assert.match(source, /main\.addEventListener\('scroll', placeRowMenu, \{ capture: true, passive: true \}\);\s*window\.addEventListener\('resize', placeRowMenu\);/);
+  assert.match(partOf('function placeRowMenu() {', '}'), /position: 'fixed'/);
+});

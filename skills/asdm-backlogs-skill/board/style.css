@@ -4422,12 +4422,6 @@ input[type='checkbox'] {
   }
 }
 
-/* The list of the ways hangs below its button, flush with the right end of the title */
-.tree-grid > .cell-title .row-menu-wrap .next-menu {
-  right: 0;
-  left: auto;
-}
-
 /* The head names the columns over the place each one takes */
 .list-head.tree-grid {
   padding-top: 8px;
