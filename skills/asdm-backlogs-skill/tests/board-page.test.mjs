@@ -932,6 +932,8 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   assert.match(rowSource, /onclick: \(event\) => rowClick\(event, entry\.code\),/);
   const click = partOf('function rowClick(event, code) {', '}');
   assert.match(click, /if \(pickedOnPress\) \{\s*pickedOnPress = false;\s*return;\s*\}/);
+  // A click on a row under the entry — a task under its feature — bubbles to the row of the entry and selects nothing there (Plan decision 101).
+  assert.match(click, /if \(!event\.currentTarget\.querySelector\(':scope > \.row-main'\)\?\.contains\(event\.target\)\) return;/);
   assert.match(click, /if \(event\.target\.closest\('a, button, input, select, textarea, label'\)\) return;\s*togglePick\(code\);/);
   // The row of a requirement in the list of a plan selects the same way.
   assert.match(partOf('function requirementRow(requirement, index, list) {', '}'), /onclick: \(event\) => rowClick\(event, requirement\.code\),/);

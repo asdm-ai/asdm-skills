@@ -1688,13 +1688,17 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
  * from the links — the code and the title — and from the controls — the way
  * to fold, the box, the menu — selects the entry, and a second click takes
  * the selection away. A press with Ctrl or Command held picked the entry
- * already (`pickOnPress`): its click picks nothing twice.
+ * already (`pickOnPress`): its click picks nothing twice. The rows of the
+ * entries under an entry lie inside its row, and their clicks bubble up to
+ * it: a click that did not land on the line of this very row is that of a
+ * row under it, and selects nothing here (Plan decision 101).
  */
 function rowClick(event, code) {
   if (pickedOnPress) {
     pickedOnPress = false;
     return;
   }
+  if (!event.currentTarget.querySelector(':scope > .row-main')?.contains(event.target)) return;
   if (event.target.closest('a, button, input, select, textarea, label')) return;
   togglePick(code);
 }
