@@ -515,15 +515,18 @@ function requirementRow(requirement, index, list) {
       pickCell(requirement.code, picked),
       h('span', { class: 'cell cell-order', 'data-testid': 'req-order' }, String(index + 1)),
       h('span', { class: 'cell cell-type' }, typeLabel('req')),
-      // A requirement that holds entries folds like a node; one that holds none — a number kept for a requirement to come — has no button. The way to fold comes before the words; the code and the title follow (Plan decisions 88 and 89).
-      // The code and the title are one link to the reading view of the requirement (Plan decision 90); a number kept for a requirement to come has no page, and states them as plain words.
+      // The code stands in its column again; the title follows without it (Plan decision 98).
+      requirement.reserved ? codeCell(requirement, null) : codeCell(requirement, routeOf(requirement.code), open),
+      // A requirement that holds entries folds like a node; one that holds none — a number kept for a requirement to come — has no button. The way to fold comes before the words (Plan decisions 88 and 89).
+      // The title is a link to the reading view of the requirement (Plan decision 90); a number kept for a requirement to come has no page, and states it as plain words. The ways of the requirement stand at the right end of its title (Plan decision 98).
       h(
         'span',
         { class: 'cell cell-title' },
         foldable ? foldButton(requirement, folded) : h('span', { class: 'fold-space', 'aria-hidden': 'true' }),
         requirement.reserved
-          ? h('span', { class: 'entry-plain' }, h('span', { class: 'code' }, requirement.code), h('span', { class: 'title' }, t('reserved', { slug: requirement.slug })))
-          : h('a', { class: 'entry-link', 'data-testid': 'entry-link', href: routeOf(requirement.code), onclick: (event) => { event.preventDefault(); event.stopPropagation(); open(); } }, h('span', { class: 'code' }, requirement.code), h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? t('noTitle'))),
+          ? h('span', { class: 'entry-plain' }, h('span', { class: 'title' }, t('reserved', { slug: requirement.slug })))
+          : h('a', { class: 'entry-link', 'data-testid': 'entry-link', href: routeOf(requirement.code), onclick: (event) => { event.preventDefault(); event.stopPropagation(); open(); } }, h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? t('noTitle'))),
+        requirement.reserved ? null : rowMenu(requirement, [...statusMenuItems(requirement), h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-action': 'open-doc', 'data-doc-of': requirement.code, onclick: () => open() }, svgIcon(ICONS.file), t('openDoc'))]),
       ),
       h('span', { class: 'cell cell-status' }, h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${statusWordOf(requirement)}` }, statusIcon(requirement.status, `${requirement.symbol} ${statusWordOf(requirement)}`), h('span', { class: 'status-word' }, statusWordOf(requirement)))),
       h('span', { class: 'cell cell-review' }, reviewMark(requirement)),
@@ -533,8 +536,6 @@ function requirementRow(requirement, index, list) {
       // The tokens of the requirement: its own usage and that of the entries under it, input and output together; a dash when none was counted.
       h('span', { class: 'cell cell-tokens', 'data-testid': 'req-tokens', title: t('statTokensTitle') }, tokensOf(requirement)),
       h('span', { class: 'cell cell-duration', 'data-testid': 'req-duration', title: t('statDuration') }, work.firstStartedAt === null ? '' : daysText(work.firstStartedAt)),
-      // The ways of the requirement: its document. A number kept for a requirement to come has none.
-      requirement.reserved ? h('span', { class: 'cell cell-actions' }) : rowMenu(requirement, [...statusMenuItems(requirement), h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-action': 'open-doc', 'data-doc-of': requirement.code, onclick: () => open() }, svgIcon(ICONS.file), t('openDoc'))]),
     ),
     // The entries of the requirement, under its line, while it is not folded.
     foldable ? h('ol', { class: 'children', 'data-testid': 'req-entries', hidden: folded }, children) : null,
@@ -612,6 +613,7 @@ function treeHead(testid) {
     pickAllCell(),
     h('span', { class: 'cell cell-order' }, '#'),
     h('span', { class: 'cell cell-type' }, t('columnType')),
+    h('span', { class: 'cell cell-code' }, t('columnCode')),
     h('span', { class: 'cell cell-title' }, t('columnTitle')),
     h('span', { class: 'cell cell-status' }, t('columnStatus')),
     h('span', { class: 'cell cell-review' }, t('columnReview')),
@@ -619,8 +621,14 @@ function treeHead(testid) {
     h('span', { class: 'cell cell-hours' }, t('columnHours')),
     h('span', { class: 'cell cell-tokens' }, 'Token'),
     h('span', { class: 'cell cell-duration' }, t('columnDuration')),
-    h('span', { class: 'cell cell-actions' }, t('columnActions')),
   );
+}
+
+/** The column of the codes: the code of an entry as a link to its document, as its title is (Plan decision 98). An entry without a page states its code as plain words. */
+function codeCell(entry, href, open) {
+  const code = h('span', { class: 'code' }, entry.code);
+  if (!href) return h('span', { class: 'cell cell-code' }, h('span', { class: 'entry-plain' }, code));
+  return h('span', { class: 'cell cell-code' }, h('a', { class: 'entry-link code-link', 'data-testid': 'code-link', href, onclick: (event) => { event.preventDefault(); event.stopPropagation(); open(); } }, code));
 }
 
 /** The head of the list of the requirements of a plan: the columns every level of the tree shares. */
@@ -1192,16 +1200,21 @@ function toggleGroup(group) {
   render();
 }
 
-/** The list of the plans at the left: a toolbar to add a plan, then the groups of plans from the top down; every card takes a requirement that is dropped on it. It stays in the page while the requirements at the right scroll. Its button folds it away to the left, and the button that then remains brings it back; the choice is kept on this browser. */
-function planPane() {
+/** The button that folds the list of the plans away or brings it back: on the toolbar of the plan list while the list stands, and on the toolbar of the requirements while it is folded (Plan decision 98). */
+function planPaneToggle() {
   const folded = state.planPaneFolded;
   const label = t(folded ? 'planPaneShow' : 'planPaneFold');
-  const toggle = h('button', { type: 'button', class: 'icon-button', 'data-testid': folded ? 'plan-pane-show' : 'plan-pane-fold', title: label, 'aria-label': label, 'aria-expanded': folded ? 'false' : 'true', onclick: togglePlanPane }, svgIcon(ICONS[folded ? 'chevrons-right' : 'chevrons-left']));
-  if (folded) return h('aside', { class: 'tree-pane plan-pane is-folded', 'data-testid': 'plan-pane' }, h('header', { class: 'tree-pane-head' }, toggle));
+  return h('button', { type: 'button', class: 'icon-button plan-pane-toggle', 'data-testid': folded ? 'plan-pane-show' : 'plan-pane-fold', title: label, 'aria-label': label, 'aria-expanded': folded ? 'false' : 'true', onclick: togglePlanPane }, svgIcon(ICONS[folded ? 'chevrons-right' : 'chevrons-left']));
+}
+
+/** The list of the plans at the left: a toolbar to add a plan, then the groups of plans from the top down; every card takes a requirement that is dropped on it. It stays in the page while the requirements at the right scroll. Its button folds it away to the left — nothing of it remains then, and the button stands on the toolbar of the requirements at the right, which take the whole width (Plan decision 98) —; the choice is kept on this browser. */
+function planPane() {
+  // Folded away, the list leaves no strip and no divider: the button that brings it back is drawn by the pane of the requirements.
+  if (state.planPaneFolded) return null;
   return h(
     'aside',
     { class: 'tree-pane plan-pane', 'data-testid': 'plan-pane' },
-    h('header', { class: 'tree-pane-head' }, withIcon('plan', t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-plan', onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id: null }; state.confirmRemove = null; }) }, svgIcon(ICONS.plus), t('newPlan')), toggle)),
+    h('header', { class: 'tree-pane-head' }, withIcon('plan', t('plans')), h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-plan', onclick: (event) => openFormFrom(event.currentTarget, () => { state.planForm = { id: null }; state.confirmRemove = null; }) }, svgIcon(ICONS.plus), t('newPlan')), planPaneToggle())),
     h('nav', { class: 'tree-view plan-list', 'aria-label': t('plans') }, PLAN_GROUPS.map(planGroup)),
   );
 }
@@ -1237,6 +1250,8 @@ function requirementsPane(plan) {
       h(
         'div',
         { class: 'doc-title' },
+        // While the list of the plans is folded away, its button stands here, at the left of the toolbar (Plan decision 98).
+        state.planPaneFolded ? planPaneToggle() : null,
         h('span', { class: 'code' }, svgIcon(plan ? ICONS.plan : ICONS.inbox), plan?.name ?? t('unscheduled')),
         h('span', { class: 'visually-hidden' }, t('plans')),
         plan ? h('span', { class: `plan-status ${plan.status}` }, statusIcon({ planning: 'todo', active: 'doing', closed: 'done' }[plan.status], t('planStatuses')[plan.status]), t('planStatuses')[plan.status]) : null,
@@ -1635,9 +1650,10 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
       { class: 'row-main tree-grid', 'data-depth': String(depth) },
       pickCell(entry.code, picked),
       h('span', { class: 'cell cell-order', 'data-testid': 'entry-order' }, order === null ? '' : String(order)),
-      // The column of the type names the level of the entry (Plan decision 88); its code stands before its title.
+      // The column of the type names the level of the entry (Plan decision 88); the code stands in its own column, as a link to the document (Plan decision 98).
       h('span', { class: 'cell cell-type' }, typeLabel(level)),
-      // The way to fold what stands under the entry comes before its words (Plan decision 88); the code and the title follow as one link, with no mark between them (Plans decisions 88, 89 and 90). A title too long for the column is cut off with an ellipsis; its whole text is the tip of the title.
+      codeCell(entry, href ?? (state.selected ? routeOfEntry(state.selected, entry.code) : null), open ?? (() => showDocument(entry))),
+      // The way to fold what stands under the entry comes before its words (Plan decision 88); the title follows as a link, and the ways of the entry stand at the right end of the cell, shown while the pointer is over the row (Plan decision 98). A title too long for the column is cut off with an ellipsis; its whole text is the tip of the title.
       h(
         'span',
         { class: 'cell cell-title' },
@@ -1646,10 +1662,10 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
         h(
           'a',
           { class: 'entry-link', 'data-testid': 'entry-link', href: href ?? (state.selected ? routeOfEntry(state.selected, entry.code) : null), onclick: (event) => { event.preventDefault(); event.stopPropagation(); (open ?? (() => showDocument(entry)))(); } },
-          h('span', { class: 'code' }, entry.code),
           h('span', { class: 'title', title: entry.title ?? undefined }, entry.title ?? t('noTitle')),
         ),
         ...stage,
+        entryMenu(entry, parts, open ?? (() => showDocument(entry)), openFiles ?? (() => openFilesOf(entry))),
       ),
       h('span', { class: 'cell cell-status' }, level === 'step' ? stepState(entry) : statusLabel(entry)),
       // The review of the entry's document stands in a column of its own, which stays whatever the width (Plan decision 84).
@@ -1658,7 +1674,6 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
       h('span', { class: 'cell cell-hours', 'data-testid': 'cell-hours', title: t('statHours') }, level === 'step' || !(entry.worked > 0) ? '' : hoursText(entry.worked)),
       h('span', { class: 'cell cell-tokens', 'data-testid': 'cell-tokens', title: t('statTokensTitle') }, tokensOf(entry)),
       h('span', { class: 'cell cell-duration', 'data-testid': 'cell-duration', title: t('statDuration') }, level === 'step' || !entry.startedAt ? '' : daysText(entry.startedAt)),
-      entryMenu(entry, parts, open ?? (() => showDocument(entry)), openFiles ?? (() => openFilesOf(entry))),
     ),
     // The rows under the entry stand below its line, set in by one depth, while it is not folded.
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
@@ -1826,13 +1841,13 @@ function entryMenu(entry, parts, openDocument, openFiles) {
   return rowMenu(entry, [...items, ...statusMenuItems(entry)]);
 }
 
-/** The button at the right end of a row that opens the list of its ways, and the list that hangs below it while it is open; one list stands open at a time. */
+/** The button at the right end of the title of a row that opens the list of its ways, and the list that hangs below it while it is open; one list stands open at a time. The button shows while the pointer is over the row, while it has the focus and while its list is open (Plan decision 98). */
 function rowMenu(entry, items) {
   const open = state.rowMenu === entry.code;
   const label = t('rowMenu');
   return h(
     'div',
-    { class: 'cell cell-actions row-menu-wrap', 'data-testid': 'row-menu-wrap' },
+    { class: `row-menu-wrap${open ? ' is-open' : ''}`, 'data-testid': 'row-menu-wrap' },
     h('button', { type: 'button', class: 'icon-button row-menu-button', 'data-testid': 'row-menu-button', 'aria-haspopup': 'true', 'aria-expanded': String(open), title: label, 'aria-label': `${label} ${entry.code}`, onclick: (event) => { event.stopPropagation(); state.rowMenu = open ? null : entry.code; state.nextOpen = false; state.filterOpen = false; state.treeFilterOpen = false; state.reviewFilterOpen = false; state.foldOpen = false; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.more)),
     open ? h('div', { class: 'next-menu row-menu', 'data-testid': 'row-menu', role: 'menu', 'aria-label': `${label} ${entry.code}` }, h('ol', { class: 'row-menu-list' }, items.map((item) => h('li', { class: 'row-menu-item' }, item)))) : null,
   );

@@ -831,7 +831,7 @@ select {
 }
 
 .list-head {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
   background: var(--bg);
   color: var(--text-2);
   font-size: 12px;
@@ -907,6 +907,25 @@ select {
   overflow: hidden;
   appearance: none;
   -webkit-appearance: none;
+}
+
+/* The bar and the numbers of the column of the tasks take one fixed width in every row, so that the bars line up whatever the numbers say and whatever the level of the entry (Plan decision 98) */
+.tree-grid > .cell-tasks .task-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 116px;
+  white-space: nowrap;
+}
+
+.tree-grid > .cell-tasks .progress-bar {
+  flex: 0 0 64px;
+  width: 64px;
+}
+
+.tree-grid > .cell-tasks .task-count {
+  flex: 1 1 auto;
+  text-align: left;
 }
 
 .progress-bar::-webkit-progress-bar {
@@ -1282,18 +1301,17 @@ select {
   grid-template-columns: var(--plan-width, 300px) 6px minmax(0, 1fr);
 }
 
-/* The list of the plans folded away to the left: only its button remains, as wide as the button; the divider is gone */
+/* The list of the plans folded away to the left: nothing of it remains — no strip, no divider — and the requirements take the whole width; the button that brings the list back stands on their toolbar (Plan decision 98) */
 .split.is-plans.is-plan-folded {
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .split.is-plans.is-plan-folded > .pane-resizer {
   display: none;
 }
 
-.plan-pane.is-folded .tree-pane-head {
-  justify-content: center;
-  padding: 0;
+.plan-pane-toggle {
+  flex: none;
 }
 
 /* The outline of the document takes a column of its own at the right of the document */
@@ -2025,20 +2043,16 @@ select {
   margin-bottom: 0;
 }
 
+/* A list stands bare in the page: no frame around it, no line between its rows and none under its head (Plan decision 98) */
 .tree {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .item-row {
   position: relative;
-  border-bottom: 1px solid var(--border);
-}
-
-.item-row:last-child {
-  border-bottom: 0;
 }
 
 .children {
@@ -4109,8 +4123,9 @@ input[type='checkbox'] {
 /* The columns, from the left: the place in the section, the code, the title — which takes the room that is left, and never less than a least width —, the status, the review, the tasks, the hours worked, the tokens, the duration, and the ways of the row. The widths are the least that hold the longest content without wrapping; the status takes more in English, whose words are longer. */
 .tree-list {
   --w-status: 92px;
-  --least-title: 200px;
-  --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 136px 52px 60px 44px 26px;
+  /* The title keeps the room of fifteen characters besides the indentation of the deepest level and the way to fold (Plan decision 98) */
+  --least-title: calc(15em + 84px);
+  --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px 136px 52px 60px 44px;
 }
 
 :lang(en) .tree-list {
@@ -4340,12 +4355,55 @@ input[type='checkbox'] {
   font-variant-numeric: tabular-nums;
 }
 
-/* The ways of the row stand in their column, always */
-.tree-grid > .cell-actions {
-  display: flex;
-  justify-content: center;
-  position: relative;
-  overflow: visible;
+/* The column of the codes: the code as a link, cut off with an ellipsis when the column has no room for it */
+.tree-grid > .cell-code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-grid > .cell-code .entry-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.tree-grid > .cell-code .entry-link:hover,
+.tree-grid > .cell-code .entry-link:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tree-grid > .cell-code .code {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The ways of a row stand at the right end of its title, and their button shows while the pointer is over the row, while it has the focus and while its list is open — on a screen without a pointer it always shows (Plan decision 98) */
+.tree-grid > .cell-title .row-menu-wrap {
+  margin-left: auto;
+}
+
+.tree-grid > .cell-title .row-menu-button {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.row-main:hover > .cell-title .row-menu-button,
+.row-menu-wrap:focus-within .row-menu-button,
+.row-menu-wrap.is-open .row-menu-button {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .tree-grid > .cell-title .row-menu-button {
+    opacity: 1;
+  }
+}
+
+/* The list of the ways hangs below its button, flush with the right end of the title */
+.tree-grid > .cell-title .row-menu-wrap .next-menu {
+  right: 0;
+  left: auto;
 }
 
 /* The head names the columns over the place each one takes */
@@ -4366,10 +4424,14 @@ input[type='checkbox'] {
 }
 
 .tree-head > .cell-type,
+.tree-head > .cell-code,
 .tree-head > .cell-status,
-.tree-head > .cell-review,
-.tree-head > .cell-actions {
+.tree-head > .cell-review {
   justify-content: center;
+}
+
+.tree-grid > .cell-code {
+  text-align: center;
 }
 
 /* No background tells rows apart: a folded row and an open row, a task and a feature, look alike */
@@ -4388,7 +4450,7 @@ input[type='checkbox'] {
 /* The lists of the tree as the room grows narrower: a column goes when the title would otherwise have less than its least width — the bar of the tasks first, then the duration, the hours, the tokens and the tasks; the place, the type, the title, the status, the review and the ways stay */
 @container tree (max-width: 912px) {
   .tree-list {
-    --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 52px 60px 44px 26px;
+    --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 52px 60px 44px;
   }
 
   .tree-grid .task-cell .progress-bar {
@@ -4398,7 +4460,7 @@ input[type='checkbox'] {
 
 @container tree (max-width: 854px) {
   .tree-list {
-    --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 52px 60px 26px;
+    --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 52px 60px;
   }
 
   .tree-grid > .cell-duration {
@@ -4408,7 +4470,7 @@ input[type='checkbox'] {
 
 @container tree (max-width: 800px) {
   .tree-list {
-    --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 60px 26px;
+    --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 60px;
   }
 
   .tree-grid > .cell-hours {
@@ -4418,7 +4480,7 @@ input[type='checkbox'] {
 
 @container tree (max-width: 738px) {
   .tree-list {
-    --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 26px;
+    --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px;
   }
 
   .tree-grid > .cell-tokens {
@@ -4428,7 +4490,7 @@ input[type='checkbox'] {
 
 @container tree (max-width: 668px) {
   .tree-list {
-    --tree-columns: 28px 26px 64px minmax(var(--least-title), 1fr) var(--w-status) 44px 26px;
+    --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px;
   }
 
   .tree-grid > .cell-tasks {

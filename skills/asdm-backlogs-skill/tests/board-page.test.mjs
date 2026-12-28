@@ -888,6 +888,7 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   };
   context.pickCell = vm.runInNewContext(`(${partOf('function pickCell(code, picked) {', '}')})`, context);
   context.typeLabel = vm.runInNewContext(`(${partOf('function typeLabel(level) {', '}')})`, context);
+  context.codeCell = vm.runInNewContext(`(${partOf('function codeCell(entry, href, open) {', '}')})`, context);
   context.taskCell = vm.runInNewContext(`(${partOf('function taskCell(entry, level) {', '}')})`, context);
   context.statusMenuItems = vm.runInNewContext(`(${partOf('function statusMenuItems(entry) {', '}')})`, { ...context, STATUS_WAYS: {} });
   context.entryMenu = vm.runInNewContext(`(${partOf('function entryMenu(entry, parts, openDocument, openFiles) {', '}')})`, context);
@@ -896,27 +897,37 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   // The row of a step states its line alone, whatever results were recorded under it in its document.
   const stepRow = row({ code: 'STEP6.1.1', title: '建页', path: '.asdm/REQ001/FT06/TASK6.1-build.md', status: 'todo', records: [{ raw: '2026-12-26 18:33+08:00 · agent · 通过 · 输出 0' }] }, 'step', []);
   assert.equal(allOf(stepRow).some((element) => element.attrs?.['data-testid'] === 'records'), false);
-  // The columns, from the left: the place, the code, the title, the status, the tasks, the hours, the tokens, the duration, the ways.
-  assert.deepEqual(columns(stepRow), ['cell-select', 'cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
+  // The columns, from the left: the place, the type, the code, the title — with the ways of the row at its right end —, the status, the review, the tasks, the hours, the tokens, the duration (Plan decision 98).
+  assert.deepEqual(columns(stepRow), ['cell-select', 'cell-order', 'cell-type', 'cell-code', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration']);
   // A step has no place in a section — only the entries at the top of a tree are ordered by hand —, no tasks of its own, no hours and no duration; it states its tokens.
-  assert.deepEqual(stepRow.children[0].children.filter((cell) => textOf(cell) !== '').map((cell) => cell.attrs.class.split(' ')[1]), ['cell-type', 'cell-title', 'cell-tokens', 'cell-actions']);
+  assert.deepEqual(stepRow.children[0].children.filter((cell) => textOf(cell) !== '').map((cell) => cell.attrs.class.split(' ')[1]), ['cell-type', 'cell-code', 'cell-title', 'cell-tokens']);
   const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', path: '.asdm/REQ001/FT06/REQ001-FT06-tools.md', worked: 12.5, startedAt: '2026-12-01T00:00:00.000Z', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', [{}], { order: 2, list: [], depth: 0 });
-  assert.deepEqual(columns(feature), ['cell-select', 'cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
-  const [, place, type, title, status, review, tasks, hours, tokens, duration, ways] = feature.children[0].children;
+  assert.deepEqual(columns(feature), ['cell-select', 'cell-order', 'cell-type', 'cell-code', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration']);
+  const [, place, type, code, title, status, review, tasks, hours, tokens, duration] = feature.children[0].children;
+  // The ways of the row stand at the right end of its title (Plan decision 98); the stub of the menu keeps the class the test knows them by.
+  const ways = title.children.find((child) => child.attrs?.class === 'cell cell-actions');
   // The review stands in a column of its own, between the status and the tasks; the status column holds the mark of the status alone.
   assert.equal(review.children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
   assert.equal(status.children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
-  // The column of the type names the level; the code and the title stand one after the other, with no mark between them (Plan decisions 88 and 89), after the way to fold.
-  assert.deepEqual([textOf(place), textOf(type), textOf(title)], ['2', 'types.ft:', 'FT06中心工作区的工具集、配置脱敏与命令']);
-  // The code and the title are one link; its whole text is the tip of the title.
+  // The column of the type names the level; the code stands in its own column and the title follows, after the way to fold (Plan decisions 88, 89 and 98).
+  assert.deepEqual([textOf(place), textOf(type), textOf(code), textOf(title.children.find((child) => child.attrs?.class === 'entry-link'))], ['2', 'types.ft:', 'FT06', '中心工作区的工具集、配置脱敏与命令']);
+  // The code and the title are two links to the same document; the whole text of the title is its tip.
   const link = title.children.find((child) => child.attrs?.class === 'entry-link');
   assert.equal(link.attrs['data-testid'], 'entry-link');
+  // Without a page to lead to — no requirement is shown — the code is plain words; with one it is a link, as the title is.
+  assert.equal(code.children[0].attrs.class, 'entry-plain');
   // The address of the link is the page of the entry in the requirement the page shows; a list that names the requirement itself passes the address, and without one there is none to name.
   assert.equal(link.attrs.href ?? undefined, undefined);
-  assert.equal(row({ code: 'FT06', title: 'T', path: 'x', tasks: [] }, 'ft', [], { href: '/requirements/REQ001/FT06' }).children[0].children[3].children.find((child) => child.attrs?.class === 'entry-link').attrs.href, '/requirements/REQ001/FT06');
-  assert.equal(link.children[1].attrs.title, '中心工作区的工具集、配置脱敏与命令');
+  const withRoute = row({ code: 'FT06', title: 'T', path: 'x', tasks: [] }, 'ft', [], { href: '/requirements/REQ001/FT06' }).children[0].children;
+  assert.equal(withRoute[4].children.find((child) => child.attrs?.class === 'entry-link').attrs.href, '/requirements/REQ001/FT06');
+  assert.equal(withRoute[3].children[0].attrs.class, 'entry-link code-link');
+  assert.equal(withRoute[3].children[0].attrs['data-testid'], 'code-link');
+  assert.equal(withRoute[3].children[0].attrs.href, '/requirements/REQ001/FT06');
+  assert.equal(link.children[0].attrs.title, '中心工作区的工具集、配置脱敏与命令');
   const rowSource = partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null } = {}) {', '}');
-  assert.equal(rowSource.indexOf('foldButton(entry, folded)') < rowSource.indexOf("h('span', { class: 'code' }, entry.code)"), true);
+  assert.equal(rowSource.indexOf('foldButton(entry, folded)') < rowSource.indexOf("h('span', { class: 'title', title: entry.title ?? undefined }"), true);
+  // The ways of the row are drawn inside its title, last of all, so that they stand at its right end (Plan decision 98).
+  assert.equal(rowSource.lastIndexOf('entryMenu(entry, parts,') < rowSource.indexOf("h('span', { class: 'cell cell-status' },"), true);
   // Only the link opens the document: a click on the row away from its link and its controls does nothing. The pick is made on the press with Ctrl or Command held (`pickOnPress`), for on macOS no click follows such a press; its menu is refused for that press alone (Plan decision 90).
   assert.match(partOf('function dragSource(entry, list, { allowed, refused } = {}) {', '}'), /onmousedown: \(event\) => \{\s*if \(pickOnPress\(event, entry\.code\)\) return;/);
   assert.match(rowSource, /oncontextmenu: refuseMenuAfterPick,/);
@@ -1269,7 +1280,7 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   assert.equal(tokensOf({}), '—');
   // The head names the columns every level shares, in their order: the place, the code, the title, the status, the tasks, the hours, the tokens, the duration, and the ways — which stay in the narrowest layout, with the place, the code, the title and the status.
   const head = partOf('function treeHead(testid) {', '}');
-  assert.deepEqual([...head.matchAll(/class: 'cell (cell-[a-z]+)'/g)].map((found) => found[1]), ['cell-order', 'cell-type', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration', 'cell-actions']);
+  assert.deepEqual([...head.matchAll(/class: 'cell (cell-[a-z]+)'/g)].map((found) => found[1]), ['cell-order', 'cell-type', 'cell-code', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration']);
   // The first column is the column of the boxes: its head holds the box that picks every row drawn or unpicks them all (Plan decision 91).
   assert.equal(head.indexOf('pickAllCell(),') < head.indexOf("class: 'cell cell-order'"), true);
   const pickAll = partOf('function pickAllCell() {', '}');
@@ -1280,10 +1291,10 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   assert.match(toggle, /if \(state\.picked\.size > 0\) state\.picked\.clear\(\);\s*else for \(const code of drawnCodes\(\)\) state\.picked\.add\(code\);/);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   const narrowest = style.slice(style.lastIndexOf('@container tree'));
-  assert.match(narrowest, /--tree-columns: 28px 26px 64px minmax\(var\(--least-title\), 1fr\) var\(--w-status\) 44px 26px;/);
+  assert.match(narrowest, /--tree-columns: 28px 26px 64px 112px minmax\(var\(--least-title\), 1fr\) var\(--w-status\) 44px;/);
   assert.doesNotMatch(style, /\.tree-grid > \.(cell-select|cell-order|cell-type|cell-title|cell-status|cell-review|cell-actions) \{\s*display: none/);
   // The title never has less than its least width: a column goes before the title would be narrower.
-  assert.match(style, /--least-title: 200px;/);
+  assert.match(style, /--least-title: calc\(15em \+ 84px\);/);
 });
 
 test('页面：the page of a requirement does not move to the next entry that can be started — it opens at its top with every entry folded, and stands where it is after a change', () => {
