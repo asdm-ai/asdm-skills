@@ -1481,9 +1481,9 @@ test('页面：the three tools of the head of a document — to open it with the
 
 test('页面：the list of what can be started closes on a click anywhere else and on Escape, and hangs below its button without a style written into the page', () => {
   assert.match(source, /main\.addEventListener\('click'[\s\S]{0,200}state\.nextOpen && !event\.target\.closest\?\.\('\.next-wrap'\)[\s\S]{0,200}state\.nextOpen = false;/);
-  assert.match(source, /document\.addEventListener\('keydown'[\s\S]{0,120}event\.key === 'Escape' && \(state\.nextOpen \|\| state\.filterOpen \|\| state\.treeFilterOpen \|\| state\.reviewFilterOpen \|\| state\.rowMenu !== null \|\| state\.foldOpen\)[\s\S]{0,200}state\.nextOpen = false;[\s\S]{0,200}state\.rowMenu = null;/);
+  assert.match(source, /document\.addEventListener\('keydown'[\s\S]{0,120}event\.key === 'Escape' && \(state\.nextOpen \|\| state\.filterOpen \|\| state\.treeFilterOpen \|\| state\.reviewFilterOpen \|\| state\.rowMenu !== null \|\| state\.foldOpen \|\| state\.exportOpen\)[\s\S]{0,300}state\.nextOpen = false;[\s\S]{0,200}state\.rowMenu = null;/);
   // The list of the statuses to show closes the same way: on a click anywhere but on it, and on Escape.
-  assert.match(source, /main\.addEventListener\('click'[\s\S]{0,600}\(state\.filterOpen \|\| state\.treeFilterOpen \|\| state\.reviewFilterOpen \|\| state\.foldOpen\) && !event\.target\.closest\?\.\('\.filter-wrap'\)[\s\S]{0,200}state\.filterOpen = false;/);
+  assert.match(source, /main\.addEventListener\('click'[\s\S]{0,600}\(state\.filterOpen \|\| state\.treeFilterOpen \|\| state\.reviewFilterOpen \|\| state\.foldOpen \|\| state\.exportOpen\) && !event\.target\.closest\?\.\('\.filter-wrap'\)[\s\S]{0,200}state\.filterOpen = false;/);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   for (const [selector, property] of [
     ['.next-wrap', 'position: relative'],
@@ -2034,4 +2034,71 @@ test('页面：the open menu of a row is placed by its button in the window — 
   assert.match(partOf("function render({ route = 'replace' } = {}) {", '}'), /draw\(\);\s*\/\/ The menu of a row stands[^\n]*\n\s*placeRowMenu\(\);/);
   assert.match(source, /main\.addEventListener\('scroll', placeRowMenu, \{ capture: true, passive: true \}\);\s*window\.addEventListener\('resize', placeRowMenu\);/);
   assert.match(partOf('function placeRowMenu() {', '}'), /position: 'fixed'/);
+});
+
+test('页面：the entries picked are a table of nine columns — the words the rows show and plain numbers —, written with tabs and as HTML by the copy shortcut (Plan decision 102)', () => {
+  const context = vm.createContext({
+    state: { picked: new Set(['TASK1.1', 'FT01', 'STEP1.1.1']), tree: { requirements: [{ code: 'REQ001', features: [{ code: 'FT01', title: '登录页', status: 'doing', review: 'confirmed', changed: true, tasks: [{ code: 'TASK1.1', title: '建页', status: 'todo', review: 'draft', worked: 12.5, startedAt: '2026-12-01T00:00:00.000Z', usage: { turns: 2, inputTokens: 1000, outputTokens: 40 }, steps: [{ code: 'STEP1.1.1', title: '准备', status: 'done' }] }, { code: 'TASK1.2', title: '另一页', status: 'todo' }] }] }] } },
+    t: (key) => (key === 'words' ? { doing: '进行中', todo: '待开始', done: '已完成' } : ({ 'types.ft': '特性', 'types.task': '任务', 'types.step': '步骤', 'reviewStates.confirmed': '已确认', 'reviewStates.draft': '草稿', changedAfterReview: '评审通过后被改动' }[key] ?? key)),
+    drawnCodes: () => ['FT01', 'TASK1.1', 'STEP1.1.1'],
+  });
+  const load = (start) => vm.runInNewContext(`(${partOf(start, '}')})`, context);
+  for (const start of ['function entriesOfPage() {', 'function reviewWordOf(entry) {', 'function numbersOf(entry, level) {', 'function pickedTable() {', 'function statusWordOf(entry) {', 'function daysText(since, { now = Date.now() } = {}) {']) context[start.split(' ')[1].split('(')[0]] = load(start);
+  // The declarations on one line are cut out of the page as text.
+  const lineOf = (start) => source.slice(source.indexOf(start), source.indexOf('\n', source.indexOf(start)));
+  context.PICKED_COLUMNS = vm.runInNewContext(`(${lineOf('const PICKED_COLUMNS = ').replace(/^const PICKED_COLUMNS = /, '').replace(/;$/, '')})`, context);
+  context.doneOf = (entries) => entries.filter((entry) => entry.status === 'done').length;
+  context.hoursText = (hours) => String(Math.round(hours * 10) / 10);
+  context.DAY_MS = 24 * 60 * 60 * 1000;
+  const table = JSON.parse(JSON.stringify(context.pickedTable()));
+  // The rows in the order of the page; the status with its sub-status word, the review with its note, the tasks of a feature, the hours, the tokens and the duration as plain numbers — nothing of these for a step.
+  assert.deepEqual(table.columns, ['pickedColumns.type', 'pickedColumns.code', 'pickedColumns.title', 'pickedColumns.status', 'pickedColumns.review', 'pickedColumns.tasks', 'pickedColumns.hours', 'pickedColumns.tokens', 'pickedColumns.duration']);
+  assert.deepEqual(table.rows.map((row) => [row[1], row[3], row[4], row[5], row[6], row[7]]), [
+    ['FT01', '进行中', '已确认 (评审通过后被改动)', '0/2', '', ''],
+    ['TASK1.1', '待开始', '草稿', '', '12.5', '1040'],
+    ['STEP1.1.1', '已完成', '', '', '', ''],
+  ]);
+  // The text with tabs: a line per row, the head first; a cell with a tab or a line break keeps to one line.
+  const cellText = vm.runInNewContext(`(${lineOf('const cellText = ').replace(/^const cellText = /, '').replace(/;$/, '')})`, {});
+  const tsv = vm.runInNewContext(`(${lineOf('const toTsv = ').replace(/^const toTsv = /, '').replace(/;$/, '')})`, { cellText });
+  assert.equal(tsv({ columns: ['a', 'b'], rows: [['x\ty', 'z\nw']] }), 'a\tb\nx y\tz w');
+  const escapeHtml = vm.runInNewContext(`(${lineOf('const escapeHtml = ').replace(/^const escapeHtml = /, '').replace(/;$/, '')})`, {});
+  const html = vm.runInNewContext(`(${lineOf('const toHtml = ').replace(/^const toHtml = /, '').replace(/;$/, '')})`, { cellText, escapeHtml });
+  assert.equal(html({ columns: ['a<b', 'c'], rows: [['&', '"']] }), '<table><tr><th>a&lt;b</th><th>c</th></tr><tr><td>&amp;</td><td>&quot;</td></tr></table>');
+  // The copy shortcut — Ctrl or Command with C — writes the table to the clipboard, as text with tabs and as HTML, when nothing is in a field and no text is selected; with nothing picked, or in a field, the shortcut does what it would (Plan decision 102).
+  const key = partOf('async function copyPickedOnKey(event) {', '}');
+  assert.match(key, /if \(String\(event\.key\)\.toLowerCase\(\) !== 'c' \|\| !\(event\.ctrlKey \|\| event\.metaKey\) \|\| event\.shiftKey \|\| event\.altKey\) return;/);
+  assert.match(key, /if \(state\.picked\.size === 0 \|\| isField\(event\.target\) \|\| isField\(document\.activeElement\)\) return;/);
+  assert.match(key, /if \(selection !== undefined && selection\.toString\(\) !== ''\) return;/);
+  assert.match(key, /event\.preventDefault\(\);\s*const written = await writeClipboard\(toTsv\(table\), toHtml\(table\)\);/);
+  assert.match(source, /document\.addEventListener\('keydown', copyPickedOnKey\);/);
+});
+
+test('页面：the entries picked are exported as a file of CSV with its byte order mark, or as a table of Markdown; the way to export or copy stands in the toolbars, dimmed while nothing is picked, and offers both ways for both formats (Plan decision 102)', () => {
+  const lineOf = (start) => source.slice(source.indexOf(start), source.indexOf('\n', source.indexOf(start))).replace(/^(const|async function|function) [A-Za-z]+ = /, '').replace(/;$/, '');
+  const cellText = vm.runInNewContext(`(${lineOf('const cellText = ')})`, {});
+  const csvCell = vm.runInNewContext(`(${lineOf('const csvCell = ')})`, { cellText });
+  const toCsv = vm.runInNewContext(`(${lineOf('const toCsv = ')})`, { csvCell });
+  const mdCell = vm.runInNewContext(`(${lineOf('const mdCell = ')})`, { cellText });
+  const toMarkdown = vm.runInNewContext(`(${lineOf('const toMarkdown = ')})`, { mdCell });
+  const table = { columns: ['类型', '编号', 'a,b'], rows: [['特性', 'FT01', 'x"y'], ['任务', 'TASK1.1', 'a|b\nc']] };
+  // CSV: a comma or a quote in a cell is quoted, the quotes doubled, a line break in a cell kept to one line, Windows line ends, the byte order mark first.
+  assert.equal(toCsv(table), '\uFEFF类型,编号,"a,b"\r\n特性,FT01,"x""y"\r\n任务,TASK1.1,a|b c\r\n');
+  // Markdown: a pipe in a cell is escaped, a line per row under the line that parts the names from the rows.
+  assert.equal(toMarkdown(table), '| 类型 | 编号 | a,b |\n| --- | --- | --- |\n| 特性 | FT01 | x"y |\n| 任务 | TASK1.1 | a\\|b c |\n');
+  // The file is named after the requirement or the plan the page shows, the day, and the extension of the format; the download is made by the page itself.
+  assert.match(partOf('function exportFileName(extension) {', '}'), /selected\(\)\?\.code \?\? planName\(state\.plan\)/);
+  const save = partOf('function exportPicked(format) {', '}');
+  assert.match(save, /URL\.createObjectURL\(new Blob\(\[text\], \{ type \}\)\)/);
+  assert.match(save, /const link = h\('a', \{ href: url, download: exportFileName\(extension\) \}\);\s*document\.body\.append\(link\);\s*link\.click\(\);/);
+  // The control: disabled while nothing is picked, counting otherwise; a line per format with the way to save a file and the way to copy.
+  const control = partOf('function exportControl() {', '}');
+  assert.match(control, /disabled: count === 0/);
+  assert.match(control, /'data-testid': 'export-count'/);
+  assert.match(control, /way\(format, 'download', svgIcon\(ICONS\.file\), t\('exportFile'\), \(\) => exportPicked\(format\)\)/);
+  assert.match(control, /way\(format, 'copy', svgIcon\(ICONS\.copy\), t\('copyButton'\), \(\) => copyPickedAs\(format\)\)/);
+  assert.equal((source.match(/\bexportControl\(\),/g) ?? []).length, 2);
+  // Escape and a click outside close it, and another list of the page gives it no room.
+  assert.match(source, /state\.foldOpen \|\| state\.exportOpen\)\) \{/);
+  assert.match(partOf('function render({ route = \'replace\' } = {}) {', '}'), /if \(state\.nextOpen \|\| state\.filterOpen \|\| state\.treeFilterOpen \|\| state\.reviewFilterOpen \|\| state\.foldOpen \|\| state\.rowMenu !== null\) state\.exportOpen = false;/);
 });

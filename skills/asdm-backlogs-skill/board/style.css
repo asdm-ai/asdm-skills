@@ -4518,3 +4518,31 @@ input[type='checkbox'] {
 .detail-body {
   container: tree / inline-size;
 }
+
+/* The way to export or copy the entries picked (Plan decision 102): dimmed while nothing is picked, with the count of the entries picked otherwise; its list has a line per format — the name of the format, the way to save a file and the way to copy */
+.export-wrap .filter-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.export-wrap .filter-button .count {
+  margin-left: 4px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.export-format {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+}
+
+.export-format .filter-word {
+  flex: 1 1 auto;
+  font-weight: 600;
+}
+
+.export-format .btn {
+  flex: none;
+}

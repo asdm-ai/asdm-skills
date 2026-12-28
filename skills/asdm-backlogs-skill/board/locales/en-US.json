@@ -274,6 +274,28 @@
   "columnType": "Type",
   "pickEntry": "Pick {code}",
   "pickAll": "Pick every entry or unpick them all",
+  "pickedCopied": "Copied {count} entries",
+  "notCopied": "Nothing was copied: the browser does not let the page write to the clipboard",
+  "exportOrCopy": "Export or copy",
+  "exportFile": "Export file",
+  "pickedFileName": "selected entries",
+  "exported": "Exported {count} entries to {name}",
+  "exportFormats": {
+    "csv": "CSV",
+    "markdown": "Markdown"
+  },
+  "copyButton": "Copy",
+  "pickedColumns": {
+    "type": "Type",
+    "code": "Code",
+    "title": "Title",
+    "status": "Status",
+    "review": "Review",
+    "tasks": "Tasks",
+    "hours": "Hours worked",
+    "tokens": "Tokens",
+    "duration": "Duration (days)"
+  },
   "types": {
     "req": "Requirement",
     "ft": "Feature",

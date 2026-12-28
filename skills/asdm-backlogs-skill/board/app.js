@@ -1265,6 +1265,7 @@ function requirementsPane(plan) {
         foldControl(),
         statusFilter(all),
         // How many of the requirements are done out of how many the plan holds — whatever the list shows.
+        exportControl(),
         h('span', { class: 'count head-count', 'data-testid': 'req-count', title: t('columnCount', { count: all.length }) }, svgIcon(ICONS.req), t('columnCountDone', { done: doneOf(all), total: all.length })),
         h('button', { type: 'button', class: 'btn btn-ghost btn-add', 'data-testid': 'new-req', onclick: (event) => openFormFrom(event.currentTarget, () => showForm('req')) }, svgIcon(ICONS.plus), t('newReq')),
       ),
@@ -1730,6 +1731,222 @@ function refuseMenuAfterPick(event) {
   if (!pickedOnPress) return;
   event.preventDefault();
   pickedOnPress = false;
+}
+
+// ---- The entries picked, as a table to copy or to export (Plan decision 102)
+
+/** The columns of the table of the entries picked, by the key of their name in the language of the page: the nine columns the rows of the lists show — the place in its section and the ways are left out. */
+const PICKED_COLUMNS = ['type', 'code', 'title', 'status', 'review', 'tasks', 'hours', 'tokens', 'duration'];
+
+/**
+ * Every entry of the trees of the page by its code, with its level: a
+ * requirement, its features, the tasks under a feature, the steps under a
+ * task or a Hotfix entry, and the Hotfix entries.
+ */
+function entriesOfPage() {
+  const entries = new Map();
+  for (const requirement of state.tree?.requirements ?? []) {
+    entries.set(requirement.code, { entry: requirement, level: 'req' });
+    for (const feature of requirement.features ?? []) {
+      entries.set(feature.code, { entry: feature, level: 'ft' });
+      for (const task of feature.tasks ?? []) {
+        entries.set(task.code, { entry: task, level: 'task' });
+        for (const step of task.steps ?? []) entries.set(step.code, { entry: step, level: 'step' });
+      }
+    }
+    for (const hotfix of requirement.hotfixes ?? []) {
+      entries.set(hotfix.code, { entry: hotfix, level: 'hotfix' });
+      for (const step of hotfix.steps ?? []) entries.set(step.code, { entry: step, level: 'step' });
+    }
+  }
+  return entries;
+}
+
+/** The state of the review of an entry as a word — draft, pending or confirmed —, with a note when it changed after its review passed; nothing for a step. */
+function reviewWordOf(entry) {
+  if (entry.review === undefined || entry.review === null) return '';
+  const word = t(`reviewStates.${entry.review}`) ?? entry.review;
+  return entry.changed ? `${word} (${t('changedAfterReview')})` : word;
+}
+
+/** The numbers the rows of the lists state in words (Plan decision 102): the hours worked, the tokens and the days of the duration as plain numbers, so that a spreadsheet reads them as numbers. */
+function numbersOf(entry, level) {
+  const plain = level !== 'step';
+  return {
+    tasks: level === 'req' || level === 'ft' ? `${entry.progress?.tasksDone ?? doneOf(entry.tasks)}/${entry.progress?.tasks ?? entry.tasks.length}` : '',
+    hours: plain && entry.worked > 0 ? hoursText(entry.worked) : '',
+    tokens: entry.usage?.turns > 0 ? String(entry.usage.inputTokens + entry.usage.outputTokens) : '',
+    duration: plain && entry.startedAt ? daysText(entry.startedAt) : '',
+  };
+}
+
+/**
+ * The entries picked as a table: the nine columns of the rows of the lists,
+ * named in the language of the page, and a row for every entry picked — in
+ * the order the page draws them, then the ones it does not draw now —, with
+ * what its row states (Plan decision 102). Returns `null` when nothing is
+ * picked or the page holds no entry that is.
+ */
+function pickedTable() {
+  if (state.picked.size === 0) return null;
+  const drawn = drawnCodes();
+  const codes = [...drawn.filter((code) => state.picked.has(code)), ...state.picked].filter((code, index, all) => all.indexOf(code) === index);
+  const entries = entriesOfPage();
+  const rows = codes.flatMap((code) => {
+    const found = entries.get(code);
+    if (found === undefined) return [];
+    const { entry, level } = found;
+    return [[t(`types.${level}`), entry.code, entry.title ?? '', statusWordOf(entry), reviewWordOf(entry), ...Object.values(numbersOf(entry, level))]];
+  });
+  return rows.length === 0 ? null : { columns: PICKED_COLUMNS.map((key) => t(`pickedColumns.${key}`)), rows };
+}
+
+/** A cell as text for a line of a table: no tab, no line break. */
+const cellText = (value) => String(value ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+
+/** The table as text with tabs between the cells: pasted into a spreadsheet it becomes a table (Plan decision 102). */
+const toTsv = ({ columns, rows }) => [columns, ...rows].map((row) => row.map(cellText).join('\t')).join('\n');
+
+const escapeHtml = (text) => String(text ?? '').replace(/[&<>"]/g, (sign) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[sign]);
+
+/** The table as a page of HTML with a table in it: pasted into a spreadsheet it keeps its cells, with its head apart (Plan decision 102). */
+const toHtml = ({ columns, rows }) => `<table>${[columns, ...rows].map((row, index) => `<tr>${row.map((cell) => `<${index === 0 ? 'th' : 'td'}>${escapeHtml(cellText(cell))}</${index === 0 ? 'th' : 'td'}>`).join('')}</tr>`).join('')}</table>`;
+
+/** Whether an element is a field a person writes in: the copy of what they wrote there stays theirs (Plan decision 102). */
+const isField = (element) => element?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== undefined && element?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+
+/** A cell of a line of CSV: quoted when it holds a comma, a quote or a line break, its quotes doubled (RFC 4180). */
+const csvCell = (value) => { const text = cellText(value); return /[",]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
+
+/** The table as a file of CSV: a line per row, the cells apart by commas, the lines ended as Windows writes them; the byte order mark at the start lets a spreadsheet read the Chinese (Plan decision 102). */
+const toCsv = ({ columns, rows }) => `\uFEFF${[columns, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
+
+/** A cell of a line of Markdown: a pipe is written as a pipe that is escaped. */
+const mdCell = (value) => cellText(value).replace(/\|/g, '\\|');
+
+/** The table as a table of Markdown: a line of the names of the columns, a line that parts them from the rows, and a line per row (Plan decision 102). */
+const toMarkdown = ({ columns, rows }) => [columns, columns.map(() => '---'), ...rows].map((row) => `| ${row.map(mdCell).join(' | ')} |`).join('\n') + '\n';
+
+/** The formats the entries picked can be exported or copied in: the key of the name of the format in the language of the page, the way the text is made, the end of the file and the type of the file. */
+const EXPORT_FORMATS = [
+  ['csv', () => [toCsv, 'csv', 'text/csv;charset=utf-8']],
+  ['markdown', () => [toMarkdown, 'md', 'text/markdown;charset=utf-8']],
+];
+
+/** The name of the file of the entries picked: the requirement or the plan the page shows, the words for the entries picked, and the day. */
+function exportFileName(extension) {
+  const scope = selected()?.code ?? planName(state.plan);
+  const day = new Date().toISOString().slice(0, 10);
+  return `${scope.replace(/[\\/:*?"<>|]/g, '-')}-${t('pickedFileName')}-${day}.${extension}`;
+}
+
+/** Saves the entries picked as a file of the format: the page makes the file, no server is asked (Plan decision 102). */
+function exportPicked(format) {
+  const table = pickedTable();
+  if (table === null) return;
+  const [, extension, type] = (EXPORT_FORMATS.find(([key]) => key === format) ?? EXPORT_FORMATS[0])[1]();
+  const text = format === 'markdown' ? toMarkdown(table) : toCsv(table);
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = h('a', { href: url, download: exportFileName(extension) });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  state.exportOpen = false;
+  state.scrollMode = 'keep';
+  render();
+  toast(t('exported', { count: table.rows.length, name: exportFileName(extension) }));
+}
+
+/** Copies the entries picked as the text of the format to the clipboard (Plan decision 102). */
+async function copyPickedAs(format) {
+  const table = pickedTable();
+  state.exportOpen = false;
+  state.scrollMode = 'keep';
+  render();
+  if (table === null) return;
+  const written = await writeClipboard(format === 'markdown' ? toMarkdown(table) : toCsv(table));
+  toast(written ? t('pickedCopied', { count: table.rows.length }) : t('notCopied'), { failure: !written });
+}
+
+/**
+ * The way to export or copy the entries picked (Plan decision 102): a button
+ * of the toolbar, dimmed while nothing is picked and counting the entries
+ * picked otherwise, that opens a list in which every format — CSV and
+ * Markdown — has the way to save a file and the way to copy the text.
+ */
+function exportControl() {
+  const count = state.picked.size;
+  const open = state.exportOpen === true;
+  const label = t('exportOrCopy');
+  const toggle = h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'export-button', 'aria-haspopup': 'true', 'aria-expanded': String(open), title: label, disabled: count === 0, onclick: (event) => { event.stopPropagation(); state.exportOpen = !open; state.nextOpen = false; state.filterOpen = false; state.treeFilterOpen = false; state.reviewFilterOpen = false; state.rowMenu = null; state.foldOpen = false; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.copy), label, count > 0 ? h('span', { class: 'count', 'data-testid': 'export-count' }, String(count)) : null);
+  if (!open) return h('div', { class: 'filter-wrap export-wrap', 'data-testid': 'export-wrap' }, toggle);
+  const way = (format, action, icon, text, onclick) => h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': `export-${action}`, 'data-format': format, role: 'menuitem', onclick: (event) => { event.stopPropagation(); onclick(); } }, icon, text);
+  return h(
+    'div',
+    { class: 'filter-wrap export-wrap', 'data-testid': 'export-wrap' },
+    toggle,
+    h(
+      'div',
+      { class: 'next-menu filter-menu export-menu', 'data-testid': 'export-menu', role: 'menu', 'aria-label': label },
+      EXPORT_FORMATS.map(([format]) => h(
+        'div',
+        { class: 'export-format', 'data-testid': 'export-format', 'data-format': format },
+        h('span', { class: 'filter-word' }, t(`exportFormats.${format}`)),
+        way(format, 'download', svgIcon(ICONS.file), t('exportFile'), () => exportPicked(format)),
+        way(format, 'copy', svgIcon(ICONS.copy), t('copyButton'), () => copyPickedAs(format)),
+      )),
+    ),
+  );
+}
+
+/**
+ * Writes text to the clipboard for the person at the page: the copy of the
+ * system writes both a plain text and a page of HTML — a spreadsheet keeps
+ * the cells of the latter —; when it cannot, the plain text alone is
+ * written. Returns whether something was written. `echo` tells the page
+ * what was written, in a toast.
+ */
+async function writeClipboard(plain, html) {
+  try {
+    if (html !== undefined && navigator.clipboard?.write !== undefined && typeof ClipboardItem === 'function') {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([plain], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
+      return true;
+    }
+    await navigator.clipboard.writeText(plain);
+    return true;
+  } catch {
+    // Without the clipboard of the browser: a field that holds the text is copied the old way.
+    const field = h('textarea', { class: 'visually-hidden', readonly: true, 'aria-hidden': 'true' }, plain);
+    document.body.append(field);
+    field.select();
+    let written = false;
+    try { written = document.execCommand('copy'); } catch { written = false; }
+    field.remove();
+    return written;
+  }
+}
+
+/**
+ * Copies the entries picked when the copy shortcut of the system is pressed
+ * (Plan decision 102) — Ctrl or Command with C, whichever the system takes:
+ * the table of the entries picked goes to the clipboard, as text with tabs
+ * and as a table of HTML. A browser copies nothing on its own while no text
+ * is selected, so the page does it here. The copy in a field stays the copy
+ * of the field, and so does the copy of a text a person selected in the
+ * page; with nothing picked the shortcut does what it would.
+ */
+async function copyPickedOnKey(event) {
+  if (String(event.key).toLowerCase() !== 'c' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+  if (state.picked.size === 0 || isField(event.target) || isField(document.activeElement)) return;
+  const selection = window.getSelection();
+  if (selection !== undefined && selection.toString() !== '') return;
+  const table = pickedTable();
+  if (table === null) return;
+  // The shortcut copies the entries, not whatever the browser would copy.
+  event.preventDefault();
+  const written = await writeClipboard(toTsv(table), toHtml(table));
+  toast(written ? t('pickedCopied', { count: table.rows.length }) : t('notCopied'), { failure: !written });
 }
 
 /**
@@ -2797,6 +3014,7 @@ function requirementToolbar(requirement) {
     state.doc === null ? reviewFilter(entries) : null,
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'open-plan', onclick: () => openPlanOf(requirement) }, svgIcon(ICONS.file), t('openDoc')),
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'copy-plan-path', onclick: () => copyPath(requirement.path) }, svgIcon(ICONS.copy), t('copyPath')),
+    exportControl(),
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'file-browser', 'aria-pressed': String(state.browser), onclick: (event) => (isEcho(event) ? undefined : toggleBrowser(requirement)) }, svgIcon(ICONS.folder), t('browseFiles')),
   );
 }
@@ -3997,6 +4215,8 @@ function draw() {
  * (`replace`).
  */
 function render({ route = 'replace' } = {}) {
+  // One list stands open at a time: the way to export or copy gives way to any other (Plan decision 102).
+  if (state.nextOpen || state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen || state.foldOpen || state.rowMenu !== null) state.exportOpen = false;
   draw();
   // The menu of a row stands where its button is in the window (Plan decision 100).
   placeRowMenu();
@@ -4616,11 +4836,12 @@ async function start() {
       render();
     }
     // The lists of the statuses and of the states of the review close the same way, and so does the menu of a row.
-    if ((state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen || state.foldOpen) && !event.target.closest?.('.filter-wrap')) {
+    if ((state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen || state.foldOpen || state.exportOpen) && !event.target.closest?.('.filter-wrap')) {
       state.filterOpen = false;
       state.treeFilterOpen = false;
       state.reviewFilterOpen = false;
       state.foldOpen = false;
+      state.exportOpen = false;
       state.scrollMode = 'keep';
       render();
     }
@@ -4636,14 +4857,17 @@ async function start() {
   });
   // The room of the tree at the left of a document follows the size of the window.
   window.addEventListener('resize', updateCompactHead);
+  // The copy shortcut of the system copies the entries picked as a table (Plan decision 102).
+  document.addEventListener('keydown', copyPickedOnKey);
   // The list of the entries that can be started closes on Escape, wherever the page has the focus.
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && (state.nextOpen || state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen || state.rowMenu !== null || state.foldOpen)) {
+    if (event.key === 'Escape' && (state.nextOpen || state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen || state.rowMenu !== null || state.foldOpen || state.exportOpen)) {
       state.nextOpen = false;
       state.filterOpen = false;
       state.treeFilterOpen = false;
       state.reviewFilterOpen = false;
       state.foldOpen = false;
+      state.exportOpen = false;
       state.rowMenu = null;
       state.scrollMode = 'keep';
       render();

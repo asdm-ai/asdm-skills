@@ -274,6 +274,28 @@
   "columnType": "类型",
   "pickEntry": "选中 {code}",
   "pickAll": "全选或取消全部选中",
+  "pickedCopied": "已复制 {count} 个条目",
+  "notCopied": "没有复制：浏览器不允许写入剪贴板",
+  "exportOrCopy": "导出或复制",
+  "exportFile": "导出文件",
+  "pickedFileName": "选中条目",
+  "exported": "已导出 {count} 个条目到 {name}",
+  "exportFormats": {
+    "csv": "CSV",
+    "markdown": "Markdown"
+  },
+  "copyButton": "复制",
+  "pickedColumns": {
+    "type": "类型",
+    "code": "编号",
+    "title": "标题",
+    "status": "状态",
+    "review": "评审",
+    "tasks": "任务进度",
+    "hours": "工时（小时）",
+    "tokens": "Token",
+    "duration": "工期（天）"
+  },
   "types": {
     "req": "需求",
     "ft": "特性",
