@@ -2095,10 +2095,60 @@ test('页面：the entries picked are exported as a file of CSV with its byte or
   const control = partOf('function exportControl() {', '}');
   assert.match(control, /disabled: count === 0/);
   assert.match(control, /'data-testid': 'export-count'/);
-  assert.match(control, /way\(format, 'download', svgIcon\(ICONS\.file\), t\('exportFile'\), \(\) => exportPicked\(format\)\)/);
-  assert.match(control, /way\(format, 'copy', svgIcon\(ICONS\.copy\), t\('copyButton'\), \(\) => copyPickedAs\(format\)\)/);
+  // A heading names each format; under it the two ways are whole lines of a menu, with a picture and no border (Plan decision 103).
+  assert.match(control, /h\('div', \{ class: 'menu-head', 'data-testid': 'export-format', 'data-format': format, role: 'presentation' \}, t\(`exportFormats\.\$\{format\}`\)\)/);
+  assert.match(control, /menuItem\(t\('exportFile'\), \(\) => exportPicked\(format\), \{ icon: svgIcon\(ICONS\.file\), testid: 'export-download', 'data-format': format \}\)/);
+  assert.match(control, /menuItem\(t\('copyButton'\), \(\) => copyPickedAs\(format\), \{ icon: svgIcon\(ICONS\.copy\), testid: 'export-copy', 'data-format': format \}\)/);
   assert.equal((source.match(/\bexportControl\(\),/g) ?? []).length, 2);
   // Escape and a click outside close it, and another list of the page gives it no room.
   assert.match(source, /state\.foldOpen \|\| state\.exportOpen\)\) \{/);
   assert.match(partOf('function render({ route = \'replace\' } = {}) {', '}'), /if \(state\.nextOpen \|\| state\.filterOpen \|\| state\.treeFilterOpen \|\| state\.reviewFilterOpen \|\| state\.foldOpen \|\| state\.rowMenu !== null\) state\.exportOpen = false;/);
+});
+
+test('页面：the lists that hang from the buttons of the toolbar are made of whole lines — no border, a picture or the room of a tick before the words —; the ways to fold tick the way the page shows (Plan decision 103)', () => {
+  const context = vm.createContext({ ICONS: { check: 'check-icon', file: 'file-icon' }, svgIcon: (icon) => ({ icon }), h: (tag, attrs, ...children) => ({ tag, attrs, children }) });
+  const menuItem = vm.runInNewContext(`(${partOf('function menuItem(text, onclick, { icon = null, testid = null, ticked = null, ...data } = {}) {', '}')})`, context);
+  // A line with a picture; a line with a tick, or with the room of one so that the words line up.
+  const plain = JSON.parse(JSON.stringify(menuItem('导出文件', () => {}, { icon: { icon: 'file-icon' }, testid: 'export-download', 'data-format': 'csv' })));
+  assert.equal(plain.attrs.class, 'menu-item');
+  assert.equal(plain.attrs['data-testid'], 'export-download');
+  assert.equal(plain.attrs['data-format'], 'csv');
+  assert.deepEqual(plain.children.slice(0, 1), [{ icon: 'file-icon' }]);
+  assert.deepEqual(plain.children[1], { tag: 'span', attrs: { class: 'menu-word' }, children: ['导出文件'] });
+  const ticked = JSON.parse(JSON.stringify(menuItem('展开任务', () => {}, { testid: 'fold-view', ticked: true })));
+  assert.equal(ticked.attrs['aria-checked'], 'true');
+  assert.deepEqual(ticked.children[0], { tag: 'span', attrs: { class: 'menu-tick', 'aria-hidden': 'true' }, children: [{ icon: 'check-icon' }] });
+  const unticked = JSON.parse(JSON.stringify(menuItem('全部折叠', () => {}, { testid: 'fold-view', ticked: false })));
+  assert.deepEqual(unticked.children[0].children, [null]);
+  // The click on a line goes to its way alone.
+  let called = 0;
+  const event = { stopPropagation: () => { called += 1; } };
+  menuItem('x', () => { called += 10; }, {}).attrs.onclick(event);
+  assert.equal(called, 11);
+  // The way of folding is read from the rows: all open, all folded, features open under folded rows, tasks open under them — or a way of the page's own.
+  const FOLD_VIEWS = [['all', 'foldAll', 0], ['features', 'foldFeatures', 1], ['tasks', 'foldTasks', 2], ['none', 'foldNone', Infinity]];
+  // The entries as the page holds them: a feature holds tasks, a task holds steps.
+  const leaf = { code: 'STEP1.1.1' };
+  const task = { code: 'TASK1.1', steps: [leaf] };
+  const feature = { code: 'FT01', tasks: [task] };
+  const tree = [feature, { code: 'FT02', tasks: [] }];
+  const run = (overrides, foldMode) => {
+    const context = vm.createContext({ FOLD_VIEWS, state: { view: 'detail', plan: null }, inPlan: () => [], hasChildren: (entry) => ['tasks', 'steps', 'features', 'hotfixes'].some((key) => (entry[key]?.length ?? 0) > 0), selected: () => ({ features: tree }), isFolded: (entry) => (overrides.has(entry.code) ? !overrides.get(entry.code) : foldMode === 'all') });
+    return vm.runInNewContext(`(${partOf('function currentFoldView() {', '}')})`, context)();
+  };
+  assert.equal(run(new Map(), 'none'), 'none');
+  assert.equal(run(new Map(), 'all'), 'all');
+  // A feature open with its task folded: the way that shows the features.
+  assert.equal(run(new Map([['FT01', true]]), 'all'), 'features');
+  // Everything open is the way that shows everything, even where no row lies deeper than the tasks.
+  assert.equal(run(new Map([['FT01', true], ['TASK1.1', true]]), 'all'), 'none');
+  // Rows folded by hand — a feature open, a task under another feature folded by hand — are told by how deep the open rows reach.
+  assert.equal(run(new Map([['TASK1.1', false]]), 'none'), 'features');
+  // In the list of a plan the requirements lie above the features and the tasks: a requirement open with its features open and the tasks under them folded is the way that shows the tasks.
+  const plan = vm.createContext({ FOLD_VIEWS, state: { view: 'plan', plan: 'p1' }, inPlan: () => [{ code: 'REQ001', features: [{ code: 'FT01', tasks: [task] }] }], hasChildren: (entry) => ['tasks', 'steps', 'features', 'hotfixes'].some((key) => (entry[key]?.length ?? 0) > 0), selected: () => null, isFolded: (entry) => (entry.code === 'TASK1.1' ? true : entry.code === 'REQ001' || entry.code === 'FT01' ? false : false) });
+  assert.equal(vm.runInNewContext(`(${partOf('function currentFoldView() {', '}')})`, plan)(), 'tasks');
+  // The ways to fold are drawn as such lines, each ticked when it is the way the page shows.
+  assert.match(partOf('function foldControl() {', '}'), /FOLD_VIEWS\.map\(\(\[view, key\]\) => menuItem\(t\(key\), \(\) => \{ state\.foldOpen = false; setFoldView\(view\); \}, \{ testid: 'fold-view', 'data-view': view, ticked: currentFoldView\(\) === view \}\)\)/);
+  assert.doesNotMatch(partOf('function foldControl() {', '}'), /filter-item fold-view/);
+  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.menu-item \{\s*display: flex;[^}]*border: 0;/);
 });

@@ -1383,6 +1383,48 @@ function setFoldView(view) {
 }
 
 /** The control of the toolbar of a plan that puts the tree in one of the ways of folding: a button that opens the list of the ways; the way that is drawn is marked. */
+/**
+ * The way of folding the page shows now, as one of `FOLD_VIEWS` names it, or
+ * `null` when the rows are folded by hand in a way of their own (Plan
+ * decision 103): every row open is `none`, every row folded is `all`, and
+ * the ways between are told by how deep the open rows reach — features
+ * open under folded nothing being `features`, tasks open under them
+ * being `tasks`.
+ */
+function currentFoldView() {
+  const requirement = selected();
+  const roots = state.view === 'detail'
+    ? (requirement === null ? [] : [...requirement.features, ...(requirement.hotfixes ?? [])])
+    : inPlan(state.plan ?? null);
+  let open = 0;
+  let folded = 0;
+  let reach = 0;
+  const walk = (entry, depth) => {
+    if (!hasChildren(entry)) return;
+    if (isFolded(entry)) folded += 1;
+    else {
+      open += 1;
+      reach = Math.max(reach, depth + 1);
+      for (const child of [...(entry.features ?? []), ...(entry.tasks ?? []), ...(entry.steps ?? []), ...(entry.hotfixes ?? [])]) walk(child, depth + 1);
+    }
+  };
+  for (const root of roots) walk(root, 0);
+  if (open === 0 && folded === 0) return null;
+  const named = FOLD_VIEWS.find(([view, , limit]) => (open === 0 ? limit === 0 : open > 0 && folded === 0 ? limit === Infinity : limit === reach));
+  return named?.[0] ?? null;
+}
+
+/**
+ * A line of a list that hangs from a button of the toolbar (Plan decision
+ * 103): a whole line with no border, the words of the page and a picture
+ * before them — or a tick when `ticked`, and the room of a tick when not, so
+ * that the words of the lines line up —; a faint ground lies under it while
+ * the pointer is over it.
+ */
+function menuItem(text, onclick, { icon = null, testid = null, ticked = null, ...data } = {}) {
+  return h('button', { type: 'button', class: 'menu-item', role: 'menuitem', 'data-testid': testid, 'aria-checked': ticked === null ? null : String(ticked), ...data, onclick: (event) => { event.stopPropagation(); onclick(event); } }, ticked === null ? icon : h('span', { class: 'menu-tick', 'aria-hidden': 'true' }, ticked ? svgIcon(ICONS.check) : null), h('span', { class: 'menu-word' }, text));
+}
+
 function foldControl() {
   const label = t('foldControl');
   return h(
@@ -1393,7 +1435,7 @@ function foldControl() {
       ? h(
           'div',
           { class: 'next-menu filter-menu', 'data-testid': 'fold-control-menu', role: 'menu', 'aria-label': label },
-          FOLD_VIEWS.map(([view, key]) => h('button', { type: 'button', class: 'filter-item fold-view', role: 'menuitem', 'data-testid': 'fold-view', 'data-view': view, onclick: (event) => { event.stopPropagation(); state.foldOpen = false; setFoldView(view); } }, h('span', { class: 'filter-word' }, t(key)))),
+          FOLD_VIEWS.map(([view, key]) => menuItem(t(key), () => { state.foldOpen = false; setFoldView(view); }, { testid: 'fold-view', 'data-view': view, ticked: currentFoldView() === view })),
         )
       : null,
   );
@@ -1881,7 +1923,6 @@ function exportControl() {
   const label = t('exportOrCopy');
   const toggle = h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'export-button', 'aria-haspopup': 'true', 'aria-expanded': String(open), title: label, disabled: count === 0, onclick: (event) => { event.stopPropagation(); state.exportOpen = !open; state.nextOpen = false; state.filterOpen = false; state.treeFilterOpen = false; state.reviewFilterOpen = false; state.rowMenu = null; state.foldOpen = false; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.copy), label, count > 0 ? h('span', { class: 'count', 'data-testid': 'export-count' }, String(count)) : null);
   if (!open) return h('div', { class: 'filter-wrap export-wrap', 'data-testid': 'export-wrap' }, toggle);
-  const way = (format, action, icon, text, onclick) => h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': `export-${action}`, 'data-format': format, role: 'menuitem', onclick: (event) => { event.stopPropagation(); onclick(); } }, icon, text);
   return h(
     'div',
     { class: 'filter-wrap export-wrap', 'data-testid': 'export-wrap' },
@@ -1889,13 +1930,11 @@ function exportControl() {
     h(
       'div',
       { class: 'next-menu filter-menu export-menu', 'data-testid': 'export-menu', role: 'menu', 'aria-label': label },
-      EXPORT_FORMATS.map(([format]) => h(
-        'div',
-        { class: 'export-format', 'data-testid': 'export-format', 'data-format': format },
-        h('span', { class: 'filter-word' }, t(`exportFormats.${format}`)),
-        way(format, 'download', svgIcon(ICONS.file), t('exportFile'), () => exportPicked(format)),
-        way(format, 'copy', svgIcon(ICONS.copy), t('copyButton'), () => copyPickedAs(format)),
-      )),
+      EXPORT_FORMATS.flatMap(([format]) => [
+        h('div', { class: 'menu-head', 'data-testid': 'export-format', 'data-format': format, role: 'presentation' }, t(`exportFormats.${format}`)),
+        menuItem(t('exportFile'), () => exportPicked(format), { icon: svgIcon(ICONS.file), testid: 'export-download', 'data-format': format }),
+        menuItem(t('copyButton'), () => copyPickedAs(format), { icon: svgIcon(ICONS.copy), testid: 'export-copy', 'data-format': format }),
+      ]),
     ),
   );
 }
