@@ -1221,10 +1221,22 @@ function planPane() {
   );
 }
 
-/** Folds the list of the plans away to the left, or shows it again; the choice is kept on this browser. */
+/**
+ * Folds the list of the plans away to the left, or shows it again; the
+ * choice is kept on this browser. Shown again, the list takes the width it
+ * had before it was folded — the width the divider gave it last (Plan
+ * decision 107) —, or the width it starts with when that one is no wider
+ * than its least.
+ */
 function togglePlanPane() {
   state.planPaneFolded = !state.planPaneFolded;
   storeFlag(CONFIG.planFoldKey, state.planPaneFolded);
+  if (!state.planPaneFolded) {
+    const kept = readPaneWidth('plan');
+    const width = kept > PANE_WIDTH.min ? kept : PANE_WIDTH.start;
+    if (width !== state.paneWidths.plan) storePaneWidth('plan', width);
+    setPaneWidth('plan', width);
+  }
   render();
 }
 
@@ -3203,7 +3215,18 @@ function paneResizer(pane) {
     },
     onpointermove: (event) => {
       if (drag === null) return;
-      setPaneWidth(pane, drag.width + event.clientX - drag.x);
+      const width = drag.width + event.clientX - drag.x;
+      // The list of the plans dragged to its least width folds away at once, and keeps the width it had (Plan decision 107).
+      if (pane === 'plan' && width <= PANE_WIDTH.min) {
+        drag = null;
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+        state.planPaneFolded = true;
+        storeFlag(CONFIG.planFoldKey, true);
+        state.scrollMode = 'keep';
+        render();
+        return;
+      }
+      setPaneWidth(pane, width);
     },
     onpointerup: (event) => {
       if (drag === null) return;
@@ -3217,6 +3240,14 @@ function paneResizer(pane) {
     onkeydown: (event) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
+      // The arrow that would make the list of the plans narrower than its least width folds it away (Plan decision 107).
+      if (pane === 'plan' && event.key === 'ArrowLeft' && state.paneWidths[pane] - PANE_WIDTH.step < PANE_WIDTH.min) {
+        state.planPaneFolded = true;
+        storeFlag(CONFIG.planFoldKey, true);
+        state.scrollMode = 'keep';
+        render();
+        return;
+      }
       setPaneWidth(pane, state.paneWidths[pane] + (event.key === 'ArrowRight' ? PANE_WIDTH.step : -PANE_WIDTH.step));
       storePaneWidth(pane, state.paneWidths[pane]);
     },

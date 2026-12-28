@@ -1066,17 +1066,22 @@ test('页面：the dividers of the panes at the left — the tree of the reading
   const context = {
     state: { paneWidths: { tree: 300, plan: 300 } },
     main: { style: { setProperty: (name, value) => (properties[name] = value) } },
-    localStorage: { getItem: (key) => kept[key] ?? null, setItem: (key, value) => (stored[key] = value) },
-    CONFIG: { paneWidthKeys: { tree: 'asdm-backlogs.board.treeWidth', plan: 'asdm-backlogs.board.planWidth' } },
+    // What the page keeps is read back: a width written in this test is found before the one the test started with.
+    localStorage: { getItem: (key) => stored[key] ?? kept[key] ?? null, setItem: (key, value) => (stored[key] = value) },
+    CONFIG: { paneWidthKeys: { tree: 'asdm-backlogs.board.treeWidth', plan: 'asdm-backlogs.board.planWidth' }, planFoldKey: 'asdm-backlogs.board.planPaneFolded' },
     h: fakeH,
     t: (key) => key,
   };
+  let drawn = 0;
+  context.render = () => { drawn += 1; };
   context.PANE_WIDTH = vm.runInNewContext(`${source.match(/^const PANE_WIDTH = .*$/m)[0]}\nPANE_WIDTH`, context);
   context.PANE_LABELS = vm.runInNewContext(`${source.match(/^const PANE_LABELS = .*$/m)[0]}\nPANE_LABELS`, context);
   context.readPaneWidth = vm.runInNewContext(`(${partOf('function readPaneWidth(pane) {', '}')})`, context);
   context.storePaneWidth = vm.runInNewContext(`(${partOf('function storePaneWidth(pane, width) {', '}')})`, context);
   context.setPaneWidth = vm.runInNewContext(`(${partOf('function setPaneWidth(pane, width) {', '}')})`, context);
   context.paneResizer = vm.runInNewContext(`(${partOf('function paneResizer(pane) {', '}')})`, context);
+  context.storeFlag = vm.runInNewContext(`(${partOf('function storeFlag(key, value) {', '}')})`, context);
+  context.togglePlanPane = vm.runInNewContext(`(${partOf('function togglePlanPane() {', '}')})`, context);
   const { readPaneWidth: read, setPaneWidth: set, paneResizer: resizer } = context;
   // The width the browser keeps is taken when the pane can take it; otherwise the width it starts with — each pane on its own.
   assert.deepEqual([read('tree'), read('plan')], [420, 300]);
@@ -1114,6 +1119,25 @@ test('页面：the dividers of the panes at the left — the tree of the reading
   planDivider.attrs.onpointermove({ clientX: 250 });
   planDivider.attrs.onpointerup({ pointerId: 8, currentTarget: target });
   assert.deepEqual([context.state.paneWidths, properties['--plan-width'], stored['asdm-backlogs.board.planWidth'], stored['asdm-backlogs.board.treeWidth']], [{ tree: 232, plan: 250 }, '250px', '250', '232']);
+  // Dragged to its least width — or past it — the list of the plans folds away at once: the pointer is let go, the choice is kept, and the width it had stays (Plan decision 107).
+  const before = drawn;
+  planDivider.attrs.onpointerdown({ clientX: 250, pointerId: 9, currentTarget: target, preventDefault: () => {} });
+  planDivider.attrs.onpointermove({ clientX: 200, pointerId: 9, currentTarget: target });
+  assert.deepEqual([context.state.planPaneFolded, stored['asdm-backlogs.board.planPaneFolded'], context.state.paneWidths.plan, captured, drawn - before], [true, 'true', 250, null, 1]);
+  // The arrow that would make it narrower than its least width folds it the same way.
+  context.state.planPaneFolded = false;
+  set('plan', 200);
+  planDivider.attrs.onkeydown({ key: 'ArrowLeft', preventDefault: () => {} });
+  assert.deepEqual([context.state.planPaneFolded, context.state.paneWidths.plan], [true, 200]);
+  // Shown again, the list takes the width it had; a width no wider than its least gives way to the width it starts with.
+  set('plan', 250);
+  context.togglePlanPane();
+  assert.deepEqual([context.state.planPaneFolded, context.state.paneWidths.plan, stored['asdm-backlogs.board.planPaneFolded']], [false, 250, 'false']);
+  stored['asdm-backlogs.board.planWidth'] = '200';
+  set('plan', 200);
+  context.state.planPaneFolded = true;
+  context.togglePlanPane();
+  assert.deepEqual([context.state.paneWidths.plan, properties['--plan-width'], stored['asdm-backlogs.board.planWidth']], [300, '300px', '300']);
   // The page of the plans puts the divider between the list of the plans and the requirements, and gives the list the width the user chose.
   assert.match(partOf('function planView() {', '}'), /planPane\(\), paneResizer\('plan'\), requirementsPane\(selectedPlan\(\)\)/);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
