@@ -17,6 +17,10 @@
   --accent: #171717;
   --accent-soft: #e9eef0;
   --highlight: #3c6b77;
+  /* The colour of the menu button of a row under the pointer, and the colours of a selected row */
+  --menu-hover: #dce6ef;
+  --selected-row: #e4eefb;
+  --selected-bar: #2f6fd6;
   --highlight-soft: #e9eef0;
   --todo: #626366;
   --todo-soft: #f0f0f0;
@@ -51,6 +55,9 @@
     --accent: #e5e5e5;
     --accent-soft: #1e2b2f;
     --highlight: #8fb8c2;
+    --menu-hover: #2b3540;
+    --selected-row: rgba(59, 130, 246, 0.22);
+    --selected-bar: #60a5fa;
     --highlight-soft: #1e2b2f;
     --todo: #a1a1a1;
     --todo-soft: #26272b;
@@ -4189,9 +4196,10 @@ input[type='checkbox'] {
   background: var(--surface-2);
 }
 
+/* A selected row takes a light blue, with a line of a deeper blue at its left (Plan decision 99) */
 .tree-list .item-row.is-selected > .row-main {
-  background: var(--highlight-soft);
-  box-shadow: inset 3px 0 0 var(--highlight);
+  background: var(--selected-row);
+  box-shadow: inset 3px 0 0 var(--selected-bar);
 }
 
 /* The place in the section: */
@@ -4221,6 +4229,8 @@ input[type='checkbox'] {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* The ways of the row hang below this cell: it cuts nothing off — a title too long is cut off by the link that holds it (Plan decision 99) */
+  overflow: visible;
 }
 
 .tree-grid[data-depth='1'] > .cell-title {
@@ -4378,17 +4388,29 @@ input[type='checkbox'] {
   font-variant-numeric: tabular-nums;
 }
 
-/* The ways of a row stand at the right end of its title, and their button shows while the pointer is over the row, while it has the focus and while its list is open — on a screen without a pointer it always shows (Plan decision 98) */
+/* The ways of a row stand at the right end of its title, and their button shows while the pointer is over the row, while the row is selected, while it has the focus and while its list is open — on a screen without a pointer it always shows (Plan decisions 98 and 99). The button is a small square with a border; under the pointer it takes a colour of its own, so that it is seen as a button */
 .tree-grid > .cell-title .row-menu-wrap {
   margin-left: auto;
 }
 
 .tree-grid > .cell-title .row-menu-button {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
   opacity: 0;
-  transition: opacity 0.12s;
+  transition: opacity 0.12s, background-color 0.12s;
+}
+
+.tree-grid > .cell-title .row-menu-button:hover,
+.tree-grid > .cell-title .row-menu-button:focus-visible,
+.row-menu-wrap.is-open .row-menu-button {
+  background: var(--menu-hover);
 }
 
 .row-main:hover > .cell-title .row-menu-button,
+.item-row.is-selected > .row-main .row-menu-button,
 .row-menu-wrap:focus-within .row-menu-button,
 .row-menu-wrap.is-open .row-menu-button {
   opacity: 1;

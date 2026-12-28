@@ -452,6 +452,8 @@ function requirementRow(requirement, index, list) {
       'data-picked': String(picked),
       // The code of the requirement, as every row of an entry carries it.
       'data-code': requirement.code,
+      // A click away from the links and the controls selects the requirement, or unselects it (Plan decision 99).
+      onclick: (event) => rowClick(event, requirement.code),
       'data-activity': requirement.activity?.activity ?? 'idle',
       'data-req': requirement.code,
       'data-status': requirement.status,
@@ -1642,7 +1644,8 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
       'data-ready': String(entry.ready === true),
       // Only the rows at the top of the tree are dragged, to change the order within their section — and only while every row at the top of their tree is folded.
       ...(list === null ? {} : dragSource(entry, list, { allowed: () => list.every((candidate) => !hasChildren(candidate) || isFolded(candidate)), refused: t('reorderFeaturesFolded') })),
-      // A click on the line away from its link and its controls does not open anything; its document opens from its link alone. The pick is made on the press (Plan decision 90), see `pickOnPress`.
+      // Its document opens from its link alone; a click on the line away from its links and its controls selects the entry, or unselects it (Plan decision 99), see `rowClick`. The pick is made on the press with Ctrl or Command held (Plan decision 90), see `pickOnPress`.
+      onclick: (event) => rowClick(event, entry.code),
       oncontextmenu: refuseMenuAfterPick,
     },
     h(
@@ -1678,6 +1681,22 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
     // The rows under the entry stand below its line, set in by one depth, while it is not folded.
     foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
+}
+
+/**
+ * What a click on a row of an entry does (Plan decision 99): a click away
+ * from the links — the code and the title — and from the controls — the way
+ * to fold, the box, the menu — selects the entry, and a second click takes
+ * the selection away. A press with Ctrl or Command held picked the entry
+ * already (`pickOnPress`): its click picks nothing twice.
+ */
+function rowClick(event, code) {
+  if (pickedOnPress) {
+    pickedOnPress = false;
+    return;
+  }
+  if (event.target.closest('a, button, input, select, textarea, label')) return;
+  togglePick(code);
 }
 
 /** Whether the press that was just made on a row picked its entry; the menu that press would ask for is refused while it is set. */

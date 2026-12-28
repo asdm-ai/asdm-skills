@@ -928,7 +928,13 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   assert.equal(rowSource.indexOf('foldButton(entry, folded)') < rowSource.indexOf("h('span', { class: 'title', title: entry.title ?? undefined }"), true);
   // The ways of the row are drawn inside its title, last of all, so that they stand at its right end (Plan decision 98).
   assert.equal(rowSource.lastIndexOf('entryMenu(entry, parts,') < rowSource.indexOf("h('span', { class: 'cell cell-status' },"), true);
-  // Only the link opens the document: a click on the row away from its link and its controls does nothing. The pick is made on the press with Ctrl or Command held (`pickOnPress`), for on macOS no click follows such a press; its menu is refused for that press alone (Plan decision 90).
+  // Only the link opens the document; a click on the row away from its links and its controls selects the entry, or unselects it (Plan decision 99), and a press with Ctrl or Command held that picked the entry is not picked twice by its click. The pick is made on the press (`pickOnPress`), for on macOS no click follows such a press; its menu is refused for that press alone (Plan decision 90).
+  assert.match(rowSource, /onclick: \(event\) => rowClick\(event, entry\.code\),/);
+  const click = partOf('function rowClick(event, code) {', '}');
+  assert.match(click, /if \(pickedOnPress\) \{\s*pickedOnPress = false;\s*return;\s*\}/);
+  assert.match(click, /if \(event\.target\.closest\('a, button, input, select, textarea, label'\)\) return;\s*togglePick\(code\);/);
+  // The row of a requirement in the list of a plan selects the same way.
+  assert.match(partOf('function requirementRow(requirement, index, list) {', '}'), /onclick: \(event\) => rowClick\(event, requirement\.code\),/);
   assert.match(partOf('function dragSource(entry, list, { allowed, refused } = {}) {', '}'), /onmousedown: \(event\) => \{\s*if \(pickOnPress\(event, entry\.code\)\) return;/);
   assert.match(rowSource, /oncontextmenu: refuseMenuAfterPick,/);
   assert.doesNotMatch(rowSource, /onclick: \(event\) => \{[^}]*togglePick/);
