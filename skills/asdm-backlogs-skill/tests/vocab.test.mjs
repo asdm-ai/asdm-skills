@@ -152,10 +152,10 @@ test('子状态：the sub-statuses of a workspace are stated by the table of the
   assert.deepEqual([...substatusVocab(config)].map(([table, codes]) => [table, [...codes]]), [['req.todo', ['planning', 'reviewing']]]);
   // The order is the order of adding.
   assert.deepEqual(codesOf(mergeVocab(config), 'req.todo'), ['planning', 'reviewing']);
-  assert.equal(substatusText(config, 'req', 'todo', 'planning', 'en-US'), 'Planning');
-  assert.equal(substatusText(config, 'req', 'todo', 'planning', 'zh-CN'), '规划中');
+  assert.equal(substatusText(mergeVocab(config), 'req', 'todo', 'planning', 'en-US'), 'Planning');
+  assert.equal(substatusText(mergeVocab(config), 'req', 'todo', 'planning', 'zh-CN'), '规划中');
   // A sub-status states its text under the status it is defined for only; one that is not defined displays as its code.
-  assert.equal(substatusText(config, 'req', 'doing', 'planning', 'en-US'), 'planning');
+  assert.equal(substatusText(mergeVocab(config), 'req', 'doing', 'planning', 'en-US'), 'planning');
   config = removeValue(config, 'req.todo', 'planning');
   assert.deepEqual([...substatusVocab(config)].map(([table, codes]) => [table, [...codes]]), [['req.todo', ['reviewing']]]);
 });

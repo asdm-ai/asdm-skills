@@ -454,9 +454,8 @@ function tree(ctx) {
       id: item.id,
       code: item.code,
       status: item.status,
-      symbol: symbolOf(item.status, { todoSymbol: item.kind === 'req' || item.kind === 'ft' ? TODO_SYMBOL : '⬜' }),
-      // A Hotfix entry states its status with its own words.
-      word: wordsOf(item.status, lang, { kind: item.kind }),
+      symbol: symbolOf(item.status),
+      word: wordsOf(item.status, lang),
       title: titles.get(`${item.path}|${item.code}`) ?? null,
       path: item.path,
       // The document of an entry opens at the entry itself; a step has no document of its own and opens the document of the entry that holds it at its line.
@@ -754,7 +753,7 @@ function properties(ctx, url) {
     frontmatter: data,
     status: item.status,
     // The status with its word in the working language — a Hotfix entry states its status with its own words.
-    statusText: `${symbolOf(item.status, { todoSymbol: item.kind === 'req' || item.kind === 'ft' ? TODO_SYMBOL : '⬜' })} ${wordsOf(item.status, lang, { kind: item.kind })}`,
+    statusText: `${symbolOf(item.status)} ${wordsOf(item.status, lang)}`,
     review: data.review ?? null,
     reviewText: reviewTexts[data.review] ?? data.review ?? null,
     reviewedAt: data.reviewed_at ?? null,

@@ -224,7 +224,7 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
   assert.deepEqual(head, {
     code: 'REQ001',
     status: 'todo',
-    symbol: '⏳',
+    symbol: '⬜',
     word: '待开始',
     title: '演示',
     path: '.asdm/workspace/backlogs/REQ001',
@@ -259,7 +259,7 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
   assert.match(features[0].id, /^[0-9a-f-]{36}$/);
   const { id: featureId, tasks } = features[0];
   const featureHead = withoutTracking(features[0], ['id', 'tasks']);
-  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⏳', word: '待开始', title: '登录', path: '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md', line: null, review: 'confirmed' });
+  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⬜', word: '待开始', title: '登录', path: '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md', line: null, review: 'confirmed' });
   // The review of the feature as its frontmatter states it — confirmed by a person on a decision, and not changed since —, and who owns it and who executes it (Plan decisions 69 and 70).
   const [feature] = features;
   assert.deepEqual([feature.review, feature.reviewedAt, feature.reviewedBy, feature.decision, feature.changed, feature.owner, feature.assignee], ['confirmed', '2026-12-19T10:00:00.000Z', 'user', 'DECISION1', false, 'Lei Xu', 'agent']);

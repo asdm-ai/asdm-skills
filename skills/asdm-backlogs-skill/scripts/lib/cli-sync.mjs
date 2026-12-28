@@ -331,7 +331,7 @@ function writeSummary(ctx, suite) {
   const text = readFileSync(plan, 'utf8');
   let updated;
   try {
-    updated = writeProgress(text, suite, { lang });
+    updated = writeProgress(text, suite, { lang, vocab: ctx.merged });
   } catch (error) {
     report.issues.push({ type: 'progress-unwritable', path: storePath(root, plan), message: error.message });
     return;
@@ -390,7 +390,7 @@ function syncLocked(workspace) {
   // The two tables of the values the workspace configures, as codes for the check of the frontmatter.
   const merged = readVocab(paths.settings);
   // The language of the workspace states the words of the progress summary the sync writes into the Plans.
-  const ctx = { db, root, report, lang, vocab: { found_in: codesOf(merged, 'found_in'), step_category: codesOf(merged, 'step_category') } };
+  const ctx = { db, root, report, lang, merged, vocab: { found_in: codesOf(merged, 'found_in'), step_category: codesOf(merged, 'step_category') } };
   transaction(db, () => {
     // 1. The ledger.
     if (existsSync(paths.ledger)) {

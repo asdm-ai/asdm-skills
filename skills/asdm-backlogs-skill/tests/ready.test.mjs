@@ -52,7 +52,8 @@ test('next：an entry is ready once every entry it depends on is completed, alon
   assert.deepEqual(suite.query((db) => waitingFor(db, suite.item('TASK2.1')).map((entry) => entry.code)), ['TASK1.2', 'TASK1.1']);
   assert.equal(suite.query((db) => isReady(db, suite.item('TASK2.2'))), true);
   // A blocked entry is not listed.
-  await suite.run(['status', 'TASK2.2', 'blocked']);
+  // Blocking needs a reason (Plan decision 93).
+  await suite.run(['status', 'TASK2.2', 'blocked', '--reason', 'waiting for the design']);
   assert.equal((await suite.run(['next'])).stdout, 'TASK1.1  建页  未排期  预估 0 小时\n共 1 个可以开始的条目\n');
   // An entry in progress is not listed, and what depends on it waits.
   await suite.run(['status', 'TASK1.1', 'doing']);

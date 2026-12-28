@@ -206,7 +206,7 @@ test('refusalFor：an entry that waits for an upstream entry is refused with the
   assert.equal(refusal.kind, 'upstream');
   assert.equal(refusal.text, '它的上游依赖还没有完成：TASK1.1（⬜ 待开始）');
   assert.deepEqual(refusal.entries, [{ code: 'TASK1.1', status: 'todo', kind: 'task' }]);
-  assert.equal(refusalFor(db, second, 'doing', 'en-US').text, 'the entries it depends on are not all completed: TASK1.1 (⬜ Not started)');
+  assert.equal(refusalFor(db, second, 'doing', 'en-US').text, 'the entries it depends on are not all completed: TASK1.1 (⬜ NOT STARTED)');
 });
 
 test('refusalFor：an entry with an entry under it that is not completed is refused with the kind incomplete', { skip: NEEDS_SQLITE }, (t) => {

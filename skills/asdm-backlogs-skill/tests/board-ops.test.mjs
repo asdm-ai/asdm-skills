@@ -134,7 +134,7 @@ test('排期：a requirement is put into a plan, moved to another and taken out;
   assert.match(ledger(), /"table":"backlog_item"/);
   // The tree and the list name the plan.
   assert.deepEqual((await api('/api/tree')).json.requirements.find((requirement) => requirement.code === 'REQ001').backlog, { id: first.id, name: '迭代 1', status: 'planning' });
-  assert.equal((await call(root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始  （迭代 1）');
+  assert.equal((await call(root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⬜ 待开始  （迭代 1）');
   // Into the first plan again: nothing changes.
   assert.equal((await api('/api/assign', { req: 'REQ001', backlog: first.id })).status, 200);
   assert.equal(plans().memberships.length, 1);
@@ -152,7 +152,7 @@ test('排期：a requirement is put into a plan, moved to another and taken out;
   const out = await api('/api/assign', { req: 'REQ001', backlog: null });
   assert.deepEqual(out.json, { req: 'REQ001', backlog: null, problems: [] });
   assert.equal(plans().memberships.filter((record) => record.removed_at === null).length, 0);
-  assert.equal((await call(root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始');
+  assert.equal((await call(root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⬜ 待开始');
   assert.equal((await call(root, ['list'])).stdout.includes('（迭代'), false);
   // A requirement that is not registered, or a plan that does not exist, is refused and nothing changes.
   assert.equal((await api('/api/assign', { req: 'REQ009', backlog: first.id })).status, 404);

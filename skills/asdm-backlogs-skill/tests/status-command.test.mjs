@@ -68,15 +68,16 @@ test('status：the status of a task is written into the frontmatter of its docum
   assert.equal(words.stdout.trim(), 'TASK1.1：⛔ 阻塞 → ⬜ 待开始');
   // A Hotfix entry states its status with its own words.
   const hotfix = await call(suite.root, ['status', 'HOTFIX1', 'todo']);
-  assert.equal(hotfix.stdout.trim(), 'HOTFIX1：🔶 修复中 → ⬜ 待排查');
+  assert.equal(hotfix.stdout.trim(), 'HOTFIX1：🔶 进行中 → ⬜ 待开始');
   assert.match(readFileSync(suite.hotfix, 'utf8').split('\n')[5], /^status: "todo"$/);
   // A Hotfix entry is landed only when every verification step of it is completed.
   const landed = await call(suite.root, ['status', 'HOTFIX1', 'done']);
   assert.equal(landed.code, 1);
-  assert.ok(landed.stderr.includes('HOTFIX1 不能设为 ✅ 已落位：它下面的条目还没有全部完成：HOTFIX1.1'), landed.stderr);
-  // A requirement takes the status of its Plan through its frontmatter, and is not changed by the command.
+  assert.ok(landed.stderr.includes('HOTFIX1 不能设为 ✅ 已完成：它下面的条目还没有全部完成：HOTFIX1.1'), landed.stderr);
+  // A requirement takes a status like every entry (Plan decision 92): it is written into the frontmatter of its Plan.
   const requirement = await call(suite.root, ['status', 'REQ001', 'doing']);
-  assert.equal(requirement.code, 1);
+  assert.equal(requirement.code, 0, requirement.stderr);
+  assert.match(readFileSync(suite.plan, 'utf8'), /^status: "doing"$/m);
 });
 
 test('status：a step is ticked in the document that holds it; ticking the first step of a task brings the task in progress, and ticking its last step does not complete it', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
@@ -234,9 +235,10 @@ test('status：what is not well formed is refused before anything changes, and a
 
 test('status：an English workspace takes the English words of a status and states the result in English', { skip: NEEDS_SQLITE }, async (t) => {
   const suite = await makeSuite(t, { lang: 'en-US' });
-  const result = await call(suite.root, ['status', 'TASK1.1', 'blocked']);
-  assert.equal(result.stdout.trim(), 'TASK1.1: ⬜ Not started → ⛔ Blocked');
-  assert.equal((await call(suite.root, ['status', 'TASK1.1', 'Not started'])).stdout.trim(), 'TASK1.1: ⛔ Blocked → ⬜ Not started');
+  // Blocking needs a reason (Plan decision 93).
+  const result = await call(suite.root, ['status', 'TASK1.1', 'blocked', '--reason', 'waiting for the design']);
+  assert.equal(result.stdout.trim(), 'TASK1.1: ⬜ NOT STARTED → ⛔ BLOCKED');
+  assert.equal((await call(suite.root, ['status', 'TASK1.1', 'Not started'])).stdout.trim(), 'TASK1.1: ⛔ BLOCKED → ⬜ NOT STARTED');
 });
 
 test('status：a step takes the five statuses — in progress, blocked and cancelled are written into the brackets of its line; a step that is started brings its task in progress, a step set back under a completed task brings the task back in progress, and a cancelled step counts as closed', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
@@ -292,4 +294,29 @@ test('执行的门槛：a step is not set in progress while the document of its 
   assert.equal(suite.item('STEP1.1.1').status, 'todo');
   assert.equal(suite.item('TASK1.1').status, 'todo');
   assert.equal(readFileSync(suite.task1, 'utf8').split('\n').some((line) => line.startsWith('- [>] **STEP1.1.1**')), false);
+});
+
+test('status：a requirement takes the five statuses like every entry — completed only once the entries under it are —, and blocking without a reason is refused', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const started = await call(suite.root, ['status', 'REQ001', 'doing']);
+  assert.equal(started.code, 0, started.stderr);
+  assert.equal(started.stdout.trim(), 'REQ001：⬜ 待开始 → 🔶 进行中');
+  assert.match(readFileSync(suite.plan, 'utf8'), /^status: "doing"$/m);
+  const completed = await call(suite.root, ['status', 'REQ001', 'done']);
+  assert.equal(completed.code, 1);
+  assert.ok(completed.stderr.includes('REQ001 不能设为 ✅ 已完成：它下面的条目还没有全部完成'), completed.stderr);
+  // Blocking needs a reason (Plan decision 93).
+  const blocked = await call(suite.root, ['status', 'TASK1.2', 'blocked']);
+  assert.equal(blocked.code, 2);
+  assert.equal(suite.item('TASK1.2').status, 'doing');
+  const explained = await call(suite.root, ['status', 'TASK1.2', 'blocked', '--reason', '等待接口']);
+  assert.equal(explained.code, 0, explained.stderr);
+  assert.equal(suite.item('TASK1.2').status, 'blocked');
+});
+
+test('status：in an English workspace a status word is read whatever the case of its letters, and every word is written in capitals', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t, { lang: 'en-US' });
+  const result = await call(suite.root, ['status', 'TASK1.2', 'not started']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'TASK1.2: 🔶 IN PROGRESS → ⬜ NOT STARTED');
 });

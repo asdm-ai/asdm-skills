@@ -288,7 +288,7 @@ export function list({ args = [], cwd, stdout }) {
     const wanted = options.status === undefined ? undefined : statusFromWords(options.status) ?? (STATUSES.includes(options.status) ? options.status : undefined);
     if (options.status !== undefined && wanted === undefined) throw new CommandError(`${{ 'zh-CN': '状态可以是 todo、doing、done、blocked、cancelled，或工作语言里的说法', 'en-US': 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language' }[lang] ?? ''}: ${options.status}`, 2);
     const words = { 'zh-CN': { req: '需求', ft: '特性', task: '任务', step: '步骤', hotfix: 'Hotfix' }, 'en-US': { req: 'requirements', ft: 'features', task: 'tasks', step: 'steps', hotfix: 'Hotfix entries' } }[lang] ?? {};
-    const statuses = { 'zh-CN': { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' }, 'en-US': { todo: 'Not started', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' } }[lang] ?? {};
+    const statuses = Object.fromEntries(STATUSES.map((status) => [status, wordsOf(status, lang)]));
     const symbols = { todo: '⬜', doing: '🔶', done: '✅', blocked: '⛔', cancelled: '⊘' };
     // The verification steps of a Hotfix entry stand directly below it; the steps of a task below the task.
     const depth = { req: 0, ft: 1, hotfix: 1, task: 2, step: 3 };
@@ -307,14 +307,14 @@ export function list({ args = [], cwd, stdout }) {
     const entry = (item) => {
       const title = titles.get(`${item.path}|${item.code}`) ?? (lang === 'en-US' ? '(no document)' : '（文档缺失）');
       // A requirement or a feature that has not started shows the second symbol for todo, and a requirement the plan it is in.
-      const symbol = (item.kind === 'req' || item.kind === 'ft') && item.status === 'todo' ? '⏳' : symbols[item.status] ?? '';
+      const symbol = symbols[item.status] ?? '';
       const plan = item.kind === 'req' && planOf.has(item.code) ? (lang === 'en-US' ? `  (${planOf.get(item.code)})` : `  （${planOf.get(item.code)}）`) : '';
       stdout.write(`${'  '.repeat(depthOf(item))}${item.code}  ${title}  ${symbol} ${statuses[item.status] ?? item.status}${plan}\n`);
       counts[item.kind] = (counts[item.kind] ?? 0) + 1;
     };
     // Every requirement whose entries are in scope stands at the top whether or not the filter by status keeps it, so that its entries stay below it; the requirements and the numbers kept for ones to come are listed by their code, each followed by the entries below it.
     const kept = (row) => () => {
-      stdout.write(`${row.req_code}  ${lang === 'en-US' ? `(reserved for ${row.slug})` : `（预留给 ${row.slug}）`}  ⏳ ${statuses.todo}\n`);
+      stdout.write(`${row.req_code}  ${lang === 'en-US' ? `(reserved for ${row.slug})` : `（预留给 ${row.slug}）`}  ⬜ ${statuses.todo}\n`);
       counts.req = (counts.req ?? 0) + 1;
     };
     const byCode = (one, other) => (one.code < other.code ? -1 : one.code > other.code ? 1 : 0);

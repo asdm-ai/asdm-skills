@@ -76,7 +76,7 @@ test('resume --req：the prompt names the seven parts and the point to resume fr
   assert.match(result.stdout, /^- `\.asdm\/memory\/conventions\.md`——工作区的约定文档。$/m);
   assert.match(result.stdout, /^- `.*asdm-backlogs-skill\/SKILL\.md`——asdm-backlogs skill 的说明。$/m);
   // The point to resume from: the feature, the task and the first step that is not checked.
-  assert.match(result.stdout, /^- 特性：FT01「演示特性」（⏳ 待开始）；文档：`\.asdm\/workspace\/backlogs\/REQ001\/FT01\/REQ001-FT01-demo\.md`$/m);
+  assert.match(result.stdout, /^- 特性：FT01「演示特性」（⬜ 待开始）；文档：`\.asdm\/workspace\/backlogs\/REQ001\/FT01\/REQ001-FT01-demo\.md`$/m);
   assert.match(result.stdout, new RegExp(`^- 任务：TASK1\\.1「演示任务」（⬜ 待开始）；文档：\`${TASK_PATH}\`$`, 'm'));
   assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.1「准备」（⬜ 待开始）；从这一步继续。$/m);
   assert.doesNotMatch(result.stdout, /STEP1\.1\.2（/);
@@ -154,9 +154,9 @@ test('resume：the prompt is in English in a workspace of that language', { skip
     assert.match(result.stdout, new RegExp(`^## ${title}$`, 'm'), title);
   }
   assert.match(result.stdout, /^Take up the execution of the requirement REQ001 "Demo" in this workspace\.$/m);
-  assert.match(result.stdout, /^- Step to resume from: STEP1\.1\.1 "Prepare" \(⬜ Not started\); go on from this step\.$/m);
-  assert.match(result.stdout, /^- Feature: FT01 "Demo feature" \(⏳ Not started\); Document: `\.asdm\/workspace\/backlogs\/REQ001\/FT01\/REQ001-FT01-demo\.md`$/m);
-  assert.match(result.stdout, new RegExp(`^- Task: TASK1\\.1 "Demo task" \\(⬜ Not started\\); Document: \`${TASK_PATH}\`$`, 'm'));
+  assert.match(result.stdout, /^- Step to resume from: STEP1\.1\.1 "Prepare" \(⬜ NOT STARTED\); go on from this step\.$/m);
+  assert.match(result.stdout, /^- Feature: FT01 "Demo feature" \(⬜ NOT STARTED\); Document: `\.asdm\/workspace\/backlogs\/REQ001\/FT01\/REQ001-FT01-demo\.md`$/m);
+  assert.match(result.stdout, new RegExp(`^- Task: TASK1\\.1 "Demo task" \\(⬜ NOT STARTED\\); Document: \`${TASK_PATH}\`$`, 'm'));
   assert.match(result.stdout, /^- Version of the asdm-backlogs skill that is installed: \d+\.\d+\.\d+/m);
   assert.ok(result.stdout.includes(handoverOf('en-US', { code: 'STEP1.1.1', title: 'Prepare', path: TASK_PATH, overview: FEATURE_PATH, claim: 'STEP1.1.1' })));
 });

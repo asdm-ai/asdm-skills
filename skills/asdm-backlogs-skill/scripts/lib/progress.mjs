@@ -2,6 +2,8 @@
 // Copyright (c) 2026 asdm.ai
 // The progress summary of a Plan: the tables between the two markers, generated out of the frontmatter of the documents of the requirement (Plan decision 65) — two tables of six columns, one for the features with their tasks, one for the Hotfix entries.
 import { compareCodes } from './codes.mjs';
+import { statusLabelOf } from './status.mjs';
+import { substatusText } from './vocab.mjs';
 
 /** The markers between which the progress summary of a Plan stands. */
 export const PROGRESS_START = '<!-- backlogs:progress:start -->';
@@ -17,19 +19,13 @@ const HEADINGS = { 'zh-CN': ['类型', '编号', '标题', '状态', '评审', '
 const TEXT = {
   'zh-CN': {
     rows: { feature: '特性', task: '任务', hotfix: 'Hotfix', deliverable: '交付物' },
-    words: { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' },
-    hotfixWords: { todo: '待排查', doing: '修复中', done: '已落位', blocked: '阻塞', cancelled: '已取消' },
     reviews: { draft: '草稿', pending: '待评审', confirmed: '已确认' },
-    symbols: { todo: '⬜', doing: '🔶', done: '✅', blocked: '⛔', cancelled: '⊘' },
     featureCount: (done, total) => `已完成任务 ${done}/${total}`,
     taskCount: (done, total) => `已完成步骤 ${done}/${total}`,
   },
   'en-US': {
     rows: { feature: 'Feature', task: 'Task', hotfix: 'Hotfix', deliverable: 'Deliverable' },
-    words: { todo: 'Not started', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' },
-    hotfixWords: { todo: 'To triage', doing: 'Being fixed', done: 'Landed', blocked: 'Blocked', cancelled: 'Cancelled' },
     reviews: { draft: 'Draft', pending: 'Pending review', confirmed: 'Confirmed' },
-    symbols: { todo: '⬜', doing: '🔶', done: '✅', blocked: '⛔', cancelled: '⊘' },
     featureCount: (done, total) => `${done}/${total} tasks done`,
     taskCount: (done, total) => `${done}/${total} steps done`,
   },
@@ -70,9 +66,10 @@ export function existingProgress(text) {
  * `carried` holds, by code, the cells of the columns beyond the sixth that
  * the Plan had already, and `extra` their headings.
  */
-export function progressTables(suite, { lang = 'zh-CN', existing = { extra: [], carried: new Map() } } = {}) {
+export function progressTables(suite, { lang = 'zh-CN', existing = { extra: [], carried: new Map() }, vocab = {} } = {}) {
   const text = TEXT[lang] ?? TEXT['zh-CN'];
-  const statusOf = (entry) => `${text.symbols[entry.status] ?? ''} ${(entry.kind === 'hotfix' ? text.hotfixWords : text.words)[entry.status] ?? entry.status ?? ''}`.trim();
+  // The status with its sub-status, as every report states it (Plan decisions 92 and 93); `vocab` is what `mergeVocab` returns.
+  const statusOf = (entry) => statusLabelOf(entry.status, lang, { substatus: entry.data?.substatus ?? null, substatusText: entry.data?.substatus ? substatusText(vocab, entry.kind, entry.status, entry.data.substatus, lang) : null });
   const reviewOf = (entry) => text.reviews[entry.data?.review] ?? '';
   const summaryOf = (entry, count) => entry.data?.summary ?? count;
   const row = (type, code, title, path, status, review, summary, codeKey = code) => {
@@ -122,10 +119,10 @@ export function hasProgressMarkers(text) {
  * the documents of its requirement; every other byte stays as it was.
  * `null` when the Plan has no markers.
  */
-export function writeProgress(text, suite, { lang = 'zh-CN' } = {}) {
+export function writeProgress(text, suite, { lang = 'zh-CN', vocab = {} } = {}) {
   if (!BLOCK.test(text)) return null;
   const existing = existingProgress(text);
-  const tables = progressTables(suite, { lang, existing });
+  const tables = progressTables(suite, { lang, existing, vocab });
   const summary = [...tables.main, ...(tables.hotfix.length > 0 ? ['', ...tables.hotfix] : [])].join('\n');
   return text.replace(BLOCK, (_, eol) => `${PROGRESS_START}${eol}${summary}${eol}${PROGRESS_END}`);
 }

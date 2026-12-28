@@ -59,11 +59,13 @@ export function keyOf(entry) {
   throw new TypeError(`an entry is named by the code of its requirement and its own code: ${JSON.stringify(entry)}`);
 }
 
-/** Appends an event of an entry: what happened, the status before and after when the event is a change of status, when, who brought it about, where the change came from, the identity a caller declared — which agent, which person — and — when a rule was overridden — why. Returns the event as it is stored. */
-export function recordEvent(db, { entry, kind, fromStatus = null, toStatus = null, at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null }) {
+/**
+ * Appends an event of an entry: what happened, the status before and after when the event is a change of status — with the sub-status before and after (Plan decision 92) —, when, who brought it about, where the change came from, the identity a caller declared — which agent, which person — and — when a rule was overridden — why. Returns the event as it is stored.
+ */
+export function recordEvent(db, { entry, kind, fromStatus = null, toStatus = null, fromSubstatus = null, toSubstatus = null, at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null }) {
   const key = keyOf(entry);
   // The identifier of the entry in the index is written while callers still read it; the codes are what names the entry for good.
-  return insertRow(db, 'event', { id: newGuid(), item_id: entry.id ?? null, req_code: key.reqCode, code: key.code, kind, from_status: fromStatus, to_status: toStatus, at, actor, source, session_id: sessionId, who, reason });
+  return insertRow(db, 'event', { id: newGuid(), item_id: entry.id ?? null, req_code: key.reqCode, code: key.code, kind, from_status: fromStatus, to_status: toStatus, at, actor, source, session_id: sessionId, who, reason, from_substatus: fromSubstatus, to_substatus: toSubstatus });
 }
 
 /** The events of an entry from the first to the last. */
@@ -115,7 +117,7 @@ export function workedMs(db, entry, { at = clock() } = {}) {
  * processes never claim the same entry, even when a caller does not hold the
  * lock of the workspace. Returns the entry as it is stored afterwards.
  */
-export function changeStatus(db, entry, status, { at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null } = {}) {
+export function changeStatus(db, entry, status, { at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null, substatus } = {}) {
   return transaction(db, () => {
     // What the store holds now decides, not the row the caller read before.
     const current = getRow(db, 'item', entry.id) ?? entry;
@@ -123,6 +125,8 @@ export function changeStatus(db, entry, status, { at = clock(), actor = 'agent',
     if (status === 'doing' && current.status === 'doing' && openSessions(db, entry).length > 0) return null;
     const from = current.status;
     const changes = { status };
+    // A sub-status given with the status is written with it; the one the entry had is recorded as the sub-status it had.
+    if (substatus !== undefined) changes.substatus = substatus;
     if (status !== from) {
       if (status === 'doing') {
         if (current.started_at === null) changes.started_at = at;
@@ -134,7 +138,7 @@ export function changeStatus(db, entry, status, { at = clock(), actor = 'agent',
       else if (from === 'done') changes.done_at = null;
     }
     const row = changeRow(db, 'item', entry.id, changes);
-    recordEvent(db, { entry: row, kind: 'status', fromStatus: from, toStatus: status, at, actor, source, sessionId, who, reason });
+    recordEvent(db, { entry: row, kind: 'status', fromStatus: from, toStatus: status, fromSubstatus: current.substatus ?? null, toSubstatus: substatus !== undefined ? substatus : (current.substatus ?? null), at, actor, source, sessionId, who, reason });
     return row;
   });
 }

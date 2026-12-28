@@ -6,9 +6,10 @@ import { refusalText } from './actions.mjs';
 import { parseDocument } from './frontmatter.mjs';
 import { parseSteps } from './docs.mjs';
 import { parentCode } from './codes.mjs';
-import { statusFromWords } from './docs.mjs';
+import { STATUS_WORDS, statusFromWords } from './docs.mjs';
 import { CommandError } from './options.mjs';
-import { STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from './status.mjs';
+import { STATUSES, statusLabelOf } from './status.mjs';
+import { readVocab, substatusNamed, substatusText } from './vocab.mjs';
 import { ACTORS, SOURCES, changeRow, getRow } from './schema.mjs';
 import { changeStatus, checkedHours, citesDecision, clock, closeWork, confirmHumanHours, displayTime, documentPathOf, durationLabel, gateOf, humanHoursOf, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry, setStepStatus, touchActivity, writeFrontmatter } from './tracking.mjs';
 import { waitingFor } from './ready.mjs';
@@ -42,7 +43,7 @@ const TEXT = {
     unknownActor: (value) => `ASDM_ACTOR 的取值是 ${ACTORS.join('、')} 之一：${value}`,
     unknownSource: (value) => `ASDM_SOURCE 的取值是 ${SOURCES.join('、')} 之一：${value}`,
     forceNeedsReason: 'option --force takes --reason "<why>"',
-    requirement: 'a requirement takes the status of its Plan; change the status line of the Plan instead',
+    blockNeedsReason: '设为阻塞必须写原因：用 --reason "<原因>"',
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
     missingDocument: (path) => `the document at ${path} is missing; run \`asdm-backlogs sync\` first`,
     started: (code, at) => `${code}：开始计时（${at}）`,
@@ -78,7 +79,7 @@ const TEXT = {
     unknownActor: (value) => `ASDM_ACTOR is one of ${ACTORS.join(', ')}: ${value}`,
     unknownSource: (value) => `ASDM_SOURCE is one of ${SOURCES.join(', ')}: ${value}`,
     forceNeedsReason: 'option --force takes --reason "<why>"',
-    requirement: 'a requirement takes the status of its Plan; change the status line of the Plan instead',
+    blockNeedsReason: 'a reason is required to block an entry: give it with --reason "<why>"',
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
     missingDocument: (path) => `the document at ${path} is missing; run \`asdm-backlogs sync\` first`,
     started: (code, at) => `${code}: work session opened (${at})`,
@@ -91,18 +92,29 @@ const TEXT = {
   },
 };
 
-/** The status a word names — one of the five, or its word in the working language — for an entry of any kind; a step takes the five as every entry does (Plan decision 92). */
-export function statusNamed(word, lang) {
-  // A word is the code of a status — `doing` — or the word of a status in the working language.
-  const status = STATUSES.includes(word) ? word : statusFromWords(word);
-  if (status === undefined) throw new CommandError(`${TEXT[lang].unknownStatus}: ${word}`, 2);
-  return status;
+/**
+ * What a word names for an entry of a kind: `{ status, substatus }` — a
+ * status, or a sub-status of the entries of the kind with the status it is
+ * defined under —, or `undefined` when the word is neither. A word is the
+ * code of a status, its word in the working language, the code of a
+ * sub-status or its text; the words the documents used before Plan decision
+ * 92 come last, so that a sub-status a workspace defines by one of them is
+ * named by it. `vocab` is what `mergeVocab` returns.
+ */
+export function statusNamed(word, lang, { vocab = {}, kind } = {}) {
+  const text = String(word).trim();
+  if (STATUSES.includes(text)) return { status: text, substatus: null };
+  const byWord = statusFromWords(text);
+  // The word of a status comes first; then a sub-status the workspace defines; the words the documents used before Plan decision 92 come last.
+  if (byWord !== undefined && Object.values(STATUS_WORDS[lang]).some((statusWord) => statusWord.toLowerCase() === text.toLowerCase())) return { status: byWord, substatus: null };
+  const substatus = kind === undefined ? undefined : substatusNamed(vocab, kind, text);
+  if (substatus !== undefined) return { status: substatus.status, substatus: substatus.substatus };
+  if (byWord !== undefined) return { status: byWord, substatus: null };
+  return undefined;
 }
 
-/** The label of a status as a line of the command states it: the symbol and the word in the working language; a Hotfix entry states its status with its own words. */
-export function statusLabel(status, lang, kind = 'task') {
-  return `${symbolOf(status, { todoSymbol: kind === 'req' || kind === 'ft' ? TODO_SYMBOL : '⬜' })} ${wordsOf(status, lang, { kind })}`;
-}
+/** The label of a status as a line of the command states it: the symbol, the word in the working language and — with a sub-status — the text of the sub-status; the same for every entry. */
+export const statusLabel = (status, lang, { substatus = null, substatusText: text = null } = {}) => statusLabelOf(status, lang, { substatus, substatusText: text });
 
 /**
  * Why an entry cannot be set to `status` by a rule of the command — the
@@ -159,19 +171,29 @@ export function setStatusOf(workspace, options) {
 
 /** What `setStatusOf` does while it holds the lock of the workspace. */
 function setStatusLocked(workspace, { code, word, req, force = false, reason, actor = 'agent', source = 'cli', sessionId = null, who = null, at = clock(), exportLedger = true }) {
-  const { db, lang } = workspace;
+  const { db, lang, paths } = workspace;
   const text = TEXT[lang];
+  const vocab = readVocab(paths.settings);
   const item = resolveEntry(db, code, { req });
-  if (item.kind === 'req') throw new CommandError(text.requirement);
-  const status = statusNamed(word, lang);
+  // The word names a status, or a sub-status of the entries of the kind with the status it is defined under (Plan decisions 92 and 93).
+  const named = statusNamed(word, lang, { vocab, kind: item.kind });
+  if (named === undefined) throw new CommandError(`${text.unknownStatus}: ${word}`, 2);
+  const { status } = named;
+  const substatus = named.substatus ?? null;
   if (force && (reason === undefined || reason.trim() === '')) throw new CommandError(text.forceNeedsReason, 2);
-  const label = statusLabel(status, lang, item.kind);
-  const from = statusLabel(item.status, lang, item.kind);
+  // Blocking needs a reason (Plan decision 93).
+  if (status === 'blocked' && (reason === undefined || reason.trim() === '')) throw new CommandError(text.blockNeedsReason, 2);
+  const textOf = (entryStatus, entrySubstatus) => (entrySubstatus ? substatusText(vocab, item.kind, entryStatus, entrySubstatus, lang) : null);
+  const label = statusLabelOf(status, lang, { substatus, substatusText: textOf(status, substatus) });
+  const from = statusLabelOf(item.status, lang, { substatus: item.substatus ?? null, substatusText: textOf(item.status, item.substatus ?? null) });
   // The task of a step: a step that is started or completed brings a task that is not started in progress, which its own dependencies may refuse.
   const task = item.kind === 'step' ? getRow(db, 'item', item.parent_id) : null;
-  const rules = refusalFor(db, item, status, lang) ?? (task !== null && (status === 'done' || status === 'doing') && task.status === 'todo' ? refusalFor(db, task, 'doing', lang) : null);
+  const same = status === item.status;
+  // A sub-status written under the status the entry has changes nothing but the sub-status: no rule stands in the way and the clock is not touched. A status written again as it is — in progress — goes by the rules as before.
+  const onlySubstatus = same && substatus !== null;
+  const rules = onlySubstatus ? null : refusalFor(db, item, status, lang) ?? (task !== null && (status === 'done' || status === 'doing') && task.status === 'todo' ? refusalFor(db, task, 'doing', lang) : null);
   // The execution gate: a task set in progress, a feature set in progress, a step set in progress or completed.
-  const open = (status === 'doing' || (item.kind === 'step' && status === 'done')) ? gateOf(workspace, item) : [];
+  const open = onlySubstatus ? [] : (status === 'doing' || (item.kind === 'step' && status === 'done')) ? gateOf(workspace, item) : [];
   // A step that states assertions is ticked only after the tool ran them and they passed (Plan decision 69): the latest record the tool captured has to say so.
   if (item.kind === 'step' && status === 'done' && !force) {
     const captured = toolRecordsOf(workspace, item);
@@ -205,16 +227,29 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
     if (exportLedger) writeLedger(workspace.paths, db);
     return { line: `${item.code}${text.colon}${from} → ${label}${carried ? text.forced(reason) : ''}`, changed: true, status };
   }
-  // The frontmatter of the document of the entry states the status.
-  const written = writeFrontmatter(workspace, item, { status });
-  // An entry that has the status already is left as it is — except one in progress, which is claimed again when nobody works on it.
-  if (!written && item.status === status && status !== 'doing') return { line: text.already(item.code, label), changed: false, item };
-  if (item.status === status) {
-    openWork(db, item, { at, actor, source, sessionId, who });
-    recordEvent(db, { entry: item, kind: 'work', at, actor, source, sessionId, who });
+  // The frontmatter of the document of the entry states the status and the sub-status; a status written without a sub-status clears the sub-status there was.
+  const written = writeFrontmatter(workspace, item, (data) => {
+    data.status = status;
+    if (substatus === null) delete data.substatus;
+    else data.substatus = substatus;
+    return data;
+  });
+  // An entry that has the status and the sub-status already is left as it is — except one in progress, which is claimed again when nobody works on it.
+  if (!written && same && (item.substatus ?? null) === substatus && status !== 'doing') return { line: text.already(item.code, label), changed: false, item };
+  if (same) {
+    // Only the sub-status changed: it is recorded with the status before and after.
+    if ((item.substatus ?? null) !== substatus) {
+      changeRow(db, 'item', item.id, { substatus });
+      recordEvent(db, { entry: item, kind: 'status', fromStatus: status, toStatus: status, fromSubstatus: item.substatus ?? null, toSubstatus: substatus, at, actor, source, sessionId, who, reason: null });
+    }
+    // An entry in progress is claimed again when nobody works on it.
+    if (status === 'doing') {
+      openWork(db, item, { at, actor, source, sessionId, who });
+      recordEvent(db, { entry: item, kind: 'work', at, actor, source, sessionId, who });
+    }
   } else {
     // The check of the claim is made inside the transaction of the store: an entry claimed while this command was on its way is not set in progress again.
-    const row = changeStatus(db, item, status, { at, actor, source, sessionId, who, reason: stated });
+    const row = changeStatus(db, item, status, { at, actor, source, sessionId, who, reason: stated, substatus });
     if (row === null) {
       // Only a caller that does not hold the lock of the workspace gets here: the rule is refused unless the status is carried through.
       if (!force) throw new CommandError(text.refused(item.code, label, refusalText('claimed', lang), text.carryDecision));

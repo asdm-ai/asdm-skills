@@ -2,6 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 // The sessions the board starts for an agent. A session is one request a person made on the page — an action on an entry —, from the click to its end: it waits in the queue, an agent assesses it or carries it out, a person confirms what needs confirming, the server commits the change through the command layer, verifies it and ends the session. The sessions are recorded in the table `session` of the tracking store; they lock their entry and the entries above and under it while they wait or run, and the assessments, the executions and the commits each have a limit of how many may run at once. A status action the board can carry out at once takes the fast lane and is no session. The work of the status actions is here too: what an agent is asked with the facts of the entry, how the server writes through the command layer and verifies it — the validation layer —, and the three ways out of a session that ended as refused.
 import { stepStatusIn } from './docs.mjs';
+import { readVocab } from './vocab.mjs';
 import { parseDocument } from './frontmatter.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
@@ -1259,11 +1260,9 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
         if (other === undefined) return text.unknownCode(part.dependsOn);
         if (item.id === other.id || wouldCircle(db, item, other)) return text.circle(item.code, other.code);
       } else {
-        try {
-          statusNamed(part.status, lang, item.kind);
-        } catch {
-          return text.unknownStatus(part.code, part.status);
-        }
+        // A status word, or a sub-status of the entries of the kind (Plan decision 93); any other word is reported.
+        const named = statusNamed(part.status, lang, { vocab: readVocab(workspace.paths.settings), kind: item.kind });
+        if (named === undefined) return text.unknownStatus(part.code, part.status);
       }
     }
     return null;

@@ -17,16 +17,20 @@ test('映射：the five symbols are read as their statuses, and ⬜ and ⏳ both
   assert.equal(VALUES, STATUSES);
 });
 
-test('映射：the words of a status are read back in both languages, with the words of a Hotfix entry', () => {
+test('映射：the words of a status are read back in both languages — the same for every kind of entry, in capitals in English, whatever the case they are written in', () => {
   for (const lang of ['zh-CN', 'en-US']) {
     for (const status of STATUSES) {
       assert.equal(statusFromWords(wordsOf(status, lang)), status, `${lang} ${status}`);
-      assert.equal(statusFromWords(wordsOf(status, lang, { kind: 'hotfix' })), status, `hotfix ${lang} ${status}`);
+      assert.equal(wordsOf(status, lang, { kind: 'hotfix' }), wordsOf(status, lang), `hotfix ${lang} ${status}`);
     }
   }
-  // A Hotfix entry states its status with its own words.
-  assert.equal(wordsOf('doing', 'zh-CN', { kind: 'hotfix' }), '修复中');
-  assert.equal(wordsOf('done', 'en-US', { kind: 'hotfix' }), 'Landed');
+  // In English every word of a status is written in capitals (Plan decision 93); a word written in lower-case letters names the status all the same.
+  assert.deepEqual(STATUSES.map((status) => wordsOf(status, 'en-US')), ['NOT STARTED', 'IN PROGRESS', 'DONE', 'BLOCKED', 'CANCELLED']);
+  assert.equal(statusFromWords('in progress'), 'doing');
+  assert.equal(statusFromWords('not started (planned)'), 'todo');
+  // The words a Hotfix entry used before Plan decision 92 are still read.
+  assert.equal(statusFromWords('待排查'), 'todo');
+  assert.equal(statusFromWords('Landed'), 'done');
   assert.throws(() => wordsOf('open'), /no word for the status/);
   assert.throws(() => wordsOf('todo', 'fr-FR'), /no word for the status/);
 });

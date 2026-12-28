@@ -13,7 +13,7 @@ import { call, makeWorkspace, NEEDS_SQLITE, reconfirm, writeFeatureDoc, writeHot
 // A feature document as the earlier layout wrote it; `writeFeatureDoc` writes its entries as the documents of the new layout.
 const FEATURE = `# REQ001 特性 1：登录
 
-> **状态：⏳ 待开始**
+> **状态：⬜ 待开始**
 
 ### TASK1.1: 建页
 
@@ -226,8 +226,8 @@ test('列表：the entries are listed by level with their status and the title f
   assert.equal(
     result.stdout,
     [
-      'REQ001  演示  ⏳ 待开始',
-      '  FT01  登录  ⏳ 待开始',
+      'REQ001  演示  ⬜ 待开始',
+      '  FT01  登录  ⬜ 待开始',
       '    TASK1.1  建页  ✅ 已完成',
       '      STEP1.1.1  准备  ⬜ 待开始',
       '共 4 个条目：需求 1、特性 1、任务 1、步骤 1、Hotfix 0。',
@@ -236,9 +236,9 @@ test('列表：the entries are listed by level with their status and the title f
   );
   const all = await call(workspace.root, ['list']);
   assert.equal(all.code, 0, all.stderr);
-  assert.equal(all.stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始');
-  assert.match(all.stdout, /^REQ002  另一个  ⏳ 待开始$/m);
-  assert.match(all.stdout, /^REQ003  （预留给 alink-entry）  ⏳ 待开始$/m);
+  assert.equal(all.stdout.split('\n')[0], 'REQ001  演示  ⬜ 待开始');
+  assert.match(all.stdout, /^REQ002  另一个  ⬜ 待开始$/m);
+  assert.match(all.stdout, /^REQ003  （预留给 alink-entry）  ⬜ 待开始$/m);
   assert.match(all.stdout, /共 6 个条目：需求 3、特性 1、任务 1、步骤 1、Hotfix 0。\n$/);
   // The listing ends with the total; the ledger holds the history — the creation of the two requirements by the command line, of the entries written by hand as the index found them, and the number kept for a third —, never the entries of the index.
   const records = readFileSync(join(workspace.root, '.asdm', 'workspace', '.data', 'backlogs.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
@@ -261,7 +261,7 @@ test('列表：the filter by status takes a status or its word in the working la
   const blocked = await call(workspace.root, ['list', '--status', '阻塞']);
   assert.equal(blocked.stdout, '  FT01  登录  ⛔ 阻塞\n共 1 个条目：需求 0、特性 1、任务 0、步骤 0、Hotfix 0。\n');
   const todo = await call(workspace.root, ['list', '--status', 'todo', '--req', 'REQ002']);
-  assert.equal(todo.stdout, 'REQ002  另一个  ⏳ 待开始\n共 1 个条目：需求 1、特性 0、任务 0、步骤 0、Hotfix 0。\n');
+  assert.equal(todo.stdout, 'REQ002  另一个  ⬜ 待开始\n共 1 个条目：需求 1、特性 0、任务 0、步骤 0、Hotfix 0。\n');
   const unknown = await call(workspace.root, ['list', '--status', 'later']);
   assert.equal(unknown.code, 2);
   assert.match(unknown.stderr, /状态可以是 todo、doing、done、blocked、cancelled/);
@@ -283,10 +283,10 @@ test('列表：a requirement in a plan is listed with the name of the plan, one 
   }
   const all = await call(workspace.root, ['list']);
   assert.equal(all.code, 0, all.stderr);
-  assert.equal(all.stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始  （迭代 1）');
-  assert.match(all.stdout, /^REQ002  另一个  ⏳ 待开始$/m);
+  assert.equal(all.stdout.split('\n')[0], 'REQ001  演示  ⬜ 待开始  （迭代 1）');
+  assert.match(all.stdout, /^REQ002  另一个  ⬜ 待开始$/m);
   const one = await call(workspace.root, ['list', '--req', 'REQ001']);
-  assert.equal(one.stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始  （迭代 1）');
+  assert.equal(one.stdout.split('\n')[0], 'REQ001  演示  ⬜ 待开始  （迭代 1）');
   // Out of the plan again: the line has no plan any more.
   const again = openDatabase(workspace.store);
   try {
@@ -294,7 +294,7 @@ test('列表：a requirement in a plan is listed with the name of the plan, one 
   } finally {
     again.close();
   }
-  assert.equal((await call(workspace.root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⏳ 待开始');
+  assert.equal((await call(workspace.root, ['list', '--req', 'REQ001'])).stdout.split('\n')[0], 'REQ001  演示  ⬜ 待开始');
 });
 
 // A feature document of the suite of the workspace for the feature `code` with the title `title`: the feature number `n` with the letter `letter` of an inserted feature, as the layout from before wrote it.
@@ -366,7 +366,7 @@ test('重新编号：the directory and the files are renamed, the frontmatter an
   assert.equal(synced.code, 0, synced.stdout);
   assert.match(synced.stdout, /登记：需求 0、特性 0、任务 0、步骤 0、Hotfix 条目 0\n/);
   const listed = await call(workspace.root, ['list', '--req', 'REQ003']);
-  assert.equal(listed.stdout.split('\n')[0], 'REQ003  演示  ⏳ 待开始');
+  assert.equal(listed.stdout.split('\n')[0], 'REQ003  演示  ⬜ 待开始');
   // The number that was given up is not handed out again.
   assert.equal((await call(workspace.root, ['req', 'create', '--slug', 'third', '--title', '第三个'])).code, 0);
   assert.ok(existsSync(join(workspace.backlogs, 'REQ004')));
@@ -410,7 +410,7 @@ test('an English workspace reports in English', { skip: NEEDS_SQLITE }, async (t
   assert.equal(check.code, 0, check.stderr);
   assert.equal(check.stdout, 'No problems found.\n');
   const list = await call(root, ['list']);
-  assert.equal(list.stdout, 'REQ001  A Demo  ⏳ Not started\n  FT01  The First  ⏳ Not started\n    TASK1.1  Build  ⬜ Not started\n3 entries: 1 requirements, 1 features, 1 tasks, 0 steps, 0 Hotfix entries.\n');
+  assert.equal(list.stdout, 'REQ001  A Demo  ⬜ NOT STARTED\n  FT01  The First  ⬜ NOT STARTED\n    TASK1.1  Build  ⬜ NOT STARTED\n3 entries: 1 requirements, 1 features, 1 tasks, 0 steps, 0 Hotfix entries.\n');
 });
 
 test('列表 Hotfix：the Hotfix entries of a requirement and their verification steps are listed with their status', { skip: NEEDS_SQLITE }, async (t) => {
@@ -422,8 +422,8 @@ test('列表 Hotfix：the Hotfix entries of a requirement and their verification
   assert.equal(
     one.stdout,
     [
-      'REQ001  演示  ⏳ 待开始',
-      '  FT01  登录  ⏳ 待开始',
+      'REQ001  演示  ⬜ 待开始',
+      '  FT01  登录  ⬜ 待开始',
       '    TASK1.1  建页  ⬜ 待开始',
       '      STEP1.1.1  准备  ⬜ 待开始',
       '  HOTFIX1  看板的列太窄  🔶 进行中',

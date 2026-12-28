@@ -202,8 +202,25 @@ export function substatusVocab(config = {}) {
   return substatusTablesOf(mergeVocab(config));
 }
 
-/** The text a sub-status displays as in a working language, or its code when the workspace states none. */
-export function substatusText(config, kind, status, code, lang) {
-  const value = mergeVocab(config)[substatusTable(kind, status)]?.find((entry) => entry.code === code);
+/** The text a sub-status displays as in a working language, or its code when the workspace states none. `merged` is what `mergeVocab` returns. */
+export function substatusText(merged, kind, status, code, lang) {
+  const value = merged[substatusTable(kind, status)]?.find((entry) => entry.code === code);
   return value?.texts?.[lang] ?? code;
+}
+
+/**
+ * The sub-status a word names for the entries of a kind: `{ status,
+ * substatus }` with the status the sub-status is defined under. A word is
+ * the code of a sub-status or its text in a working language, whatever the
+ * case of its letters; `undefined` when no sub-status of the kind is named.
+ * `merged` is what `mergeVocab` returns.
+ */
+export function substatusNamed(merged, kind, word) {
+  const wanted = String(word).trim().toLowerCase();
+  for (const name of SUBSTATUS_TABLES.filter((table) => table.startsWith(`${kind}.`))) {
+    for (const value of merged[name]) {
+      if ([value.code, ...Object.values(value.texts ?? {})].some((text) => String(text).trim().toLowerCase() === wanted)) return { status: name.slice(kind.length + 1), substatus: value.code };
+    }
+  }
+  return undefined;
 }

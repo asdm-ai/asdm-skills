@@ -18,16 +18,14 @@ export const TODO_SYMBOL = '⏳';
 /** Every symbol a document uses for a status. */
 export const STATUS_MARKS = Object.freeze([...Object.values(STATUS_SYMBOLS), TODO_SYMBOL]);
 
-/** The words of the five statuses in the working languages of a suite. */
+/**
+ * The words of the five statuses in the working languages of a suite — the
+ * same for every entry since Plan decision 92; in English every word is
+ * written in capitals (Plan decision 93).
+ */
 export const STATUS_WORDS = Object.freeze({
   'zh-CN': { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' },
-  'en-US': { todo: 'Not started', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' },
-});
-
-/** The words of the five statuses of a Hotfix entry in the working languages of a suite. */
-export const HOTFIX_WORDS = Object.freeze({
-  'zh-CN': { todo: '待排查', doing: '修复中', done: '已落位', blocked: '阻塞', cancelled: '已取消' },
-  'en-US': { todo: 'To triage', doing: 'Being fixed', done: 'Landed', blocked: 'Blocked', cancelled: 'Cancelled' },
+  'en-US': { todo: 'NOT STARTED', doing: 'IN PROGRESS', done: 'DONE', blocked: 'BLOCKED', cancelled: 'CANCELLED' },
 });
 
 /** The six sections of a Hotfix entry, in their order, in the working languages of a suite. */
@@ -36,9 +34,10 @@ export const HOTFIX_SECTIONS = Object.freeze({
   'en-US': ['Problem', 'Root cause', 'Fix', 'Scope', 'Verification', 'Relation to the features'],
 });
 
-// Other words that the documents of a suite use for the same status: the legend
-// of a Plan calls a task that has not started `待执行` and a feature in
-// progress `执行中`; a Hotfix entry states its status with its own words.
+// Other words the documents of a suite used for the same status before Plan
+// decision 92 — the legend of a Plan called a task that has not started
+// `待执行` and a feature in progress `执行中`, and a Hotfix entry stated its
+// status with its own words: they are still read, and never written.
 const FURTHER_WORDS = { 待执行: 'todo', 执行中: 'doing', 待排查: 'todo', 修复中: 'doing', 已落位: 'done', 'To triage': 'todo', 'Being fixed': 'doing', Landed: 'done' };
 
 const TITLE = /^#\s+(.*)$/;
@@ -49,10 +48,18 @@ export function statusFromSymbol(symbol) {
   return STATUSES.find((status) => STATUS_SYMBOLS[status] === symbol);
 }
 
-/** The status a word stands for in a working language — or a word the legend of a Plan or a Hotfix entry uses —, or `undefined` when the word is not known. */
+/**
+ * The status a word stands for — in a working language, or as one of the
+ * words the documents used before Plan decision 92 —, or `undefined` when
+ * the word is not known. The case of the letters does not matter (Plan
+ * decision 93): `in progress` names what `IN PROGRESS` names.
+ */
 export function statusFromWords(words) {
-  const text = words.trim();
-  const startsWith = (word) => text === word || text.startsWith(`${word}（`) || text.startsWith(`${word} (`);
+  const text = String(words).trim().toLowerCase();
+  const startsWith = (word) => {
+    const named = word.toLowerCase();
+    return text === named || text.startsWith(`${named}（`) || text.startsWith(`${named} (`);
+  };
   for (const lang of Object.keys(STATUS_WORDS)) {
     for (const [status, word] of Object.entries(STATUS_WORDS[lang])) {
       if (startsWith(word)) return status;
