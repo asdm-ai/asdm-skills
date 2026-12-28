@@ -17,7 +17,8 @@
   --accent: #171717;
   --accent-soft: #e9eef0;
   --highlight: #3c6b77;
-  /* The colour of the menu button of a row under the pointer, and the colours of a selected row */
+  /* The colour of the menu button of a row under the pointer, the colours of a selected row, and the ground of the bar of the tasks — a grey apart from the white of the page and from the ground of a row under the pointer, so that the bar stays seen there (Plan decision 104) */
+  --progress-track: #d4d4d4;
   --menu-hover: #dce6ef;
   --selected-row: #e4eefb;
   --selected-bar: #2f6fd6;
@@ -55,6 +56,7 @@
     --accent: #e5e5e5;
     --accent-soft: #1e2b2f;
     --highlight: #8fb8c2;
+    --progress-track: #3a3d42;
     --menu-hover: #2b3540;
     --selected-row: rgba(59, 130, 246, 0.22);
     --selected-bar: #60a5fa;
@@ -935,9 +937,13 @@ select {
   text-align: left;
 }
 
+.progress-bar {
+  background: var(--progress-track);
+}
+
 .progress-bar::-webkit-progress-bar {
   border-radius: 3px;
-  background: var(--surface-2);
+  background: var(--progress-track);
 }
 
 .progress-bar::-webkit-progress-value {
