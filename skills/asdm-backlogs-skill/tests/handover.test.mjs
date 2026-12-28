@@ -68,6 +68,9 @@ test('交接指令：GET /api/handover gives the handover of an entry in the wor
   const hotfix = await read('?code=HOTFIX1');
   assert.deepEqual([hotfix.status, hotfix.json.title, hotfix.json.path], [200, '看板的列太窄', '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md']);
   assert.equal((await read('?code=TASK9.9')).status, 404);
-  assert.equal((await read('?code=REQ001')).status, 400);
+  // A requirement is handed over like every entry: it takes the five statuses since Plan decision 92.
+  const requirement = await read('?code=REQ001');
+  assert.equal(requirement.status, 200);
+  assert.match(requirement.json.text, /asdm-backlogs status REQ001 doing/);
   assert.equal((await read('')).status, 400);
 });

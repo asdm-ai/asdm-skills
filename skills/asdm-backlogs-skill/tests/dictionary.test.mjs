@@ -134,9 +134,8 @@ test('the two tables a workspace configures have their default values, each with
 
 test('every group of values that has a text to display names a key of the files of texts and its values', () => {
   const groups = Object.keys(TEXT_GROUPS);
-  for (const key of ['kinds', 'words', 'hotfixWords', 'reviews', 'reviewers', 'reporters', 'assignees', 'documentTypes', 'rowTypes', 'activity', 'stepCategories', 'stepParts', 'foundIn', 'planStatuses', 'eventKinds', 'operators', 'sources', 'linkTypes', 'fileTypes', 'fileRoles', 'linkSources', 'testData', 'production']) assert.ok(groups.includes(key), key);
+  for (const key of ['kinds', 'words', 'reviews', 'reviewers', 'reporters', 'assignees', 'documentTypes', 'rowTypes', 'activity', 'stepCategories', 'stepParts', 'foundIn', 'planStatuses', 'eventKinds', 'operators', 'sources', 'linkTypes', 'fileTypes', 'fileRoles', 'linkSources', 'testData', 'production']) assert.ok(groups.includes(key), key);
   assert.deepEqual(TEXT_GROUPS.words, STATUSES);
-  assert.deepEqual(TEXT_GROUPS.hotfixWords, STATUSES);
   assert.deepEqual(TEXT_GROUPS.kinds, DOCUMENT_KINDS);
   assert.deepEqual(TEXT_GROUPS.reviewers, REVIEWERS);
   assert.deepEqual(TEXT_GROUPS.assignees, ASSIGNEES);
@@ -165,9 +164,9 @@ test('every value of the data dictionary has a text to display in every language
       }
     }
   }
-  // A Hotfix entry shows the work statuses with words of its own — all five of them.
-  assert.deepEqual(Object.keys(TEXTS['zh-CN'].hotfixWords), STATUSES);
-  assert.deepEqual(Object.keys(TEXTS['en-US'].hotfixWords), STATUSES);
+  // Every entry shows the work statuses with the same words — five in each language; in English every word is written in capitals (Plan decisions 92 and 93).
+  for (const lang of ['zh-CN', 'en-US']) assert.deepEqual(Object.keys(TEXTS[lang].words), STATUSES);
+  assert.deepEqual(Object.values(TEXTS['en-US'].words), ['NOT STARTED', 'IN PROGRESS', 'DONE', 'BLOCKED', 'CANCELLED']);
   // Every language has the same groups of texts.
   const groups = Object.keys(TEXTS['zh-CN']).sort();
   for (const texts of Object.values(TEXTS)) assert.deepEqual(Object.keys(texts).sort(), groups);

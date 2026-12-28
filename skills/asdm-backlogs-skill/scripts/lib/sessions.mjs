@@ -857,7 +857,8 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
         throw new SessionError(error.message, { exitCode: error.exitCode ?? 1, code: 'E_NO_ENTRY' });
       }
       // An action is about an entry; the drafting of documents alone takes a requirement as well — the Hotfix record is the requirement's.
-      if (item.kind === 'req' && action !== 'draft') throw new SessionError(text.notAnEntry, { exitCode: 2, code: 'E_INPUT' });
+      // The status actions go by the command layer, which takes a requirement like every entry (Plan decision 92); every other action — but drafting — is for an entry, not for a requirement.
+      if (item.kind === 'req' && action !== 'draft' && !['start', 'complete', 'pause', 'block', 'cancel'].includes(action)) throw new SessionError(text.notAnEntry, { exitCode: 2, code: 'E_INPUT' });
       const lockers = lockersOf(db, item.id);
       if (lockers.length > 0) {
         const same = lockers.find(({ session }) => session.item_id === item.id && session.action === action);

@@ -190,7 +190,7 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
   const task = item.kind === 'step' ? getRow(db, 'item', item.parent_id) : null;
   const same = status === item.status;
   // A sub-status written under the status the entry has changes nothing but the sub-status: no rule stands in the way and the clock is not touched. A status written again as it is — in progress — goes by the rules as before.
-  const onlySubstatus = same && substatus !== null;
+  const onlySubstatus = same && (item.substatus ?? null) !== substatus;
   const rules = onlySubstatus ? null : refusalFor(db, item, status, lang) ?? (task !== null && (status === 'done' || status === 'doing') && task.status === 'todo' ? refusalFor(db, task, 'doing', lang) : null);
   // The execution gate: a task set in progress, a feature set in progress, a step set in progress or completed.
   const open = onlySubstatus ? [] : (status === 'doing' || (item.kind === 'step' && status === 'done')) ? gateOf(workspace, item) : [];

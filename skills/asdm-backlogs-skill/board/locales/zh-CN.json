@@ -1,6 +1,14 @@
 {
   "title": "ASDM backlogs 看板",
-  "loadingSteps": {"settings":"读取工作区设置","tree":"读取条目树（需求、特性、任务与步骤）","backlogs":"读取计划","sessions":"读取活动会话","outside":"读取命令行里的对话","texts":"读取界面文案","draw":"绘制页面"},
+  "loadingSteps": {
+    "settings": "读取工作区设置",
+    "tree": "读取条目树（需求、特性、任务与步骤）",
+    "backlogs": "读取计划",
+    "sessions": "读取活动会话",
+    "outside": "读取命令行里的对话",
+    "texts": "读取界面文案",
+    "draw": "绘制页面"
+  },
   "loadingDoing": "正在{step}…",
   "loadingTitle": "正在加载看板…",
   "trail": "所在位置",
@@ -48,6 +56,12 @@
   "reorderRequirementsFolded": "调整需求的顺序之前，请先把全部需求折叠起来",
   "entriesReordered": "已更新条目的顺序",
   "rowMenu": "更多操作",
+  "substatusHeading": "子状态",
+  "substatusNone": "无",
+  "substatusSet": "已更新 {code} 的子状态",
+  "substatusCleared": "已清掉 {code} 的子状态",
+  "blockPrompt": "阻塞 {code} 的原因",
+  "confirmCancel": "确认取消 {code}？",
   "planPaneShow": "展开计划列表",
   "planPaneFold": "收起计划列表",
   "planDragHint": "拖到另一个状态分组上，即可把计划改为那个状态",
@@ -75,13 +89,6 @@
     "todo": "待开始",
     "doing": "进行中",
     "done": "已完成",
-    "blocked": "阻塞",
-    "cancelled": "已取消"
-  },
-  "hotfixWords": {
-    "todo": "待排查",
-    "doing": "修复中",
-    "done": "已落位",
     "blocked": "阻塞",
     "cancelled": "已取消"
   },
@@ -267,7 +274,13 @@
   "columnType": "类型",
   "pickEntry": "选中 {code}",
   "pickAll": "全选或取消全部选中",
-  "types": {"req":"需求","ft":"特性","task":"任务","step":"步骤","hotfix":"Hotfix"},
+  "types": {
+    "req": "需求",
+    "ft": "特性",
+    "task": "任务",
+    "step": "步骤",
+    "hotfix": "Hotfix"
+  },
   "columnRequirement": "需求",
   "columnProgress": "进度",
   "columnActions": "操作",

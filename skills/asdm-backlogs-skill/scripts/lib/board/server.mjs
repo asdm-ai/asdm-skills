@@ -19,6 +19,8 @@ import { CommandError, parseOptions, usage } from '../options.mjs';
 import { storePath } from '../paths.mjs';
 import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
 import { STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
+import { LANGS, readVocab, substatusOptions, substatusText } from '../vocab.mjs';
+import { statusNamed } from '../cli-status.mjs';
 import { citesDecision, HOUR_MS, openSessions, plannedOf, resolveEntry } from '../tracking.mjs';
 import { isReady, waitingFor, WORK_KINDS } from '../ready.mjs';
 import { filesOf, isLfsPointer, typeOfFile } from '../files.mjs';
@@ -448,6 +450,9 @@ function tree(ctx) {
       fileCount: files.length,
     };
   };
+  // The sub-statuses of the workspace; the word of a status with a sub-status is followed by a middle dot and the text of the sub-status (Plan decisions 92 and 93).
+  const vocab = readVocab(paths.settings);
+  const statusWordOf = (item) => (item.substatus ? `${wordsOf(item.status, lang)} · ${substatusText(vocab, item.kind, item.status, item.substatus, lang)}` : wordsOf(item.status, lang));
   const view = (item) => {
     const data = propertiesOf(item);
     return {
@@ -455,7 +460,12 @@ function tree(ctx) {
       code: item.code,
       status: item.status,
       symbol: symbolOf(item.status),
-      word: wordsOf(item.status, lang),
+      word: statusWordOf(item),
+      substatus: item.substatus ?? null,
+      // The text of the sub-status in every language of the board: the page states the status in its own language.
+      substatusTexts: item.substatus ? Object.fromEntries(LANGS.map((code) => [code, substatusText(vocab, item.kind, item.status, item.substatus, code)])) : null,
+      // The sub-statuses defined under the status of an entry of this kind: what the page offers in the menu of the row.
+      substatuses: substatusOptions(vocab, item.kind, item.status, lang),
       title: titles.get(`${item.path}|${item.code}`) ?? null,
       path: item.path,
       // The document of an entry opens at the entry itself; a step has no document of its own and opens the document of the entry that holds it at its line.
@@ -712,7 +722,6 @@ function handover(ctx, url) {
     if (error.exitCode === 2) throw badRequest(error.message);
     throw notFound(error.message);
   }
-  if (item.kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
   const title = titlesOfDocuments(paths, root).get(`${item.path}|${item.code}`) ?? null;
   const { own, overview } = documentsOf(db, root, item);
   // A step is claimed itself: a step takes the five statuses as every entry does (Plan decision 92). A task is handed over with the overview of its feature, which is read first.
@@ -731,7 +740,7 @@ function handover(ctx, url) {
  * under it are done out of how many.
  */
 function properties(ctx, url) {
-  const { db, root, lang } = ctx.workspace;
+  const { db, root, paths, lang } = ctx.workspace;
   const code = url.searchParams.get('code');
   if (typeof code !== 'string' || code === '') throw badRequest('code names the entry');
   keepInStep(ctx);
@@ -753,7 +762,8 @@ function properties(ctx, url) {
     frontmatter: data,
     status: item.status,
     // The status with its word in the working language — a Hotfix entry states its status with its own words.
-    statusText: `${symbolOf(item.status)} ${wordsOf(item.status, lang)}`,
+    statusText: `${symbolOf(item.status)} ${item.substatus ? `${wordsOf(item.status, lang)} · ${substatusText(readVocab(paths.settings), item.kind, item.status, item.substatus, lang)}` : wordsOf(item.status, lang)}`,
+    substatus: item.substatus ?? null,
     review: data.review ?? null,
     reviewText: reviewTexts[data.review] ?? data.review ?? null,
     reviewedAt: data.reviewed_at ?? null,
@@ -802,10 +812,12 @@ function setStatus(ctx, body) {
   keepInStep(ctx);
   const req = textOf(body, 'req', { required: false }) ?? undefined;
   const code = textOf(body, 'code');
-  const status = textOf(body, 'status');
+  // An empty status takes the sub-status of the entry away: the status of the entry is written again without a sub-status.
+  const asked = textOf(body, 'status', { required: false });
+  // A status is named — a status word, a sub-status, or an empty text that takes the sub-status away; a call without it is not well formed.
+  if (asked === undefined) throw badRequest('status is todo, doing, done, blocked or cancelled, or a sub-status of the entry');
   const kind = kindOfCode(code);
-  if (!kind || kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
-  if (!STATUSES.includes(status)) throw badRequest('status is todo, doing, done, blocked or cancelled');
+  if (!kind) throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
   if (req !== undefined) requirementOf(ctx, req);
   let item;
   try {
@@ -814,7 +826,12 @@ function setStatus(ctx, body) {
     if (error.exitCode === 2) throw badRequest(error.message);
     throw notFound(error.message);
   }
-  if (item.kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
+  // An empty status takes the sub-status of the entry away: the status of the entry is written again without a sub-status.
+  // Nothing to take away: an entry without a sub-status is left as it is.
+  if (asked === '' && item.substatus === null) return { code, status: item.status, changed: false, line: null, path: item.path, verification: undefined };
+  const status = asked === '' ? item.status : asked;
+  // A status word, or a sub-status of the entries of the kind (Plan decisions 92 and 93); any other word is refused. A requirement takes a status like every entry.
+  if (statusNamed(status, lang, { vocab: readVocab(ctx.workspace.paths.settings), kind }) === undefined) throw badRequest('status is todo, doing, done, blocked or cancelled, or a sub-status of the entry');
   const reason = textOf(body, 'reason', { required: false }) ?? undefined;
   const force = body.force === true;
   if (force && (reason === undefined || reason.trim() === '')) throw badRequest('force takes a reason');

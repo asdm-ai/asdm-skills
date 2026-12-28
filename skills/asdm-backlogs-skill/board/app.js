@@ -525,7 +525,7 @@ function requirementRow(requirement, index, list) {
           ? h('span', { class: 'entry-plain' }, h('span', { class: 'code' }, requirement.code), h('span', { class: 'title' }, t('reserved', { slug: requirement.slug })))
           : h('a', { class: 'entry-link', 'data-testid': 'entry-link', href: routeOf(requirement.code), onclick: (event) => { event.preventDefault(); event.stopPropagation(); open(); } }, h('span', { class: 'code' }, requirement.code), h('span', { class: 'title', title: requirement.title ?? undefined }, requirement.title ?? t('noTitle'))),
       ),
-      h('span', { class: 'cell cell-status' }, h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${requirement.word}` }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), h('span', { class: 'status-word' }, requirement.word))),
+      h('span', { class: 'cell cell-status' }, h('span', { class: `status status-${requirement.status}`, 'data-testid': 'req-status', title: `${requirement.symbol} ${statusWordOf(requirement)}` }, statusIcon(requirement.status, `${requirement.symbol} ${statusWordOf(requirement)}`), h('span', { class: 'status-word' }, statusWordOf(requirement)))),
       h('span', { class: 'cell cell-review' }, reviewMark(requirement)),
       h('span', { class: 'cell cell-tasks' }, taskCell(requirement, 'req')),
       // The hours the agents worked on the requirement; the number alone, for the column names the unit.
@@ -534,7 +534,7 @@ function requirementRow(requirement, index, list) {
       h('span', { class: 'cell cell-tokens', 'data-testid': 'req-tokens', title: t('statTokensTitle') }, tokensOf(requirement)),
       h('span', { class: 'cell cell-duration', 'data-testid': 'req-duration', title: t('statDuration') }, work.firstStartedAt === null ? '' : daysText(work.firstStartedAt)),
       // The ways of the requirement: its document. A number kept for a requirement to come has none.
-      requirement.reserved ? h('span', { class: 'cell cell-actions' }) : rowMenu(requirement, [h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-action': 'open-doc', 'data-doc-of': requirement.code, onclick: () => open() }, svgIcon(ICONS.file), t('openDoc'))]),
+      requirement.reserved ? h('span', { class: 'cell cell-actions' }) : rowMenu(requirement, [...statusMenuItems(requirement), h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-action': 'open-doc', 'data-doc-of': requirement.code, onclick: () => open() }, svgIcon(ICONS.file), t('openDoc'))]),
     ),
     // The entries of the requirement, under its line, while it is not folded.
     foldable ? h('ol', { class: 'children', 'data-testid': 'req-entries', hidden: folded }, children) : null,
@@ -1501,19 +1501,27 @@ function planView() {
  * watching the entries change while work goes on — a status is changed in
  * the document, not here.
  */
+/** The word of the status of an entry in the language of the page — the server names it in the language of the workspace; with a sub-status, a middle dot and the text of the sub-status follow (Plan decisions 92 and 93). */
+function statusWordOf(entry) {
+  const meta = t('words')[entry.status] ?? entry.word;
+  const text = entry.substatus ? entry.substatusTexts?.[state.lang] ?? entry.substatuses?.find((option) => option.code === entry.substatus)?.text ?? entry.substatus : null;
+  return text === null ? meta : `${meta} · ${text}`;
+}
+
 function statusLabel(entry) {
+  const word = statusWordOf(entry);
   return h(
     'span',
-    { class: `status status-${entry.status}`, 'data-testid': 'status-label', 'data-status-of': entry.code, 'data-status': entry.status, title: `${entry.symbol} ${entry.word}` },
-    statusIcon(entry.status, `${entry.symbol} ${entry.word}`),
-    entry.word,
+    { class: `status status-${entry.status}`, 'data-testid': 'status-label', 'data-status-of': entry.code, 'data-status': entry.status, title: `${entry.symbol} ${word}` },
+    statusIcon(entry.status, `${entry.symbol} ${word}`),
+    word,
   );
 }
 
-/** The status of a step as a box that is ticked when the step is done; it states the status and is not a control. */
+/** The status of a step as the status of every entry: the ring of its status and its word; it states the status and is not a control (Plan decisions 92 and 93). */
 function stepState(step) {
-  const done = step.status === 'done';
-  return h('span', { class: `step-state${done ? ' is-done' : ''}`, 'data-testid': 'step-state', 'data-status-of': step.code, 'data-status': step.status, role: 'img', 'aria-label': `${step.code} ${step.title ?? ''}：${t('words')[step.status]}` }, svgIcon(done ? ICONS.boxChecked : ICONS.box));
+  const word = statusWordOf(step);
+  return h('span', { class: `status status-${step.status}`, 'data-testid': 'step-state', 'data-status-of': step.code, 'data-status': step.status, title: `${step.symbol ?? ''} ${word}` }, statusIcon(step.status, `${step.symbol ?? ''} ${word}`), word);
 }
 
 /** How many of the entries of a list are done. */
@@ -1765,12 +1773,57 @@ function taskCell(entry, level) {
  * which leads to where they are shown, and the way to open its document. One
  * menu stands open at a time; a click anywhere else or the Escape key closes it.
  */
+/**
+ * The ways of the menu of a row that change a status — offered to a step and
+ * to a requirement as to every entry (Plan decisions 92 and 93): to pause
+ * an entry that is in progress or blocked, to block one that is not
+ * completed — the reason is asked for —, to cancel one that is not
+ * completed, and to choose a sub-status under the status the entry has, or
+ * to take the sub-status away.
+ */
+function statusMenuItems(entry) {
+  const items = [];
+  const button = (action, name, ...text) => h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-testid': 'row-menu-item', 'data-action': action, 'data-code': entry.code, onclick: (event) => { event.stopPropagation(); STATUS_WAYS[action](entry); } }, svgIcon(ICONS[name]), ...text);
+  if (entry.status === 'doing' || entry.status === 'blocked') items.push(button('pause', 'clock', t('actions.pause')));
+  if (entry.status !== 'done' && entry.status !== 'cancelled') {
+    items.push(button('block', 'warning', t('actions.block')));
+    items.push(button('cancel', 'close', t('actions.cancel')));
+  }
+  if (Array.isArray(entry.substatuses) && entry.substatuses.length > 0) {
+    items.push(h('p', { class: 'row-menu-head', 'data-testid': 'substatus-heading' }, t('substatusHeading')));
+    for (const substatus of [...entry.substatuses, { code: '', text: t('substatusNone') }]) {
+      items.push(h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-testid': 'substatus-option', 'data-substatus': substatus.code, 'data-code': entry.code, onclick: (event) => { event.stopPropagation(); setSubstatus(entry, substatus.code); } }, substatus.text));
+    }
+  }
+  return items;
+}
+
+/** Asks the board to set the sub-status of an entry — the empty code takes the sub-status away; the status of the entry stays. */
+const setSubstatus = (entry, code) => perform(() => api('/status', { method: 'POST', body: { code: entry.code, status: code, ...entryScope() } }), () => t(code === '' ? 'substatusCleared' : 'substatusSet', { code: entry.code }));
+
+/** Asks the board for a status action on an entry that goes by the command layer: pause, block or cancel. */
+const statusAction = (action, entry, extra = {}) => perform(() => api('/actions', { method: 'POST', body: { action, code: entry.code, ...entryScope(), ...extra } }), () => t('actionDone', { action: t(`actions.${action}`), code: entry.code }));
+
+/** What the items of the menu of a row do: to block, the reason is asked for first; to cancel, it is confirmed first. */
+const STATUS_WAYS = {
+  pause: (entry) => statusAction('pause', entry),
+  block: (entry) => {
+    const reason = typeof window.prompt === 'function' ? window.prompt(t('blockPrompt', { code: entry.code })) : null;
+    if (reason === null || reason.trim() === '') return;
+    statusAction('block', entry, { reason });
+  },
+  cancel: (entry) => {
+    if (typeof window.confirm === 'function' && !window.confirm(t('confirmCancel', { code: entry.code }))) return;
+    statusAction('cancel', entry);
+  },
+};
+
 function entryMenu(entry, parts, openDocument, openFiles) {
   // The number of the files is a way of the menu: it leads to the reading view, where the files of the entry are shown.
   const items = parts.filter((part) => !part.classList?.contains('row-stage') && part.dataset?.testid !== 'file-count');
   if (entry.fileCount > 0) items.push(h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-testid': 'file-count', onclick: openFiles }, svgIcon(ICONS.file), t('files', { count: entry.fileCount })));
   if (entry.path) items.push(h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-action': 'open-doc', 'data-doc-of': entry.code, onclick: () => openDocument() }, svgIcon(ICONS.file), t('openDoc')));
-  return rowMenu(entry, items);
+  return rowMenu(entry, [...items, ...statusMenuItems(entry)]);
 }
 
 /** The button at the right end of a row that opens the list of its ways, and the list that hangs below it while it is open; one list stands open at a time. */
@@ -2280,13 +2333,10 @@ function stageWord(stage) {
  * session instead; a refused one states that as well, beside its actions.
  */
 function actionsOf(entry, level) {
-  if (level === 'req') return [];
   const mark = sessionMarks().get(entry.code);
   const parts = [];
   // An entry an agent is working on — a session that executes or drafts — states that; any other locked entry states the stage of the session that locks it.
   if (mark) parts.push(h('span', { class: 'with-icon row-stage', 'data-testid': 'session-stage', 'data-stage': mark.stage, 'data-session': mark.sessionId }, svgIcon(ICONS.clock), mark.stage === 'executing' ? t('agentWorking') : stageWord(mark.stage)));
-  // A step takes the state of its task: it states the stage of a session that locks it and offers no action of its own.
-  if (level === 'step') return parts;
   const button = (action, name, ...text) =>
     h('button', { type: 'button', class: 'with-icon stat-button action-button', 'data-testid': 'action-button', 'data-action': action, 'data-code': entry.code, disabled: mark?.locked === true, title: mark?.locked === true ? t('sessionLocks') : undefined, onclick: (event) => { event.stopPropagation(); triggerAction(action, entry); } }, svgIcon(ICONS[name]), ...text);
   // To start is offered for an entry of the list "What is next" alone; any other entry that is not completed can be looked at by an agent.
@@ -2621,7 +2671,7 @@ function detailView(requirement) {
 
 /** The status of a requirement as a label beside its title, in the head and in the bar of one line: it states the status and does not change it. */
 function statusBadge(requirement) {
-  return h('span', { class: `req-status status-${requirement.status}`, 'data-testid': 'req-status' }, statusIcon(requirement.status, `${requirement.symbol} ${requirement.word}`), requirement.word);
+  return h('span', { class: `req-status status-${requirement.status}`, 'data-testid': 'req-status' }, statusIcon(requirement.status, `${requirement.symbol} ${statusWordOf(requirement)}`), statusWordOf(requirement));
 }
 
 /** The entries at the top of the tree the list of a requirement shows: those whose status and whose state of review the user did not leave out. */

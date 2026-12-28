@@ -682,8 +682,9 @@ test('页面：the line of a row offers the actions of an entry — to start it 
     ['action-button', 'execute', 'TASK1.2', null, null, 'actions.execute:'],
   ]);
   assert.deepEqual(of({ code: 'TASK1.1', status: 'done', ready: false }), []);
-  assert.deepEqual(of({ code: 'REQ001', status: 'todo' }, 'req'), []);
-  assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step'), []);
+  // A requirement offers the status actions of every entry (Plan decisions 92 and 93).
+  assert.deepEqual(of({ code: 'REQ001', status: 'todo' }, 'req').map((part) => part[1]), ['analyze', 'complete']);
+  assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step').map((part) => part[1]), ['analyze', 'complete']);
   // The proposal actions: the analysis of dependencies stands on a feature that is not completed; the alignment of progress on an entry in progress — a task or a feature —; a completed feature offers neither.
   assert.deepEqual(of({ code: 'FT02', status: 'todo', ready: false }, 'ft'), [
     ['action-button', 'analyze', 'FT02', null, null, 'analyze:'],
@@ -716,7 +717,8 @@ test('页面：the line of a row offers the actions of an entry — to start it 
     ['action-button', 'complete', 'TASK1.1', true, null, 'actions.complete:'],
     ['action-button', 'execute', 'TASK1.1', true, null, 'actions.execute:'],
   ]);
-  assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step'), [['session-stage', null, null, null, 'evaluating', 'stages.evaluating:']]);
+  // A step a session locks states the stage of that session and offers its actions disabled, as every entry does.
+  assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step'), [['session-stage', null, null, null, 'evaluating', 'stages.evaluating:'], ['action-button', 'analyze', 'STEP1.1.1', true, null, 'analyze:'], ['action-button', 'complete', 'STEP1.1.1', true, null, 'actions.complete:']]);
   assert.deepEqual(of({ code: 'FT01', status: 'todo' }, 'ft').map((part) => part.slice(0, 5)), [
     ['session-stage', null, null, null, 'evaluating'],
     ['action-button', 'analyze', 'FT01', true, null],
@@ -887,6 +889,7 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   context.pickCell = vm.runInNewContext(`(${partOf('function pickCell(code, picked) {', '}')})`, context);
   context.typeLabel = vm.runInNewContext(`(${partOf('function typeLabel(level) {', '}')})`, context);
   context.taskCell = vm.runInNewContext(`(${partOf('function taskCell(entry, level) {', '}')})`, context);
+  context.statusMenuItems = vm.runInNewContext(`(${partOf('function statusMenuItems(entry) {', '}')})`, { ...context, STATUS_WAYS: {} });
   context.entryMenu = vm.runInNewContext(`(${partOf('function entryMenu(entry, parts, openDocument, openFiles) {', '}')})`, context);
   const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null } = {}) {', '}')})`, context);
   const columns = (drawn) => drawn.children[0].children.map((cell) => cell.attrs.class.split(' ')[1]);
@@ -931,7 +934,8 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   assert.equal(tasks.children[0].children[0].attrs['data-testid'], 'progress-bar');
   assert.deepEqual([textOf(hours), textOf(tokens), textOf(duration)], ['12.5', '—', '0']);
   // What the tracking holds about the entry — here what it waits for — stands in the ways of the row, not on its line.
-  assert.deepEqual(ways.children.map((item) => item.attrs?.['data-testid'] ?? item.attrs?.['data-action']), ['wait-for', 'open-doc']);
+  // The menu of a row offers the ways to block and to cancel an entry that is not completed (Plan decisions 92 and 93) after its other ways.
+  assert.deepEqual(JSON.parse(JSON.stringify(ways.children.map((item) => item.attrs?.['data-testid'] ?? item.attrs?.['data-action']))), ['wait-for', 'open-doc', 'row-menu-item', 'row-menu-item']);
   // The ways lead to the files of the entry when it has any, to its document, and the drag of a row at the top of the tree begins only when every row there is folded.
   const files = context.entryMenu({ code: 'TASK6.1', path: 'x.md', fileCount: 3 }, [], () => {}, () => {});
   assert.equal(files.children[0].attrs['data-testid'], 'file-count');
@@ -1980,4 +1984,19 @@ test('页面：the recorded results of a step stand above the document of the en
   assert.equal(stepRecords('TASK1.1'), null);
   assert.equal(stepRecords('STEP9.9.9'), null);
   assert.equal(vm.runInNewContext(`(${partOf('function stepRecords(code) {', '}')})`, { ...context, selected: () => ({ ...requirement, features: [{ code: 'FT01', tasks: [{ code: 'TASK1.1', steps: [{ code: 'STEP1.1.1', records: [] }] }] }] }) })('STEP1.1.1'), null);
+});
+
+test('页面：the menu of a row offers the ways to pause, to block, to cancel and to choose a sub-status — to a step and to a requirement as to every entry; the status of a step is drawn like the status of every entry', () => {
+  assert.match(source, /function statusMenuItems\(entry\)/);
+  assert.match(source, /return rowMenu\(entry, \[\.\.\.items, \.\.\.statusMenuItems\(entry\)\]\);/);
+  assert.match(source, /rowMenu\(requirement, \[\.\.\.statusMenuItems\(requirement\), /);
+  assert.match(source, /'data-testid': 'substatus-option'/);
+  // No entry is left out of the status actions: neither a step nor a requirement.
+  const actions = partOf('function actionsOf(entry, level) {', '}');
+  assert.doesNotMatch(actions, /level === 'req'\) return \[\]/);
+  assert.doesNotMatch(actions, /level === 'step'\) return parts/);
+  // The status of a step is the status of every entry: its ring and its word, not a box.
+  const step = partOf('function stepState(step) {', '}');
+  assert.match(step, /statusIcon\(step\.status/);
+  assert.doesNotMatch(step, /ICONS\.box/);
 });

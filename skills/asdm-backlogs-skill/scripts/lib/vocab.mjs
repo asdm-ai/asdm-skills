@@ -202,6 +202,11 @@ export function substatusVocab(config = {}) {
   return substatusTablesOf(mergeVocab(config));
 }
 
+/** The sub-statuses defined under the status of the entries of a kind, as `{ code, text }` in a working language; empty when none is. `merged` is what `mergeVocab` returns. */
+export function substatusOptions(merged, kind, status, lang) {
+  return (merged[substatusTable(kind, status)] ?? []).map((value) => ({ code: value.code, text: value.texts?.[lang] ?? value.code }));
+}
+
 /** The text a sub-status displays as in a working language, or its code when the workspace states none. `merged` is what `mergeVocab` returns. */
 export function substatusText(merged, kind, status, code, lang) {
   const value = merged[substatusTable(kind, status)]?.find((entry) => entry.code === code);

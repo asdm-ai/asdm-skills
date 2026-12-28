@@ -3903,6 +3903,13 @@ input[type='checkbox'] {
   list-style: none;
 }
 
+/* The heading of the sub-statuses in the menu of a row. */
+.row-menu-head {
+  margin: 4px 8px 2px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
 .row-menu-item {
   display: flex;
   align-items: center;

@@ -226,6 +226,9 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     status: 'todo',
     symbol: '⬜',
     word: '待开始',
+    substatus: null,
+    substatusTexts: null,
+    substatuses: [],
     title: '演示',
     path: '.asdm/workspace/backlogs/REQ001',
     // The document is opened at the entry itself: no line is needed.
@@ -259,7 +262,7 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
   assert.match(features[0].id, /^[0-9a-f-]{36}$/);
   const { id: featureId, tasks } = features[0];
   const featureHead = withoutTracking(features[0], ['id', 'tasks']);
-  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⬜', word: '待开始', title: '登录', path: '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md', line: null, review: 'confirmed' });
+  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⬜', word: '待开始', substatus: null, substatusTexts: null, substatuses: [], title: '登录', path: '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md', line: null, review: 'confirmed' });
   // The review of the feature as its frontmatter states it — confirmed by a person on a decision, and not changed since —, and who owns it and who executes it (Plan decisions 69 and 70).
   const [feature] = features;
   assert.deepEqual([feature.review, feature.reviewedAt, feature.reviewedBy, feature.decision, feature.changed, feature.owner, feature.assignee], ['confirmed', '2026-12-19T10:00:00.000Z', 'user', 'DECISION1', false, 'Lei Xu', 'agent']);
@@ -522,7 +525,7 @@ test('请求：a call that is not well formed ends with 400 and changes nothing'
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'finished' } })).status, 400);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1' } })).status, 400);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', status: 'done' } })).status, 400);
-  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'done' } })).status, 400);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'paused' } })).status, 400);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ009', code: 'TASK1.1', status: 'done' } })).status, 404);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK9.9', status: 'done' } })).status, 404);
   const raw = await new Promise((resolve, reject) => {
@@ -1346,4 +1349,35 @@ test('请求：a step is set in progress through the status interface — the ch
   const document = readFileSync(taskDocument(suite, 'TASK1.1'), 'utf8');
   assert.match(document, /^- \[>\] \*\*STEP1\.1\.1\*\*/m);
   assert.match(document, /^status: "doing"$/m);
+});
+
+test('读取：an entry with a sub-status comes with the word of its status followed by the sub-status, and with the sub-statuses defined under its status', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, root } = await setup(t);
+  assert.equal((await call(root, ['vocab', 'add', 'task.todo', 'planning', '--zh', '规划中', '--en', 'Planning'])).code, 0);
+  const set = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'planning' } });
+  assert.equal(set.status, 200, JSON.stringify(set.json));
+  const tree = await callApi(board, '/api/tree');
+  const task = tree.json.requirements[0].features[0].tasks.find((entry) => entry.code === 'TASK1.1');
+  assert.deepEqual([task.status, task.substatus, task.word], ['todo', 'planning', '待开始 · 规划中']);
+  assert.deepEqual(task.substatuses, [{ code: 'planning', text: '规划中' }]);
+  assert.deepEqual(task.substatusTexts, { 'zh-CN': '规划中', 'en-US': 'Planning' });
+  const properties = await callApi(board, '/api/properties?req=REQ001&code=TASK1.1');
+  assert.equal(properties.json.statusText, '⬜ 待开始 · 规划中');
+});
+
+test('写入：a requirement takes a status through the status interface — the frontmatter of its Plan —, and a sub-status with the word that names it', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, root } = await setup(t);
+  const started = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'doing' } });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  const plan = () => readFileSync(join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), 'utf8');
+  assert.match(plan(), /^status: "doing"$/m);
+  assert.equal((await call(root, ['vocab', 'add', 'req.doing', 'fixing', '--zh', '修复中', '--en', 'Fixing'])).code, 0);
+  const set = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'fixing' } });
+  assert.equal(set.status, 200, JSON.stringify(set.json));
+  assert.match(plan(), /^status: "doing"\nsubstatus: "fixing"$/m);
+  const properties = await callApi(board, '/api/properties?req=REQ001&code=REQ001');
+  assert.equal(properties.json.statusText, '🔶 进行中 · 修复中');
+  assert.deepEqual(properties.json.substatus, 'fixing');
+  // A word that is no status and no sub-status is still refused.
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'paused' } })).status, 400);
 });

@@ -220,7 +220,6 @@ export function fieldsOutOfOrder(keys) {
 export const TEXT_GROUPS = {
   kinds: DOCUMENT_KINDS,
   words: STATUSES,
-  hotfixWords: STATUSES,
   reviews: REVIEWS,
   reviewers: REVIEWERS,
   reporters: REPORTERS,

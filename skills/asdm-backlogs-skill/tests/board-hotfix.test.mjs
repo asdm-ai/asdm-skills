@@ -85,7 +85,7 @@ test('看板 Hotfix：the tree states the Hotfix entries of a requirement with t
   assert.match(entry.id, /^[0-9a-f-]{36}$/);
   // What the frontmatter and the tracking hold about the entry is stated apart from what the entry is.
   const { id, steps, estimate, worked, usage, startedAt, doneAt, reviewedAt, reviewedBy, decision, changed, owner, assignee, activity, hours, planned, waiting, ready, workStartedAt, work, files, fileCount, ...head } = entry;
-  assert.deepEqual(head, { code: 'HOTFIX1', status: 'doing', symbol: '🔶', word: '进行中', title: '看板的列太窄', path: '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', line: null, review: 'confirmed' });
+  assert.deepEqual(head, { code: 'HOTFIX1', status: 'doing', symbol: '🔶', word: '进行中', substatus: null, substatusTexts: null, substatuses: [], title: '看板的列太窄', path: '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', line: null, review: 'confirmed' });
   // The entry relates to the feature FT01 its document names — which no document states here — and nothing more is known of who owns it.
   assert.deepEqual([reviewedAt, reviewedBy, decision, changed, owner, assignee, activity, files.map((file) => file.path), fileCount], ['2026-12-19T10:00:00.000Z', 'user', 'DECISION1', false, 'Lei Xu', null, { activity: 'idle', lastActivityAt: null, startedAt: null, actor: null, running: false }, ['.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md'], 1]);
   // A verification step is named by its description; it is opened in the document of its entry, at the line it lies at.
@@ -123,7 +123,8 @@ test('看板 Hotfix：the status of an entry is written into the frontmatter of 
   assert.match(read(), /^- \[>\] \*\*HOTFIX1\.2\*\*/m);
   assert.equal((await setStatus(board, 'HOTFIX1.2', 'paused')).status, 400);
   assert.equal((await setStatus(board, 'HOTFIX9', 'done')).status, 404);
-  assert.equal((await setStatus(board, 'HOTFIX1', 'landed')).status, 400);
+  // A word a Hotfix entry used before Plan decision 92 is still read as a status: here as done, which the entry's open step refuses.
+  assert.equal((await setStatus(board, 'HOTFIX1', 'landed')).status, 409);
 });
 
 test('看板 Hotfix：a status changed by hand in the document is taken over by the read that keeps the workspace in step, and a status asked of the board is written into the document and the index through the command layer', { skip: NEEDS_SQLITE }, async (t) => {

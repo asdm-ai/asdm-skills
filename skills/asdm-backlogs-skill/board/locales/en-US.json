@@ -1,6 +1,14 @@
 {
   "title": "ASDM backlogs board",
-  "loadingSteps": {"settings":"Reading the settings of the workspace","tree":"Reading the tree of the entries (requirements, features, tasks and steps)","backlogs":"Reading the plans","sessions":"Reading the activity sessions","outside":"Reading the conversations of the command line","texts":"Reading the texts of the page","draw":"Drawing the page"},
+  "loadingSteps": {
+    "settings": "Reading the settings of the workspace",
+    "tree": "Reading the tree of the entries (requirements, features, tasks and steps)",
+    "backlogs": "Reading the plans",
+    "sessions": "Reading the activity sessions",
+    "outside": "Reading the conversations of the command line",
+    "texts": "Reading the texts of the page",
+    "draw": "Drawing the page"
+  },
   "loadingDoing": "{step}…",
   "loadingTitle": "Loading the board…",
   "trail": "Where you are",
@@ -48,6 +56,12 @@
   "reorderRequirementsFolded": "Fold every requirement before you change their order",
   "entriesReordered": "The order of the entries is updated",
   "rowMenu": "More actions",
+  "substatusHeading": "Sub-status",
+  "substatusNone": "None",
+  "substatusSet": "The sub-status of {code} was updated",
+  "substatusCleared": "The sub-status of {code} was taken away",
+  "blockPrompt": "The reason to block {code}",
+  "confirmCancel": "Cancel {code}?",
   "planPaneShow": "Show the list of plans",
   "planPaneFold": "Fold the list of plans",
   "planDragHint": "Drop the plan on a group of another status to change its status",
@@ -72,18 +86,11 @@
   "tasks": "{done}/{total} tasks",
   "steps": "{done}/{total} steps",
   "words": {
-    "todo": "not started",
-    "doing": "in progress",
-    "done": "done",
-    "blocked": "blocked",
-    "cancelled": "cancelled"
-  },
-  "hotfixWords": {
-    "todo": "to triage",
-    "doing": "being fixed",
-    "done": "landed",
-    "blocked": "blocked",
-    "cancelled": "cancelled"
+    "todo": "NOT STARTED",
+    "doing": "IN PROGRESS",
+    "done": "DONE",
+    "blocked": "BLOCKED",
+    "cancelled": "CANCELLED"
   },
   "kinds": {
     "requirement": "Requirement",
@@ -267,7 +274,13 @@
   "columnType": "Type",
   "pickEntry": "Pick {code}",
   "pickAll": "Pick every entry or unpick them all",
-  "types": {"req":"Requirement","ft":"Feature","task":"Task","step":"Step","hotfix":"Hotfix"},
+  "types": {
+    "req": "Requirement",
+    "ft": "Feature",
+    "task": "Task",
+    "step": "Step",
+    "hotfix": "Hotfix"
+  },
   "columnRequirement": "Requirement",
   "columnProgress": "Progress",
   "columnActions": "Actions",
