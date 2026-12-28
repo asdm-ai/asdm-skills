@@ -2055,7 +2055,7 @@ test('页面：the open menu of a row is placed by its button in the window — 
   // A button near the left edge keeps the menu inside the window.
   assert.equal(place({ top: 100, bottom: 126, right: 200 }, { width: 260, height: 100 }).left, 8);
   // The place is taken after every drawing, while the page or a list in it scrolls, and when the window changes size.
-  assert.match(partOf("function render({ route = 'replace' } = {}) {", '}'), /draw\(\);\s*\/\/ The menu of a row stands[^\n]*\n\s*placeRowMenu\(\);/);
+  assert.match(partOf("function render({ route = 'replace' } = {}) {", '}'), /draw\(\);\s*\/\/ The statistics[^\n]*\n\s*animateChangedStats\(statsBefore\);\s*\/\/ The menu of a row stands[^\n]*\n\s*placeRowMenu\(\);/);
   assert.match(source, /main\.addEventListener\('scroll', placeRowMenu, \{ capture: true, passive: true \}\);\s*window\.addEventListener\('resize', placeRowMenu\);/);
   assert.match(partOf('function placeRowMenu() {', '}'), /position: 'fixed'/);
 });
@@ -2175,4 +2175,43 @@ test('页面：the lists that hang from the buttons of the toolbar are made of w
   assert.match(partOf('function foldControl() {', '}'), /FOLD_VIEWS\.map\(\(\[view, key\]\) => menuItem\(t\(key\), \(\) => \{ state\.foldOpen = false; setFoldView\(view\); \}, \{ testid: 'fold-view', 'data-view': view, ticked: currentFoldView\(\) === view \}\)\)/);
   assert.doesNotMatch(partOf('function foldControl() {', '}'), /filter-item fold-view/);
   assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.menu-item \{\s*display: flex;[^}]*border: 0;/);
+});
+
+test('页面：the way to edit the workspace stands right after its name; a statistic whose number changed with a drawing of the page plays its change, the others keep still, and nothing moves under reduced motion (Plan decision 108)', () => {
+  const context = vm.createContext({ ICONS: { workspace: 'w', folder: 'f', edit: 'e' }, svgIcon: (icon) => ({ icon }), t: (key) => key, openFormFrom: () => {}, state: {}, withIcon: (icon, text) => ({ icon, text }), workspaceStats: () => [], h: (tag, attrs, ...children) => ({ tag, attrs, children }) });
+  const head = vm.runInNewContext(`(${partOf('function workspaceHead(workspace) {', '}')})`, context)({ name: 'ASDM 中心共享产品', root: '/w', description: '' });
+  // The button lies in the title, after the name; it is the last thing of the head no more.
+  const [title, stats, ...rest] = head.children;
+  assert.equal(title.children[0].tag, 'h1');
+  assert.deepEqual(title.children[0].children.map((child) => child.tag ?? child.text), ['ASDM 中心共享产品', 'button']);
+  assert.equal(title.children[0].children[1].attrs['data-testid'], 'edit-workspace');
+  assert.equal(title.children[0].children[1].attrs.class, 'icon-button workspace-edit');
+  assert.equal(rest.length, 0);
+  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.workspace-head \.workspace-edit \{[^}]*opacity: 0\.55;/);
+  // The statistics are read before a drawing and compared after it: the ones whose number changed flash, the ones that did not — or that are new — keep still.
+  const item = (list, name, value) => ({ dataset: { testid: 'stat', stat: name }, parentElement: { closest: () => ({ dataset: { testid: list } }) }, querySelector: () => ({ textContent: value }), classes: [], classList: { add(name) { this.owner.classes.push(name); }, get owner() { return null; } }, listeners: [], addEventListener(name, listener) { this.listeners.push([name, listener]); } });
+  const make = (list) => { const node = { dataset: { testid: 'stat', stat: list.name }, parentElement: { closest: () => ({ dataset: { testid: list.list } }) }, value: list.value, classes: [], listeners: [] }; node.querySelector = () => ({ textContent: node.value }); node.classList = { add: (name) => node.classes.push(name), remove: (name) => { node.classes = node.classes.filter((kept) => kept !== name); } }; node.addEventListener = (type, listener) => node.listeners.push([type, listener]); return node; };
+  const changed = make({ list: 'workspace-stats', name: '任务', value: '187' });
+  const same = make({ list: 'workspace-stats', name: '需求', value: '4' });
+  const fresh = make({ list: 'requirement-stats', name: '任务', value: '1' });
+  const main = { querySelectorAll: () => [changed, same, fresh] };
+  const page = vm.createContext({ main, window: { matchMedia: () => ({ matches: false }) } });
+  const valuesOf = vm.runInNewContext(`(${partOf('function statValuesOf() {', '}')})`, page);
+  const before = new Map([['workspace-stats|任务', '186'], ['workspace-stats|需求', '4']]);
+  const values = valuesOf();
+  assert.deepEqual(JSON.parse(JSON.stringify([...values])), [['workspace-stats|任务', '187'], ['workspace-stats|需求', '4'], ['requirement-stats|任务', '1']]);
+  const animate = vm.runInNewContext(`(${partOf('function animateChangedStats(before) {', '}')})`, page);
+  animate(before);
+  assert.deepEqual([changed.classes, same.classes, fresh.classes], [['is-changed'], [], []]);
+  // The flash ends with its animation.
+  changed.listeners.find(([type]) => type === 'animationend')[1]();
+  assert.deepEqual(changed.classes, []);
+  // Under reduced motion nothing moves.
+  const still = make({ list: 'workspace-stats', name: '任务', value: '188' });
+  vm.runInNewContext(`(${partOf('function animateChangedStats(before) {', '}')})`, { main: { querySelectorAll: () => [still] }, window: { matchMedia: () => ({ matches: true }) } })(new Map([['workspace-stats|任务', '187']]));
+  assert.deepEqual(still.classes, []);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.match(style, /@keyframes stat-changed \{/);
+  assert.match(style, /\.stat\.is-changed \{\s*animation: stat-changed 0\.6s ease-out;/);
+  assert.match(style, /@media \(prefers-reduced-motion: reduce\) \{\s*\.stat\.is-changed \{\s*animation: none;/);
 });

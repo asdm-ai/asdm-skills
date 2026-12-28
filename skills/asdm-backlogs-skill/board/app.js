@@ -1545,9 +1545,9 @@ function workspaceHead(workspace) {
   return h(
     'header',
     { class: 'detail-head workspace-head' },
-    h('div', { class: 'detail-title' }, h('h1', {}, withIcon('workspace', workspace.name)), h('div', { class: 'workspace-path', title: workspace.root }, svgIcon(ICONS.folder), workspace.root), workspace.description ? h('p', { class: 'workspace-note' }, workspace.description) : null),
+    // The way to edit the workspace stands right after its name, not apart at the end of the head (Plan decision 108).
+    h('div', { class: 'detail-title' }, h('h1', { class: 'workspace-title' }, withIcon('workspace', workspace.name), h('button', { type: 'button', class: 'icon-button workspace-edit', 'data-testid': 'edit-workspace', title: t('editWorkspace'), 'aria-label': t('editWorkspace'), onclick: (event) => openFormFrom(event.currentTarget, () => { state.workspaceForm = true; state.form = null; state.planForm = null; }) }, svgIcon(ICONS.edit))), h('div', { class: 'workspace-path', title: workspace.root }, svgIcon(ICONS.folder), workspace.root), workspace.description ? h('p', { class: 'workspace-note' }, workspace.description) : null),
     h('ul', { class: 'workspace-stats', 'data-testid': 'workspace-stats' }, workspaceStats().map(([icon, label, value, attributes]) => stat(icon, label, value, attributes))),
-    h('button', { type: 'button', class: 'icon-button', 'data-testid': 'edit-workspace', title: t('editWorkspace'), 'aria-label': t('editWorkspace'), onclick: (event) => openFormFrom(event.currentTarget, () => { state.workspaceForm = true; state.form = null; state.planForm = null; }) }, svgIcon(ICONS.edit)),
   );
 }
 
@@ -4284,10 +4284,40 @@ function draw() {
  * address of the page changed by a move of the user (`push`), and otherwise
  * (`replace`).
  */
+/**
+ * The numbers of the statistics the page shows now, each by the list it
+ * stands in and its name (Plan decision 108).
+ */
+function statValuesOf() {
+  const values = new Map();
+  for (const item of main.querySelectorAll('[data-testid="stat"]')) values.set(`${item.parentElement?.closest('[data-testid]')?.dataset.testid ?? ''}|${item.dataset.stat ?? ''}`, item.querySelector('.stat-value')?.textContent ?? null);
+  return values;
+}
+
+/**
+ * Plays the change of the statistics whose numbers changed between two
+ * drawings of the page (Plan decision 108): such an item flashes and grows
+ * a little, then settles; the others keep still, and nothing moves when
+ * the system asks for less motion.
+ */
+function animateChangedStats(before) {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  for (const item of main.querySelectorAll('[data-testid="stat"]')) {
+    const key = `${item.parentElement?.closest('[data-testid]')?.dataset.testid ?? ''}|${item.dataset.stat ?? ''}`;
+    const value = item.querySelector('.stat-value')?.textContent ?? null;
+    if (before.get(key) === undefined || before.get(key) === value) continue;
+    item.classList.add('is-changed');
+    item.addEventListener('animationend', () => item.classList.remove('is-changed'), { once: true });
+  }
+}
+
 function render({ route = 'replace' } = {}) {
   // One list stands open at a time: the way to export or copy gives way to any other (Plan decision 102).
   if (state.nextOpen || state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen || state.foldOpen || state.rowMenu !== null) state.exportOpen = false;
+  const statsBefore = statValuesOf();
   draw();
+  // The statistics whose numbers changed with the drawing play their change (Plan decision 108).
+  animateChangedStats(statsBefore);
   // The menu of a row stands where its button is in the window (Plan decision 100).
   placeRowMenu();
   state.drawn = shown();

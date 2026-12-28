@@ -472,15 +472,53 @@ select {
   font-size: 12px;
 }
 
-.workspace-head .icon-button {
-  flex: none;
-  width: 32px;
-  height: 32px;
+/* The way to edit the workspace stands right after the name, small and faint until the pointer is over it (Plan decision 108) */
+.workspace-title {
+  gap: 6px;
 }
 
-.workspace-head .icon-button svg {
-  width: 18px;
-  height: 18px;
+.workspace-head .workspace-edit {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  opacity: 0.55;
+}
+
+.workspace-head .workspace-edit:hover,
+.workspace-head .workspace-edit:focus-visible {
+  opacity: 1;
+}
+
+.workspace-head .workspace-edit svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* A statistic whose number changed with the last drawing of the page: it flashes and grows a little, then settles; nothing moves when the system asks for less motion (Plan decision 108) */
+@keyframes stat-changed {
+  0% {
+    transform: scale(1);
+    background: transparent;
+  }
+  30% {
+    transform: scale(1.14);
+    background: var(--done-soft);
+  }
+  100% {
+    transform: scale(1);
+    background: transparent;
+  }
+}
+
+.stat.is-changed {
+  animation: stat-changed 0.6s ease-out;
+  border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stat.is-changed {
+    animation: none;
+  }
 }
 
 /* The modal window the forms open in, over the page */
