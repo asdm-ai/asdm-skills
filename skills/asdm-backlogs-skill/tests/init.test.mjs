@@ -95,7 +95,7 @@ test('语言：the language is written to the store and to the settings', { skip
   assert.equal(meta.lang, 'en-US');
   assert.equal(meta.mode, 'personal');
   assert.match(meta.backlogs_id, /^[0-9a-f-]{36}$/);
-  assert.equal(meta.schema_version, '6');
+  assert.equal(meta.schema_version, '7');
   assert.deepEqual(JSON.parse(readFileSync(join(root, '.asdm', 'workspace', '.data', 'settings.json'), 'utf8')), { lang: 'en-US', workspace: { name: basename(root), description: '' } });
   // The directory the skill is initialized in is recorded in the local store, and the workspace is shown with the name saved for it and that directory.
   assert.equal(meta.workspace_root, resolve(root));
@@ -387,7 +387,7 @@ test('旧数据：init refuses a data directory that an earlier version of the s
   const before = Object.fromEntries(DATA_FILES.map((name) => [name, readFileSync(join(paths.data, name), 'utf8')]));
   const again = await call(root, ['init', '--lang', 'zh-CN']);
   assert.equal(again.code, 1);
-  assert.match(again.stderr, /table structure version 5, and this version of the skill reads version 6 only; the data of an earlier version is not converted\. Create a new workspace, or delete the directory \.asdm\/workspace\/\.data\/ and run `asdm-backlogs init` again/);
+  assert.match(again.stderr, /table structure version 5, and this version of the skill reads version 7 only; the data of an earlier version is not converted\. Create a new workspace, or delete the directory \.asdm\/workspace\/\.data\/ and run `asdm-backlogs init` again/);
   assert.equal(again.stdout, '');
   // Not a file of the data directory was written.
   for (const name of DATA_FILES) assert.equal(readFileSync(join(paths.data, name), 'utf8'), before[name], name);
@@ -395,7 +395,7 @@ test('旧数据：init refuses a data directory that an earlier version of the s
   const fresh = makeWorkspace();
   t.after(fresh.remove);
   assert.equal((await call(fresh.root, ['init', '--lang', 'zh-CN'])).code, 0);
-  assert.deepEqual(metaOf(fresh.root).schema_version, '6');
+  assert.deepEqual(metaOf(fresh.root).schema_version, '7');
   // A ledger of the format from before the format was numbered is refused before anything is written, with the store gone or not.
   const oldLedger = makeWorkspace();
   t.after(oldLedger.remove);

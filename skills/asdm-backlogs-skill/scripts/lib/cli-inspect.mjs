@@ -16,7 +16,8 @@ import { kindOfCode } from './codes.mjs';
 import { storePath } from './paths.mjs';
 import { listRows } from './schema.mjs';
 import { OPEN_SESSION_LIMIT_MS, clock, parseArguments as parse } from './tracking.mjs';
-import { codesOf, readVocab } from './vocab.mjs';
+import { codesOf, readVocab, substatusTable, substatusTablesOf } from './vocab.mjs';
+import { wordsOf } from './status.mjs';
 import { parseLedger } from './ledger.mjs';
 import { openWorkspace } from './workspace.mjs';
 
@@ -31,6 +32,8 @@ const TEXT = {
     stepPart: (path, line, code, part) => `${path} 第 ${line} 行：${code} 没有${part === 'expect' ? '期望输出（expect）' : '验证动作（verify）'}`,
     evidence: (path, line, code, file) => `${path} 第 ${line} 行：${code} 引用的证据文件 ${file} 不存在`,
     category: (path, line, code, category) => `${path} 第 ${line} 行：${code} 的类别 ${category} 不在取值表 step_category 里`,
+    substatusUnknown: (path, code, substatus) => `${path}：${code} 的子状态 ${substatus} 不在取值表里`,
+    substatusMismatch: (path, code, substatus, status, meta) => `${path}：${code} 的子状态 ${substatus} 定义在「${meta}」之下，而条目的状态是「${status}」`,
     gate: (code, why) => `${code} 已开始执行，但${why}`,
     notConfirmed: '评审状态不是「已确认」或评审通过者不是人',
     notVerified: '没有实现前验证的日期（verified_at）',
@@ -62,6 +65,8 @@ const TEXT = {
     stepPart: (path, line, code, part) => `${path}, line ${line}: ${code} states no ${part === 'expect' ? 'expected output (expect)' : 'verification (verify)'}`,
     evidence: (path, line, code, file) => `${path}, line ${line}: the evidence ${file} that ${code} names does not exist`,
     category: (path, line, code, category) => `${path}, line ${line}: the category ${category} of ${code} is not in the table step_category`,
+    substatusUnknown: (path, code, substatus) => `${path}: the sub-status ${substatus} of ${code} is not in the vocabulary`,
+    substatusMismatch: (path, code, substatus, status, meta) => `${path}: the sub-status ${substatus} of ${code} is defined under "${meta}", while the entry is "${status}"`,
     gate: (code, why) => `${code} is being executed, but ${why}`,
     notConfirmed: 'its review is not confirmed by a person',
     notVerified: 'the date of the verification before the implementation is missing (verified_at)',
@@ -138,6 +143,8 @@ export function inspect(workspace) {
   const vocab = readVocab(paths.settings);
   const categories = new Set(codesOf(vocab, 'step_category'));
   const tables = { found_in: codesOf(vocab, 'found_in'), step_category: codesOf(vocab, 'step_category') };
+  // The sub-statuses the workspace defines, by the table of the kind and the status they are defined under.
+  const substatusTables = substatusTablesOf(vocab);
   const shown = (path) => storePath(root, path);
   for (const suite of suitesOf(paths, root).values()) {
     // What the parser could not read.
@@ -154,6 +161,14 @@ export function inspect(workspace) {
       const kind = { req: 'requirement', ft: 'feature', task: 'task', hotfix: 'hotfix' }[entry.kind];
       // The frontmatter follows the data dictionary, field by field.
       if (kind !== undefined) for (const found of validateFrontmatter(kind, data, { vocab: tables })) problem('frontmatter', text.frontmatter(path, entry.code, found.field, found.message));
+      // The sub-status is defined for the kind of the entry under the status of the entry — the table `req.todo` holds the sub-statuses of a requirement that is not started; one that is defined under another status of the same kind does not fit the status of the entry, and one that is defined nowhere is not in the vocabulary.
+      if (kind !== undefined && typeof data.substatus === 'string') {
+        const defined = substatusTables.get(substatusTable(entry.kind, data.status))?.has(data.substatus) === true;
+        if (!defined) {
+          const elsewhere = STATUSES.filter((status) => substatusTables.get(substatusTable(entry.kind, status))?.has(data.substatus)).map((status) => wordsOf(status, lang));
+          problem(elsewhere.length > 0 ? 'substatus-mismatch' : 'substatus-unknown', elsewhere.length > 0 ? text.substatusMismatch(path, entry.code, data.substatus, wordsOf(data.status, lang), elsewhere.join(lang === 'zh-CN' ? '、' : ', ')) : text.substatusUnknown(path, entry.code, data.substatus));
+        }
+      }
       // The fields stand in the order of the four segments.
       for (const found of fieldsOutOfOrder(Object.keys(data))) problem('field-order', text.fieldOrder(path, entry.code, found.field, found.after));
       // Every code the frontmatter names is an entry of the documents.

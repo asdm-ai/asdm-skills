@@ -181,6 +181,7 @@ test('the matrix states every field of every kind of document as the design does
     code: 'rrrrrrr',
     title: 'rrrrrrr',
     status: 'r--rrr-',
+    substatus: 'o--ooo-',
     review: 'orrrrr-',
     reviewed_at: 'oooooo-',
     review_note: 'oooooo-',
@@ -233,7 +234,7 @@ test('the fields are written in four segments: identity, status and review, owne
   assert.deepEqual(FIELD_ORDER, Object.values(FIELD_SEGMENTS).flat());
   assert.equal(new Set(FIELD_ORDER).size, FIELD_ORDER.length);
   assert.deepEqual(FIELD_SEGMENTS.identity, ['schema', 'kind', 'code', 'title']);
-  assert.deepEqual(FIELD_SEGMENTS.review, ['status', 'review', 'reviewed_at', 'review_note', 'reviewed_by', 'decision', 'reviewed_commit', 'reviewed_revision', 'verified_at']);
+  assert.deepEqual(FIELD_SEGMENTS.review, ['status', 'substatus', 'review', 'reviewed_at', 'review_note', 'reviewed_by', 'decision', 'reviewed_commit', 'reviewed_revision', 'verified_at']);
   assert.deepEqual(FIELD_SEGMENTS.plan.slice(0, 8), ['feature', 'depends_on', 'relates_to', 'owner', 'assignee', 'summary', 'deliverables', 'estimate_agent_hours']);
   assert.equal(FIELD_SEGMENTS.plan.at(-1), 'files');
   assert.equal(FIELD_SEGMENTS.environment[0], 'baseline');

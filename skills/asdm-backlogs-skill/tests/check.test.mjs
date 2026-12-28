@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { updateDocument } from '../scripts/lib/frontmatter.mjs';
 import { call, makeSuite, NEEDS_SQLITE, reconfirm } from './helpers.mjs';
 
 /** The lines of a report of `check` that start with `- `. */
@@ -157,4 +158,18 @@ test('check：a verification step of a Hotfix entry that states no part tells wh
   const linked = await call(suite.root, ['check']);
   assert.ok(linked.stdout.includes('TASK1.1-build-page.md：指向 ../REQ001-none.md 的链接没有可以打开的文件'), linked.stdout);
   assert.equal(linked.stdout.includes('TASK1.1-report.md：指向'), false);
+});
+
+test('check：the sub-status of an entry is reported when it is defined nowhere, and when it is defined under another status than the one of the entry', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await settled(t);
+  assert.equal((await call(suite.root, ['vocab', 'add', 'req.doing', 'fixing', '--zh', '修复中', '--en', 'Fixing'])).code, 0);
+  const edit = (substatus) => writeFileSync(suite.plan, updateDocument(readFileSync(suite.plan, 'utf8'), (data) => ({ ...data, substatus })));
+  edit('planning');
+  assert.ok(bullets((await call(suite.root, ['check'])).stdout).includes('.asdm/workspace/backlogs/REQ001：REQ001 的子状态 planning 不在取值表里'));
+  edit('fixing');
+  assert.ok(bullets((await call(suite.root, ['check'])).stdout).includes('.asdm/workspace/backlogs/REQ001：REQ001 的子状态 fixing 定义在「进行中」之下，而条目的状态是「待开始」'));
+  // A sub-status that fits the status of its entry raises no problem.
+  assert.equal((await call(suite.root, ['vocab', 'add', 'req.todo', 'planning', '--zh', '规划中', '--en', 'Planning'])).code, 0);
+  edit('planning');
+  assert.equal((await call(suite.root, ['check'])).code, 0);
 });

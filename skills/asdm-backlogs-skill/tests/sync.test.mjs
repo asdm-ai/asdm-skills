@@ -7,6 +7,7 @@ import { cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { updateDocument } from '../scripts/lib/frontmatter.mjs';
 import { openDatabase } from '../scripts/lib/schema.mjs';
 import { call, makeSuite, makeWorkspace, NEEDS_SQLITE } from './helpers.mjs';
 
@@ -273,4 +274,17 @@ test('进度概要：the progress summary the sync writes into a Plan states its
   // The headings and every word of the table are English: no Chinese stands in a workspace that works in English.
   assert.match(table, /\| Type \| Code \| Title \| Status \| Review \| Summary \|/);
   assert.equal(/\p{Script=Han}/u.test(table), false, table);
+});
+
+test('索引：the sub-status a document states is written into the record of its entry by sync, and taken out again when the document no longer states it', { skip: NEEDS_SQLITE }, async (t) => {
+  const workspace = await makeSuite(t);
+  const state = (path, change) => writeFileSync(path, updateDocument(readFileSync(path, 'utf8'), change));
+  state(workspace.plan, (data) => ({ ...data, substatus: 'planning' }));
+  state(workspace.hotfix, (data) => ({ ...data, substatus: 'triaging' }));
+  assert.equal((await call(workspace.root, ['sync'])).code, 0);
+  assert.deepEqual(workspace.rows('item').filter((row) => row.substatus !== null).map((row) => [row.code, row.substatus]), [['REQ001', 'planning'], ['HOTFIX1', 'triaging']]);
+  state(workspace.plan, ({ substatus, ...data }) => data);
+  state(workspace.hotfix, (data) => ({ ...data, substatus: 'fixing' }));
+  assert.equal((await call(workspace.root, ['sync'])).code, 0);
+  assert.deepEqual(workspace.rows('item').filter((row) => row.substatus !== null).map((row) => [row.code, row.substatus]), [['HOTFIX1', 'fixing']]);
 });

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { kindOfCode } from './codes.mjs';
 import { scanSuite } from './docs.mjs';
 import { CommandError } from './options.mjs';
-import { addValue, codesOf, mergeVocab, readVocab, removeValue, VOCAB_TABLES, writeVocab } from './vocab.mjs';
+import { addValue, codesOf, isSubstatusTable, mergeVocab, readVocab, removeValue, VOCAB_TABLES, writeVocab } from './vocab.mjs';
 import { parseArguments } from './tracking.mjs';
 import { openWorkspace } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
@@ -19,7 +19,8 @@ const TEXT = {
     noSuggestion: '没有需要建议的取值',
     added: (table, code) => `已把 ${code} 加进取值表 ${table}`,
     removed: (table, code) => `已把 ${code} 从取值表 ${table} 里去掉`,
-    unknownTable: (name) => `unknown table: ${name}; choose ${VOCAB_TABLES.join(' or ')}`,
+    unknownTable: (name) => `unknown table: ${name}; choose step_category or found_in, or <kind>.<status> for the sub-statuses of an entry`,
+    inUse: (table, code, entries) => `${code} 不能从取值表 ${table} 里去掉：${entries.join('、')} 正在使用它`,
     notThere: (table, code) => `${code} is not a value of the table ${table}`,
     alreadyThere: (table, code) => `${code} is a value of the table ${table} already`,
     notWellFormed: 'vocab list, vocab suggest, vocab add <table> <code> --zh <text> --en <text> or vocab remove <table> <code>',
@@ -30,7 +31,8 @@ const TEXT = {
     noSuggestion: 'no value to suggest',
     added: (table, code) => `${code} was added to the table ${table}`,
     removed: (table, code) => `${code} was removed from the table ${table}`,
-    unknownTable: (name) => `unknown table: ${name}; choose ${VOCAB_TABLES.join(' or ')}`,
+    unknownTable: (name) => `unknown table: ${name}; choose step_category or found_in, or <kind>.<status> for the sub-statuses of an entry`,
+    inUse: (table, code, entries) => `${code} cannot be taken out of the table ${table}: ${entries.join(', ')} use it`,
     notThere: (table, code) => `${code} is not a value of the table ${table}`,
     alreadyThere: (table, code) => `${code} is a value of the table ${table} already`,
     notWellFormed: 'vocab list, vocab suggest, vocab add <table> <code> --zh <text> --en <text> or vocab remove <table> <code>',
@@ -79,7 +81,8 @@ export function vocabList({ args = [], cwd, stdout }) {
   try {
     const text = TEXT[workspace.lang];
     const merged = readVocab(workspace.paths.settings);
-    for (const name of VOCAB_TABLES) stdout.write(`${text.list(name, merged[name])}\n`);
+    // The tables of the sub-statuses are stated only when the workspace defined one: all of them are empty until then.
+    for (const name of VOCAB_TABLES) if (!isSubstatusTable(name) || merged[name].length > 0) stdout.write(`${text.list(name, merged[name])}\n`);
     return 0;
   } finally {
     workspace.close();
@@ -138,6 +141,16 @@ export function vocabRemove({ args = [], cwd, stdout }) {
       const table = tableOf(words[0], workspace.lang);
       const config = readSettingsOf(workspace);
       if (!codesOf(mergeVocab(config), table).includes(words[1])) throw new CommandError(text.notThere(table, words[1]));
+      // A sub-status that a document states is not taken away: the entry would state one that is defined nowhere. The documents are read for it, not the index, which a document changed by hand may run ahead of.
+      if (isSubstatusTable(table)) {
+        const kind = table.slice(0, table.indexOf('.'));
+        const users = [];
+        for (const suite of suitesOf(workspace)) {
+          const entries = { req: [suite], ft: suite.features, task: suite.tasks, hotfix: suite.hotfixes }[kind] ?? [];
+          for (const entry of entries) if (entry.data?.substatus === words[1]) users.push(entry.code);
+        }
+        if (users.length > 0) throw new CommandError(text.inUse(table, words[1], users));
+      }
       const next = removeValue(config, table, words[1]);
       writeVocab(workspace.paths.settings, withRecord(workspace, next, { action: 'remove', table, code: words[1] }));
       stdout.write(`${text.removed(table, words[1])}\n`);
