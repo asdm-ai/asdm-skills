@@ -18,8 +18,10 @@ Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changel
   `status` 对需求可用——状态写进它 Plan 文档的 frontmatter；设为阻塞必须写原因：`status <编号> blocked --reason "<原因>"`。
 - The board: the status of a step is drawn like the status of every entry, the status words follow the language of the page, and the menu of a row offers to pause, to block, to cancel and to choose a sub-status — to a step and to a requirement as to every entry (REQ000 FT04J TASK4J.38).
   看板：步骤的状态列与其它条目相同，状态文字随页面语言显示；行菜单提供暂停、阻塞、取消和子状态的选择，步骤行与需求行同样可用。
-- The tracking store is of structure version 7. A store of version 6 is migrated the first time it is opened for writing — back up `backlogs.db` before —; stores of earlier versions are refused (REQ000 FT04J TASK4J.35).
-  跟踪库的表结构是版本 7。版本 6 的库在第一次以可写方式打开时迁移到版本 7（迁移之前先备份 `backlogs.db`）；更早版本的库被拒绝运行。
+- The tracking store is of structure version 8. A store of version 6 or 7 is migrated the first time it is opened for writing — back up `backlogs.db` before —; stores of earlier versions are refused (REQ000 FT04J TASK4J.35, TASK4J.40).
+  跟踪库的表结构是版本 8。版本 6 或 7 的库在第一次以可写方式打开时迁移到版本 8（迁移之前先备份 `backlogs.db`）；更早版本的库被拒绝运行。
+- The usage of a conversation the board did not start is attributed by the call: each model call counts for the entry whose work session was open when the call ended, and the calls that follow one another with the same entry form one row. A turn that ran across several tasks in turn no longer goes to the requirement alone. When a store of version 7 is migrated, the usage of the conversations whose record file is still there is read again and attributed anew (REQ000 FT04J TASK4J.40; Plan decision 96).
+  不经看板发起的对话，用量按每次模型调用归属：每次调用记到它结束时开着工作时段的条目上，连续落在同一条目上的调用记成一行。一轮里先后做了几个任务时，用量不再只记到需求上。版本 7 的库迁移时，记录文件仍在的对话重新读取并按新规则重新归属。
 
 ### Fixed / 修复
 

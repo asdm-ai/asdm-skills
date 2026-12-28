@@ -560,11 +560,11 @@ export function humanHoursOf(db, entry, { at = clock() } = {}) {
  */
 export function hoursOf(db, entry, { at = clock() } = {}) {
   const key = keyOf(entry);
-  // The agent hours are the time the model calls of the turns attributed to the entry took; an entry no turn was attributed to has none.
+  // The agent hours are the time the model calls of the turns attributed to the entry took; an entry no turn was attributed to has none. A turn is counted once however many segments it holds under the entry (Plan decision 96).
   // A turn that counted for a requirement alone — attributed to no entry of it — is an agent hour of the requirement.
   const turns = key.code === key.reqCode
-    ? db.prepare("SELECT COUNT(*) AS turns, SUM(model_ms) AS total FROM usage WHERE req_code = ? AND (code = ? OR code IS NULL)").get(key.reqCode, key.code)
-    : db.prepare('SELECT COUNT(*) AS turns, SUM(model_ms) AS total FROM usage WHERE req_code = ? AND code = ?').get(key.reqCode, key.code);
+    ? db.prepare("SELECT COUNT(DISTINCT COALESCE(agent_session_id, '') || '|' || COALESCE(request_id, id)) AS turns, SUM(model_ms) AS total FROM usage WHERE req_code = ? AND (code = ? OR code IS NULL)").get(key.reqCode, key.code)
+    : db.prepare("SELECT COUNT(DISTINCT COALESCE(agent_session_id, '') || '|' || COALESCE(request_id, id)) AS turns, SUM(model_ms) AS total FROM usage WHERE req_code = ? AND code = ?").get(key.reqCode, key.code);
   const human = humanHoursOf(db, entry, { at });
   return {
     agent: { estimate: entry.estimate_agent_hours ?? null, actual: turns.turns > 0 ? (turns.total ?? 0) / HOUR_MS : null },

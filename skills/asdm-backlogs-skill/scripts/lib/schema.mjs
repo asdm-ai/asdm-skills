@@ -42,7 +42,7 @@ try {
  * run went with the last caller that read it when the window of STEP4G.3.2
  * to STEP4G.7.2 closed: the documents are the one source of the status.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 /**
  * The migrations of the table structure, by the version a store states: each
@@ -53,6 +53,13 @@ const MIGRATIONS = {
     db.exec('ALTER TABLE item ADD COLUMN substatus TEXT');
     db.exec('ALTER TABLE event ADD COLUMN from_substatus TEXT');
     db.exec('ALTER TABLE event ADD COLUMN to_substatus TEXT');
+  },
+  7: (db) => {
+    db.exec('ALTER TABLE usage ADD COLUMN segment INTEGER NOT NULL DEFAULT 1');
+    db.exec('DROP INDEX IF EXISTS usage_turn');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS usage_turn ON usage (agent_session_id, request_id, segment) WHERE agent_session_id IS NOT NULL AND request_id IS NOT NULL');
+    // The usage read so far was attributed by the turn: every conversation whose record file is still there is read again from its beginning and attributed by the call (Plan decision 96).
+    db.exec('UPDATE usage_progress SET offset = 0, size = 0');
   },
 };
 
@@ -299,7 +306,7 @@ CREATE INDEX IF NOT EXISTS session_item ON session (item_id);
 CREATE INDEX IF NOT EXISTS session_open ON session (item_id) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS session_batch ON session (batch_id);
 
--- The usage of one turn of a conversation, one row per turn: the entry it is attributed to — the entry of the session for a session the board starts, the entry whose work session was open at the time otherwise; empty when it cannot be told —, the requirement whose statistics count it (empty when even that cannot be told), the session of the board and the conversation of the agent it belongs to, the number the command line gave the turn and its number in the conversation, when the turn began and ended, the model and how many calls the turn made, the tokens — input, of which cache hits and misses; output, of which reasoning —, the credit the command line converted it to (empty when it states none; it is not converted into money), the time the model calls took altogether, where it comes from, and whether every call of the turn was read. A turn of a conversation is in the store once: the records travel with the ledger.
+-- The usage of one segment of a turn of a conversation, one row per segment: the entry it is attributed to — the entry of the session for a session the board starts, the entry whose work session was open when the call ended otherwise —, the requirement whose statistics count it (empty when even that cannot be told), the session of the board and the conversation of the agent it belongs to, the number the command line gave the turn, its number in the conversation and the number of the segment of the turn the row holds (a turn the board wrote is one segment), when the segment began and ended, the model and how many calls the segment holds, the tokens — input, of which cache hits and misses; output, of which reasoning —, the credit the command line converted it to (empty when it states none; it is not converted into money), the time the model calls took altogether, where it comes from, and whether every call of the turn was read. A segment of a turn of a conversation is in the store once: the records travel with the ledger.
 CREATE TABLE IF NOT EXISTS usage (
   id                TEXT PRIMARY KEY,
   req_code          TEXT,
@@ -309,6 +316,7 @@ CREATE TABLE IF NOT EXISTS usage (
   session_id        TEXT,
   agent_session_id  TEXT,
   request_id        TEXT,
+  segment           INTEGER NOT NULL DEFAULT 1 CHECK (segment >= 1),
   turn              INTEGER NOT NULL CHECK (turn >= 1),
   started_at        TEXT NOT NULL,
   ended_at          TEXT NOT NULL,
@@ -327,7 +335,7 @@ CREATE TABLE IF NOT EXISTS usage (
   updated_at        TEXT NOT NULL
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS usage_turn ON usage (agent_session_id, request_id) WHERE agent_session_id IS NOT NULL AND request_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS usage_turn ON usage (agent_session_id, request_id, segment) WHERE agent_session_id IS NOT NULL AND request_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS usage_entry ON usage (req_code, code);
 CREATE INDEX IF NOT EXISTS usage_item ON usage (item_id);
 CREATE INDEX IF NOT EXISTS usage_root ON usage (root_id);

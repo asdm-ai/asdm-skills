@@ -202,18 +202,20 @@ export async function readUsage(recordFile, conversationRequestId, modelCalls = 
 const usageKey = (row) => `${row.req_code}|${row.code}`;
 
 /**
- * Writes the usage of a turn of a conversation into the usage table, once per
- * turn: a turn that is in the store already — written by the board after the
- * turn, or read from a record file that was kept by a run of sync — is
- * replaced when the record states something else, and left as it is when it
- * states the same, so that reading a record file again leaves the ledger
- * alone. The number of the turn in its conversation is written when the
- * record is made and stays. What the board wrote about a turn it started —
- * the entry, the requirement, the session and the source — is exact and is
- * kept when a run of sync reads the turn again: only the numbers are
- * completed then. `complete` states whether every call of the turn was read.
+ * Writes the usage of one segment of a turn of a conversation into the usage
+ * table, once per segment: a segment that is in the store already — written
+ * by the board after the turn, or read from a record file that was kept by a
+ * run of sync — is replaced when the record states something else, and left
+ * as it is when it states the same, so that reading a record file again
+ * leaves the ledger alone. The number of the turn in its conversation is
+ * written when the record is made and stays. What the board wrote about a
+ * turn it started — the entry, the requirement, the session and the source —
+ * is exact and is kept when a run of sync reads the turn again: only the
+ * numbers are completed then. `segment` is the number of the segment of the
+ * turn the row holds, from 1 — a turn the board wrote is one segment.
+ * `complete` states whether every call of the turn was read.
  */
-export function writeTurn(db, { id = newGuid(), entry = null, sessionId = null, agentSessionId, requestId, turn, source, complete = true, startedAt, endedAt, model = null, modelCalls, inputTokens, cacheHitTokens, cacheMissTokens, outputTokens, thinkingTokens, credit, modelMs }) {
+export function writeTurn(db, { id = newGuid(), entry = null, sessionId = null, agentSessionId, requestId, segment = 1, turn, source, complete = true, startedAt, endedAt, model = null, modelCalls, inputTokens, cacheHitTokens, cacheMissTokens, outputTokens, thinkingTokens, credit, modelMs }) {
   // An entry is named by the code of its requirement and its own code; a turn that counted for a requirement alone names the requirement only.
   const reqCode = entry?.reqCode ?? entry?.req_code ?? null;
   if (entry !== null && entry !== undefined && typeof reqCode !== 'string') throw new TypeError(`an entry is named by the code of its requirement: ${JSON.stringify(entry)}`);
@@ -223,6 +225,7 @@ export function writeTurn(db, { id = newGuid(), entry = null, sessionId = null, 
     session_id: sessionId,
     agent_session_id: agentSessionId,
     request_id: requestId,
+    segment,
     turn,
     started_at: startedAt,
     ended_at: endedAt,
@@ -238,10 +241,10 @@ export function writeTurn(db, { id = newGuid(), entry = null, sessionId = null, 
     source,
     complete: complete ? 1 : 0,
   };
-  const existing = db.prepare('SELECT * FROM usage WHERE agent_session_id = ? AND request_id = ?').get(agentSessionId, requestId);
+  const existing = db.prepare('SELECT * FROM usage WHERE agent_session_id = ? AND request_id = ? AND segment = ?').get(agentSessionId, requestId, segment);
   if (existing === undefined) return insertRow(db, 'usage', { id, ...data });
-  // The board wrote this turn: where it is attributed stands; the number of the turn stands in every case.
-  const kept = new Set(['turn', ...(existing.source === 'ui-agent' && source === 'cli' ? ['req_code', 'code', 'session_id', 'source'] : [])]);
+  // The board wrote this turn: where it is attributed stands; the number of the turn and of its segment stand in every case.
+  const kept = new Set(['turn', 'segment', ...(existing.source === 'ui-agent' && source === 'cli' ? ['req_code', 'code', 'session_id', 'source'] : [])]);
   const changed = Object.keys(data).filter((column) => !kept.has(column) && (data[column] ?? null) !== (existing[column] ?? null));
   return changed.length === 0 ? existing : changeRow(db, 'usage', existing.id, Object.fromEntries(changed.map((column) => [column, data[column]])));
 }
@@ -308,6 +311,9 @@ export function usageReader(workspace, { home = homedir(), waitMs = REREAD_WAIT_
 /** The byte of a newline, as the records of a file are cut by it. */
 const NEWLINE = 0x0a;
 
+/** The work sessions of the store with the status of their entries — what the calls and the turns of a conversation are attributed by; the sessions that state hours alone are left out there. */
+const workSessionsOf = (db) => db.prepare('SELECT work_log.*, item.status, item.done_at, item.parent_id FROM work_log JOIN item ON item.req_code = work_log.req_code AND item.code = work_log.code').all();
+
 /**
  * How the usage of a turn is attributed when nobody started the conversation
  * from the page — a conversation of the IDE, or of a handover —: it is an
@@ -324,14 +330,13 @@ const NEWLINE = 0x0a;
  * entries of one requirement that do not lie under one another are
  * attributed to the requirement alone, and so is a turn during which nobody
  * worked; entries of several requirements, or no work session at all, leave
- * the turn to the workspace alone.
+ * the turn to the workspace alone. `work` is the work sessions read already,
+ * when the caller reads them for many turns or calls at once (Plan decision 96).
  */
-export function attributeTurn(db, { agentSessionId, startedAt, endedAt }) {
+export function attributeTurn(db, { agentSessionId, startedAt, endedAt }, { work } = {}) {
   const start = Date.parse(startedAt);
   const end = Date.parse(endedAt);
-  const open = db
-    .prepare('SELECT work_log.*, item.status, item.done_at, item.parent_id FROM work_log JOIN item ON item.req_code = work_log.req_code AND item.code = work_log.code')
-    .all()
+  const open = (work ?? workSessionsOf(db))
     // What states human hours is no span of work.
     .filter((work) => work.source !== 'estimate' && work.source !== 'confirm')
     .filter((work) => Date.parse(work.started_at) <= end && (work.ended_at === null || Date.parse(work.ended_at) >= start))
@@ -358,6 +363,27 @@ export function attributeTurn(db, { agentSessionId, startedAt, endedAt }) {
   // The entry a work session that names the conversation claimed comes first: the agent opened it while it worked in this conversation.
   const own = open.filter((work) => work.session_id === agentSessionId);
   return own.length > 0 ? choose(own) : choose(open);
+}
+
+/**
+ * The segments of the calls of a turn nobody started from the page: the
+ * calls in the order of the record file, each attributed as a turn is — by
+ * the work sessions open when the call ended (Plan decision 96) —; the calls
+ * that follow one another with the same entry form one segment, so that a
+ * turn that ran across two tasks in turn is two segments, and a turn spent
+ * on one entry is one. `work` is the work sessions read already.
+ */
+function segmentsOf(db, calls, agentSessionId, { work } = {}) {
+  const keyOf = (entry) => `${entry.reqCode}|${entry.code}`;
+  const segments = [];
+  for (const call of calls) {
+    const endedAt = new Date(call.at).toISOString();
+    const entry = attributeTurn(db, { agentSessionId, startedAt: endedAt, endedAt }, { work });
+    const last = segments.at(-1);
+    if (last !== undefined && keyOf(last.entry) === keyOf(entry)) last.calls.push(call);
+    else segments.push({ entry, calls: [call] });
+  }
+  return segments;
 }
 
 /**
@@ -393,8 +419,10 @@ function inWorkspace(record, root) {
  * The usage of the conversations of the workspace that nobody started from
  * the page, collected from their record files: the directory of the records
  * of the workspace is scanned, every record file is read on from where the
- * last run stopped, and every turn that was not in the store is written to
- * the usage table, attributed by time. A turn that is the last one of its
+ * last run stopped, and every turn is written to the usage table in
+ * segments: each call is attributed by the time it ended, and the calls that
+ * follow one another with the same entry form one row (Plan decision 96). A
+ * turn that is the last one of its
  * record file may still be going on: the next run starts where that turn
  * began and reads it whole, and the record of the turn takes what it states
  * then. A record file that cannot be read is skipped and noted for the check,
@@ -459,17 +487,22 @@ export function collectUsage(workspace, { home = workspace.usageHome ?? homedir(
     }
     const conversation = read.agentSessionId ?? agentSessionId;
     const written = transaction(db, () => {
+      // The work sessions the calls are attributed by are read once: they do not change while the file is read.
+      const work = workSessionsOf(db);
       let count = 0;
       for (const turn of read.turns) {
         if (turn.calls.length === 0) continue;
-        const usage = turnOf(turn.calls);
-        const attribution = attributeTurn(db, { agentSessionId: conversation, startedAt: usage.startedAt, endedAt: usage.endedAt });
-        // The number of the turn in its conversation follows the turns that are in the store already — the board may have written some —, as the file is read in order.
-        const known = db.prepare('SELECT id FROM usage WHERE agent_session_id = ? AND request_id = ?').get(conversation, turn.id);
-        const number = known === undefined ? db.prepare('SELECT COUNT(*) AS count FROM usage WHERE agent_session_id = ?').get(conversation).count + 1 : null;
-        // The number of a turn the store holds already is the one it was written with.
-        writeTurn(db, { entry: attribution.reqCode === null ? null : attribution, agentSessionId: conversation, requestId: turn.id, turn: number ?? 0, source: 'cli', complete: true, ...usage });
-        if (known === undefined) count += 1;
+        // The rows the turn has in the store — the board may have written one —, in the order of their segments.
+        const known = db.prepare('SELECT id, turn, source FROM usage WHERE agent_session_id = ? AND request_id = ? ORDER BY segment').all(conversation, turn.id);
+        // A turn the board wrote is one segment the board attributed by its session: it is not cut by its calls, and only its numbers are completed (writeTurn keeps what the board wrote).
+        const whole = turnOf(turn.calls);
+        const segments = known.some((row) => row.source === 'ui-agent') ? [{ entry: attributeTurn(db, { agentSessionId: conversation, startedAt: whole.startedAt, endedAt: whole.endedAt }, { work }), calls: turn.calls }] : segmentsOf(db, turn.calls, conversation, { work });
+        // The number of the turn in its conversation follows the turns that are in the store already — the board may have written some —, as the file is read in order; the number of a turn the store holds already is the one it was written with.
+        const number = known.length === 0 ? db.prepare('SELECT COUNT(DISTINCT request_id) AS count FROM usage WHERE agent_session_id = ?').get(conversation).count + 1 : known[0].turn;
+        segments.forEach((segment, index) => writeTurn(db, { entry: segment.entry.reqCode === null ? null : segment.entry, agentSessionId: conversation, requestId: turn.id, segment: index + 1, turn: number, source: 'cli', complete: true, ...turnOf(segment.calls) }));
+        // A segment the turn no longer has — its attribution changed as it went on — is taken away; what the board wrote stays.
+        for (const row of known.slice(segments.length)) if (row.source !== 'ui-agent') deleteRow(db, 'usage', row.id);
+        if (known.length === 0) count += 1;
       }
       return count;
     });
@@ -705,25 +738,48 @@ export function addTotals(...parts) {
   return total;
 }
 
-/** A row of the usage table as the totals are made of. */
-const totalsOfRow = (row) => ({ turns: 1, calls: row.model_calls, inputTokens: row.input_tokens, cacheHitTokens: row.cache_hit_tokens, cacheMissTokens: row.cache_miss_tokens, outputTokens: row.output_tokens, thinkingTokens: row.thinking_tokens, credit: row.credit, modelMs: row.model_ms });
+/** A row of the usage table as the totals are made of; the turns are counted apart, as a turn may hold several rows. */
+const totalsOfRow = (row) => ({ turns: 0, calls: row.model_calls, inputTokens: row.input_tokens, cacheHitTokens: row.cache_hit_tokens, cacheMissTokens: row.cache_miss_tokens, outputTokens: row.output_tokens, thinkingTokens: row.thinking_tokens, credit: row.credit, modelMs: row.model_ms });
+
+/** The turn a row of the usage table belongs to: its conversation and the number the command line gave the turn; a row that names no turn is one of its own. */
+const turnKey = (row) => `${row.agent_session_id ?? ''}|${row.request_id ?? row.id}`;
 
 /**
  * The usage of the store by the entry it is attributed to, and by the
  * requirement whose statistics count it when it is attributed to no entry:
  * what the page and the export add up over an entry and the entries under it.
+ * A turn is counted once under an entry however many rows it holds there.
  */
 export function usageTotals(db) {
   const byEntry = new Map();
   const byRequirement = new Map();
   const loose = noTotals();
-  for (const row of db.prepare('SELECT req_code, code, model_calls, input_tokens, cache_hit_tokens, cache_miss_tokens, output_tokens, thinking_tokens, credit, model_ms FROM usage').all()) {
+  // The different turns of every bucket, by the key of the bucket.
+  const turns = new Map();
+  const note = (key, row) => {
+    if (!turns.has(key)) turns.set(key, new Set());
+    turns.get(key).add(turnKey(row));
+  };
+  for (const row of db.prepare('SELECT id, req_code, code, agent_session_id, request_id, model_calls, input_tokens, cache_hit_tokens, cache_miss_tokens, output_tokens, thinking_tokens, credit, model_ms FROM usage').all()) {
     const totals = totalsOfRow(row);
-    if (row.req_code !== null && row.code !== null) byEntry.set(usageKey(row), addTotals(byEntry.get(usageKey(row)), totals));
-    else if (row.req_code !== null) byRequirement.set(row.req_code, addTotals(byRequirement.get(row.req_code), totals));
-    else addTotalsInto(loose, totals);
+    if (row.req_code !== null && row.code !== null) {
+      byEntry.set(usageKey(row), addTotals(byEntry.get(usageKey(row)), totals));
+      note(usageKey(row), row);
+    } else if (row.req_code !== null) {
+      byRequirement.set(row.req_code, addTotals(byRequirement.get(row.req_code), totals));
+      note(row.req_code, row);
+    } else {
+      addTotalsInto(loose, totals);
+      note('', row);
+    }
   }
-  return { byEntry, byRequirement, loose };
+  // The turns of a bucket are the different turns among its rows.
+  const withTurns = (totals, key) => ({ ...totals, turns: turns.get(key)?.size ?? 0 });
+  return {
+    byEntry: new Map([...byEntry].map(([key, totals]) => [key, withTurns(totals, key)])),
+    byRequirement: new Map([...byRequirement].map(([key, totals]) => [key, withTurns(totals, key)])),
+    loose: withTurns(loose, ''),
+  };
 }
 
 /** Adds `part` into `total`, which is changed and returned. */

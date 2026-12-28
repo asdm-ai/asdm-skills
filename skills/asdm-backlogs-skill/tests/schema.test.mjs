@@ -25,7 +25,7 @@ test('the tables and their indexes are created', { skip: NEEDS_SQLITE }, () => {
   assert.deepEqual(INDEX_TABLES, ['item', 'item_file', 'link']);
   assert.deepEqual(LOCAL_TABLES, ['session', 'usage_progress']);
   assert.deepEqual(indexesOf(db), INDEXES);
-  assert.equal(readMeta(db).schema_version, '7');
+  assert.equal(readMeta(db).schema_version, '8');
 });
 
 test('a duplicate requirement code is rejected', { skip: NEEDS_SQLITE }, () => {
@@ -80,7 +80,7 @@ test('meta values are written, replaced and read back', { skip: NEEDS_SQLITE }, 
   setMeta(db, 'lang', 'zh-CN');
   setMeta(db, 'mode', 'personal');
   setMeta(db, 'lang', 'en-US');
-  assert.deepEqual(readMeta(db), { lang: 'en-US', mode: 'personal', schema_version: '7' });
+  assert.deepEqual(readMeta(db), { lang: 'en-US', mode: 'personal', schema_version: '8' });
 });
 
 test('an unknown kind, status, type or link type is rejected', { skip: NEEDS_SQLITE }, () => {
@@ -201,7 +201,7 @@ test('版本 6：a store of an earlier version is refused for writing and for re
   const before = digest(file);
   for (const readOnly of [false, true]) {
     assert.throws(() => openDatabase(file, { readOnly }), (error) => {
-      assert.equal(error.message, 'the tracking store at ' + file + ' has table structure version 5, and this version of the skill reads version 7 only; the data of an earlier version is not converted. Create a new workspace, or delete the directory .asdm/workspace/.data/ and run `asdm-backlogs init` again, then arrange the existing documents as the manual says. Nothing was changed');
+      assert.equal(error.message, 'the tracking store at ' + file + ' has table structure version 5, and this version of the skill reads version 8 only; the data of an earlier version is not converted. Create a new workspace, or delete the directory .asdm/workspace/.data/ and run `asdm-backlogs init` again, then arrange the existing documents as the manual says. Nothing was changed');
       return true;
     });
   }
@@ -220,11 +220,11 @@ test('版本 6：a store of a version this skill does not read yet is refused wi
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'backlogs.db');
   // A store a later version of the skill brought further: the version is higher than the one this skill reads.
-  asVersion(file, 8);
+  asVersion(file, 9);
   const before = digest(file);
   // Nothing is written to a store of a higher version, neither for reading nor for writing.
-  assert.throws(() => openDatabase(file, { readOnly: true }), /^Error: the tracking store has schema version 8; this version of the skill reads version 7$/);
-  assert.throws(() => openDatabase(file), /^Error: the tracking store has schema version 8; this version of the skill reads version 7$/);
+  assert.throws(() => openDatabase(file, { readOnly: true }), /^Error: the tracking store has schema version 9; this version of the skill reads version 8$/);
+  assert.throws(() => openDatabase(file), /^Error: the tracking store has schema version 9; this version of the skill reads version 8$/);
   assert.equal(digest(file), before);
 });
 
@@ -235,7 +235,7 @@ test('版本 6：a file that holds no table structure is refused for reading onl
   const empty = join(dir, 'empty.db');
   writeFileSync(empty, '');
   assert.throws(() => openDatabase(empty, { readOnly: true }), /has no table structure; run `asdm-backlogs init`/);
-  assert.equal(readMeta(openDatabase(empty)).schema_version, '7');
+  assert.equal(readMeta(openDatabase(empty)).schema_version, '8');
   // A file that holds something else is no store at all.
   const other = join(dir, 'other.db');
   writeFileSync(other, 'not a database');
@@ -255,10 +255,13 @@ function asVersion6(file) {
     const requirement = addItem(db, { code: 'REQ001' });
     addItem(db, { kind: 'ft', code: 'FT01', rootId: requirement.id, parentId: requirement.id });
     insertRow(db, 'event', { id: newGuid(), item_id: requirement.id, kind: 'created', at: nowIso(), actor: 'agent', source: 'cli' });
-    // The columns version 7 appends are taken away: what is left is the structure of version 6.
+    // The columns versions 7 and 8 append are taken away, and the index of a turn is the one that made a turn one row: what is left is the structure of version 6.
     db.exec('ALTER TABLE event DROP COLUMN to_substatus');
     db.exec('ALTER TABLE event DROP COLUMN from_substatus');
     db.exec('ALTER TABLE item DROP COLUMN substatus');
+    db.exec('DROP INDEX usage_turn');
+    db.exec('ALTER TABLE usage DROP COLUMN segment');
+    db.exec("CREATE UNIQUE INDEX usage_turn ON usage (agent_session_id, request_id) WHERE agent_session_id IS NOT NULL AND request_id IS NOT NULL");
     setMeta(db, 'schema_version', '6');
   } finally {
     db.close();
@@ -271,7 +274,7 @@ test('版本 7：a store of version 6 is brought to version 7 when it is opened 
   const file = join(dir, 'backlogs.db');
   asVersion6(file);
   const db = openDatabase(file);
-  assert.equal(readMeta(db).schema_version, '7');
+  assert.equal(readMeta(db).schema_version, '8');
   // The columns stand last, where a store created now holds them as well.
   const fresh = openStore();
   for (const table of ['item', 'event']) assert.deepEqual(columnsOf(db, table), columnsOf(fresh, table));
@@ -288,7 +291,7 @@ test('版本 7：a store of version 6 is brought to version 7 when it is opened 
   // Opened again, the store is not migrated a second time.
   const again = openDatabase(file);
   t.after(() => again.close());
-  assert.equal(readMeta(again).schema_version, '7');
+  assert.equal(readMeta(again).schema_version, '8');
   assert.equal(getRow(again, 'item', requirement.id).substatus, 'planning');
 });
 
@@ -299,7 +302,7 @@ test('版本 7：a store of version 6 is not converted while it is read only —
   asVersion6(file);
   const before = digest(file);
   assert.throws(() => openDatabase(file, { readOnly: true }), (error) => {
-    assert.equal(error.message, 'the tracking store at ' + file + ' has table structure version 6; it is brought to version 7 the first time it is opened for writing — run `asdm-backlogs sync` and try again. Nothing was changed');
+    assert.equal(error.message, 'the tracking store at ' + file + ' has table structure version 6; it is brought to version 8 the first time it is opened for writing — run `asdm-backlogs sync` and try again. Nothing was changed');
     return true;
   });
   assert.equal(digest(file), before);
@@ -307,5 +310,64 @@ test('版本 7：a store of version 6 is not converted while it is read only —
   openDatabase(file).close();
   const db = openDatabase(file, { readOnly: true });
   t.after(() => db.close());
-  assert.equal(readMeta(db).schema_version, '7');
+  assert.equal(readMeta(db).schema_version, '8');
+});
+
+/** The store at `file` as version 7 of the skill left it: the tables of this version without the column of the segment of a turn — its index of a turn without the segment —, a usage row and a reading progress in it, and its version set to 7. */
+function asVersion7(file) {
+  rmSync(file, { force: true });
+  const db = openDatabase(file);
+  try {
+    addItem(db, { code: 'REQ001' });
+    insertRow(db, 'usage', { id: newGuid(), req_code: 'REQ001', agent_session_id: 'conv-1', request_id: 'turn-1', turn: 1, started_at: nowIso(), ended_at: nowIso(), source: 'cli', created_at: nowIso(), updated_at: nowIso() });
+    insertRow(db, 'usage_progress', { agent_session_id: 'conv-1', file: `${file}.jsonl`, offset: 500, size: 500, read_at: nowIso() });
+    // The column version 8 appends is taken away, and the index is the one that made a turn one row.
+    db.exec('DROP INDEX usage_turn');
+    db.exec('ALTER TABLE usage DROP COLUMN segment');
+    db.exec("CREATE UNIQUE INDEX usage_turn ON usage (agent_session_id, request_id) WHERE agent_session_id IS NOT NULL AND request_id IS NOT NULL");
+    setMeta(db, 'schema_version', '7');
+  } finally {
+    db.close();
+  }
+}
+
+test('版本 8：a store of version 7 is brought to version 8 when it is opened for writing — the column of the segment of a turn is appended, the index of a turn takes the segment, the reading progress starts over and every record stays', { skip: NEEDS_SQLITE }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'asdm-backlogs-schema-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, 'backlogs.db');
+  asVersion7(file);
+  const db = openDatabase(file);
+  assert.equal(readMeta(db).schema_version, '8');
+  // The column stands last, where a store created now holds it as well — after the columns a store of this version appends.
+  const fresh = openStore();
+  assert.equal(columnsOf(db, 'usage').at(-1), 'segment');
+  assert.ok(columnsOf(fresh, 'usage').includes('segment'));
+  // The index names the segment: two rows of one turn differ by it.
+  assert.match(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'usage_turn'").get().sql, /agent_session_id, request_id, segment\)/);
+  const [row] = listRows(db, 'usage');
+  assert.deepEqual([row.agent_session_id, row.request_id, row.turn, row.segment], ['conv-1', 'turn-1', 1, 1]);
+  insertRow(db, 'usage', { id: newGuid(), req_code: 'REQ001', code: 'TASK1.1', agent_session_id: 'conv-1', request_id: 'turn-1', segment: 2, turn: 1, started_at: nowIso(), ended_at: nowIso(), source: 'cli', created_at: nowIso(), updated_at: nowIso() });
+  assert.throws(() => insertRow(db, 'usage', { id: newGuid(), agent_session_id: 'conv-1', request_id: 'turn-1', segment: 2, turn: 1, started_at: nowIso(), ended_at: nowIso(), source: 'cli', created_at: nowIso(), updated_at: nowIso() }), /UNIQUE/);
+  // The usage read so far was attributed by the turn: every conversation is read again from its beginning (Plan decision 96).
+  const progress = getRow(db, 'usage_progress', 'conv-1');
+  assert.deepEqual([progress.offset, progress.size, progress.file], [0, 0, `${file}.jsonl`]);
+  db.close();
+  // Opened again, the store is not migrated a second time.
+  const again = openDatabase(file);
+  t.after(() => again.close());
+  assert.equal(readMeta(again).schema_version, '8');
+  assert.equal(listRows(again, 'usage').length, 2);
+});
+
+test('版本 8：a store of version 7 is not converted while it is read only — nothing is changed, and the way to migrate it is named', { skip: NEEDS_SQLITE }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'asdm-backlogs-schema-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, 'backlogs.db');
+  asVersion7(file);
+  const before = digest(file);
+  assert.throws(() => openDatabase(file, { readOnly: true }), (error) => {
+    assert.equal(error.message, 'the tracking store at ' + file + ' has table structure version 7; it is brought to version 8 the first time it is opened for writing — run `asdm-backlogs sync` and try again. Nothing was changed');
+    return true;
+  });
+  assert.equal(digest(file), before);
 });

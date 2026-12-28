@@ -361,6 +361,117 @@ test('用量：the record of an execution the board kept is read by sync without
   assert.equal(rows[0].model_calls, 1);
 });
 
+// ---- The usage attributed by the call (Plan decision 96)
+
+/**
+ * A record file of one conversation in the directory of the records of the
+ * workspace `root` with the turns `turns`: each its id, when it began and its
+ * calls — when each ended, its input tokens and how long it took —, written
+ * after the format of the command line. Returns the path of the file.
+ */
+function recordWith(dir, root, turns, agentSessionId = 'fixture-session-1') {
+  const file = join(dir, `${agentSessionId}.jsonl`);
+  writeFileSync(file, `${turns.flatMap((turn) => [lineOfUser(turn, root, agentSessionId), ...turn.calls.map((call) => lineOfCall(turn, call, root, agentSessionId))]).join('\n')}\n`);
+  return file;
+}
+
+/** The lines of a record file: the message of a person that begins a turn, and the record of a model call with its usage. */
+const lineOfUser = (turn, root, agentSessionId) => JSON.stringify({ id: `u-${turn.id}`, parentId: null, timestamp: Date.parse(turn.startedAt), type: 'message', role: 'user', providerData: { conversationRequestId: turn.id }, sessionId: agentSessionId, cwd: root });
+const lineOfCall = (turn, call, root, agentSessionId) => JSON.stringify({ id: `a-${turn.id}-${call.at}`, parentId: `u-${turn.id}`, timestamp: call.at, type: 'message', role: 'assistant', providerData: { conversationRequestId: turn.id, messageId: `m-${call.at}`, model: 'glm-5.4', rawUsage: { prompt_tokens: call.input, completion_tokens: 10, model_calls: [{ attempt_no: 1, duration_ms: call.ms ?? 1000, result: 'success', model: 'glm-5.4' }] } }, sessionId: agentSessionId, cwd: root });
+
+/** A workspace on the sample with a directory of records under a home of its own, ready for a record file. */
+async function workspaceWithRecords(t) {
+  const made = await makeSuite(t);
+  const workspace = openWorkspace({ cwd: made.root });
+  t.after(() => workspace.close());
+  const home = mkdtempSync(join(tmpdir(), 'asdm-backlogs-usage-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  workspace.usageHome = home;
+  const dir = recordDirOf(made.root, { home });
+  mkdirSync(dir, { recursive: true });
+  // A work session of the conversation on an entry of the sample, from `from` to `to`.
+  const work = (code, from, to) => insertRow(workspace.db, 'work_log', { id: `work-${code}`, item_id: made.item(code).id, actor: 'agent', source: 'cli', started_at: at(from), ended_at: at(to), session_id: 'fixture-session-1' });
+  return { ...made, workspace, dir, work, db: workspace.db };
+}
+
+const collected = (workspace) => ((c) => [c.files, c.turns, c.failed])(collectUsage(workspace));
+const segmentsOf = (db) => db.prepare('SELECT * FROM usage ORDER BY turn, segment').all().map((row) => [row.turn, row.segment, row.req_code, row.code, row.source, row.model_calls, row.input_tokens, row.started_at, row.ended_at]);
+
+test('用量：a turn nobody started from the page is attributed by its calls — each call to the entry in progress when it ended, and the calls that follow one another with the same entry are one row (Plan decision 96)', { skip: NEEDS_SQLITE }, async (t) => {
+  const { workspace, dir, root, work, db } = await workspaceWithRecords(t);
+  // One turn with four calls: two while TASK1.1 was in progress, two while TASK1.2 was.
+  recordWith(dir, root, [{ id: 'turn-1', startedAt: at(1797800000000), calls: [{ at: 1797800001000, input: 1000 }, { at: 1797800005000, input: 2000 }, { at: 1797800008000, input: 3000 }, { at: 1797800012000, input: 4000 }] }]);
+  work('TASK1.1', 1797800000000, 1797800006000);
+  work('TASK1.2', 1797800007000, 1797800020000);
+  assert.deepEqual(collected(workspace), [1, 1, 0]);
+  // Two rows of one turn — the number of the turn is the same —, each with the calls of its own span: the segment began when its first call began.
+  assert.deepEqual(segmentsOf(db), [
+    [1, 1, 'REQ001', 'TASK1.1', 'cli', 2, 3000, at(1797800000000), at(1797800005000)],
+    [1, 2, 'REQ001', 'TASK1.2', 'cli', 2, 7000, at(1797800007000), at(1797800012000)],
+  ]);
+  // The totals count the turn once under each task.
+  const totals = usageTotals(db);
+  assert.deepEqual([totals.byEntry.get('REQ001|TASK1.1').turns, totals.byEntry.get('REQ001|TASK1.1').inputTokens, totals.byEntry.get('REQ001|TASK1.2').turns, totals.byEntry.get('REQ001|TASK1.2').inputTokens], [1, 3000, 1, 7000]);
+});
+
+test('用量：a call that ends after the next entry was set in progress counts for the next entry — what matters is when the call ended', { skip: NEEDS_SQLITE }, async (t) => {
+  const { workspace, dir, root, work, db } = await workspaceWithRecords(t);
+  // The second call began while TASK1.1 was in progress and took five seconds: it ended after TASK1.2 was set in progress.
+  recordWith(dir, root, [{ id: 'turn-1', startedAt: at(1797800000000), calls: [{ at: 1797800004000, input: 1000 }, { at: 1797800009000, input: 5000, ms: 5000 }] }]);
+  work('TASK1.1', 1797800000000, 1797800006000);
+  work('TASK1.2', 1797800007000, 1797800020000);
+  assert.deepEqual(collected(workspace), [1, 1, 0]);
+  assert.deepEqual(segmentsOf(db).map((row) => [row[1], row[3], row[5], row[6]]), [[1, 'TASK1.1', 1, 1000], [2, 'TASK1.2', 1, 5000]]);
+});
+
+test('用量：a turn that goes on is read again whole — a segment that grows is the same row, a new segment is a new row, and a segment the turn no longer has is taken away', { skip: NEEDS_SQLITE }, async (t) => {
+  const { workspace, dir, root, work, db } = await workspaceWithRecords(t);
+  const turn = { id: 'turn-1', startedAt: at(1797800000000), calls: [{ at: 1797800001000, input: 1000 }] };
+  const file = recordWith(dir, root, [turn]);
+  work('TASK1.1', 1797800000000, 1797800006000);
+  work('TASK1.2', 1797800007000, 1797800020000);
+  assert.deepEqual(collected(workspace), [1, 1, 0]);
+  const [first] = db.prepare('SELECT id FROM usage').all();
+  // The turn goes on under the same task: the row takes the numbers and stays the same row.
+  appendFileSync(file, `${lineOfCall(turn, { at: 1797800005000, input: 2000 }, root, 'fixture-session-1')}\n`);
+  assert.deepEqual(collected(workspace), [1, 0, 0]);
+  assert.deepEqual(db.prepare('SELECT id, code, model_calls, input_tokens FROM usage').all().map((row) => [row.id === first.id, row.code, row.model_calls, row.input_tokens]), [[true, 'TASK1.1', 2, 3000]]);
+  // The work moves on to the other task: a second segment is a new row.
+  appendFileSync(file, `${lineOfCall(turn, { at: 1797800008000, input: 4000 }, root, 'fixture-session-1')}\n`);
+  assert.deepEqual(collected(workspace), [1, 0, 0]);
+  assert.deepEqual(segmentsOf(db).map((row) => [row[1], row[3], row[5], row[6]]), [[1, 'TASK1.1', 2, 3000], [2, 'TASK1.2', 1, 4000]]);
+  // The work sessions are rewritten — the first ends before the turn began and the second covers the whole turn —, and the turn goes on: read again whole, the whole turn is the second task's — one segment again. The first row takes what the turn states now and the row of the segment that is gone is taken away.
+  changeRow(db, 'work_log', 'work-TASK1.1', { ended_at: at(1797799999000) });
+  changeRow(db, 'work_log', 'work-TASK1.2', { started_at: at(1797799990000) });
+  appendFileSync(file, `${lineOfCall(turn, { at: 1797800015000, input: 8000 }, root, 'fixture-session-1')}\n`);
+  assert.deepEqual(collected(workspace), [1, 0, 0]);
+  assert.deepEqual(db.prepare('SELECT id, code, model_calls, input_tokens FROM usage').all().map((row) => [row.id === first.id, row.code, row.model_calls, row.input_tokens]), [[true, 'TASK1.2', 4, 15000]]);
+});
+
+test('用量：a turn the board wrote is not cut by its calls — it stays one row the board attributed by its session, and only its numbers are completed', { skip: NEEDS_SQLITE }, async (t) => {
+  const { workspace, dir, root, work, db } = await workspaceWithRecords(t);
+  recordWith(dir, root, [{ id: 'turn-1', startedAt: at(1797800000000), calls: [{ at: 1797800001000, input: 1000 }, { at: 1797800008000, input: 4000 }] }]);
+  work('TASK1.1', 1797800000000, 1797800006000);
+  work('TASK1.2', 1797800007000, 1797800020000);
+  // The board wrote the turn after its first call, for the session on TASK1.1.
+  writeTurn(db, { entry: { reqCode: 'REQ001', code: 'TASK1.1' }, sessionId: 'sess-1', agentSessionId: 'fixture-session-1', requestId: 'turn-1', turn: 1, source: 'ui-agent', complete: false, ...turnOf([{ at: 1797800001000, input: 1000, hit: 0, miss: 1000, output: 10, thinking: 0, credit: null, modelMs: 1000, model: 'glm-5.4' }]) });
+  assert.deepEqual(collected(workspace), [1, 0, 0]);
+  assert.deepEqual(segmentsOf(db).map((row) => [row[0], row[1], row[3], row[4], row[5], row[6]]), [[1, 1, 'TASK1.1', 'ui-agent', 2, 5000]]);
+});
+
+test('用量：a conversation whose record file is gone is not read again — its rows stay as they are', { skip: NEEDS_SQLITE }, async (t) => {
+  const { workspace, dir, root, work, db } = await workspaceWithRecords(t);
+  const file = recordWith(dir, root, [{ id: 'turn-1', startedAt: at(1797800000000), calls: [{ at: 1797800001000, input: 1000 }] }]);
+  work('TASK1.1', 1797800000000, 1797800006000);
+  assert.deepEqual(collected(workspace), [1, 1, 0]);
+  const before = segmentsOf(db);
+  // The reading progress starts over — as the migration to version 8 does — but the record file is gone: nothing is read and nothing changes.
+  changeRow(db, 'usage_progress', 'fixture-session-1', { offset: 0, size: 0 });
+  rmSync(file);
+  assert.deepEqual(collected(workspace), [0, 0, 0]);
+  assert.deepEqual(segmentsOf(db), before);
+});
+
 // ---- The export
 
 /** A usage row for the tests of the sums: a turn of `agent` with `input` tokens, of which `hit` came from the cache, and `output` tokens, taking `ms` of model time. */
