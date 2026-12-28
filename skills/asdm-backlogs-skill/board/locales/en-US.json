@@ -542,6 +542,7 @@
   "usageWorked": "work sessions {time}",
   "usageModel": "model calls {time}",
   "usageDetail": "{turns} turn(s), {calls} model call(s); input {input} (cache hits {hit}, misses {miss}), output {output} (reasoning {thinking})",
+  "statTokensUnit": "Tokens ({unit})",
   "statTokens": "Tokens",
   "statTokensTitle": "Input and output tokens together: those attributed to entries, and those counted for the requirement or the workspace alone",
   "detailAgentText": "What the agent said",

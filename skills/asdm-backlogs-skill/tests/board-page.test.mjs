@@ -156,6 +156,7 @@ const tokensTextIn = (lang) => {
   const words = readJson(`${lang}.json`);
   const given = { t: (key) => words[key] ?? key };
   given.tokenUnits = vm.runInNewContext(`(${partOf('function tokenUnits() {', '}')})`, given);
+  given.tokensParts = vm.runInNewContext(`(${partOf('function tokensParts(count) {', '}')})`, given);
   return vm.runInNewContext(`(${partOf('function tokensText(count) {', '}')})`, given);
 };
 
@@ -211,7 +212,7 @@ test('页面：a number of tokens is shortened in the units of the language of t
   assert.deepEqual([999940, 999960, 999949999, 999950000].map(tokensTextIn('en-US')), ['999.9k', '1M', '999.9M', '1B']);
   // The page itself takes the units of its own language — the same count is 13.2亿 on the Chinese page and 1.3B on the English one —, a language that states none shows the units of another, and where no language states any the count stays whole.
   const given = { state: { lang: 'zh-CN' }, texts: { tables: new Map([['zh-CN', readJson('zh-CN.json')], ['en-US', readJson('en-US.json')]]) } };
-  for (const declaration of [partOf('function lookup(table, key) {', '}'), partOf('function fill(text, args = {}) {', '}'), partOf('function message(tables, lang, key, args) {', '}'), source.match(/^const t = .*$/m)[0], partOf('function tokenUnits() {', '}'), partOf('function tokensText(count) {', '}')]) vm.runInNewContext(declaration, given);
+  for (const declaration of [partOf('function lookup(table, key) {', '}'), partOf('function fill(text, args = {}) {', '}'), partOf('function message(tables, lang, key, args) {', '}'), source.match(/^const t = .*$/m)[0], partOf('function tokenUnits() {', '}'), partOf('function tokensParts(count) {', '}'), partOf('function tokensText(count) {', '}')]) vm.runInNewContext(declaration, given);
   const pageTokens = (lang, count) => {
     given.state.lang = lang;
     return given.tokensText(count);
@@ -1223,7 +1224,9 @@ test('页面：the work on a requirement and on the workspace is stated as the h
     ['hoursText', 'const hoursText = '],
     ['daysText', 'function daysText(since, { now = Date.now() } = {}) {'],
     ['tokenUnits', 'function tokenUnits() {'],
+    ['tokensParts', 'function tokensParts(count) {'],
     ['tokensText', 'function tokensText(count) {'],
+    ['tokensStat', 'function tokensStat(usage) {'],
     ['workOf', 'function workOf(requirement) {'],
     ['workOfWorkspace', 'function workOfWorkspace() {'],
     ['workspaceStats', 'function workspaceStats() {'],
@@ -1259,7 +1262,8 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   assert.deepEqual(statsOf[2].slice(0, 3), ['coins', 'statTokens:', '—']);
   assert.deepEqual(statsOf[2][3], { 'data-testid': 'usage-summary', title: 'statTokensTitle:' });
   const used = { ...requirement, usage: { turns: 3, inputTokens: 1234567, outputTokens: 23456, modelMs: 3 * 60 * 60 * 1000 } };
-  assert.equal(plain(context.requirementStats(used))[2][2], '1.3M');
+  // The number of the tokens stands alone; its unit is named in the label (Plan decision 109).
+  assert.deepEqual(plain(context.requirementStats(used))[2].slice(0, 3), ['coins', 'statTokensUnit:M', '1.3']);
   // The duration is counted to the moment of the page, so it is a number of days and grows.
   assert.equal(statsOf[3].slice(0, 2).join(' '), 'plan statDuration:');
   assert.match(statsOf[3][2], /^\d+(\.\d)?$/);
@@ -1272,7 +1276,8 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   // The requirement whose number is reserved is not counted.
   assert.deepEqual(stats.slice(0, 4), [['plan', 'statPlans:', 0], ['req', 'statRequirements:', 2], ['ft', 'statFeatures:', 3], ['task', 'statTasks:', 4]]);
   assert.deepEqual([stats[4][0], stats[4][1], stats[4][2]], ['clock', 'statHours:', '13.3']);
-  assert.deepEqual([stats[5][0], stats[5][1], stats[5][2], stats[5][3]['data-testid']], ['coins', 'statTokens:', '1k', 'usage-summary']);
+  // The number stands alone; its unit is named in the label, as the hours and the duration carry theirs (Plan decision 109).
+  assert.deepEqual([stats[5][0], stats[5][1], stats[5][2], stats[5][3]['data-testid']], ['coins', 'statTokensUnit:k', '1', 'usage-summary']);
   assert.equal(stats[6][1], 'statDuration:');
   assert.equal(context.daysText('2026-12-10T08:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '10.2');
   // In the list of the plan the progress is a bar by tasks — the part that is done out of the whole —, then the hours, the tokens and the duration; the menu of the plans is gone from the row.
@@ -2214,4 +2219,20 @@ test('页面：the way to edit the workspace stands right after its name; a stat
   assert.match(style, /@keyframes stat-changed \{/);
   assert.match(style, /\.stat\.is-changed \{\s*animation: stat-changed 0\.6s ease-out;/);
   assert.match(style, /@media \(prefers-reduced-motion: reduce\) \{\s*\.stat\.is-changed \{\s*animation: none;/);
+});
+
+test('页面：the statistic of the tokens states the number alone and names its unit in the label — the unit the language of the page counts in, none below its least, a dash without usage (Plan decision 109)', () => {
+  const words = readJson('en-US.json');
+  const given = { t: (key, args) => (key === 'statTokensUnit' ? `${words[key].replace('{unit}', args.unit)}` : words[key] ?? key), state: { lang: 'en-US' }, texts: { tables: new Map([['en-US', words]]) } };
+  for (const declaration of [partOf('function lookup(table, key) {', '}'), partOf('function fill(text, args = {}) {', '}'), partOf('function message(tables, lang, key, args) {', '}'), source.match(/^const t = .*$/m)[0], partOf('function tokenUnits() {', '}'), partOf('function tokensParts(count) {', '}')]) vm.runInNewContext(declaration, given);
+  const stat = vm.runInNewContext(`(${partOf('function tokensStat(usage) {', '}')})`, given);
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  assert.deepEqual([plain(stat({ turns: 2, inputTokens: 797000000, outputTokens: 0 })), plain(stat({ turns: 2, inputTokens: 1234, outputTokens: 6 })), plain(stat({ turns: 0, inputTokens: 0, outputTokens: 0 }))], [
+    { label: 'Tokens (M)', value: '797' },
+    { label: 'Tokens (k)', value: '1.2' },
+    { label: 'Tokens', value: '—' },
+  ]);
+  // A line of a row keeps the number and its unit together.
+  given.tokensText = vm.runInNewContext(`(${partOf('function tokensText(count) {', '}')})`, given);
+  assert.equal(given.tokensText(797000000), '797M');
 });

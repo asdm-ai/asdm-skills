@@ -1523,7 +1523,7 @@ function workspaceStats() {
     ['ft', t('statFeatures'), features],
     ['task', t('statTasks'), tasks],
     ['clock', t('statHours'), hoursText(work.hours)],
-    ['coins', t('statTokens'), usage.turns > 0 ? tokensText(usage.inputTokens + usage.outputTokens) : '—', { 'data-testid': 'usage-summary', title: t('statTokensTitle') }],
+    ['coins', tokensStat(usage).label, tokensStat(usage).value, { 'data-testid': 'usage-summary', title: t('statTokensTitle') }],
     ['plan', t('statDuration'), work.firstStartedAt === null ? '—' : daysText(work.firstStartedAt)],
   ];
 }
@@ -1535,7 +1535,7 @@ function requirementStats(requirement) {
   return [
     ['task', t('statTasks'), `${requirement.progress.tasksDone}/${requirement.progress.tasks}`],
     ['clock', t('statHours'), hoursText(work.hours)],
-    ['coins', t('statTokens'), usage.turns > 0 ? tokensText(usage.inputTokens + usage.outputTokens) : '—', { 'data-testid': 'usage-summary', title: t('statTokensTitle') }],
+    ['coins', tokensStat(usage).label, tokensStat(usage).value, { 'data-testid': 'usage-summary', title: t('statTokensTitle') }],
     ['plan', t('statDuration'), work.firstStartedAt === null ? '—' : daysText(work.firstStartedAt)],
   ];
 }
@@ -2538,18 +2538,44 @@ function tokenUnits() {
  * the next unit is stated in that unit: 9 999 600 tokens are `1千万`, not
  * `1000万`.
  */
-function tokensText(count) {
+/**
+ * A number of tokens as a number apart from the unit it is counted in (Plan
+ * decision 109): the unit is the one of the language of the page that fits
+ * the count — k, M, B and T in English; 万, 千万, 亿, 千亿 and 万亿 in
+ * Chinese —, and `unit` is empty below the least of them. The count is
+ * divided by a tenth of the unit, not multiplied by ten: the quotient of a
+ * whole count by a whole divisor is exact where it ends in `.5`, so the
+ * value rounds up exactly there.
+ */
+function tokensParts(count) {
   const units = tokenUnits();
   let index = units.findIndex(([size]) => count >= size);
-  if (index === -1) return String(count);
-  // The count is divided by a tenth of the unit, not multiplied by ten: the quotient of a whole count by a whole divisor is exact where it ends in `.5`, so the value rounds up exactly there.
+  if (index === -1) return { number: String(count), unit: '' };
   const tenths = () => Math.round(count / (units[index][0] / 10)) / 10;
   let value = tenths();
   if (index > 0 && value * units[index][0] >= units[index - 1][0]) {
     index -= 1;
     value = tenths();
   }
-  return `${value}${units[index][1]}`;
+  return { number: String(value), unit: units[index][1] };
+}
+
+/** A number of tokens as a line of a row states it: the number and its unit together. */
+function tokensText(count) {
+  const { number, unit } = tokensParts(count);
+  return `${number}${unit}`;
+}
+
+/**
+ * The statistic of the tokens of a usage (Plan decision 109): the number
+ * alone as the value, and the name of the statistic with its unit in the
+ * label — as the hours and the duration carry theirs —; nothing counted
+ * states a dash under the plain name.
+ */
+function tokensStat(usage) {
+  if (!(usage.turns > 0)) return { label: t('statTokens'), value: '—' };
+  const { number, unit } = tokensParts(usage.inputTokens + usage.outputTokens);
+  return { label: unit ? t('statTokensUnit', { unit }) : t('statTokens'), value: number };
 }
 
 /** A length of time in the usage of a row as a line states it: in seconds while it is under a minute — a turn of a few calls is short —, then as every length of time on the page. */

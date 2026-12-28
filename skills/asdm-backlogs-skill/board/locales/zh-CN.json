@@ -542,6 +542,7 @@
   "usageWorked": "工作时段 {time}",
   "usageModel": "模型调用 {time}",
   "usageDetail": "{turns} 轮、模型调用 {calls} 次；输入 {input}（缓存命中 {hit}、未命中 {miss}），输出 {output}（思考 {thinking}）",
+  "statTokensUnit": "Token 用量（{unit}）",
   "statTokens": "Token 用量",
   "statTokensTitle": "输入与输出的 token 之和：归属到条目的，以及只计入需求或工作区的",
   "detailAgentText": "agent 的说明",
