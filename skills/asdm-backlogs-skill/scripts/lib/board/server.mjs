@@ -18,7 +18,7 @@ import { ensureDataIgnored } from '../manifest.mjs';
 import { CommandError, parseOptions, usage } from '../options.mjs';
 import { storePath } from '../paths.mjs';
 import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
-import { STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
+import { STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
 import { citesDecision, HOUR_MS, openSessions, plannedOf, resolveEntry } from '../tracking.mjs';
 import { isReady, waitingFor, WORK_KINDS } from '../ready.mjs';
 import { filesOf, isLfsPointer, typeOfFile } from '../files.mjs';
@@ -716,8 +716,8 @@ function handover(ctx, url) {
   if (item.kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
   const title = titlesOfDocuments(paths, root).get(`${item.path}|${item.code}`) ?? null;
   const { own, overview } = documentsOf(db, root, item);
-  // A step is claimed through the entry that holds it: a step itself is either todo or done. A task is handed over with the overview of its feature, which is read first.
-  const claim = kindOfCode(item.code) === 'step' ? parentCode(item.code) : item.code;
+  // A step is claimed itself: a step takes the five statuses as every entry does (Plan decision 92). A task is handed over with the overview of its feature, which is read first.
+  const claim = item.code;
   return { code: item.code, title, path: own, overview, text: handoverOf(lang, { code: item.code, title, path: own, overview, claim }) };
 }
 
@@ -806,8 +806,7 @@ function setStatus(ctx, body) {
   const status = textOf(body, 'status');
   const kind = kindOfCode(code);
   if (!kind || kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
-  const allowed = kind === 'step' ? STEP_STATUSES : ['todo', 'doing', 'done', 'blocked', 'cancelled'];
-  if (!allowed.includes(status)) throw badRequest(kind === 'step' ? 'a step is either todo or done' : 'status is todo, doing, done, blocked or cancelled');
+  if (!STATUSES.includes(status)) throw badRequest('status is todo, doing, done, blocked or cancelled');
   if (req !== undefined) requirementOf(ctx, req);
   let item;
   try {

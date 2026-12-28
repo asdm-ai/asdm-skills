@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // The tracking of an entry as the store holds it since its table structure reached version 6: the events of an entry, the times that depend on its status, the work sessions that open and close with its status, and the reading of the arguments of a command. Every record of the history names an entry by the code of its requirement and its own code.
+import { stepLineOf, stepMarkOf } from './docs.mjs';
 import { backlogOf } from './backlogs.mjs';
 import { compareCodes, kindOfCode } from './codes.mjs';
 import { CommandError } from './options.mjs';
@@ -306,15 +307,14 @@ export function confirmPlanChange(workspace, entry) {
   return true;
 }
 
-/** The line of a step in the body of the document that holds it: a checkbox item that names the code. */
-const stepLineOf = (code) => new RegExp(String.raw`^([-*]\s+\[)( |x|X)(\]\s+\*\*${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\*\*)`);
-
 /**
- * Ticks the box of a step — or takes the tick away — in the document that
- * holds it; nothing else in the document changes. Returns whether the
- * document changed: a box that is as it should be already is left alone.
+ * Writes the status of a step into the brackets of its line in the document
+ * that holds it — the character between them states the status (Plan
+ * decisions 92 and 93) —; nothing else in the document changes. Returns
+ * whether the document changed: a box that states the status already is
+ * left alone.
  */
-export function setStepDone(workspace, entry, done) {
+export function setStepStatus(workspace, entry, status) {
   const file = documentPathOf(workspace, entry);
   if (!existsSync(file)) throw new CommandError(`the document at ${entry.path} is missing; run \`asdm-backlogs sync\` first`);
   const text = readFileSync(file, 'utf8');
@@ -324,15 +324,18 @@ export function setStepDone(workspace, entry, done) {
     const match = pattern.exec(line);
     if (!match) return line;
     found = true;
-    // Only the box changes: the character between the brackets.
+    // Only the character between the brackets changes.
     const box = match.index + match[1].length;
-    return `${line.slice(0, box)}${done ? 'x' : ' '}${line.slice(box + 1)}`;
+    return `${line.slice(0, box)}${stepMarkOf(status)}${line.slice(box + 1)}`;
   });
   if (!found) throw new CommandError(`${entry.code} is not in the document ${entry.path}; run \`asdm-backlogs sync\` first`);
   if (written === text) return false;
   writeFileSync(file, written);
   return true;
 }
+
+/** Ticks the box of a step, or takes the tick away: the two statuses a step took before Plan decision 92. */
+export const setStepDone = (workspace, entry, done) => setStepStatus(workspace, entry, done ? 'done' : 'todo');
 
 /**
  * Appends a recorded result to a step in the document that holds it: the

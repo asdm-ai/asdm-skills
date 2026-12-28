@@ -21,8 +21,8 @@ const CODE_LEVEL = { requirement: ['req'], solution: ['req'], draft: ['req'], fe
 /** The work statuses of an entry. */
 export const STATUSES = ['todo', 'doing', 'done', 'blocked', 'cancelled'];
 
-/** The work statuses a step takes. */
-export const STEP_STATUSES = ['todo', 'done'];
+/** The work statuses a step takes: the five every entry takes (Plan decision 92). */
+export const STEP_STATUSES = STATUSES;
 
 /** The review statuses of a document; they are a dimension of their own, apart from the work status. */
 export const REVIEWS = ['draft', 'pending', 'confirmed'];

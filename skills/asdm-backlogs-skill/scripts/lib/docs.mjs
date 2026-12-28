@@ -176,7 +176,35 @@ export function locate(entry) {
 /** The directory of a feature is named by its code. */
 const FEATURE_DIR = /^FT\d{2}[A-Z]?$/;
 
-const ITEM_STEP = /^[-*]\s+\[( |x|X)\]\s+\*\*((?:STEP|HOTFIX)[0-9A-Z.]+)\*\*(.*)$/;
+/**
+ * The character in the brackets of a step line for every status a step takes
+ * (Plan decisions 92 and 93): a step states its status with it — not started
+ * `[ ]`, in progress `[>]`, done `[x]`, blocked `[!]`, cancelled `[-]`.
+ */
+export const STEP_MARKS = Object.freeze({ todo: ' ', doing: '>', done: 'x', blocked: '!', cancelled: '-' });
+const STATUS_OF_MARK = { ' ': 'todo', '>': 'doing', x: 'done', X: 'done', '!': 'blocked', '-': 'cancelled' };
+
+/** The status the character in the brackets of a step line states, or `undefined` for any other character. */
+export const stepStatusOfMark = (mark) => STATUS_OF_MARK[mark];
+
+/** The character that states `status` in the brackets of a step line. */
+export const stepMarkOf = (status) => STEP_MARKS[status];
+
+/**
+ * The line of a step in the body of the document that holds it: a checkbox
+ * item that names the code, whatever its brackets state. The first group is
+ * what stands before the character in the brackets, the second the character,
+ * the third what follows it.
+ */
+export const stepLineOf = (code) => new RegExp(String.raw`^([-*]\s+\[)([ xX>!-])(\]\s+\*\*${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\*\*)`, 'm');
+
+/** The status the line of a step states in `body`, or `null` when `body` holds no line of the step. */
+export function stepStatusIn(body, code) {
+  const found = stepLineOf(code).exec(body);
+  return found === null ? null : stepStatusOfMark(found[2]);
+}
+
+const ITEM_STEP = /^[-*]\s+\[([ xX>!-])\]\s+\*\*((?:STEP|HOTFIX)[0-9A-Z.]+)\*\*(.*)$/;
 // The label that follows the code: the category in brackets, then — after a middle dot — a title; the description follows the colon.
 const ITEM_LABEL = /^[（(]\s*([a-z][a-z0-9_-]*)(?:\s*[·|]\s*([^（）()]*?))?\s*[）)]\s*(?:[:：]\s*(.*))?$/;
 // The labels of the four parts of a step.
@@ -307,7 +335,7 @@ export function parseSteps(body, { owner, path = null, hotfix = false, firstLine
       // A line that is not indented ends the step above it, whether it is a step or not.
       step = null;
       lastPart = null;
-      const found = { kind: 'step', code: item[2], path, line: number, status: item[1] === ' ' ? 'todo' : 'done', category: null, title: null, description: null, parts: { verify: [], expect: [], assert: [], record: [] }, assertions: [], records: [], seq: 0, indent: indentOf(line) };
+      const found = { kind: 'step', code: item[2], path, line: number, status: stepStatusOfMark(item[1]), category: null, title: null, description: null, parts: { verify: [], expect: [], assert: [], record: [] }, assertions: [], records: [], seq: 0, indent: indentOf(line) };
       readStepLabel(item[3], found);
       // The step of a task is written `STEP…`, the verification step of a Hotfix entry `HOTFIX<n>.<k>`; it belongs to `owner` when the code above it is the code of `owner`.
       const outside = { type: hotfix ? 'step-outside-hotfix' : 'step-outside-task', line: number, code: item[2], path, ...(hotfix ? { hotfix: owner } : { task: owner }) };

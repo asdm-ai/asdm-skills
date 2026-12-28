@@ -238,3 +238,58 @@ test('status：an English workspace takes the English words of a status and stat
   assert.equal(result.stdout.trim(), 'TASK1.1: ⬜ Not started → ⛔ Blocked');
   assert.equal((await call(suite.root, ['status', 'TASK1.1', 'Not started'])).stdout.trim(), 'TASK1.1: ⛔ Blocked → ⬜ Not started');
 });
+
+test('status：a step takes the five statuses — in progress, blocked and cancelled are written into the brackets of its line; a step that is started brings its task in progress, a step set back under a completed task brings the task back in progress, and a cancelled step counts as closed', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
+  const suite = await makeSuite(t);
+  await confirmByPerson(suite, ['FT01', 'TASK1.1']);
+  const boxOf = (code) => readFileSync(suite.task1, 'utf8').split('\n').find((line) => line.includes(`**${code}**`)).match(/^- \[.\] \*\*STEP1\.1\.1\*\*/)[0];
+  const run = async (...args) => (await call(suite.root, ['status', ...args])).stdout.trim();
+  // In progress: the task that is not started comes into progress with the step, and a work session opens for the step.
+  assert.equal(await run('STEP1.1.1', 'doing'), 'STEP1.1.1：⬜ 待开始 → 🔶 进行中');
+  assert.equal(boxOf('STEP1.1.1'), '- [>] **STEP1.1.1**');
+  assert.equal(suite.item('STEP1.1.1').status, 'doing');
+  assert.equal(suite.item('TASK1.1').status, 'doing');
+  assert.equal(suite.rows('work_log').filter((work) => work.code === 'STEP1.1.1' && work.ended_at === null).length, 1);
+  // Blocked with its reason; the task stays in progress.
+  assert.equal(await run('STEP1.1.1', 'blocked', '--reason', '等待接口'), 'STEP1.1.1：🔶 进行中 → ⛔ 阻塞');
+  assert.equal(boxOf('STEP1.1.1'), '- [!] **STEP1.1.1**');
+  assert.equal(suite.item('TASK1.1').status, 'doing');
+  assert.equal(suite.rows('event').filter((event) => event.code === 'STEP1.1.1' && event.kind === 'status').at(-1).reason, '等待接口');
+  // Cancelled, then not started again.
+  assert.equal(await run('STEP1.1.1', 'cancelled'), 'STEP1.1.1：⛔ 阻塞 → ⊘ 已取消');
+  assert.equal(boxOf('STEP1.1.1'), '- [-] **STEP1.1.1**');
+  assert.equal(await run('STEP1.1.1', 'todo'), 'STEP1.1.1：⊘ 已取消 → ⬜ 待开始');
+  assert.equal(boxOf('STEP1.1.1'), '- [ ] **STEP1.1.1**');
+  assert.deepEqual(eventsOf(suite, 'STEP1.1.1').map((event) => event.slice(0, 3)), [['status', 'todo', 'doing'], ['status', 'doing', 'blocked'], ['status', 'blocked', 'cancelled'], ['status', 'cancelled', 'todo']]);
+  // A cancelled step counts as closed: the task is completed once every other step is.
+  await run('STEP1.1.1', 'cancelled');
+  await run('STEP1.1.2', 'done');
+  assert.equal((await call(suite.root, ['status', 'TASK1.1', 'done'])).code, 0);
+  assert.equal(suite.item('TASK1.1').status, 'done');
+  // A step set back under a completed task brings the task back in progress and records it.
+  assert.equal(await run('STEP1.1.2', 'todo'), 'STEP1.1.2：✅ 已完成 → ⬜ 待开始');
+  assert.equal(suite.item('TASK1.1').status, 'doing');
+  assert.deepEqual(eventsOf(suite, 'TASK1.1').filter((event) => event[0] === 'status').at(-1).slice(0, 3), ['status', 'done', 'doing']);
+  // A step blocked under a completed task does the same; a step cancelled under a completed task leaves the task completed.
+  await run('STEP1.1.2', 'done');
+  await run('TASK1.1', 'done');
+  await run('STEP1.1.2', 'blocked', '--reason', '示例');
+  assert.equal(suite.item('TASK1.1').status, 'doing');
+  await run('STEP1.1.2', 'todo');
+  await run('STEP1.1.2', 'done');
+  await run('TASK1.1', 'done');
+  await run('STEP1.1.2', 'cancelled');
+  assert.equal(suite.item('TASK1.1').status, 'done');
+});
+
+test('执行的门槛：a step is not set in progress while the document of its task is not confirmed by a person — the gate of ticking it', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
+  const suite = await makeSuite(t);
+  // The task states a confirmation of a person without a fingerprint: that counts as changed after the review passed.
+  writeFileSync(suite.task1, readFileSync(suite.task1, 'utf8').replace(/^reviewed_revision: .*\n/m, ''));
+  const refused = await call(suite.root, ['status', 'STEP1.1.1', 'doing']);
+  assert.equal(refused.code, 1);
+  assert.ok(refused.stderr.includes('TASK1.1 的文档在评审通过后被改动'), refused.stderr);
+  assert.equal(suite.item('STEP1.1.1').status, 'todo');
+  assert.equal(suite.item('TASK1.1').status, 'todo');
+  assert.equal(readFileSync(suite.task1, 'utf8').split('\n').some((line) => line.startsWith('- [>] **STEP1.1.1**')), false);
+});

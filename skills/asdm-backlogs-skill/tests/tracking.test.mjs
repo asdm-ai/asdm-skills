@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { changeRow, getRow, openDatabase } from '../scripts/lib/schema.mjs';
+import { changeRow, getRow, listRows, openDatabase } from '../scripts/lib/schema.mjs';
 import { changeStatus, checkedDay, checkedHours, childrenOf, closeWork, eventsOf, gateOf, isClaimed, keyOf, openChildren, openSessions, openWork, parseArguments, plannedOf, recordDeleted, recordEvent, resolveEntry, workedMs, workedTotalMs } from '../scripts/lib/tracking.mjs';
-import { call, makeSuite, NEEDS_SQLITE } from './helpers.mjs';
+import { addItem, call, makeSuite, NEEDS_SQLITE, openStore } from './helpers.mjs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
@@ -190,3 +190,16 @@ function openWorkspaceOf(suite) {
   const workspace = { db: openDatabase(suite.store, { readOnly: true }), root: suite.root };
   return workspace;
 }
+
+test('a step in progress has a work session of its own: it opens when the step comes into progress and closes when the step leaves it, as for every entry', { skip: NEEDS_SQLITE }, () => {
+  const db = openStore();
+  const requirement = addItem(db, { code: 'REQ001' });
+  const task = addItem(db, { kind: 'task', code: 'TASK1.1', rootId: requirement.id, parentId: requirement.id });
+  const step = addItem(db, { kind: 'step', code: 'STEP1.1.1', rootId: requirement.id, parentId: task.id });
+  const started = changeStatus(db, step, 'doing', { at: '2026-12-28T01:00:00.000Z' });
+  assert.equal(started.started_at, '2026-12-28T01:00:00.000Z');
+  assert.deepEqual(listRows(db, 'work_log').filter((session) => session.item_id === step.id).map((session) => session.ended_at), [null]);
+  const done = changeStatus(db, step, 'done', { at: '2026-12-28T02:00:00.000Z' });
+  assert.equal(done.done_at, '2026-12-28T02:00:00.000Z');
+  assert.equal(listRows(db, 'work_log').filter((session) => session.item_id === step.id && session.ended_at === null).length, 0);
+});

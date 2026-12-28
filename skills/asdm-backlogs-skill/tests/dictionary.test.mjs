@@ -100,7 +100,7 @@ test('the values the tool fixes are those of the data dictionary', () => {
   assert.deepEqual(DOCUMENT_KINDS, ['requirement', 'solution', 'draft', 'feature', 'task', 'hotfix', 'document']);
   assert.deepEqual(MAINLINE_KINDS, ['requirement', 'solution', 'draft', 'feature', 'task', 'hotfix']);
   assert.deepEqual(STATUSES, ['todo', 'doing', 'done', 'blocked', 'cancelled']);
-  assert.deepEqual(STEP_STATUSES, ['todo', 'done']);
+  assert.deepEqual(STEP_STATUSES, ['todo', 'doing', 'done', 'blocked', 'cancelled']);
   assert.deepEqual(REVIEWS, ['draft', 'pending', 'confirmed']);
   assert.deepEqual(REVIEWERS, ['user', 'agent']);
   assert.deepEqual(REPORTERS, ['user', 'agent']);

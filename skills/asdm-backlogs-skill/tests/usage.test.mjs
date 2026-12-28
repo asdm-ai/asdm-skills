@@ -237,6 +237,18 @@ test('用量：an entry that lies under another one whose work session is open t
   assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: null });
 });
 
+test('用量：a step that is in progress takes the usage before the task that holds it — the step is the entry that lies under the others (Plan decisions 77 and 92)', { skip: NEEDS_SQLITE }, () => {
+  const { db, requirement, task, work } = workingStore();
+  const step = addItem(db, { kind: 'step', code: 'STEP1.1.1', rootId: requirement.id, parentId: task.id });
+  const turn = { agentSessionId: 'conversation-1', startedAt: at(1797800001071), endedAt: at(1797800005000) };
+  // The task alone is in progress: the usage is the task's.
+  work(task, at(1797799500000), at(1797800200000));
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: 'TASK1.1' });
+  // The task and one of its steps are in progress: the step takes the usage.
+  work(step, at(1797799600000), at(1797800200000));
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: 'STEP1.1.1' });
+});
+
 test('用量：sync collects the turns of the record files of the workspace from where the last run stopped, attributes them by time, and counts no turn twice', { skip: NEEDS_SQLITE }, async (t) => {
   const made = await makeSuite(t);
   const workspace = openWorkspace({ cwd: made.root });

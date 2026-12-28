@@ -518,7 +518,7 @@ test('校验层：a document that lost the write of a status is written again th
 test('请求：a call that is not well formed ends with 400 and changes nothing', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, suite, read } = await setup(t);
   const before = pristine();
-  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'STEP1.1.1', status: 'doing' } })).status, 400);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'STEP1.1.1', status: 'finished' } })).status, 400);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'finished' } })).status, 400);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1' } })).status, 400);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', status: 'done' } })).status, 400);
@@ -1337,4 +1337,13 @@ test('同步：the board syncs the workspace before a read only when something c
   const requirement = tree.json.requirements.find((entry) => entry.code === 'REQ001');
   const task = requirement.features.flatMap((entry) => entry.tasks).find((entry) => entry.code === 'TASK1.1');
   assert.equal(task.files.some((file) => file.path.endsWith('TASK1.1-new.txt')), true, JSON.stringify(task.files));
+});
+
+test('请求：a step is set in progress through the status interface — the character in the brackets of its line changes and the task that holds it comes into progress', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, suite } = await setup(t);
+  const answer = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'STEP1.1.1', status: 'doing' } });
+  assert.equal(answer.status, 200);
+  const document = readFileSync(taskDocument(suite, 'TASK1.1'), 'utf8');
+  assert.match(document, /^- \[>\] \*\*STEP1\.1\.1\*\*/m);
+  assert.match(document, /^status: "doing"$/m);
 });

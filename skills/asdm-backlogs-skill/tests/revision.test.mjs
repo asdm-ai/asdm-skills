@@ -206,3 +206,12 @@ test('drift says whether a document was changed after its review passed, and why
   assert.equal(drift(file('stale.md', TASK.replace('review: "confirmed"', 'review: "pending"'))).why, 'mismatch');
   assert.equal(drift(file('plain.md', '# 没有评审的文档\n')), null);
 });
+
+test('计划内容：the box of a step is no plan content whatever it states — not started, in progress, done, blocked and cancelled all read the same', () => {
+  const document = (mark) => `# 标题\n\n- [${mark}] **STEP1.1.1** (static · 检查)：检查。\n`;
+  const revision = planRevisionOf(document(' '));
+  for (const mark of ['>', 'x', '!', '-']) {
+    assert.equal(planRevisionOf(document(mark)), revision, mark);
+    assert.equal(planContent(document(mark)), '# 标题\n\n- [ ] **STEP1.1.1** (static · 检查)：检查。', mark);
+  }
+});

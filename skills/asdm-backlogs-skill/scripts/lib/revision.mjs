@@ -20,7 +20,8 @@ const FENCE_MARK = /^(`{3,}|~{3,})/;
 // The item that starts a part of a step labelled `record`, and one that starts any other part.
 const RECORD_ITEM = /^\s+[-*]\s+record\s*(?:[（(][^（）()]*[）)])?\s*(?:[:：]|$)/;
 const OTHER_PART_ITEM = /^\s+[-*]\s+(?:verify|expect|assert)\s*(?:[（(][^（）()]*[）)])?\s*(?:[:：]|$)/;
-const CHECKED_BOX = /^(\s*[-*+]\s+)\[[xX]]/;
+// The checkbox of an item, whatever it states — not started, in progress, done, blocked or cancelled: the status of a step is no plan content.
+const CHECKED_BOX = /^(\s*[-*+]\s+)\[[ xX>!-]]/;
 
 /**
  * The body of a document as plan content: every checkbox as one that is not

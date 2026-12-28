@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // The status values of an entry and the words and symbols the page and the reports state them with. A status lives in the frontmatter of the document of its entry — or, for a step, in its checkbox —; the commands that change it are in `cli-status.mjs`.
-import { HOTFIX_WORDS, STATUS_SYMBOLS, STATUS_WORDS, STATUSES, TODO_SYMBOL } from './docs.mjs';
+import { HOTFIX_WORDS, STATUS_WORDS, STATUSES, STATUS_SYMBOLS, STEP_MARKS, TODO_SYMBOL, stepMarkOf, stepStatusOfMark } from './docs.mjs';
 
-export { STATUSES, STATUS_SYMBOLS, STATUS_WORDS, TODO_SYMBOL };
+export { STATUSES, STATUS_SYMBOLS, STATUS_WORDS, STEP_MARKS, TODO_SYMBOL, stepMarkOf, stepStatusOfMark };
 
-/** The statuses a step takes; its checkbox tells them apart. */
-export const STEP_STATUSES = ['todo', 'done'];
+/** The statuses a step takes — the five every entry takes (Plan decision 92); a step states them with the character in the brackets of its line. */
+export const STEP_STATUSES = STATUSES;
 
 /** The word of a status in a working language, `zh-CN` by default; a Hotfix entry (`kind`) states the status with its own words — 待排查, 修复中, 已落位. */
 export function wordsOf(status, lang = 'zh-CN', { kind } = {}) {

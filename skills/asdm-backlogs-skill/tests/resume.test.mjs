@@ -78,7 +78,7 @@ test('resume --req：the prompt names the seven parts and the point to resume fr
   // The point to resume from: the feature, the task and the first step that is not checked.
   assert.match(result.stdout, /^- 特性：FT01「演示特性」（⏳ 待开始）；文档：`\.asdm\/workspace\/backlogs\/REQ001\/FT01\/REQ001-FT01-demo\.md`$/m);
   assert.match(result.stdout, new RegExp(`^- 任务：TASK1\\.1「演示任务」（⬜ 待开始）；文档：\`${TASK_PATH}\`$`, 'm'));
-  assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.1「准备」（未勾选）；从这一步继续。$/m);
+  assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.1「准备」（⬜ 待开始）；从这一步继续。$/m);
   assert.doesNotMatch(result.stdout, /STEP1\.1\.2（/);
   // The branch is not stated in the document of the tests; the baseline names the version of the skill and the structure of the store.
   assert.match(result.stdout, /^- 特性文档的「环境汇总表」里没有写明/m);
@@ -88,8 +88,8 @@ test('resume --req：the prompt names the seven parts and the point to resume fr
   assert.match(result.stdout, /^- 不用会升级跟踪库表结构的代码打开真实工作区。$/m);
   // The first step claims the task of the point; the handover is the one of the board for the step.
   assert.match(result.stdout, /^- 运行 `asdm-backlogs sync` 与 `asdm-backlogs next`。$/m);
-  assert.match(result.stdout, /^- 用 `asdm-backlogs status TASK1\.1 doing` 认领接续点所在的条目。$/m);
-  assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: TASK_PATH, overview: FEATURE_PATH, claim: 'TASK1.1' })));
+  assert.match(result.stdout, /^- 用 `asdm-backlogs status STEP1\.1\.1 doing` 认领接续点的条目。$/m);
+  assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: TASK_PATH, overview: FEATURE_PATH, claim: 'STEP1.1.1' })));
 });
 
 test('resume --req：the point moves on to the next step once the first one is done', { skip: NEEDS_SQLITE }, async (t) => {
@@ -97,23 +97,23 @@ test('resume --req：the point moves on to the next step once the first one is d
   assert.equal((await run(['status', 'STEP1.1.1', 'done'])).code, 0);
   const result = await run(['resume', '--req', 'REQ001']);
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.2「检查」（未勾选）；从这一步继续。$/m);
+  assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.2「检查」（⬜ 待开始）；从这一步继续。$/m);
   assert.doesNotMatch(result.stdout, /STEP1\.1\.1（/);
-  assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.2', title: '检查', path: TASK_PATH, overview: FEATURE_PATH, claim: 'TASK1.1' })));
+  assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.2', title: '检查', path: TASK_PATH, overview: FEATURE_PATH, claim: 'STEP1.1.2' })));
 });
 
 test('resume --code：the point is inside the entry that is named, and the handover is the one of the board for it', { skip: NEEDS_SQLITE }, async (t) => {
   const { run } = await makeResumable(t);
   const step = await run(['resume', '--code', 'STEP1.1.1']);
   assert.equal(step.code, 0, step.stderr);
-  assert.ok(step.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: TASK_PATH, overview: FEATURE_PATH, claim: 'TASK1.1' })));
-  assert.match(step.stdout, /^- 接续点的步骤：STEP1\.1\.1「准备」（未勾选）/m);
+  assert.ok(step.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: TASK_PATH, overview: FEATURE_PATH, claim: 'STEP1.1.1' })));
+  assert.match(step.stdout, /^- 接续点的步骤：STEP1\.1\.1「准备」（⬜ 待开始）/m);
   // A task and a feature lead to the same point: their first step that is not checked.
   for (const code of ['TASK1.1', 'FT01']) {
     const result = await run(['resume', '--code', code]);
     assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.1「准备」（未勾选）/m);
-    assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: TASK_PATH, overview: FEATURE_PATH, claim: 'TASK1.1' })));
+    assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.1「准备」（⬜ 待开始）/m);
+    assert.ok(result.stdout.includes(handoverOf('zh-CN', { code: 'STEP1.1.1', title: '准备', path: TASK_PATH, overview: FEATURE_PATH, claim: 'STEP1.1.1' })));
   }
   // Once the steps of the entry are done the point says so.
   assert.equal((await run(['status', 'STEP1.1.1', 'done'])).code, 0);
@@ -154,11 +154,11 @@ test('resume：the prompt is in English in a workspace of that language', { skip
     assert.match(result.stdout, new RegExp(`^## ${title}$`, 'm'), title);
   }
   assert.match(result.stdout, /^Take up the execution of the requirement REQ001 "Demo" in this workspace\.$/m);
-  assert.match(result.stdout, /^- Step to resume from: STEP1\.1\.1 "Prepare" \(unchecked\); go on from this step\.$/m);
+  assert.match(result.stdout, /^- Step to resume from: STEP1\.1\.1 "Prepare" \(⬜ Not started\); go on from this step\.$/m);
   assert.match(result.stdout, /^- Feature: FT01 "Demo feature" \(⏳ Not started\); Document: `\.asdm\/workspace\/backlogs\/REQ001\/FT01\/REQ001-FT01-demo\.md`$/m);
   assert.match(result.stdout, new RegExp(`^- Task: TASK1\\.1 "Demo task" \\(⬜ Not started\\); Document: \`${TASK_PATH}\`$`, 'm'));
   assert.match(result.stdout, /^- Version of the asdm-backlogs skill that is installed: \d+\.\d+\.\d+/m);
-  assert.ok(result.stdout.includes(handoverOf('en-US', { code: 'STEP1.1.1', title: 'Prepare', path: TASK_PATH, overview: FEATURE_PATH, claim: 'TASK1.1' })));
+  assert.ok(result.stdout.includes(handoverOf('en-US', { code: 'STEP1.1.1', title: 'Prepare', path: TASK_PATH, overview: FEATURE_PATH, claim: 'STEP1.1.1' })));
 });
 
 test('resume：nothing is written to the tracking store or to the documents', { skip: NEEDS_SQLITE }, async (t) => {
@@ -208,4 +208,15 @@ test('resume --copy：without a command that writes the clipboard a note says so
   const failed = collector();
   assert.equal(await resume({ args: ['--req', 'REQ001', '--copy'], cwd: root, stdout, stderr: failed, copy: () => ({ ok: false, reason: 'exit code 3' }) }), 0);
   assert.equal(failed.text, '写入剪贴板没有成功（exit code 3）；提示词照常输出。\n');
+});
+
+test('resume：the point to resume from is the step that is in progress, stated with its status', { skip: NEEDS_SQLITE }, async (t) => {
+  const { run } = await makeResumable(t);
+  assert.equal((await run(['status', 'STEP1.1.2', 'doing'])).code, 0);
+  for (const args of [['--req', 'REQ001'], ['--code', 'TASK1.1'], ['--code', 'STEP1.1.2']]) {
+    const result = await run(['resume', ...args]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /^- 接续点的步骤：STEP1\.1\.2「检查」（🔶 进行中）；从这一步继续。$/m);
+    assert.match(result.stdout, /^- 用 `asdm-backlogs status STEP1\.1\.2 doing` 认领接续点的条目。$/m);
+  }
 });

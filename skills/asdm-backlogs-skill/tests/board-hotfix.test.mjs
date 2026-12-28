@@ -117,8 +117,11 @@ test('看板 Hotfix：the status of an entry is written into the frontmatter of 
   assert.equal((await callApi(board, '/api/tree')).json.requirements[0].hotfixes[0].word, '已落位');
   // The Plan states the entry as landed.
   assert.match(readFileSync(join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), 'utf8'), /\| Hotfix \| HOTFIX1 \| \[看板的列太窄\]\(hotfix\/HOTFIX1-narrow-columns\.md\) \| ✅ 已落位 \|/);
-  // A verification step takes todo or done only; an entry that is not there is reported.
-  assert.equal((await setStatus(board, 'HOTFIX1.2', 'doing')).status, 400);
+  // A verification step takes the five statuses as every entry does (Plan decision 92): in progress is written into the brackets of its line. A word that states no status is refused; an entry that is not there is reported.
+  const progressing = await setStatus(board, 'HOTFIX1.2', 'doing');
+  assert.equal(progressing.status, 200, JSON.stringify(progressing.json));
+  assert.match(read(), /^- \[>\] \*\*HOTFIX1\.2\*\*/m);
+  assert.equal((await setStatus(board, 'HOTFIX1.2', 'paused')).status, 400);
   assert.equal((await setStatus(board, 'HOTFIX9', 'done')).status, 404);
   assert.equal((await setStatus(board, 'HOTFIX1', 'landed')).status, 400);
 });

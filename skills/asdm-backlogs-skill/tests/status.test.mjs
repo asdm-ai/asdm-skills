@@ -40,5 +40,5 @@ test('映射：the symbol of a status, with the second symbol of todo for a feat
   assert.equal(symbolOf('cancelled'), '⊘');
   assert.throws(() => symbolOf('open'), /unknown status/);
   // A step takes two statuses alone.
-  assert.deepEqual([...STEP_STATUSES], ['todo', 'done']);
+  assert.deepEqual([...STEP_STATUSES], ['todo', 'doing', 'done', 'blocked', 'cancelled']);
 });

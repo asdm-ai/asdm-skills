@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { isReservation } from './cli-create.mjs';
 import { problemLines, syncWorkspace } from './cli-sync.mjs';
-import { classifyFile } from './docs.mjs';
+import { classifyFile, stepLineOf } from './docs.mjs';
 import { kindOfCode, parentCode } from './codes.mjs';
 import { CommandError } from './options.mjs';
 import { parseArguments, recordDeleted, recordEvent, resolveEntry } from './tracking.mjs';
@@ -40,7 +40,6 @@ const TEXT = {
 };
 
 /** The line of a step in the body of a document: a checkbox item that names the code. */
-const stepLineOf = (code) => new RegExp(`^[-*]\\s+\\[( |x|X)\\]\\s+\\*\\*${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\*\\*`);
 
 /**
  * Deletes what the entry has in the documents: the directory of a

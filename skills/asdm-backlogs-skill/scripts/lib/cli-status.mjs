@@ -8,9 +8,9 @@ import { parseSteps } from './docs.mjs';
 import { parentCode } from './codes.mjs';
 import { statusFromWords } from './docs.mjs';
 import { CommandError } from './options.mjs';
-import { STEP_STATUSES, STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from './status.mjs';
+import { STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from './status.mjs';
 import { ACTORS, SOURCES, changeRow, getRow } from './schema.mjs';
-import { changeStatus, checkedHours, citesDecision, clock, closeWork, confirmHumanHours, displayTime, documentPathOf, durationLabel, gateOf, humanHoursOf, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry, setStepDone, touchActivity, writeFrontmatter } from './tracking.mjs';
+import { changeStatus, checkedHours, citesDecision, clock, closeWork, confirmHumanHours, displayTime, documentPathOf, durationLabel, gateOf, humanHoursOf, isClaimed, openChildren, openSessions, openWork, parseArguments, recordEvent, resolveEntry, setStepStatus, touchActivity, writeFrontmatter } from './tracking.mjs';
 import { waitingFor } from './ready.mjs';
 import { openWorkspace, writeLedger } from './workspace.mjs';
 import { withWorkspaceLock } from './workspace-lock.mjs';
@@ -44,8 +44,6 @@ const TEXT = {
     forceNeedsReason: 'option --force takes --reason "<why>"',
     requirement: 'a requirement takes the status of its Plan; change the status line of the Plan instead',
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
-    stepStatus: 'a step is either todo or done',
-    stepClaimed: (code, claim) => `${code} 是步骤，只有待开始和已完成两种状态；要开始做它，先认领它所在的条目：asdm-backlogs status ${claim} doing`,
     missingDocument: (path) => `the document at ${path} is missing; run \`asdm-backlogs sync\` first`,
     started: (code, at) => `${code}：开始计时（${at}）`,
     stopped: (code, at, time) => `${code}：结束计时（${at}），这一段 ${time}`,
@@ -82,8 +80,6 @@ const TEXT = {
     forceNeedsReason: 'option --force takes --reason "<why>"',
     requirement: 'a requirement takes the status of its Plan; change the status line of the Plan instead',
     unknownStatus: 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language',
-    stepStatus: 'a step is either todo or done',
-    stepClaimed: (code, claim) => `${code} is a step, which is either todo or done; to start on it, claim the entry that holds it: asdm-backlogs status ${claim} doing`,
     missingDocument: (path) => `the document at ${path} is missing; run \`asdm-backlogs sync\` first`,
     started: (code, at) => `${code}: work session opened (${at})`,
     stopped: (code, at, time) => `${code}: work session closed (${at}), ${time} in this session`,
@@ -95,12 +91,11 @@ const TEXT = {
   },
 };
 
-/** The status a word names — one of the five, or its word in the working language — for an entry of a kind; a step only takes `todo` and `done`. */
-export function statusNamed(word, lang, kind = 'task') {
-  const allowed = kind === 'step' ? STEP_STATUSES : STATUSES;
-  // A word is the code of a status — `doing` — or the word of a status in the working language; a step takes `todo` and `done` only.
+/** The status a word names — one of the five, or its word in the working language — for an entry of any kind; a step takes the five as every entry does (Plan decision 92). */
+export function statusNamed(word, lang) {
+  // A word is the code of a status — `doing` — or the word of a status in the working language.
   const status = STATUSES.includes(word) ? word : statusFromWords(word);
-  if (status === undefined || !allowed.includes(status)) throw new CommandError(kind === 'step' && STATUSES.includes(status) ? TEXT[lang].stepStatus : `${TEXT[lang].unknownStatus}: ${word}`, 2);
+  if (status === undefined) throw new CommandError(`${TEXT[lang].unknownStatus}: ${word}`, 2);
   return status;
 }
 
@@ -168,17 +163,15 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
   const text = TEXT[lang];
   const item = resolveEntry(db, code, { req });
   if (item.kind === 'req') throw new CommandError(text.requirement);
-  // A step has no status of its own beyond todo and done: to start on it, the entry that holds it is claimed, and the message says so.
-  if (item.kind === 'step' && !STEP_STATUSES.includes(statusNamed(word, lang, 'task'))) throw new CommandError(text.stepClaimed(item.code, parentCode(item.code)), 2);
-  const status = statusNamed(word, lang, item.kind);
+  const status = statusNamed(word, lang);
   if (force && (reason === undefined || reason.trim() === '')) throw new CommandError(text.forceNeedsReason, 2);
   const label = statusLabel(status, lang, item.kind);
   const from = statusLabel(item.status, lang, item.kind);
-  // The task of a step: ticking its first step would bring it in progress, which its own dependencies may refuse.
+  // The task of a step: a step that is started or completed brings a task that is not started in progress, which its own dependencies may refuse.
   const task = item.kind === 'step' ? getRow(db, 'item', item.parent_id) : null;
-  const rules = refusalFor(db, item, status, lang) ?? (task !== null && status === 'done' && task.status === 'todo' ? refusalFor(db, task, 'doing', lang) : null);
-  // The execution gate: a task set in progress, a feature set in progress, a step ticked.
-  const open = (item.kind === 'step' ? status === 'done' : status === 'doing') ? gateOf(workspace, item) : [];
+  const rules = refusalFor(db, item, status, lang) ?? (task !== null && (status === 'done' || status === 'doing') && task.status === 'todo' ? refusalFor(db, task, 'doing', lang) : null);
+  // The execution gate: a task set in progress, a feature set in progress, a step set in progress or completed.
+  const open = (status === 'doing' || (item.kind === 'step' && status === 'done')) ? gateOf(workspace, item) : [];
   // A step that states assertions is ticked only after the tool ran them and they passed (Plan decision 69): the latest record the tool captured has to say so.
   if (item.kind === 'step' && status === 'done' && !force) {
     const captured = toolRecordsOf(workspace, item);
@@ -192,13 +185,19 @@ function setStatusLocked(workspace, { code, word, req, force = false, reason, ac
   // A reason goes with the event when a rule was carried through, and when a person states why the entry is blocked or cancelled; other statuses take none.
   const stated = (carried || status === 'blocked' || status === 'cancelled') && reason !== undefined && reason.trim() !== '' ? reason : null;
   if (item.kind === 'step') {
-    // The box of the step in the document that holds it is the status of the step.
-    const changed = setStepDone(workspace, item, status === 'done');
+    // The character in the brackets of the step's line in the document that holds it is the status of the step.
+    const changed = setStepStatus(workspace, item, status);
     if (!changed && item.status === status) return { line: text.already(item.code, label), changed: false, item };
-    changeRow(db, 'item', item.id, { status });
-    recordEvent(db, { entry: item, kind: 'status', fromStatus: item.status, toStatus: status, at, actor, source, sessionId, who, reason: stated });
-    // Ticking the first step brings the task in progress; ticking the last step does not complete it.
-    if (status === 'done' && task.status === 'todo') {
+    // The change of status opens a work session for a step that comes into progress and closes it when the step leaves it, as for every entry.
+    const row = changeStatus(db, item, status, { at, actor, source, sessionId, who, reason: stated });
+    if (row === null) {
+      // The step is in progress with a work session that has not ended already: the work goes on.
+      openWork(db, item, { at, actor, source, sessionId, who });
+      recordEvent(db, { entry: item, kind: 'work', at, actor, source, sessionId, who });
+    }
+    // A step that is started or completed brings the task that holds it in progress when it is not started or was completed; a step that is set back to not started or blocked does the same under a completed task (Plan decision 93). A cancelled step counts as closed and leaves the task as it is. Completing the last step does not complete the task.
+    const brings = ((status === 'doing' || status === 'done') && (task.status === 'todo' || task.status === 'done')) || ((status === 'todo' || status === 'blocked') && task.status === 'done');
+    if (brings) {
       writeFrontmatter(workspace, task, { status: 'doing' });
       changeStatus(db, task, 'doing', { at, actor, source, sessionId, who, reason: carried ? stated : null });
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // The sessions the board starts for an agent. A session is one request a person made on the page — an action on an entry —, from the click to its end: it waits in the queue, an agent assesses it or carries it out, a person confirms what needs confirming, the server commits the change through the command layer, verifies it and ends the session. The sessions are recorded in the table `session` of the tracking store; they lock their entry and the entries above and under it while they wait or run, and the assessments, the executions and the commits each have a limit of how many may run at once. A status action the board can carry out at once takes the fast lane and is no session. The work of the status actions is here too: what an agent is asked with the facts of the entry, how the server writes through the command layer and verifies it — the validation layer —, and the three ways out of a session that ended as refused.
+import { stepStatusIn } from './docs.mjs';
 import { parseDocument } from './frontmatter.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
@@ -234,7 +235,7 @@ function verifiedEntry(db, root, itemId) {
   try {
     const file = item.kind === 'req' ? planPathOf(root, item.path) : join(root, item.path);
     const { data, body } = parseDocument(readFileSync(file, 'utf8'));
-    document = item.kind === 'step' ? (new RegExp(`^[-*]\\s+\\[[xX]\\]\\s+\\*\\*${item.code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\*\\*`, 'm').test(body) ? 'done' : 'todo') : data?.status ?? null;
+    document = item.kind === 'step' ? stepStatusIn(body, item.code) : data?.status ?? null;
   } catch {
     return { consistent: null, how: 'document-unreadable' };
   }
