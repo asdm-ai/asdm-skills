@@ -58,10 +58,10 @@ test('子状态：check reports a sub-status that is defined nowhere, one that i
   // Defined under the status of the entry: no problem.
   assert.equal((await call(suite.root, ['vocab', 'add', 'req.todo', 'planning', '--zh', '规划中', '--en', 'Planning'])).code, 0);
   edit(suite.plan, (data) => ({ ...data, substatus: 'planning' }));
-  // Defined under the status of the entry: no problem about the sub-status. (The Plan was changed by hand after its review passed; `check` reports that on its own.)
+  // Defined under the status of the entry: no problem about the sub-status. The sub-status is an execution field: a Plan whose sub-status was written after its review passed is not reported as changed (Plan decision 93).
   report = await call(suite.root, ['check']);
-  assert.ok(bullets(report.stdout).some((line) => line.includes('评审通过后被改动')), report.stdout);
-  assert.ok(bullets(report.stdout).every((line) => !line.includes('子状态')), report.stdout);
+  assert.equal(report.code, 0, report.stdout);
+  assert.ok(bullets(report.stdout).every((line) => !line.includes('子状态') && !line.includes('评审通过后被改动')), report.stdout);
   // Not the code of a sub-status: the data dictionary refuses it.
   edit(suite.plan, (data) => ({ ...data, substatus: 'Planning' }));
   report = await call(suite.root, ['check']);

@@ -218,7 +218,8 @@ export function inspect(workspace) {
         if (!existsSync(join(suite.path, artifacts, record.evidence))) problem('evidence', text.evidence(path, step.line, step.code, record.evidence));
       }
       for (const record of step.records) if (record.operator === undefined) notice('record', text.record(path, step.code, record.raw));
-      if (step.assertions.length > 0 && !step.records.some((record) => record.operator === 'tool')) notice('unverified', text.unverified(step.code));
+      // A step that states assertions is run by the tool before it is ticked (Plan decision 69); a cancelled step is never run, and is not pointed out (Plan decision 92).
+      if (step.status !== 'cancelled' && step.assertions.length > 0 && !step.records.some((record) => record.operator === 'tool')) notice('unverified', text.unverified(step.code));
     }
     // A feature that is being executed needs the confirmation of a person and the verification before the implementation.
     for (const feature of suite.features) {

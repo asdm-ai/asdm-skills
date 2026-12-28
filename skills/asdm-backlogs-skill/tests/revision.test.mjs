@@ -73,7 +73,7 @@ function changed(from, to) {
 }
 
 test('the plan content leaves out what changes while a document is executed', () => {
-  assert.deepEqual([...EXECUTION_FIELDS], ['status', 'review', 'reviewed_at', 'review_note', 'reviewed_by', 'decision', 'reviewed_commit', 'reviewed_revision', 'verified_at', 'estimate_hours', 'estimate_agent_hours', 'estimate_human_hours', 'planned_start', 'planned_end', 'files', 'summary', 'deliverables']);
+  assert.deepEqual([...EXECUTION_FIELDS], ['status', 'substatus', 'review', 'reviewed_at', 'review_note', 'reviewed_by', 'decision', 'reviewed_commit', 'reviewed_revision', 'verified_at', 'estimate_hours', 'estimate_agent_hours', 'estimate_human_hours', 'planned_start', 'planned_end', 'files', 'summary', 'deliverables']);
   const content = planContent(TASK);
   // The frontmatter is written in the fixed form with the fields that stay; the body has every box unticked and no recorded result.
   assert.ok(content.startsWith('---\nschema: 1\nkind: "task"\ncode: "TASK1.2"\ntitle: "联调"\nfeature: "FT01"\ndepends_on:\n  - "TASK1.1"\n---\n'), content);
@@ -214,4 +214,12 @@ test('计划内容：the box of a step is no plan content whatever it states —
     assert.equal(planRevisionOf(document(mark)), revision, mark);
     assert.equal(planContent(document(mark)), '# 标题\n\n- [ ] **STEP1.1.1** (static · 检查)：检查。', mark);
   }
+});
+
+test('计划内容：the sub-status of an entry is an execution field — writing it does not change the plan content of its document', () => {
+  const document = (substatus, title = 'TASK1.1') => `---\nkind: "task"\ncode: "${title}"\nstatus: "todo"\n${substatus}review: "confirmed"\n---\n\n# TASK1.1\n\n- [ ] **STEP1.1.1** (static · 检查)：检查。\n`;
+  const before = planRevisionOf(document(''));
+  assert.equal(planRevisionOf(document('substatus: "planning"\n')), before);
+  // A change to the plan content itself does change the fingerprint.
+  assert.notEqual(planRevisionOf(document('', 'TASK1.2')), before);
 });

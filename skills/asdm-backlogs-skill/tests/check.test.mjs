@@ -173,3 +173,15 @@ test('check：the sub-status of an entry is reported when it is defined nowhere,
   edit('planning');
   assert.equal((await call(suite.root, ['check'])).code, 0);
 });
+
+test('check：a step that states assertions and has no record the tool captured is pointed out as long as it is open — a cancelled step is never run, and is not pointed out', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await settled(t);
+  writeFileSync(suite.task1, `${readFileSync(suite.task1, 'utf8').trimEnd()}\n- [ ] **STEP1.1.9**（static · 带断言）：示例。\n  - verify: true\n  - expect: 无输出\n  - assert:\n      - test -f README.md\n`);
+  assert.equal(await reconfirm(suite, 'REQ001', 'TASK1.1'), 1);
+  assert.equal((await call(suite.root, ['sync'])).code, 0);
+  const open = await call(suite.root, ['check']);
+  assert.ok(bullets(open.stdout).includes('STEP1.1.9 带断言，还没有工具捕获的实测记录：运行 asdm-backlogs verify STEP1.1.9'), open.stdout);
+  assert.equal((await call(suite.root, ['status', 'STEP1.1.9', 'cancelled', '--reason', '不再需要'])).code, 0);
+  const cancelled = await call(suite.root, ['check']);
+  assert.equal(bullets(cancelled.stdout).some((line) => line.includes('STEP1.1.9')), false, cancelled.stdout);
+});

@@ -6,6 +6,26 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Changed / 变更
+
+- Every entry — a requirement, a feature, a task, a step and a Hotfix entry alike — is tracked on the same five statuses: not started, in progress, done, blocked and cancelled. A step states its status with the character in the brackets of its line (`[ ]`, `[>]`, `[x]`, `[!]`, `[-]`) and takes all five; starting a step brings the task that holds it in progress, and a step in progress has a work session of its own. A Hotfix entry no longer has words of its own, and in English every status word is written in capitals (REQ000 FT04J TASK4J.36 and TASK4J.37; Plan decisions 92 and 93).
+  所有条目——需求、特性、任务、步骤和 Hotfix 条目——都在同一组五个元状态上跟踪：待开始、进行中、已完成、阻塞、已取消。步骤用步骤行方括号里的字符表示状态（`[ ]`、`[>]`、`[x]`、`[!]`、`[-]`），五种状态都能设；开始一个步骤时所在的任务随之进入进行中，进行中的步骤有自己的工作时段。Hotfix 条目不再有专用的状态用词；英文的状态词全部大写。
+- Sub-statuses: a workspace defines a sub-status for the entries of a kind under one of their statuses with `vocab add <kind>.<status> <code> --zh <text> --en <text>`, sets it with `status <code> <sub-status>` and takes it away by writing the status again; the command line, the progress summary of a Plan and the board show `status · sub-status`. A sub-status a document still uses cannot be removed (REQ000 FT04J TASK4J.35, TASK4J.37, TASK4J.38).
+  子状态：用 `vocab add <条目类型.元状态> <代码> --zh <文字> --en <文字>` 为某一类条目在某个元状态下定义子状态，用 `status <编号> <子状态>` 设置，重新写入元状态即清掉；命令行、Plan 的进度表和看板显示为「元状态 · 子状态」。还有文档在使用的子状态不能移除。
+- `status` takes a requirement like every entry — its status is written into the frontmatter of its Plan —, and blocking an entry needs a reason: `status <code> blocked --reason "<why>"` (REQ000 FT04J TASK4J.37).
+  `status` 对需求可用——状态写进它 Plan 文档的 frontmatter；设为阻塞必须写原因：`status <编号> blocked --reason "<原因>"`。
+- The board: the status of a step is drawn like the status of every entry, the status words follow the language of the page, and the menu of a row offers to pause, to block, to cancel and to choose a sub-status — to a step and to a requirement as to every entry (REQ000 FT04J TASK4J.38).
+  看板：步骤的状态列与其它条目相同，状态文字随页面语言显示；行菜单提供暂停、阻塞、取消和子状态的选择，步骤行与需求行同样可用。
+- The tracking store is of structure version 7. A store of version 6 is migrated the first time it is opened for writing — back up `backlogs.db` before —; stores of earlier versions are refused (REQ000 FT04J TASK4J.35).
+  跟踪库的表结构是版本 7。版本 6 的库在第一次以可写方式打开时迁移到版本 7（迁移之前先备份 `backlogs.db`）；更早版本的库被拒绝运行。
+
+### Fixed / 修复
+
+- `check` no longer points out a cancelled step that states assertions and has no record the tool captured: a cancelled step is never run (REQ000 FT04J TASK4J.39).
+  `check` 不再对已取消的步骤提示「带断言，还没有工具捕获的实测记录」：已取消的步骤不会再运行验证。
+
 ## [0.1.20261227-2] - 2026-12-27
 
 ### Fixed / 修复

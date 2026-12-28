@@ -12,7 +12,7 @@ import { formatFrontmatter, parseDocument } from './frontmatter.mjs';
  * that setting a status, recording a review or registering a deliverable does
  * not change the fingerprint.
  */
-export const EXECUTION_FIELDS = Object.freeze(['status', 'review', 'reviewed_at', 'review_note', 'reviewed_by', 'decision', 'reviewed_commit', 'reviewed_revision', 'verified_at', 'estimate_hours', 'estimate_agent_hours', 'estimate_human_hours', 'planned_start', 'planned_end', 'files', 'summary', 'deliverables']);
+export const EXECUTION_FIELDS = Object.freeze(['status', 'substatus', 'review', 'reviewed_at', 'review_note', 'reviewed_by', 'decision', 'reviewed_commit', 'reviewed_revision', 'verified_at', 'estimate_hours', 'estimate_agent_hours', 'estimate_human_hours', 'planned_start', 'planned_end', 'files', 'summary', 'deliverables']);
 
 /** The opening fence of a block of code, with the marker that closes it. */
 const FENCE_MARK = /^(`{3,}|~{3,})/;
