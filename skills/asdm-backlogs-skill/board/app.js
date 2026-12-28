@@ -432,9 +432,10 @@ let draggedCode = null;
 function requirementRow(requirement, index, list) {
   const work = workOf(requirement);
   // Under the requirement stand its entries — the features and the Hotfix entries, and under them the tasks and the steps —, as the list of the requirement draws them; the requirement folds like any node. The rows are made when the requirement stands open: a folded one costs no rows, and the page opens the sooner.
-  const foldable = !requirement.reserved && shownEntries(topEntries(requirement)).length > 0;
+  // The entries under the requirement are drawn as the filter of the list leaves them in, at every level (Plan decision 110).
+  const foldable = !requirement.reserved && shownEntries(topEntries(requirement), state.planHidden).length > 0;
   const folded = foldable && isFolded(requirement);
-  const children = foldable && !folded ? entryRowsOf(requirement) : [];
+  const children = foldable && !folded ? entryRowsOf(requirement, state.planHidden) : [];
   // A click on the line of a requirement opens the reading view of the requirement at its Plan — the tree of the entries at the left, the document at the right; a requirement without a Plan opens its list.
   const open = () => {
     if (requirement.reserved) return;
@@ -1303,10 +1304,10 @@ function requirementsPane(plan) {
  * steps, folded as the user chose. A click on one opens the reading view of
  * the requirement at the entry (`openEntryOf`).
  */
-function entryRowsOf(requirement) {
+function entryRowsOf(requirement, hidden = state.treeHidden) {
   const top = topEntries(requirement);
   // The entries stand in the order of the list of the requirement — the sections by status follow one another —, but without the heads of the sections (Plan decision 84): the status filter tells the statuses apart, and the places run on from one entry to the next.
-  const shown = shownEntries(top);
+  const shown = shownEntries(top, hidden);
   return shown.map((entry, at) => {
     const open = (level) => () => openEntryOf(requirement, entry, level);
     const openFiles = (level) => () => {
@@ -1314,7 +1315,11 @@ function entryRowsOf(requirement) {
       state.browser = false;
       openEntryOf(requirement, entry, level);
     };
-    const under = entry.level === 'ft' ? entry.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 2, href: entryAddress(requirement, step, 'step') })), { open: () => openEntryOf(requirement, task, 'task'), depth: 1, href: entryAddress(requirement, task, 'task') })) : entry.steps.map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 1, href: entryAddress(requirement, step, 'step') }));
+    // The tasks under a feature, and the steps under a task or a Hotfix entry, are drawn as the filter leaves them in (Plan decision 110).
+    const stepsOf = (holder) => shownEntries(holder.steps, hidden).map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 2, href: entryAddress(requirement, step, 'step') }));
+    const under = entry.level === 'ft'
+      ? shownEntries(entry.tasks, hidden).map((task) => row(task, 'task', stepsOf(task), { open: () => openEntryOf(requirement, task, 'task'), depth: 1, href: entryAddress(requirement, task, 'task') }))
+      : shownEntries(entry.steps, hidden).map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 1, href: entryAddress(requirement, step, 'step') }));
     return row(entry, entry.level, under, { order: at + 1, open: open(entry.level), openFiles: openFiles(entry.level), list: top, depth: 0, href: entryAddress(requirement, entry, entry.level) });
   });
 }
@@ -2297,7 +2302,8 @@ function entrySections(all, shown) {
       'ol',
       { class: 'list-section', 'data-testid': 'entry-section', 'data-status': status, 'aria-label': word },
       h('li', { class: 'list-section-head', 'data-testid': 'entry-section-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(rows.length))),
-      rows.map((entry, at) => row(entry, entry.level, entry.level === 'ft' ? entry.tasks.map((task) => row(task, 'task', task.steps.map((step) => row(step, 'step', [], { depth: 2, href: entryAddress(requirement, step, 'step') })), { depth: 1 })) : entry.steps.map((step) => row(step, 'step', [], { depth: 1, href: entryAddress(requirement, step, 'step') })), { order: at + 1, list: all, depth: 0, href: entryAddress(requirement, entry, entry.level) })),
+      // The tasks under a feature, and the steps under a task or a Hotfix entry, follow the filter of the list as the entries at the top do (Plan decision 110).
+      rows.map((entry, at) => row(entry, entry.level, entry.level === 'ft' ? shownEntries(entry.tasks).map((task) => row(task, 'task', shownEntries(task.steps).map((step) => row(step, 'step', [], { depth: 2, href: entryAddress(requirement, step, 'step') })), { depth: 1 })) : shownEntries(entry.steps).map((step) => row(step, 'step', [], { depth: 1, href: entryAddress(requirement, step, 'step') })), { order: at + 1, list: all, depth: 0, href: entryAddress(requirement, entry, entry.level) })),
     );
   });
 }
@@ -3047,7 +3053,15 @@ function statusBadge(requirement) {
 }
 
 /** The entries at the top of the tree the list of a requirement shows: those whose status and whose state of review the user did not leave out. */
-const shownEntries = (entries) => entries.filter((entry) => !state.treeHidden.has(entry.status) && !state.reviewHidden.has(entry.review ?? 'none'));
+/**
+ * The entries a list draws among `entries` (Plan decision 110): the ones
+ * whose status is not left out by the filter of the list — `hidden` is the
+ * statuses it leaves out: of the tree of a requirement, or of the list of a
+ * plan —, and whose state of review is not left out either. It is applied to
+ * the entries at the top of a tree and to those under them alike, as every
+ * entry takes the same statuses (Plan decision 92).
+ */
+const shownEntries = (entries, hidden = state.treeHidden) => entries.filter((entry) => !hidden.has(entry.status) && !state.reviewHidden.has(entry.review ?? 'none'));
 
 /** One statistic on one line, as the bar of one line states it: the name with the picture of what is counted, then the number. */
 function compactStat(icon, label, value, attributes = {}) {

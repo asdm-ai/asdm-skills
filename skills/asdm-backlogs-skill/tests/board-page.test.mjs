@@ -2236,3 +2236,21 @@ test('页面：the statistic of the tokens states the number alone and names its
   given.tokensText = vm.runInNewContext(`(${partOf('function tokensText(count) {', '}')})`, given);
   assert.equal(given.tokensText(797000000), '797M');
 });
+
+test('页面：the status filter of a list reaches the entries under every level — the tasks under a feature, the steps under a task or a Hotfix entry —, in the list of a plan with its own filter and in the list of a requirement (Plan decision 110)', () => {
+  const context = vm.createContext({ state: { treeHidden: new Set(['done']), reviewHidden: new Set(), planHidden: new Set(['blocked']) } });
+  const shown = vm.runInNewContext(`${source.match(/^const shownEntries = .*$/m)[0]}\nshownEntries`, context);
+  const entries = [{ code: 'A', status: 'todo', review: 'confirmed' }, { code: 'B', status: 'done', review: 'draft' }, { code: 'C', status: 'blocked' }, { code: 'D', status: 'todo', review: 'pending' }];
+  // The filter of the tree leaves the done out; the filter of the plan leaves the blocked out; a step without a review is kept.
+  assert.deepEqual(shown(entries).map((entry) => entry.code), ['A', 'C', 'D']);
+  assert.deepEqual(shown(entries, context.state.planHidden).map((entry) => entry.code), ['A', 'B', 'D']);
+  // The list of a plan draws the entries under a requirement through its own filter; the list of a requirement draws those under a feature through its filter.
+  const planRows = partOf('function entryRowsOf(requirement, hidden = state.treeHidden) {', '}');
+  assert.match(planRows, /const shown = shownEntries\(top, hidden\);/);
+  assert.match(planRows, /shownEntries\(entry\.tasks, hidden\)/);
+  assert.match(planRows, /shownEntries\(holder\.steps, hidden\)/);
+  assert.match(partOf('function requirementRow(requirement, index, list) {', '}'), /shownEntries\(topEntries\(requirement\), state\.planHidden\)\.length > 0;\s*const folded = foldable && isFolded\(requirement\);\s*const children = foldable && !folded \? entryRowsOf\(requirement, state\.planHidden\) : \[\];/);
+  const treeRows = partOf('function entrySections(all, shown) {', '}');
+  assert.match(treeRows, /shownEntries\(entry\.tasks\)\.map\(\(task\) => row\(task, 'task', shownEntries\(task\.steps\)/);
+  assert.match(treeRows, /shownEntries\(entry\.steps\)\.map\(\(step\) => row\(step, 'step'/);
+});
