@@ -1523,7 +1523,7 @@ function entryRowOf(item) {
   const href = entryAddress(requirement, entry, level);
   const open = () => openEntryOf(requirement, entry, level);
   return item.depth === 0
-    ? row(entry, level, [], { order: item.order, open, openFiles: () => { state.filesOpen.add(entry.code); state.browser = false; openEntryOf(requirement, entry, level); }, list: topEntries(requirement), depth: 0, href, expandable: item.foldable })
+    ? row(entry, level, [], { order: item.order, open, openFiles: () => { state.filesOpen.add(entry.code); state.browser = false; openEntryOf(requirement, entry, level); }, list: topEntries(requirement), depth: 0, href, expandable: item.foldable, req: requirement.code })
     : row(entry, level, [], { open, depth: item.depth, href, expandable: item.foldable });
 }
 
@@ -2093,7 +2093,7 @@ function hiddenNote(leftOut, reveal, depth) {
  * the order, once every entry at the top of its tree is folded; it is opened
  * with a click: its document.
  */
-function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {
+function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {
   // The row folds when entries stand under it in the data, whether the filters of its list leave them in or leave every one out: what they left out is stated by a line in their place while the row stands open (Plan decision 114). `expandable` states it for a row whose entries are not built while it is folded (Plan decision 116).
   const foldable = expandable ?? (children.length > 0 || leftOut.length > 0);
   const folded = foldable && isFolded(entry);
@@ -2117,7 +2117,7 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
       // Whether the entry can be started now: the list "What is next" offers it.
       'data-ready': String(entry.ready === true),
       // Only the rows at the top of the tree are dragged, to change the order within their section — and only while every row at the top of their tree is folded.
-      ...(list === null ? {} : dragSource(entry, list, { allowed: () => list.every((candidate) => !hasChildren(candidate) || isFolded(candidate)), refused: t('reorderFeaturesFolded') })),
+      ...(list === null ? {} : dragSource(entry, list, { allowed: () => list.every((candidate) => !hasChildren(candidate) || isFolded(candidate)), refused: t('reorderFeaturesFolded'), req })),
       // Its document opens from its link alone; a click on the line away from its links and its controls selects the entry, or unselects it (Plan decision 99), see `rowClick`. The pick is made on the press with Ctrl or Command held (Plan decision 90), see `pickOnPress`.
       onclick: (event) => rowClick(event, entry.code),
       oncontextmenu: refuseMenuAfterPick,
@@ -2624,7 +2624,7 @@ function rowMenu(entry, items) {
  * the order changes within a section alone, for the status of an entry
  * follows the entries under it.
  */
-function dragSource(entry, list, { allowed, refused } = {}) {
+function dragSource(entry, list, { allowed, refused, req = null } = {}) {
   return {
     onmousedown: (event) => {
       if (pickOnPress(event, entry.code)) return;
@@ -2674,7 +2674,8 @@ function dragSource(entry, list, { allowed, refused } = {}) {
       event.preventDefault();
       const above = event.currentTarget.classList.contains('is-drop-before');
       event.currentTarget.classList.remove('is-drop-before', 'is-drop-after');
-      reorderEntries(list.find((candidate) => candidate.code === event.dataTransfer.getData('text/plain')) ?? null, entry, above, list);
+      // The requirement the entries are ordered in is the one its row names — in the list of a plan —, else the requirement the page shows.
+      reorderEntries(list.find((candidate) => candidate.code === event.dataTransfer.getData('text/plain')) ?? null, entry, above, list, req);
     },
   };
 }
@@ -2688,7 +2689,7 @@ function dragSource(entry, list, { allowed, refused } = {}) {
  * entry dropped on itself, a target of another status, or a drop that leaves
  * the order as it is changes nothing.
  */
-function reorderEntries(dragged, target, above, list) {
+function reorderEntries(dragged, target, above, list, req = state.selected) {
   if (!dragged || dragged.status !== target.status || dragged.code === target.code) return;
   const same = list.filter((entry) => entry.status === dragged.status);
   const others = same.filter((entry) => entry.code !== dragged.code);
@@ -2697,7 +2698,7 @@ function reorderEntries(dragged, target, above, list) {
   if (ordered.every((entry, position) => entry.code === same[position].code)) return;
   let next = 0;
   const entries = list.map((entry) => (entry.status === dragged.status ? ordered[next++].code : entry.code));
-  perform(() => api('/entry-order', { method: 'POST', body: { req: state.selected, entries } }), () => t('entriesReordered'));
+  perform(() => api('/entry-order', { method: 'POST', body: { req, entries } }), () => t('entriesReordered'));
 }
 
 /** The entries at the top of the tree of a requirement — its features and its Hotfix entries — in the order the page lists them: the order the user gave, then the others by their code; each carries the level that draws its row. */

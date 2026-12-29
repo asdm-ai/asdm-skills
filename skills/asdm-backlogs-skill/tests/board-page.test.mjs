@@ -893,7 +893,7 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   context.taskCell = vm.runInNewContext(`(${partOf('function taskCell(entry, level) {', '}')})`, context);
   context.statusMenuItems = vm.runInNewContext(`(${partOf('function statusMenuItems(entry) {', '}')})`, { ...context, STATUS_WAYS: {} });
   context.entryMenu = vm.runInNewContext(`(${partOf('function entryMenu(entry, parts, openDocument, openFiles) {', '}')})`, context);
-  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {', '}')})`, context);
+  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}')})`, context);
   const columns = (drawn) => drawn.children[0].children.map((cell) => cell.attrs.class.split(' ')[1]);
   // The row of a step states its line alone, whatever results were recorded under it in its document.
   const stepRow = row({ code: 'STEP6.1.1', title: '建页', path: '.asdm/REQ001/FT06/TASK6.1-build.md', status: 'todo', records: [{ raw: '2026-12-26 18:33+08:00 · agent · 通过 · 输出 0' }] }, 'step', []);
@@ -925,7 +925,7 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   assert.equal(withRoute[3].children[0].attrs['data-testid'], 'code-link');
   assert.equal(withRoute[3].children[0].attrs.href, '/requirements/REQ001/FT06');
   assert.equal(link.children[0].attrs.title, '中心工作区的工具集、配置脱敏与命令');
-  const rowSource = partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {', '}');
+  const rowSource = partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}');
   assert.equal(rowSource.indexOf('foldButton(entry, folded)') < rowSource.indexOf("h('span', { class: 'title', title: entry.title ?? undefined }"), true);
   // The ways of the row are drawn inside its title, last of all, so that they stand at its right end (Plan decision 98).
   assert.equal(rowSource.lastIndexOf('entryMenu(entry, parts,') < rowSource.indexOf("h('span', { class: 'cell cell-status' },"), true);
@@ -938,7 +938,7 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   assert.match(click, /if \(event\.target\.closest\('a, button, input, select, textarea, label'\)\) return;\s*togglePick\(code\);/);
   // The row of a requirement in the list of a plan selects the same way.
   assert.match(partOf('function requirementRow(requirement, index, list) {', '}'), /onclick: \(event\) => rowClick\(event, requirement\.code\),/);
-  assert.match(partOf('function dragSource(entry, list, { allowed, refused } = {}) {', '}'), /onmousedown: \(event\) => \{\s*if \(pickOnPress\(event, entry\.code\)\) return;/);
+  assert.match(partOf('function dragSource(entry, list, { allowed, refused, req = null } = {}) {', '}'), /onmousedown: \(event\) => \{\s*if \(pickOnPress\(event, entry\.code\)\) return;/);
   assert.match(rowSource, /oncontextmenu: refuseMenuAfterPick,/);
   assert.doesNotMatch(rowSource, /onclick: \(event\) => \{[^}]*togglePick/);
   const press = partOf('function pickOnPress(event, code) {', '}');
@@ -959,11 +959,11 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   // The ways lead to the files of the entry when it has any, to its document, and the drag of a row at the top of the tree begins only when every row there is folded.
   const files = context.entryMenu({ code: 'TASK6.1', path: 'x.md', fileCount: 3 }, [], () => {}, () => {});
   assert.equal(files.children[0].attrs['data-testid'], 'file-count');
-  const source = partOf('function dragSource(entry, list, { allowed, refused } = {}) {', '}');
+  const source = partOf('function dragSource(entry, list, { allowed, refused, req = null } = {}) {', '}');
   assert.match(source, /if \(allowed !== undefined && !allowed\(\)\) \{\s*event\.preventDefault\(\);[\s\S]{0,120}toast\(refused, \{ failure: true \}\);/);
-  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {', '}'), /dragSource\(entry, list, \{ allowed: \(\) => list\.every\(\(candidate\) => !hasChildren\(candidate\) \|\| isFolded\(candidate\)\), refused: t\('reorderFeaturesFolded'\) \}\)/);
+  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}'), /dragSource\(entry, list, \{ allowed: \(\) => list\.every\(\(candidate\) => !hasChildren\(candidate\) \|\| isFolded\(candidate\)\), refused: t\('reorderFeaturesFolded'\), req \}\)/);
   // No style is written into the page: the depth of a row is stated by an attribute.
-  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {', '}'), /'data-depth': String\(depth\)/);
+  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}'), /'data-depth': String\(depth\)/);
 });
 
 
@@ -2295,7 +2295,7 @@ test('页面：an entry whose children the filters left out entirely keeps its w
     dragSource: () => ({}), refuseMenuAfterPick: () => {}, rowClick: () => {},
     routeOfEntry: () => null, showDocument: () => {}, openFilesOf: () => {},
   };
-  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], partOf('function revealUnder(entry) {', '}'), partOf('function leftOutOf(entry, children) {', '}'), partOf('function hiddenNote(leftOut, reveal, depth) {', '}'), partOf('function isFolded(entry) {', '}'), partOf('function foldButton(entry, folded) {', '}'), partOf('function toggleStatusFilter(status, shown, hidden = state.planHidden) {', '}'), partOf('function toggleReviewFilter(review, shown) {', '}'), partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {', '}'), source.match(/^const ownOf = .*$/m)[0], partOf('function underOf(entry, build, rest = {}) {', '}')]) vm.runInNewContext(declaration, context);
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], partOf('function revealUnder(entry) {', '}'), partOf('function leftOutOf(entry, children) {', '}'), partOf('function hiddenNote(leftOut, reveal, depth) {', '}'), partOf('function isFolded(entry) {', '}'), partOf('function foldButton(entry, folded) {', '}'), partOf('function toggleStatusFilter(status, shown, hidden = state.planHidden) {', '}'), partOf('function toggleReviewFilter(review, shown) {', '}'), partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}'), source.match(/^const ownOf = .*$/m)[0], partOf('function underOf(entry, build, rest = {}) {', '}')]) vm.runInNewContext(declaration, context);
   const { row, leftOutOf, hiddenNote, toggleStatusFilter, toggleReviewFilter, underOf } = context;
   const ownOf = vm.runInNewContext('ownOf', context);
   // What is declared with a const in the context is read back from it.
