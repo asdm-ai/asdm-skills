@@ -327,8 +327,15 @@ function recordsStateOf(workspace) {
   return parts.join('\n');
 }
 
-/** `GET /api/tree`: the requirements with their features, tasks and steps, their Hotfix entries with the verification steps, the plan each requirement is in and its progress, after the workspace was kept in step; the problems the run found go along. */
-function tree(ctx) {
+/**
+ * What the tree of the entries and the entries under one of them are made
+ * from, after the workspace was kept in step: the entries of the index by
+ * the entry above them, every document of the workspace read once, and the
+ * way an entry is stated for the page — `view` —, with what it holds under
+ * it summed from the leaves up: the usage, the hours and the progress (Plan
+ * decision 116). `tree` and `children` share it.
+ */
+function treeSource(ctx) {
   const { db, root, paths, lang } = ctx.workspace;
   const report = keepInStep(ctx);
   const plans = new Map();
@@ -453,6 +460,28 @@ function tree(ctx) {
   // The sub-statuses of the workspace; the word of a status with a sub-status is followed by a middle dot and the text of the sub-status (Plan decisions 92 and 93).
   const vocab = readVocab(paths.settings);
   const statusWordOf = (item) => (item.substatus ? `${wordsOf(item.status, lang)} · ${substatusText(vocab, item.kind, item.status, item.substatus, lang)}` : wordsOf(item.status, lang));
+  // What an entry holds under it, summed from the leaves up as the hours are (Plan decision 116): the progress — the tasks under the features and the steps under the tasks; the steps of a Hotfix entry are no part of it —, the entries directly under it by their status, and when the first task or Hotfix entry under it began. The page reads these where it holds no entry under the one it draws, for the entries under an entry come by a call of their own (`children`).
+  const summaries = new Map();
+  const summaryOf = (item) => {
+    if (summaries.has(item.id)) return summaries.get(item.id);
+    const under = kids(item.id);
+    const parts = under.map(summaryOf);
+    const add = (key) => parts.reduce((sum, part) => sum + part.progress[key], 0);
+    const steps = item.kind === 'task' ? under.filter((child) => child.kind === 'step') : [];
+    const summary = {
+      progress: {
+        tasks: (item.kind === 'task' ? 1 : 0) + add('tasks'),
+        tasksDone: (item.kind === 'task' && item.status === 'done' ? 1 : 0) + add('tasksDone'),
+        steps: steps.length + add('steps'),
+        stepsDone: steps.filter((step) => step.status === 'done').length + add('stepsDone'),
+      },
+      byStatus: Object.fromEntries(STATUSES.map((status) => [status, under.filter((child) => child.status === status).length])),
+      // The duration of a requirement counts from the start of its first task, as the page states it: a feature or a step that began is not looked at.
+      firstStartedAt: [WORK_KINDS.includes(item.kind) ? item.started_at : null, ...parts.map((part) => part.firstStartedAt)].filter((at) => at !== null && at !== undefined).sort()[0] ?? null,
+    };
+    summaries.set(item.id, summary);
+    return summary;
+  };
   const view = (item) => {
     const data = propertiesOf(item);
     return {
@@ -481,9 +510,24 @@ function tree(ctx) {
       activity: activityOf(db, item, { running: executing.has(item.id) }),
       hours: totalsOf(item).hours,
       ...tracking(item),
+      ...summaryOf(item),
     };
   };
-  const count = (entries, status) => entries.filter((entry) => entry.status === status).length;
+  return { db, kids, view, recordsOf, usage, usageOf, plans, lang, report };
+}
+
+/**
+ * `GET /api/tree`: the requirements with their features and Hotfix entries,
+ * the plan each requirement is in and what it holds under it summed, after
+ * the workspace was kept in step; the problems the run found go along. The
+ * tasks and the steps are left out — the page takes them under an entry when
+ * it opens it (`children`) — unless the call asks for the whole tree with
+ * `?full=1` (Plan decision 116).
+ */
+function tree(ctx, full = false) {
+  const { db, kids, view, recordsOf, usage, usageOf, plans, lang, report } = treeSource(ctx);
+  const stepsOf = (holder) => kids(holder.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(holder, step) }));
+  const tasksOf = (feature) => kids(feature.id).filter((child) => child.kind === 'task').map((task) => ({ ...view(task), ...(full ? { steps: stepsOf(task) } : {}) }));
   const requirements = kids(null)
     .filter((item) => item.kind === 'req')
     .map((item) => {
@@ -491,14 +535,7 @@ function tree(ctx) {
       const reserved = isReservation(item);
       const features = kids(item.id)
         .filter((child) => child.kind === 'ft')
-        .map((feature) => {
-          const tasks = kids(feature.id)
-            .filter((child) => child.kind === 'task')
-            .map((task) => ({ ...view(task), steps: kids(task.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(task, step) })) }));
-          return { ...view(feature), tasks };
-        });
-      const tasks = features.flatMap((feature) => feature.tasks);
-      const steps = tasks.flatMap((task) => task.steps);
+        .map((feature) => ({ ...view(feature), ...(full ? { tasks: tasksOf(feature) } : {}) }));
       // The order the user gave the entries at the top of the tree — its features and its Hotfix entries —, as the board states it; an entry it does not name follows them by its code.
       const given = entryOrder(db, item.code) ?? [];
       const rank = (entry) => (given.includes(entry.code) ? given.indexOf(entry.code) : given.length);
@@ -506,15 +543,15 @@ function tree(ctx) {
       features.sort(byOrder);
       const hotfixes = kids(item.id)
         .filter((child) => child.kind === 'hotfix')
-        .map((entry) => ({ ...view(entry), steps: kids(entry.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(entry, step) })) }))
+        .map((entry) => ({ ...view(entry), ...(full ? { steps: stepsOf(entry) } : {}) }))
         .sort(byOrder);
+      const stated = view(item);
       return {
-        ...view(item),
-        title: reserved ? null : view(item).title,
+        ...stated,
+        title: reserved ? null : stated.title,
         reserved,
         slug: reserved ? slugOfReservation(item) : null,
         backlog: plan ? { id: plan.id, name: plan.name, status: plan.status } : null,
-        progress: { tasks: tasks.length, tasksDone: count(tasks, 'done'), steps: steps.length, stepsDone: count(steps, 'done') },
         // The Plan of the requirement, which states its status; `null` when there is none.
         plan: plans.get(item.code) ?? null,
         // The entries at the top of the tree in the order the page lists them: the ones the user ordered first, in that order, then the others by their code.
@@ -526,6 +563,46 @@ function tree(ctx) {
     });
   // The usage of the whole workspace counts what was attributed to no requirement as well.
   return { lang, mode: getMeta(db, 'mode') ?? 'personal', requirements, usage: addTotals(usage.loose, ...requirements.filter((item) => !isReservation(item)).map(usageOf)), ...nextOf(ctx.workspace), problems: problemLines(report, lang), inConflict: hasProblems(report) };
+}
+
+/**
+ * `GET /api/tree/children?req=<code>&parents=<code>,…` and `…&path=<code or id>`:
+ * the entries under the entries of a requirement named by the call — the
+ * tasks under a feature, the steps under a task or a Hotfix entry with their
+ * records —, stated as the tree states them, for the page that reads the
+ * tree down to the features and the Hotfix entries alone and takes what
+ * stands under an entry when it opens it (Plan decision 116). `parents`
+ * names the entries whose entries are asked for; `path` names one entry and
+ * asks for the entries under every entry above it, down to the requirement —
+ * the page takes them to show an entry it does not hold yet. An entry that is
+ * not there is left out of the answer; a requirement that is not there is
+ * refused.
+ */
+function children(ctx, url) {
+  const req = url.searchParams.get('req');
+  if (req === null || req === '') throw badRequest('req is required');
+  const { db, kids, view, recordsOf } = treeSource(ctx);
+  const requirement = db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL").get(req);
+  if (requirement === undefined) throw notFound(`there is no requirement ${req}`);
+  const itemOf = (code) => db.prepare('SELECT * FROM item WHERE req_code = ? AND code = ? AND deleted_at IS NULL').get(requirement.code, code);
+  // The entries under an entry as the tree states them: a feature holds tasks — without the steps under them —, a task or a Hotfix entry holds steps with their records.
+  const under = (parent) => (parent === undefined ? undefined : parent.kind === 'ft' ? kids(parent.id).filter((child) => child.kind === 'task').map((task) => view(task)) : WORK_KINDS.includes(parent.kind) ? kids(parent.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(parent, step) })) : []);
+  const answer = new Map();
+  for (const code of (url.searchParams.get('parents') ?? '').split(',').map((code) => code.trim()).filter((code) => code !== '')) {
+    const found = under(itemOf(code));
+    if (found !== undefined) answer.set(code, found);
+  }
+  const path = url.searchParams.get('path');
+  if (path !== null && path !== '') {
+    let entry = db.prepare('SELECT * FROM item WHERE req_code = ? AND (code = ? OR id = ?) AND deleted_at IS NULL').get(requirement.code, path, path);
+    while (entry !== undefined && entry.parent_id !== null && entry.parent_id !== requirement.id) {
+      entry = db.prepare('SELECT * FROM item WHERE id = ?').get(entry.parent_id);
+      if (entry === undefined || entry.id === requirement.id) break;
+      const found = under(entry);
+      if (found !== undefined) answer.set(entry.code, found);
+    }
+  }
+  return { req: requirement.code, children: Object.fromEntries(answer) };
 }
 
 /** The entries that can be started now — as the `next` command lists them — and the work sessions that are open, for the page. */
@@ -1105,7 +1182,9 @@ function sendImage(ctx, res, url) {
 /** Answers a call of the interface: the reads, then the writes with the body of the request. */
 async function route(ctx, req, url) {
   const key = `${req.method} ${url.pathname}`;
-  if (key === 'GET /api/tree') return tree(ctx);
+  if (key === 'GET /api/tree') return tree(ctx, url.searchParams.get('full') === '1');
+  // The entries under the entries of a requirement, taken by the page as it opens them (Plan decision 116).
+  if (key === 'GET /api/tree/children') return children(ctx, url);
   // The plans as the interface states them everywhere, each with the codes of the requirements it holds.
   if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db).map((plan) => ({ ...planOf(plan), items: plan.items })) };
   // The agent command line with its settings and whether it is there — the check made when the board started, or the failure of a handshake since.
