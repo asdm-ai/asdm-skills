@@ -717,7 +717,8 @@ test('活动页：the way to the activity center stands at the top of every page
   // A cancellation is answered with a message that says it was submitted — never with a dialog; the message comes from the files of both languages.
   assert.ok(page.includes(`const cancelSession = (session) => perform(() => api('/sessions/cancel', { method: 'POST', body: { id: session.id } }), () => t('cancelSubmitted', { code: session.code }));`));
   assert.ok(page.includes(`const cancelBatch = (batch) => perform(() => api('/sessions/cancel', { method: 'POST', body: { batch } }), () => t('cancelBatchSubmitted', { batch }));`));
-  assert.ok(page.includes('function toast(message, { failure = false } = {}) {'));
+  // A message carries the kind of its picture beside the old `failure` alone (Plan decision 112).
+  assert.ok(page.includes('function toast(message, { failure = false, kind } = {}) {'));
   assert.equal(text('zh-CN')('cancelSubmitted', { code: 'TASK1.1' }), '已提交：取消 TASK1.1 的会话');
   assert.equal(text('en-US')('cancelSubmitted', { code: 'TASK1.1' }), 'Submitted: cancel the session on TASK1.1');
   assert.equal(text('zh-CN')('cancelBatchSubmitted', { batch: 'b-1' }), '已提交：整批取消批次 b-1');
