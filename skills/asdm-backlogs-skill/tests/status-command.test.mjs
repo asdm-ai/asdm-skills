@@ -325,7 +325,9 @@ test('work start --at / work stop --at：a work session is recorded after the fa
   const suite = await makeSuite(t);
   const started = await call(suite.root, ['work', 'start', 'TASK1.1', '--at', '2026-12-28T21:28:13+08:00', '--note', '与 TASK1.2 合并实现，补记']);
   assert.equal(started.code, 0, started.stderr);
-  assert.equal(started.stdout.trim(), 'TASK1.1：开始计时（2026-12-28 21:28）');
+  // The time is stated in the timezone of the machine, whatever it is set to.
+  const local = (iso) => { const at = new Date(iso); const pad = (number) => String(number).padStart(2, '0'); return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`; };
+  assert.equal(started.stdout.trim(), `TASK1.1：开始计时（${local('2026-12-28T13:28:13Z')}）`);
   // The session began at the moment named, with its note.
   assert.deepEqual(suite.rows('work_log').map((row) => [row.code, row.started_at, row.ended_at, row.note]), [['TASK1.1', '2026-12-28T13:28:13.000Z', null, '与 TASK1.2 合并实现，补记']]);
   const stopped = await call(suite.root, ['work', 'stop', 'TASK1.1', '--at', '2026-12-28T21:31:59+08:00']);
@@ -333,7 +335,7 @@ test('work start --at / work stop --at：a work session is recorded after the fa
   assert.deepEqual(suite.rows('work_log').map((row) => [row.code, row.started_at, row.ended_at]), [['TASK1.1', '2026-12-28T13:28:13.000Z', '2026-12-28T13:31:59.000Z']]);
   // The list states the session with its note.
   const listed = await call(suite.root, ['work', 'list']);
-  assert.match(listed.stdout, /TASK1\.1  2026-12-28 21:28 → 2026-12-28 21:31 .*与 TASK1\.2 合并实现，补记/);
+  assert.ok(listed.stdout.includes(`TASK1.1  ${local('2026-12-28T13:28:13Z')} → ${local('2026-12-28T13:31:59Z')} `) && listed.stdout.includes('与 TASK1.2 合并实现，补记'), listed.stdout);
   // The events of the work session state its moments and its reason.
   assert.deepEqual(suite.rows('event').filter((event) => event.kind === 'work').map((event) => [event.code, event.at, event.reason]), [['TASK1.1', '2026-12-28T13:28:13.000Z', '与 TASK1.2 合并实现，补记'], ['TASK1.1', '2026-12-28T13:31:59.000Z', null]]);
   // A moment in the future, or one that cannot be read, is refused and nothing is recorded.
