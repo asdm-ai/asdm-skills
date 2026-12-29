@@ -782,35 +782,6 @@ select {
   overflow: hidden;
 }
 
-/* The list of a plan in sections by status: the head of a section names the status — with its picture — and counts its rows; between two sections lies a line */
-.list-section-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 20px 6px;
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.list-section + .list-section .list-section-head {
-  border-top: 1px solid var(--border);
-}
-
-.list-section-title {
-  color: var(--text);
-}
-
-.list-section-count {
-  padding: 0 6px;
-  border-radius: 9px;
-  background: var(--surface-2);
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 600;
-}
-
 /* The way to choose the statuses the list shows: a button like the other ways of the toolbar of the list — the same letters and a picture of the same size in the colour of the accent — and the list that hangs below it, aligned with the right end of the toolbar */
 .filter-wrap {
   position: relative;
@@ -1049,7 +1020,6 @@ select {
   /* The list is the container its columns are measured against: the style sheet takes columns away as it grows narrower (see the block of the tree lists). */
   container: tree / inline-size;
 }
-
 
 /* A requirement dragged over a row of the list shows where it would land: a line above or below the row */
 .level-req {
@@ -2031,7 +2001,6 @@ select {
   font-size: 13px;
 }
 
-
 /* The sentinel at the end of what is drawn of the list of the plan: a line of no height that brings the next batch into view (Plan decision 116) */
 .list-sentinel {
   height: 0;
@@ -2044,24 +2013,6 @@ select {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-/* In the view of a requirement the list of the entries is a region of the page: no card around it, a line between the rows */
-.detail-body > .tree,
-.detail-body .group > .tree {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.detail-body .row-main {
-  padding-right: 20px;
-  padding-left: 20px;
-}
-
-/* The line of an entry opens its document: the pointer says so over the line, away from its controls */
-.detail-body .item-row > .row-main {
-  cursor: pointer;
 }
 
 /* The way to the document of an entry is its line; the button that does the same is reached with the keyboard and takes no place until it has the focus — it shows whenever it is focused, as a pointer cannot reach it while it takes no place */
@@ -2083,10 +2034,6 @@ select {
   overflow: visible;
   clip-path: none;
   white-space: normal;
-}
-
-.detail-body .group-title {
-  margin-left: 20px;
 }
 
 /* The heading of the Hotfix entries is a node that folds, like the rows: a folded one points to the right and takes no room below it. */
@@ -2793,7 +2740,6 @@ input[type='checkbox'] {
   border-top: 1px solid var(--border);
 }
 
-
 /* The number of the files linked to an entry, at the end of its node in the tree of the reading view; the files are listed under the node. */
 .node-files {
   display: inline-flex;
@@ -3457,8 +3403,6 @@ input[type='checkbox'] {
   }
 }
 
-
-
 /* ---- The actions on the line of a row and the list of what can be started ---- */
 
 /* The stage of the session that locks an entry, or the refusal of a session on it, on the line of its row: the words in the colour of work that goes on. */
@@ -3867,58 +3811,13 @@ input[type='checkbox'] {
 
 /* ---- The list of the entries of a requirement: sections by status, the place in the section, three statistics at the right end of a row and the menu of the row */
 
-/* The list of the entries stands in columns like the list of the requirements of a plan: its head names them over the place each one takes in a row */
-.entry-list-head {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text-2);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.entry-list-head > span {
-  flex: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* A section of the list is a list without numbers of its own: the place of an entry is stated by the column of the order */
-.list-section {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 /* The place of an entry in its section: it states the priority of the moment among the entries of that status */
-.item-row > .row-main > .order,
-.entry-list-head .order {
+.item-row > .row-main > .order {
   flex: none;
   width: 32px;
   color: var(--text-2);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
-}
-
-.entry-list-head .grip-space {
-  width: 22px;
-}
-
-.entry-list-head .review-space {
-  width: 20px;
-}
-
-.entry-list-head .cell-code {
-  min-width: 72px;
-}
-
-.entry-list-head .cell-title {
-  flex: 1 1 0;
-  min-width: 0;
 }
 
 /* The statistics at the right end of the line — the tokens, the files and the tasks — each take the room of its column, so that the rows line up; the way to everything else about the row stands after them */
@@ -3933,17 +3832,6 @@ input[type='checkbox'] {
 .item-row > .row-main > .row-stats > .stat-button {
   justify-content: flex-end;
   width: 88px;
-}
-
-.entry-list-head .cell-tokens,
-.entry-list-head .cell-files,
-.entry-list-head .cell-tasks {
-  width: 88px;
-  text-align: right;
-}
-
-.entry-list-head .menu-space {
-  width: 26px;
 }
 
 /* The way to everything else about a row: a button at the right end of the line, and the list that hangs below it */
@@ -4582,11 +4470,6 @@ input[type='checkbox'] {
   .tree-grid > .cell-tasks {
     display: none;
   }
-}
-
-/* The list of a requirement is measured against the body it stands in, as the list of a plan is measured against its own */
-.detail-body {
-  container: tree / inline-size;
 }
 
 /* The way to export or copy the entries picked (Plan decision 102): dimmed while nothing is picked, with the count of the entries picked otherwise; its list has a line per format — the name of the format, the way to save a file and the way to copy */

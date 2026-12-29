@@ -15,9 +15,6 @@ const CONFIG = {
   planKey: 'asdm-backlogs.board.plan',
   planFoldKey: 'asdm-backlogs.board.planPaneFolded',
   planFilterKey: 'asdm-backlogs.board.planFilter',
-  // The statuses of the entries and the states of the review the list of a requirement leaves out.
-  treeFilterKey: 'asdm-backlogs.board.treeFilter',
-  reviewFilterKey: 'asdm-backlogs.board.reviewFilter',
   // The language the user chose for the board on this browser, and where the texts of the page lie: a file per language and the list of the languages, served with the page.
   langKey: 'asdm-backlogs.board.lang',
   locales: '/locales',
@@ -63,17 +60,12 @@ const state = {
   agent: null,
   // The filters of the activity page: the day of the history, the status, the action and the requirement chosen, whether only what needs a person is shown, the search, and the session whose detail is open. The address of the page names them, so that a refresh or another tab shows the same.
   activity: { date: null, status: 'all', action: 'all', req: 'all', attention: false, search: '', session: null },
-  // The statuses of the requirements the list of a plan leaves out, and the statuses of the entries at the top of the tree of a requirement that the list of the requirement leaves out, as the user chose on this browser; the ones that are done are left out until the user asks for them.
+  // The statuses of the requirements the list of a plan leaves out, as the user chose on this browser; the done ones by default.
   planHidden: readStoredList(CONFIG.planFilterKey, ['done']),
-  treeHidden: readStoredList(CONFIG.treeFilterKey, ['done']),
-  // The states of the review the list of a requirement leaves out, as the user chose on this browser; none by default.
-  reviewHidden: readStoredList(CONFIG.reviewFilterKey, []),
   // The entries under which what the filters of their list left out is shown all the same, by their code — by the way "show" of the line that states how many were left out (Plan decision 114); kept while the page stands, until the filters change.
   revealed: new Set(),
-  // Whether the list of the statuses to show hangs open below its button of the toolbar of a plan, and whether the lists of the statuses and of the states of the review hang open below their buttons of the toolbar of a requirement.
+  // Whether the list of the statuses to show hangs open below its button of the toolbar of a plan.
   filterOpen: false,
-  treeFilterOpen: false,
-  reviewFilterOpen: false,
   // Whether the list of the ways of folding hangs open below its button of the toolbar of a plan.
   foldOpen: false,
   // The entry whose menu of actions stands open at the right end of its row, by its code; `null` when none does.
@@ -731,9 +723,6 @@ function codeCell(entry, href, open) {
 
 /** The head of the list of the requirements of a plan: the columns every level of the tree shares. */
 const requirementsHead = () => treeHead('plan-req-head');
-
-/** The head of the list of the entries of a requirement: the columns every level of the tree shares. */
-const entryListHead = () => treeHead('entry-list-head');
 
 // ---- The plan page: the workspace, the plans at the left and the requirements of the selected plan at the right
 
@@ -1420,9 +1409,6 @@ function togglePlanPane() {
 /** The order of the sections of the list of a plan by the status of the requirements: the ones in progress, the ones not started, the ones done; a status that is not named here follows them. */
 const SECTION_ORDER = ['doing', 'todo', 'done'];
 
-/** The states of the review of a document, as the filter of the list of a requirement names them. */
-const REVIEW_STATES = ['draft', 'pending', 'confirmed'];
-
 /** Every status a requirement can have, in the order the list of the statuses names them. */
 const REQUIREMENT_STATUSES = ['todo', 'doing', 'done', 'blocked', 'cancelled'];
 
@@ -1803,7 +1789,7 @@ function foldControl() {
   return h(
     'div',
     { class: 'filter-wrap', 'data-testid': 'fold-control' },
-    h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'fold-control-button', 'aria-haspopup': 'true', 'aria-expanded': String(state.foldOpen ?? false), title: label, onclick: (event) => { event.stopPropagation(); state.foldOpen = !(state.foldOpen ?? false); state.filterOpen = false; state.treeFilterOpen = false; state.reviewFilterOpen = false; state.rowMenu = null; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.list), label),
+    h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'fold-control-button', 'aria-haspopup': 'true', 'aria-expanded': String(state.foldOpen ?? false), title: label, onclick: (event) => { event.stopPropagation(); state.foldOpen = !(state.foldOpen ?? false); state.filterOpen = false; state.rowMenu = null; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.list), label),
     state.foldOpen
       ? h(
           'div',
@@ -1928,13 +1914,14 @@ function statusFilter(items, { hidden = state.planHidden, open = state.filterOpe
 }
 
 /** Shows the entries of a status in a list, or leaves them out, and keeps the choice on this browser: the requirements of a plan, or the entries at the top of the tree of a requirement. A change of the filter ends the showing of what it left out under an entry (Plan decision 114). */
-function toggleStatusFilter(status, shown, hidden = state.planHidden) {
+function toggleStatusFilter(status, shown) {
+  const hidden = state.planHidden;
   if (shown) hidden.delete(status);
   else hidden.add(status);
   state.revealed.clear();
   // The filter of the list of the plan changes what the list draws: it starts again at its first batch (Plan decision 116).
-  if (hidden === state.planHidden) resetBatches();
-  storeList(hidden === state.treeHidden ? CONFIG.treeFilterKey : CONFIG.planFilterKey, hidden);
+  resetBatches();
+  storeList(CONFIG.planFilterKey, hidden);
   render();
 }
 
@@ -2109,7 +2096,7 @@ const ALL_SHOWN = Symbol('all shown');
  */
 const hiddenUnder = (entry, hidden) => (state.revealed.has(entry.code) ? ALL_SHOWN : hidden);
 
-/** Shows under the entry, all the same, what the filters of its list left out; the filters count again under it once they change (`toggleStatusFilter`, `toggleReviewFilter`). */
+/** Shows under the entry, all the same, what the filter of the list left out; the filter counts again under it once it changes (`toggleStatusFilter`). */
 function revealUnder(entry) {
   state.revealed.add(entry.code);
   resetBatches();
@@ -2278,33 +2265,6 @@ function pendingRowOf(entry, depth) {
       ),
     ),
   );
-}
-
-function leftOutOf(entry, children) {
-  const own = ownOf(entry);
-  if (children.length > 0 || own.length === 0) return {};
-  return { leftOut: own, reveal: () => revealUnder(entry) };
-}
-
-/**
- * What the row of an entry that holds entries is told about them (Plan
- * decision 116): the rows under it are built only while it stands open — a
- * folded row builds none and keeps its way to fold by `expandable`, which
- * states that the entry holds entries whatever the filter leaves in (Plan
- * decision 114) —, and the line that states what the filter left out stands
- * under an open row alone. `build` makes the rows of the entries the filter
- * leaves in; `rest` is passed on to the row as it is.
- */
-function underOf(entry, build, rest = {}) {
-  const expandable = expandableOf(entry);
-  if (isFolded(entry)) return { children: [], options: { expandable, ...rest } };
-  // The entries under the entry were not read yet: they are asked for as it opens, and a line stands under it until they came (Plan decision 116).
-  if (!childrenLoaded(entry)) {
-    ensureChildren(entry);
-    return { children: expandable ? [pendingRowOf(entry, (rest.depth ?? 0) + 1)] : [], options: { expandable, ...rest } };
-  }
-  const children = build();
-  return { children, options: { expandable, ...leftOutOf(entry, children), ...rest } };
 }
 
 /**
@@ -2625,7 +2585,7 @@ function exportControl() {
   const count = state.picked.size;
   const open = state.exportOpen === true;
   const label = t('exportOrCopy');
-  const toggle = h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'export-button', 'aria-haspopup': 'true', 'aria-expanded': String(open), title: label, disabled: count === 0, onclick: (event) => { event.stopPropagation(); state.exportOpen = !open; state.nextOpen = false; state.filterOpen = false; state.treeFilterOpen = false; state.reviewFilterOpen = false; state.rowMenu = null; state.foldOpen = false; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.copy), label, count > 0 ? h('span', { class: 'count', 'data-testid': 'export-count' }, String(count)) : null);
+  const toggle = h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'export-button', 'aria-haspopup': 'true', 'aria-expanded': String(open), title: label, disabled: count === 0, onclick: (event) => { event.stopPropagation(); state.exportOpen = !open; state.nextOpen = false; state.filterOpen = false; state.rowMenu = null; state.foldOpen = false; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.copy), label, count > 0 ? h('span', { class: 'count', 'data-testid': 'export-count' }, String(count)) : null);
   if (!open) return h('div', { class: 'filter-wrap export-wrap', 'data-testid': 'export-wrap' }, toggle);
   return h(
     'div',
@@ -2872,7 +2832,7 @@ function rowMenu(entry, items) {
   return h(
     'div',
     { class: `row-menu-wrap${open ? ' is-open' : ''}`, 'data-testid': 'row-menu-wrap' },
-    h('button', { type: 'button', class: 'icon-button row-menu-button', 'data-testid': 'row-menu-button', 'aria-haspopup': 'true', 'aria-expanded': String(open), title: label, 'aria-label': `${label} ${entry.code}`, onclick: (event) => { event.stopPropagation(); state.rowMenu = open ? null : entry.code; state.nextOpen = false; state.filterOpen = false; state.treeFilterOpen = false; state.reviewFilterOpen = false; state.foldOpen = false; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.more)),
+    h('button', { type: 'button', class: 'icon-button row-menu-button', 'data-testid': 'row-menu-button', 'aria-haspopup': 'true', 'aria-expanded': String(open), title: label, 'aria-label': `${label} ${entry.code}`, onclick: (event) => { event.stopPropagation(); state.rowMenu = open ? null : entry.code; state.nextOpen = false; state.filterOpen = false; state.foldOpen = false; state.scrollMode = 'keep'; render(); } }, svgIcon(ICONS.more)),
     open ? h('div', { class: 'next-menu row-menu', 'data-testid': 'row-menu', role: 'menu', 'aria-label': `${label} ${entry.code}` }, h('ol', { class: 'row-menu-list' }, items.map((item) => h('li', { class: 'row-menu-item' }, item)))) : null,
   );
 }
@@ -2972,40 +2932,6 @@ function topEntries(requirement) {
 
 /** How two codes or words are told apart when nothing else does: by their letters, the same way in every browser. */
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-/**
- * The entries `shown` at the top of the tree as the sections of the list of a
- * requirement: one section for each status, in the order of `SECTION_ORDER`,
- * with a head that names the status and counts its rows; a status none of the
- * entries has is not drawn. The rows are numbered from one in their section,
- * and the entries of a feature — its tasks, and under them their steps — stand
- * below its row, folded or not as the user chose.
- */
-function entrySections(all, shown) {
-  const requirement = selected();
-  const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
-  return statuses.map((status) => {
-    const rows = shown.filter((entry) => entry.status === status);
-    if (rows.length === 0) return null;
-    const word = t('words')[status];
-    return h(
-      'ol',
-      { class: 'list-section', 'data-testid': 'entry-section', 'data-status': status, 'aria-label': word },
-      h('li', { class: 'list-section-head', 'data-testid': 'entry-section-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(rows.length))),
-      // The tasks under a feature, and the steps under a task or a Hotfix entry, follow the filter of the list as the entries at the top do (Plan decision 110); what the filter left out is stated under the entry when it left out every one (Plan decision 114); the rows under an entry are built only while it stands open (Plan decision 116).
-      rows.map((entry, at) => {
-        const under = hiddenUnder(entry, state.treeHidden);
-        const stepRow = (step, depth) => row(step, 'step', [], { depth, href: entryAddress(requirement, step, 'step') });
-        const taskRow = (task) => {
-          const built = underOf(task, () => shownEntries(task.steps, under).map((step) => stepRow(step, 2)), { depth: 1 });
-          return row(task, 'task', built.children, built.options);
-        };
-        const built = underOf(entry, () => (entry.level === 'ft' ? shownEntries(entry.tasks, under).map(taskRow) : shownEntries(entry.steps, under).map((step) => stepRow(step, 1))), { order: at + 1, list: all, depth: 0, href: entryAddress(requirement, entry, entry.level) });
-        return row(entry, entry.level, built.children, built.options);
-      }),
-    );
-  });
-}
 
 
 /**
@@ -3747,17 +3673,15 @@ function statusBadge(requirement) {
   return h('span', { class: `req-status status-${requirement.status}`, 'data-testid': 'req-status' }, statusIcon(requirement.status, `${requirement.symbol} ${statusWordOf(requirement)}`), statusWordOf(requirement));
 }
 
-/** The entries at the top of the tree the list of a requirement shows: those whose status and whose state of review the user did not leave out. */
 /**
- * The entries a list draws among `entries` (Plan decision 110): the ones
- * whose status is not left out by the filter of the list — `hidden` is the
- * statuses it leaves out: of the tree of a requirement, or of the list of a
- * plan —, and whose state of review is not left out either. It is applied to
- * the entries at the top of a tree and to those under them alike, as every
- * entry takes the same statuses (Plan decision 92).
+ * The entries the list of a plan draws among `entries` (Plan decision 110):
+ * the ones whose status is not left out by its filter — `hidden` is the set
+ * of statuses it leaves out —, at the top of a tree and under another entry
+ * alike, as every entry takes the same statuses (Plan decision 92). Nothing
+ * is left out under an entry the user asked to see (`ALL_SHOWN`, Plan
+ * decision 114).
  */
-/** The entries of a list its filters leave in: those of a status left out, or of a state of the review left out, are not shown — unless everything under an entry is shown all the same (`ALL_SHOWN`, Plan decision 114). */
-const shownEntries = (entries, hidden = state.treeHidden) => (hidden === ALL_SHOWN ? [...entries] : entries.filter((entry) => !hidden.has(entry.status) && !state.reviewHidden.has(entry.review ?? 'none')));
+const shownEntries = (entries, hidden) => (hidden === ALL_SHOWN ? [...entries] : entries.filter((entry) => !hidden.has(entry.status)));
 
 /** One statistic on one line, as the bar of one line states it: the name with the picture of what is counted, then the number. */
 function compactStat(icon, label, value, attributes = {}) {
@@ -3804,50 +3728,9 @@ function requirementToolbar(requirement) {
   );
 }
 
-/**
- * The way to choose the states of the review the list of a requirement shows:
- * a button of the toolbar that opens a list of every state with a box before
- * it — a state whose box is not ticked is left out of the list. Every state is
- * shown until the user leaves one out; the choice is kept on this browser.
- */
-function reviewFilter(entries) {
-  const label = t('reviewFilter');
-  return h(
-    'div',
-    { class: 'filter-wrap', 'data-testid': 'review-filter' },
-    h('button', { type: 'button', class: 'btn btn-ghost filter-button', 'data-testid': 'review-filter-button', 'aria-haspopup': 'true', 'aria-expanded': String(state.reviewFilterOpen), 'aria-pressed': String(state.reviewHidden.size > 0), 'data-filter': state.reviewHidden.size === 0 ? 'default' : 'custom', title: label, onclick: (event) => { event.stopPropagation(); toggleFilterMenu('reviewFilterOpen'); } }, svgIcon(ICONS.boxChecked), label),
-    state.reviewFilterOpen
-      ? h(
-          'div',
-          { class: 'next-menu filter-menu', 'data-testid': 'review-filter-menu', role: 'group', 'aria-label': label },
-          REVIEW_STATES.map((review) => {
-            const word = wordOf(`reviewStates.${review}`, review);
-            return h(
-              'label',
-              { class: 'filter-item', 'data-testid': 'review-filter-item', 'data-review': review },
-              h('input', { type: 'checkbox', 'data-testid': 'review-filter-box', checked: !state.reviewHidden.has(review), onchange: (event) => { event.stopPropagation(); toggleReviewFilter(review, event.target.checked); } }),
-              h('span', { class: 'review-mark-mini', 'aria-hidden': 'true' }, review === 'confirmed' ? svgIcon(ICONS.check) : h('span', { class: 'review-dot' }, review === 'pending' ? t('reviewMark.pending') : t('reviewMark.draft'))),
-              h('span', { class: 'filter-word' }, word),
-              h('span', { class: 'filter-count' }, String(entries.filter((entry) => entry.review === review).length)),
-            );
-          }),
-        )
-      : null,
-  );
-}
-
-/** Shows the entries whose document is in a state of the review in the list of a requirement, or leaves them out, and keeps the choice on this browser; a change ends the showing of what the filters left out under an entry (Plan decision 114). */
-function toggleReviewFilter(review, shown) {
-  if (shown) state.reviewHidden.delete(review);
-  else state.reviewHidden.add(review);
-  state.revealed.clear();
-  storeList(CONFIG.reviewFilterKey, state.reviewHidden);
-  render();
-}
-
 /** Opens one of the lists that hang below a button of a toolbar — the statuses of a plan, the statuses of the entries of a requirement or the states of their review — and closes the others; a second click closes it. */
 function toggleFilterMenu(name) {
-  for (const key of ['filterOpen', 'treeFilterOpen', 'reviewFilterOpen']) state[key] = key === name ? !state[key] : false;
+  state[name] = !state[name];
   state.foldOpen = false;
   state.rowMenu = null;
   state.scrollMode = 'keep';
@@ -5082,7 +4965,7 @@ function animateChangedStats(before) {
 
 function render({ route = 'replace' } = {}) {
   // One list stands open at a time: the way to export or copy gives way to any other (Plan decision 102).
-  if (state.nextOpen || state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen || state.foldOpen || state.rowMenu !== null) state.exportOpen = false;
+  if (state.nextOpen || state.filterOpen || state.foldOpen || state.rowMenu !== null) state.exportOpen = false;
   const statsBefore = statValuesOf();
   draw();
   // The statistics whose numbers changed with the drawing play their change (Plan decision 108).
@@ -5737,11 +5620,9 @@ async function start() {
       state.scrollMode = 'keep';
       render();
     }
-    // The lists of the statuses and of the states of the review close the same way, and so does the menu of a row.
-    if ((state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen || state.foldOpen || state.exportOpen) && !event.target.closest?.('.filter-wrap')) {
+    // The list of the statuses closes the same way, and so does the menu of a row.
+    if ((state.filterOpen || state.foldOpen || state.exportOpen) && !event.target.closest?.('.filter-wrap')) {
       state.filterOpen = false;
-      state.treeFilterOpen = false;
-      state.reviewFilterOpen = false;
       state.foldOpen = false;
       state.exportOpen = false;
       state.scrollMode = 'keep';
@@ -5763,11 +5644,9 @@ async function start() {
   document.addEventListener('keydown', copyPickedOnKey);
   // The list of the entries that can be started closes on Escape, wherever the page has the focus.
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && (state.nextOpen || state.filterOpen || state.treeFilterOpen || state.reviewFilterOpen || state.rowMenu !== null || state.foldOpen || state.exportOpen)) {
+    if (event.key === 'Escape' && (state.nextOpen || state.filterOpen || state.rowMenu !== null || state.foldOpen || state.exportOpen)) {
       state.nextOpen = false;
       state.filterOpen = false;
-      state.treeFilterOpen = false;
-      state.reviewFilterOpen = false;
       state.foldOpen = false;
       state.exportOpen = false;
       state.rowMenu = null;
