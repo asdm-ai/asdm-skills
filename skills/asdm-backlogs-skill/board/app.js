@@ -1531,8 +1531,8 @@ function placeListSentinel() {
   if (list === null || state.batches * BATCH_SIZE >= planRowsOf(orderedRequirements(), state.planHidden).length) return;
   const sentinel = h('li', { class: 'list-sentinel', 'data-testid': 'list-sentinel', 'aria-hidden': 'true' });
   appendTo(list, sentinel);
-  // The sentinel is watched in the room the page scrolls in.
-  listObserver = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) drawNextBatch(); }, { root: main });
+  // The sentinel is watched in the viewport: what clips it — the list lies in the pane of the plan — is taken into account as it is.
+  listObserver = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) drawNextBatch(); });
   listObserver.observe(sentinel);
 }
 
@@ -1563,7 +1563,8 @@ function drawNextBatch() {
 
 /** Whether the sentinel stands in the room the page scrolls in; a batch that left it there did not fill the page. */
 function sentinelInView(sentinel) {
-  return sentinel.getBoundingClientRect().top < main.getBoundingClientRect().bottom;
+  const rect = sentinel.getBoundingClientRect();
+  return rect.top < window.innerHeight && rect.bottom > 0;
 }
 
 /**
