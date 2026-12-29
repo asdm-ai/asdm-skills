@@ -1584,6 +1584,82 @@ function requirementList(shown) {
   return h('ol', { class: 'list-rows', 'data-testid': 'plan-req-rows' }, rows.map((requirement, at) => requirementRow(requirement, at, all)));
 }
 
+// ---- The rows of the list of the plan as data, before anything is drawn (Plan decision 116)
+
+/** How many rows one batch of a list holds; a list is drawn batch by batch as the user scrolls. */
+const BATCH_SIZE = 100;
+
+/**
+ * The rows the list of the plan shows under the requirement `requirement` —
+ * its features and Hotfix entries, and under them the tasks and the steps —,
+ * in the order of the list, as the filter `hidden` and the folding the user
+ * chose leave them in. Each row states what it is for the drawing to come:
+ * `kind` — an entry, or the line that states what the filter left out under
+ * an open entry (Plan decision 114) —, the code of its entry, its level, its
+ * depth under the top of the tree, whether it can be folded, and `path`, the
+ * codes of the entries from the requirement down to its parent, by which a
+ * row drawn later finds its place. Nothing is drawn here: the rows are data
+ * for `batchOf`.
+ */
+function visibleRowsOf(requirement, hidden = state.planHidden) {
+  const rows = [];
+  // The level follows the depth: a feature holds tasks and they hold steps; a Hotfix entry holds steps.
+  const levelUnder = { ft: 'task', task: 'step', hotfix: 'step' };
+  const walk = (entry, depth, path, level = entry.level) => {
+    const own = ownOf(entry);
+    rows.push({ kind: 'entry', code: entry.code, level, depth, path, foldable: own.length > 0, open: !isFolded(entry) });
+    if (isFolded(entry)) return;
+    // The entries under it are drawn as the filter leaves them in — all the same once the user asked to see what it left out under it (Plan decision 114).
+    const shown = shownEntries(own, hiddenUnder(entry, hidden));
+    if (shown.length === 0) {
+      // Every one of them was left out: a line stands in their place while the entry is open.
+      if (own.length > 0) rows.push({ kind: 'note', code: entry.code, level, depth: depth + 1, path: [...path, entry.code], foldable: false, open: false, leftOut: own });
+      return;
+    }
+    for (const child of shown) walk(child, depth + 1, [...path, entry.code], levelUnder[level] ?? 'step');
+  };
+  for (const entry of shownEntries(topEntries(requirement), hidden)) walk(entry, 0, [requirement.code]);
+  return rows;
+}
+
+/**
+ * The rows of the list of the plan for the requirements `requirements` — in
+ * the order the list draws them —: the row of a requirement, and under it,
+ * while the requirement stands open, the rows of its entries. Returns the
+ * whole sequence; which part of it is drawn is for `batchOf`.
+ */
+function planRowsOf(requirements, hidden = state.planHidden) {
+  const rows = [];
+  for (const requirement of requirements) {
+    const holds = topEntries(requirement).length > 0;
+    rows.push({ kind: 'req', code: requirement.code, level: 'req', depth: 0, path: [], foldable: holds, open: !isFolded(requirement) });
+    if (!holds || isFolded(requirement)) continue;
+    const under = visibleRowsOf(requirement, hidden);
+    // Every entry at the top was left out by the filter: a line stands in their place while the requirement is open (Plan decision 114).
+    rows.push(...(under.length > 0 ? under : [{ kind: 'note', code: requirement.code, level: 'req', depth: 1, path: [requirement.code], foldable: false, open: false, leftOut: topEntries(requirement) }]));
+  }
+  return rows;
+}
+
+/**
+ * One batch of the rows of a list, from the row at `from` on: the rows of
+ * the batch, where the next batch begins, and whether the list is drawn to
+ * its end. A list is drawn batch by batch as the user scrolls down to the end
+ * of what is drawn (Plan decision 116).
+ */
+function batchOf(rows, { from = 0, size = BATCH_SIZE } = {}) {
+  const next = Math.min(rows.length, from + size);
+  return { rows: rows.slice(from, next), next, done: next >= rows.length };
+}
+
+/**
+ * How many batches it takes for the row at `position` — from 0 — to be
+ * drawn: a list is drawn again to at least as many batches as the row the
+ * user stands on needs, so that the view does not jump after a drawing
+ * (Plan decision 116).
+ */
+const batchesFor = (position) => Math.max(1, Math.ceil((position + 1) / BATCH_SIZE));
+
 /**
  * The way to choose the statuses a list shows — the requirements of a plan, or the entries at the top of the tree of a requirement: a button of the toolbar that opens a list of every status with a box before it and the number of entries of that status — a status whose box is not ticked is left out of the list. The requirements that are done are left out until they are ticked; the choice is kept on this browser.
  */

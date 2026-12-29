@@ -2358,6 +2358,64 @@ test('页面：an entry whose children the filters left out entirely keeps its w
   assert.equal(hiddenNote(leftOut, () => {}, 0).children[0].attrs['data-depth'], '0');
 });
 
+test('页面：the rows of the list of the plan are computed as data before anything is drawn — in the order of the list, as the filter and the folding leave them in — and cut into batches that run on from one to the next (Plan decision 116)', () => {
+  const state = { planHidden: new Set(['done']), treeHidden: new Set(['done']), reviewHidden: new Set(), revealed: new Set(), overrides: new Map(), foldMode: 'all' };
+  const context = vm.createContext({ state, compareText: (a, b) => (a < b ? -1 : 1) });
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0], source.match(/^const batchesFor = .*$/m)[0], partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'), partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function batchOf(rows, { from = 0, size = BATCH_SIZE } = {}) {', '}')]) vm.runInNewContext(declaration, context);
+  const [visibleRowsOf, planRowsOf, batchOf, batchesFor] = vm.runInNewContext('[visibleRowsOf, planRowsOf, batchOf, batchesFor]', context);
+  // One requirement: two features and one Hotfix entry; the second feature holds only tasks that are done.
+  const step = (code, status) => ({ code, status, steps: [] });
+  const task = (code, status, steps = []) => ({ code, status, steps });
+  const feature = (code, status, tasks) => ({ code, status, tasks });
+  const requirement = { code: 'REQ001', status: 'doing', features: [feature('FT01', 'doing', [task('TASK1.1', 'doing', [step('STEP1.1.1', 'done'), step('STEP1.1.2', 'todo')]), task('TASK1.2', 'done')]), feature('FT02', 'doing', [task('TASK2.1', 'done'), task('TASK2.2', 'done')])], hotfixes: [{ code: 'HOTFIX1', status: 'todo', steps: [step('STEPH1.1', 'todo')] }] };
+  // What comes out of another realm is compared as plain data.
+  const codes = (rows) => plain(rows.map((row) => row.code));
+  const shape = (row) => plain([row.kind, row.code, row.level, row.depth, row.path.join('>'), row.foldable, row.open]);
+  // Everything is folded: the requirement's row alone.
+  state.foldMode = 'all';
+  assert.deepEqual(codes(planRowsOf([requirement])), ['REQ001']);
+  // Everything is open: the rows follow the order of the list — the features, each with its tasks and their steps, then the Hotfix entries; the filter leaves the done out, and under the entry whose tasks were all left out a line stands in their place.
+  state.foldMode = 'none';
+  const rows = planRowsOf([requirement]);
+  assert.deepEqual(codes(rows), ['REQ001', 'FT01', 'TASK1.1', 'STEP1.1.2', 'FT02', 'FT02', 'HOTFIX1', 'STEPH1.1']);
+  // The depth counts from the top of the tree: the feature is at 0, its task at 1, the task's step at 2.
+  assert.deepEqual(shape(rows[2]), ['entry', 'TASK1.1', 'task', 1, 'REQ001>FT01', true, true]);
+  assert.deepEqual(shape(rows[3]), ['entry', 'STEP1.1.2', 'step', 2, 'REQ001>FT01>TASK1.1', false, true]);
+  assert.deepEqual(shape(rows[4]), ['entry', 'FT02', 'ft', 0, 'REQ001', true, true]);
+  assert.deepEqual(shape(rows[5]), ['note', 'FT02', 'ft', 1, 'REQ001>FT02', false, false]);
+  assert.deepEqual([rows[5].leftOut.length, rows[2].level, rows[7].level], [2, 'task', 'step']);
+  // What the user asked to see is left in all the same under that entry (Plan decision 114); with every status shown there is no line, and nothing is left out.
+  state.revealed.add('FT02');
+  assert.deepEqual(codes(planRowsOf([requirement])), ['REQ001', 'FT01', 'TASK1.1', 'STEP1.1.2', 'FT02', 'TASK2.1', 'TASK2.2', 'HOTFIX1', 'STEPH1.1']);
+  state.revealed.clear();
+  // One node folded by hand keeps its row and hides what is under it.
+  // The choice of the user is `true` to show what stands under a node, `false` to fold it away.
+  state.overrides.set('FT01', false);
+  assert.deepEqual(codes(planRowsOf([requirement])), ['REQ001', 'FT01', 'FT02', 'FT02', 'HOTFIX1', 'STEPH1.1']);
+  state.overrides.clear();
+  // The rows under the requirement alone, for the drawing of a requirement that stands open.
+  assert.deepEqual(codes(visibleRowsOf(requirement)), ['FT01', 'TASK1.1', 'STEP1.1.2', 'FT02', 'FT02', 'HOTFIX1', 'STEPH1.1']);
+  // A requirement whose every entry the filter left out has a line under its row while it is open.
+  const empty = { code: 'REQ002', status: 'todo', features: [feature('FT09', 'done', [])], hotfixes: [] };
+  const open = planRowsOf([empty]);
+  assert.deepEqual([codes(open), open[1].kind, open[1].leftOut.length], [['REQ002', 'REQ002'], 'note', 1]);
+  state.foldMode = 'all';
+  assert.deepEqual(codes(planRowsOf([empty, requirement])), ['REQ002', 'REQ001']);
+  // The batches run on from one to the next: each row once, in its order; the next batch begins where the last ended; a list shorter than a batch is drawn at once, and so is an empty one.
+  state.foldMode = 'none';
+  const all = planRowsOf([requirement]);
+  const first = batchOf(all, { size: 3 });
+  const second = batchOf(all, { from: first.next, size: 3 });
+  const third = batchOf(all, { from: second.next, size: 3 });
+  assert.deepEqual([[...codes(first.rows), ...codes(second.rows), ...codes(third.rows)], [first.next, second.next, third.next], [first.done, second.done, third.done]], [codes(all), [3, 6, 8], [false, false, true]]);
+  assert.deepEqual([plain(batchOf(all, { from: 6, size: 3 }).rows.map((row) => row.code)), batchOf(all, { from: 6, size: 3 }).next, batchOf(all, { from: 6, size: 3 }).done], [['HOTFIX1', 'STEPH1.1'], 8, true]);
+  assert.deepEqual(plain(batchOf(['a'], { size: 100 })), { rows: ['a'], next: 1, done: true });
+  assert.deepEqual(plain(batchOf([], { size: 100 })), { rows: [], next: 0, done: true });
+  assert.deepEqual(plain(batchOf(all, { from: 8, size: 3 })), { rows: [], next: 8, done: true });
+  // A row is drawn with the batch that holds it: the first row with the first batch, the row at the place of a batch's size with the next.
+  assert.deepEqual([0, 99, 100, 199, 250].map((position) => batchesFor(position)), [1, 1, 2, 2, 3]);
+});
+
 test('页面：the compact tree at the left of a document builds the nodes under a node only while it stands open, or while the node lies on the path of the entry whose document is shown (Plan decision 116)', () => {
   const context = {
     state: { browser: false, doc: null, scrollMode: 'auto', overrides: new Map(), foldMode: 'all', filesOpen: new Set(), rowMenu: null },
