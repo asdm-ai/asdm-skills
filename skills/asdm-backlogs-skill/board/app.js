@@ -68,6 +68,8 @@ const state = {
   treeHidden: readStoredList(CONFIG.treeFilterKey, ['done']),
   // The states of the review the list of a requirement leaves out, as the user chose on this browser; none by default.
   reviewHidden: readStoredList(CONFIG.reviewFilterKey, []),
+  // The entries under which what the filters of their list left out is shown all the same, by their code — by the way "show" of the line that states how many were left out (Plan decision 114); kept while the page stands, until the filters change.
+  revealed: new Set(),
   // Whether the list of the statuses to show hangs open below its button of the toolbar of a plan, and whether the lists of the statuses and of the states of the review hang open below their buttons of the toolbar of a requirement.
   filterOpen: false,
   treeFilterOpen: false,
@@ -474,10 +476,12 @@ let draggedCode = null;
 function requirementRow(requirement, index, list) {
   const work = workOf(requirement);
   // Under the requirement stand its entries — the features and the Hotfix entries, and under them the tasks and the steps —, as the list of the requirement draws them; the requirement folds like any node. The rows are made when the requirement stands open: a folded one costs no rows, and the page opens the sooner.
-  // The entries under the requirement are drawn as the filter of the list leaves them in, at every level (Plan decision 110).
-  const foldable = !requirement.reserved && shownEntries(topEntries(requirement), state.planHidden).length > 0;
+  // The entries under the requirement are drawn as the filter of the list leaves them in, at every level (Plan decision 110). The requirement folds as long as it holds entries, whether the filter leaves them in or leaves every one out: what it left out is stated by a line in their place, with the way to show it here (Plan decision 114). The rows are made when the requirement stands open: a folded one costs no rows, and the page opens the sooner.
+  const top = topEntries(requirement);
+  const hidden = hiddenUnder(requirement, state.planHidden);
+  const foldable = !requirement.reserved && top.length > 0;
   const folded = foldable && isFolded(requirement);
-  const children = foldable && !folded ? entryRowsOf(requirement, state.planHidden) : [];
+  const children = foldable && !folded ? (shownEntries(top, hidden).length > 0 ? entryRowsOf(requirement, hidden) : [hiddenNote(top, () => revealUnder(requirement), 0)]) : [];
   // A click on the line of a requirement opens the reading view of the requirement at its Plan — the tree of the entries at the left, the document at the right; a requirement without a Plan opens its list.
   const open = () => {
     if (requirement.reserved) return;
@@ -1419,12 +1423,13 @@ function entryRowsOf(requirement, hidden = state.treeHidden) {
       state.browser = false;
       openEntryOf(requirement, entry, level);
     };
-    // The tasks under a feature, and the steps under a task or a Hotfix entry, are drawn as the filter leaves them in (Plan decision 110).
-    const stepsOf = (holder) => shownEntries(holder.steps, hidden).map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 2, href: entryAddress(requirement, step, 'step') }));
-    const under = entry.level === 'ft'
-      ? shownEntries(entry.tasks, hidden).map((task) => row(task, 'task', stepsOf(task), { open: () => openEntryOf(requirement, task, 'task'), depth: 1, href: entryAddress(requirement, task, 'task') }))
-      : shownEntries(entry.steps, hidden).map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 1, href: entryAddress(requirement, step, 'step') }));
-    return row(entry, entry.level, under, { order: at + 1, open: open(entry.level), openFiles: openFiles(entry.level), list: top, depth: 0, href: entryAddress(requirement, entry, entry.level) });
+    // The tasks under a feature, and the steps under a task or a Hotfix entry, are drawn as the filter leaves them in (Plan decision 110) — all the same once the user asked to see what it left out under this entry (Plan decision 114).
+    const under = hiddenUnder(entry, hidden);
+    const stepsOf = (holder) => shownEntries(holder.steps, under).map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 2, href: entryAddress(requirement, step, 'step') }));
+    const children = entry.level === 'ft'
+      ? shownEntries(entry.tasks, under).map((task) => { const steps = stepsOf(task); return row(task, 'task', steps, { open: () => openEntryOf(requirement, task, 'task'), depth: 1, href: entryAddress(requirement, task, 'task'), ...leftOutOf(task, steps) }); })
+      : shownEntries(entry.steps, under).map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 1, href: entryAddress(requirement, step, 'step') }));
+    return row(entry, entry.level, children, { order: at + 1, open: open(entry.level), openFiles: openFiles(entry.level), list: top, depth: 0, href: entryAddress(requirement, entry, entry.level), ...leftOutOf(entry, children) });
   });
 }
 
@@ -1606,10 +1611,11 @@ function statusFilter(items, { hidden = state.planHidden, open = state.filterOpe
   );
 }
 
-/** Shows the entries of a status in a list, or leaves them out, and keeps the choice on this browser: the requirements of a plan, or the entries at the top of the tree of a requirement. */
+/** Shows the entries of a status in a list, or leaves them out, and keeps the choice on this browser: the requirements of a plan, or the entries at the top of the tree of a requirement. A change of the filter ends the showing of what it left out under an entry (Plan decision 114). */
 function toggleStatusFilter(status, shown, hidden = state.planHidden) {
   if (shown) hidden.delete(status);
   else hidden.add(status);
+  state.revealed.clear();
   storeList(hidden === state.treeHidden ? CONFIG.treeFilterKey : CONFIG.planFilterKey, hidden);
   render();
 }
@@ -1771,6 +1777,69 @@ function foldButton(entry, folded) {
   });
 }
 
+/** That the entries under an entry are shown all the same, whatever the filters of its list: the user asked to see what they left out under the entry (Plan decision 114). */
+const ALL_SHOWN = Symbol('all shown');
+
+/**
+ * How the entries under an entry are filtered: by the filter of its list, or
+ * not at all once the user asked to see what it left out under this entry
+ * (Plan decision 114) — the whole of what stands under it, at every depth.
+ */
+const hiddenUnder = (entry, hidden) => (state.revealed.has(entry.code) ? ALL_SHOWN : hidden);
+
+/** Shows under the entry, all the same, what the filters of its list left out; the filters count again under it once they change (`toggleStatusFilter`, `toggleReviewFilter`). */
+function revealUnder(entry) {
+  state.revealed.add(entry.code);
+  render();
+}
+
+/**
+ * What the row of an entry is told about the entries the filters of its
+ * list left out under it (Plan decision 114): every one of them, with the way
+ * to show them, when none of what stands under the entry is shown — the row
+ * folds all the same, and opens on the line that states it; nothing when
+ * some are shown, for the row then shows those and states nothing about the
+ * rest. `children` are the rows drawn under the entry.
+ */
+function leftOutOf(entry, children) {
+  const own = entry.level === 'ft' ? entry.tasks ?? [] : entry.steps ?? [];
+  if (children.length > 0 || own.length === 0) return {};
+  return { leftOut: own, reveal: () => revealUnder(entry) };
+}
+
+/**
+ * The line that stands in the place of the entries under an entry when the
+ * filters of its list left every one of them out (Plan decision 114): it
+ * states how many were left out — counted by status —, and its way shows
+ * them under the entry all the same. It is laid out like the rows it stands
+ * for, set in by their depth, so that its words stand where their titles do.
+ */
+function hiddenNote(leftOut, reveal, depth) {
+  const words = t('words');
+  // The statuses are counted in the order the list of the statuses names them, and only those that were left out.
+  const byStatus = REQUIREMENT_STATUSES.filter((status) => leftOut.some((entry) => entry.status === status)).map((status) => `${words[status]} ${leftOut.filter((entry) => entry.status === status).length}`);
+  return h(
+    'li',
+    { class: 'hidden-note', 'data-testid': 'hidden-children-note', 'data-count': String(leftOut.length) },
+    h(
+      'div',
+      { class: 'row-main tree-grid', 'data-depth': String(depth) },
+      h('span', { class: 'cell cell-select' }),
+      h('span', { class: 'cell cell-order' }),
+      h('span', { class: 'cell cell-type' }),
+      h('span', { class: 'cell cell-code' }),
+      h(
+        'span',
+        { class: 'cell cell-title hidden-note-text', 'data-testid': 'hidden-children-text' },
+        // The place of the way to fold is kept, so that the words stand where the titles of the rows under the entry do.
+        h('span', { class: 'fold-space', 'aria-hidden': 'true' }),
+        t('hiddenChildren', { count: leftOut.length, byStatus: byStatus.join(t('listSeparator')) }),
+        h('button', { type: 'button', class: 'btn btn-ghost hidden-note-show', 'data-testid': 'reveal-hidden', onclick: (event) => { event.stopPropagation(); reveal(); } }, t('showHidden')),
+      ),
+    ),
+  );
+}
+
 /**
  * An entry of the requirement as one row of its list — a feature, a task,
  * a step or a Hotfix entry — in the columns every level of the tree shares
@@ -1784,8 +1853,9 @@ function foldButton(entry, folded) {
  * the order, once every entry at the top of its tree is folded; it is opened
  * with a click: its document.
  */
-function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null } = {}) {
-  const foldable = children.length > 0;
+function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null } = {}) {
+  // The row folds when entries stand under it in the data, whether the filters of its list leave them in or leave every one out: what they left out is stated by a line in their place while the row stands open (Plan decision 114).
+  const foldable = children.length > 0 || leftOut.length > 0;
   const folded = foldable && isFolded(entry);
   const picked = state.picked.has(entry.code);
   const parts = trackingOf(entry, level);
@@ -1842,8 +1912,8 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
       h('span', { class: 'cell cell-tokens', 'data-testid': 'cell-tokens', title: t('statTokensTitle') }, tokensOf(entry)),
       h('span', { class: 'cell cell-duration', 'data-testid': 'cell-duration', title: t('statDuration') }, level === 'step' || !entry.startedAt ? '' : daysText(entry.startedAt)),
     ),
-    // The rows under the entry stand below its line, set in by one depth, while it is not folded.
-    foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
+    // The rows under the entry stand below its line, set in by one depth, while it is not folded; when the filters of the list left every one of them out, the line that states so stands in their place.
+    foldable ? h('ol', { class: 'children', hidden: folded }, children.length > 0 ? children : [hiddenNote(leftOut, reveal, depth + 1)]) : null,
   );
 }
 
@@ -2418,8 +2488,15 @@ function entrySections(all, shown) {
       'ol',
       { class: 'list-section', 'data-testid': 'entry-section', 'data-status': status, 'aria-label': word },
       h('li', { class: 'list-section-head', 'data-testid': 'entry-section-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(rows.length))),
-      // The tasks under a feature, and the steps under a task or a Hotfix entry, follow the filter of the list as the entries at the top do (Plan decision 110).
-      rows.map((entry, at) => row(entry, entry.level, entry.level === 'ft' ? shownEntries(entry.tasks).map((task) => row(task, 'task', shownEntries(task.steps).map((step) => row(step, 'step', [], { depth: 2, href: entryAddress(requirement, step, 'step') })), { depth: 1 })) : shownEntries(entry.steps).map((step) => row(step, 'step', [], { depth: 1, href: entryAddress(requirement, step, 'step') })), { order: at + 1, list: all, depth: 0, href: entryAddress(requirement, entry, entry.level) })),
+      // The tasks under a feature, and the steps under a task or a Hotfix entry, follow the filter of the list as the entries at the top do (Plan decision 110); what the filter left out is stated under the entry when it left out every one (Plan decision 114).
+      rows.map((entry, at) => {
+        const under = hiddenUnder(entry, state.treeHidden);
+        const stepRows = (holder, depth) => shownEntries(holder.steps, under).map((step) => row(step, 'step', [], { depth, href: entryAddress(requirement, step, 'step') }));
+        const children = entry.level === 'ft'
+          ? shownEntries(entry.tasks, under).map((task) => { const steps = stepRows(task, 2); return row(task, 'task', steps, { depth: 1, ...leftOutOf(task, steps) }); })
+          : stepRows(entry, 1);
+        return row(entry, entry.level, children, { order: at + 1, list: all, depth: 0, href: entryAddress(requirement, entry, entry.level), ...leftOutOf(entry, children) });
+      }),
     );
   });
 }
@@ -3177,7 +3254,8 @@ function statusBadge(requirement) {
  * the entries at the top of a tree and to those under them alike, as every
  * entry takes the same statuses (Plan decision 92).
  */
-const shownEntries = (entries, hidden = state.treeHidden) => entries.filter((entry) => !hidden.has(entry.status) && !state.reviewHidden.has(entry.review ?? 'none'));
+/** The entries of a list its filters leave in: those of a status left out, or of a state of the review left out, are not shown — unless everything under an entry is shown all the same (`ALL_SHOWN`, Plan decision 114). */
+const shownEntries = (entries, hidden = state.treeHidden) => (hidden === ALL_SHOWN ? [...entries] : entries.filter((entry) => !hidden.has(entry.status) && !state.reviewHidden.has(entry.review ?? 'none')));
 
 /** One statistic on one line, as the bar of one line states it: the name with the picture of what is counted, then the number. */
 function compactStat(icon, label, value, attributes = {}) {
@@ -3258,10 +3336,11 @@ function reviewFilter(entries) {
   );
 }
 
-/** Shows the entries whose document is in a state of the review in the list of a requirement, or leaves them out, and keeps the choice on this browser. */
+/** Shows the entries whose document is in a state of the review in the list of a requirement, or leaves them out, and keeps the choice on this browser; a change ends the showing of what the filters left out under an entry (Plan decision 114). */
 function toggleReviewFilter(review, shown) {
   if (shown) state.reviewHidden.delete(review);
   else state.reviewHidden.add(review);
+  state.revealed.clear();
   storeList(CONFIG.reviewFilterKey, state.reviewHidden);
   render();
 }

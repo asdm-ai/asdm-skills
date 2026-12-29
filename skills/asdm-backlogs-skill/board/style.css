@@ -4290,6 +4290,25 @@ input[type='checkbox'] {
   padding-left: 60px;
 }
 
+/* The line that stands in the place of the entries a filter left out under an entry (Plan decision 114): grey words where the titles of the rows under the entry stand, with a quiet way to show them here */
+.hidden-note .row-main {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.hidden-note-text {
+  gap: 8px;
+}
+
+.hidden-note-show {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--highlight);
+}
+
 .tree-grid > .cell-title .fold,
 .tree-grid > .cell-title .fold-space {
   flex: none;
