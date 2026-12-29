@@ -785,6 +785,20 @@ function rememberedPlan() {
   }
 }
 
+/**
+ * Goes to the plan page as its route does: with the plan the page opened
+ * last on this browser when none is selected — the case of a requirement
+ * reached by its address and left again (Plan decision 125) —, so that the
+ * plan the user worked in stands there.
+ */
+function backToPlan() {
+  if (state.plan === null) {
+    state.plan = rememberedPlan();
+    resetBatches();
+  }
+  showView('plan');
+}
+
 /** Keeps the plan the page opened last on this browser, so that the page opens there when its address names no plan. */
 function rememberPlan(id) {
   try {
@@ -3704,7 +3718,7 @@ function detailView(requirement) {
     h(
       'div',
       { class: `compact-head${state.compactShown ? ' is-shown' : ''}`, 'data-testid': 'compact-head' },
-      h('button', { type: 'button', class: 'btn btn-ghost', 'aria-label': t('back'), title: t('back'), onclick: () => showView('plan') }, svgIcon(ICONS.back)),
+      h('button', { type: 'button', class: 'btn btn-ghost', 'aria-label': t('back'), title: t('back'), onclick: () => backToPlan() }, svgIcon(ICONS.back)),
       h('span', { class: 'head-code' }, requirement.code),
       h('h2', {}, h('span', { class: 'title-text' }, requirement.title ?? t('noTitle')), statusBadge(requirement)),
       h('ul', { class: 'workspace-stats compact-stats', 'data-testid': 'compact-stats' }, stats.map(([icon, label, value, attributes]) => compactStat(icon, label, value, attributes))),
@@ -3713,7 +3727,7 @@ function detailView(requirement) {
       'header',
       // The head of the requirement is drawn like the head of the plan page: the code and the plan it is in, the title with the status beside it, and at the right the statistics of the requirement.
       { class: 'detail-head workspace-head' },
-      h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back', onclick: () => showView('plan') }, svgIcon(ICONS.back), t('back')),
+      h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back', onclick: () => backToPlan() }, svgIcon(ICONS.back), t('back')),
       h(
         'div',
         { class: 'detail-title' },
@@ -4291,7 +4305,7 @@ function documentPane() {
         { class: 'doc-tools' },
         docTool('open-with-system', 'external', 'openWithSystem', () => openPath(doc.path)),
         docTool('copy-path', 'copy', 'copyPath', () => copyPath(doc.path)),
-        docTool('close-doc', 'close', 'closeDoc', (event) => (isEcho(event) ? undefined : showView('plan'))),
+        docTool('close-doc', 'close', 'closeDoc', (event) => (isEcho(event) ? undefined : backToPlan())),
       ),
     ),
     properties ? propertiesPanel(properties) : null,

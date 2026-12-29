@@ -1493,7 +1493,7 @@ test('页面：the three tools of the head of a document — to open it with the
   };
   assert.deepEqual(drawn('close-doc', 'close', 'closeDoc'), ['button', { type: 'button', class: 'link', 'data-testid': 'close-doc', title: 'words of closeDoc', 'aria-label': 'words of closeDoc' }, [['svg', null, 'the icon of closing'], ['span', 'doc-tool-text', 'words of closeDoc']]]);
   // The head of the document holds the three of them, each doing what it names.
-  assert.match(partOf('function documentPane() {', '}'), /class: 'doc-tools' \},\s*docTool\('open-with-system', 'external', 'openWithSystem', \(\) => openPath\(doc\.path\)\),\s*docTool\('copy-path', 'copy', 'copyPath', \(\) => copyPath\(doc\.path\)\),\s*docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : showView\('plan'\)\)\),/);
+  assert.match(partOf('function documentPane() {', '}'), /class: 'doc-tools' \},\s*docTool\('open-with-system', 'external', 'openWithSystem', \(\) => openPath\(doc\.path\)\),\s*docTool\('copy-path', 'copy', 'copyPath', \(\) => copyPath\(doc\.path\)\),\s*docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : backToPlan\(\)\)\),/);
   // Whether the words are shown is decided by the width of the document, not by the width of the window alone — the tree at the left takes the width the user gave it. The document is a container; narrow, it leaves the words out. The pane of the requirements of a plan is a pane of the same class and is left out.
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   assert.ok(style.includes('.doc-pane:not(.plan-requirements) {\n  container: document / inline-size;\n}'), 'the document is not a container of its own width');
@@ -2928,6 +2928,8 @@ test('页面：the page of a requirement is the reading view alone — the route
   // The document read before is let go of, and so are its images, twice over: by the route and by the opening without a Plan.
   assert.deepEqual([calls, state.doc], [[['revoke'], ['revoke'], ['view', 'detail', 'replace']], null]);
   // Closing the document goes to the plan page, as the back button of the head does.
-  assert.match(partOf('function documentPane() {', '}'), /docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : showView\('plan'\)\)\)/);
+  assert.match(partOf('function documentPane() {', '}'), /docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : backToPlan\(\)\)\)/);
+  // The way back to the plan page restores the plan this browser opened last when none is selected.
+  assert.match(partOf('function backToPlan() {', '}'), /state\.plan = rememberedPlan\(\);\s*resetBatches\(\);\s*\}\s*showView\('plan'\);/);
   for (const lang of ['zh-CN', 'en-US']) assert.equal(typeof readJson(`${lang}.json`).noPlanDocument, 'string');
 });
