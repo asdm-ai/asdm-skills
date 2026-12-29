@@ -2268,7 +2268,10 @@ test('页面：the status filter of a list reaches the entries under every level
   assert.match(treeRows, /shownEntries\(task\.steps, under\)\.map\(\(step\) => stepRow\(step, 2\)\)/);
   assert.match(treeRows, /shownEntries\(entry\.steps, under\)\.map\(\(step\) => stepRow\(step, 1\)\)/);
   // A change of either filter ends the showing of what the filters left out under an entry (Plan decision 114).
-  for (const name of ['toggleStatusFilter(status, shown, hidden = state.planHidden)', 'toggleReviewFilter(review, shown)']) assert.match(partOf(`function ${name} {`, '}'), /state\.revealed\.clear\(\);\s*storeList\(/);
+  for (const name of ['toggleStatusFilter(status, shown, hidden = state.planHidden)', 'toggleReviewFilter(review, shown)']) assert.match(partOf(`function ${name} {`, '}'), /state\.revealed\.clear\(\);\s*(?:\/\/[^\n]*\n\s*)?(?:if \(hidden === state\.planHidden\) resetBatches\(\);\s*)?storeList\(/);
+  // The filter of the list of the plan, the ways of folding, and the way "show" change what the list draws: it is drawn again from its first batch (Plan decision 116).
+  for (const name of ['toggleStatusFilter(status, shown, hidden = state.planHidden)', 'setFoldView(view)', 'setFoldMode(mode)', 'revealUnder(entry)', 'selectPlan(id)']) assert.match(partOf(`function ${name} {`, '}'), /resetBatches\(\)/);
+  assert.match(partOf('function resetBatches() {', '}'), /state\.batches = 1;/);
 });
 
 test('页面：an entry whose children the filters left out entirely keeps its way to fold; opened, a line states how many were left out — by status — and its way shows them under the entry all the same, until the filters change; an entry left with some of its children states nothing about the rest (Plan decision 114)', () => {
@@ -2284,6 +2287,7 @@ test('页面：an entry whose children the filters left out entirely keeps its w
     state: { treeHidden: new Set(['done']), planHidden: new Set(['done']), reviewHidden: new Set(), revealed: new Set(), rowMenu: null, picked: new Set(), overrides: new Map(), foldMode: 'none' },
     render: () => { renders += 1; },
     storeList: () => {},
+    resetBatches: () => {},
     CONFIG: { treeFilterKey: 'tree', planFilterKey: 'plan', reviewFilterKey: 'review' },
     // The columns and the ways of a row are the ones of the page; what those do is not at issue here.
     pickCell: () => null, typeLabel: () => null, codeCell: () => null, taskCell: () => null, statusLabel: () => null, entryMenu: () => null, reviewMark: () => null,
@@ -2445,10 +2449,10 @@ test('页面：the list of the plan is drawn batch by batch — the first batch 
   };
   // Every list of the page, to take elements out of them.
   const allLists = () => { const found = []; const walk = (node) => { if (node === null || node === undefined || typeof node !== 'object') return; if (Array.isArray(node.children)) { found.push(node); node.children.forEach(walk); } }; walk(list); return found; };
-  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0].replace('100', '3'), partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'), partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function orderedRequirements() {', '}'), partOf('function placementOf(item) {', '}'), partOf('function drawPlanRows(order, from, to) {', '}'), partOf('function requirementList(shown) {', '}'), partOf('function placeListSentinel() {', '}'), partOf('function drawNextBatch() {', '}'), 'let planList = null;', 'let planLists = new Map();', 'let listObserver = null;']) vm.runInNewContext(declaration, context);
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0].replace('100', '3'), partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'), partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function orderedRequirements() {', '}'), partOf('function placementOf(item) {', '}'), partOf('function drawPlanRows(order, from, to) {', '}'), partOf('function requirementList(shown) {', '}'), partOf('function placeListSentinel() {', '}'), partOf('function drawNextBatch() {', '}'), 'let planList = null;', 'let planLists = new Map();', 'let listObserver = null;', 'let draggedCode = null;', partOf('function resetBatches() {', '}'), partOf('function resumeListLoading() {', '}')]) vm.runInNewContext(declaration, context);
   context.compareText = (a, b) => (a < b ? -1 : 1);
   vm.runInNewContext(partOf('function topEntries(requirement) {', '}'), context);
-  const [requirementList, placeListSentinel, drawNextBatch, placementOf, planRowsOf, orderedRequirements] = vm.runInNewContext('[requirementList, placeListSentinel, drawNextBatch, placementOf, planRowsOf, orderedRequirements]', context);
+  const [requirementList, placeListSentinel, drawNextBatch, placementOf, planRowsOf, orderedRequirements, resetBatches, resumeListLoading] = vm.runInNewContext('[requirementList, placeListSentinel, drawNextBatch, placementOf, planRowsOf, orderedRequirements, resetBatches, resumeListLoading]', context);
   // Where a row goes follows from its path alone: a requirement's row into the list of the plan, an entry into the list under its parent, and the rows under an open row into its own list; a folded row holds no list.
   const data = planRowsOf(orderedRequirements(), state.planHidden);
   assert.deepEqual(plain(data.map((item) => { const { into, under } = placementOf(item); return [into, under]; })), [['', 'REQ001'], ['REQ001', 'REQ001/FT01'], ['REQ001/FT01', 'REQ001/FT01/TASK1.1'], ['REQ001/FT01/TASK1.1', null], ['REQ001/FT01/TASK1.1', null], ['REQ001', null], ['', 'REQ002'], ['REQ002', 'REQ002/FT09'], ['REQ002/FT09', null]]);
@@ -2477,7 +2481,28 @@ test('页面：the list of the plan is drawn batch by batch — the first batch 
   const before = codesOf(list);
   drawNextBatch();
   assert.deepEqual(codesOf(list), before);
+  // While a row is dragged the sentinel coming into view draws nothing; when the drag is over and the sentinel is still in view, the next batch is drawn at once.
+  state.batches = 2;
+  requirementList(orderedRequirements());
+  placeListSentinel();
+  vm.runInNewContext('draggedCode = "TASK9.1"', context);
+  const held = codesOf(list);
+  observers[1].callback([{ isIntersecting: true }]);
+  assert.deepEqual(codesOf(list), held);
+  context.sentinelInView = () => false;
+  vm.runInNewContext('draggedCode = null', context);
+  resumeListLoading();
+  assert.deepEqual(codesOf(list), held);
+  context.sentinelInView = () => true;
+  resumeListLoading();
+  // The last batch was the one that was left: the list is drawn to its end and the sentinel is gone.
+  assert.deepEqual([codesOf(list), state.batches, allLists().some((node) => node.children.some((child) => child.attrs?.['data-testid'] === 'list-sentinel'))], [['REQ001', 'REQ002'], 3, false]);
+  // A change of the filters, of the way of folding, of the plan, or the way "show" draws the list again from its first batch.
+  resetBatches();
+  assert.equal(state.batches, 1);
   // When everything is drawn already, no sentinel is placed.
+  state.batches = 12;
+  requirementList(orderedRequirements());
   placeListSentinel();
   assert.equal(allLists().some((node) => node.children.some((child) => child.attrs?.['data-testid'] === 'list-sentinel')), false);
   // When the page is drawn again after two batches, the first two are drawn at once.

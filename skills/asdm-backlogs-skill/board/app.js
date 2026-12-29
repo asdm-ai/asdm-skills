@@ -529,8 +529,9 @@ function requirementRow(requirement, index, list) {
         event.currentTarget.classList.remove('is-dragging');
         event.currentTarget.draggable = false;
         draggedCode = null;
-        // A change that was told while the row was dragged waits for the drag to be over.
+        // A change that was told while the row was dragged waits for the drag to be over; so does the loading of the list (Plan decision 116).
         applyPending();
+        resumeListLoading();
       },
       // A requirement dragged over the row shows where it would land: above or below the row, by the place of the pointer. A row of another section takes no drop: the drag is left refused, so the pointer says that nothing can be dropped here.
       ondragover: (event) => {
@@ -770,6 +771,8 @@ function groupFolded(group) {
 /** Opens a plan at the left: its requirements stand at the right. */
 function selectPlan(id) {
   state.plan = id;
+  // Another plan has another list: it is drawn from its first batch (Plan decision 116).
+  resetBatches();
   state.planForm = null;
   state.confirmRemove = null;
   state.scrollMode = 'auto';
@@ -1212,7 +1215,10 @@ function planCard({ id = null, name, status, description, requirements }) {
     }
     perform(() => api('/backlog/delete', { method: 'POST', body: { id } }), () => t('planRemoved', { name }), { done: () => {
       state.confirmRemove = null;
-      if (state.plan === id) state.plan = null;
+      if (state.plan === id) {
+        state.plan = null;
+        resetBatches();
+      }
     } });
   };
   return h(
@@ -1454,6 +1460,18 @@ function sentinelOf(list) {
   return list.querySelector(':scope > [data-testid="list-sentinel"]');
 }
 
+/** Draws the first batch again: the next drawing of the page draws the list from its first batch (Plan decision 116). */
+function resetBatches() {
+  state.batches = 1;
+}
+
+/** Draws the next batch when the sentinel is in view and no row is dragged: called when a drag is over, for the sentinel may have come into view while the drag held the loading back. */
+function resumeListLoading() {
+  const list = main.querySelector('[data-testid="plan-req-rows"]');
+  const sentinel = list === null || list === undefined ? null : sentinelOf(list);
+  if (sentinel !== null && sentinel !== undefined && sentinelInView(sentinel)) drawNextBatch();
+}
+
 /** Takes an element out of the page. */
 function removeElement(element) {
   element.remove();
@@ -1546,6 +1564,8 @@ function drawNextBatch() {
   const list = main.querySelector('[data-testid="plan-req-rows"]');
   const sentinel = list === null || list === undefined ? null : sentinelOf(list);
   if (sentinel === null || sentinel === undefined) return;
+  // While a row is dragged the list does not grow: a change of the page would break the drag off. The loading goes on when the drag is over (`resumeListLoading`).
+  if (draggedCode !== null) return;
   const total = planRowsOf(orderedRequirements(), state.planHidden).length;
   const from = state.batches * BATCH_SIZE;
   state.batches = Math.min(state.batches + 1, Math.ceil(total / BATCH_SIZE));
@@ -1625,6 +1645,8 @@ const FOLD_VIEWS = [
 
 /** Puts the tree of the selected plan in one of the ways of folding: a requirement opens when the way reaches the features, a feature when it reaches the tasks, a task when it reaches the steps. */
 function setFoldView(view) {
+  // The rows that are drawn change altogether: the list is drawn again from its first batch (Plan decision 116).
+  resetBatches();
   const reach = FOLD_VIEWS.find(([name]) => name === view)?.[2] ?? 0;
   state.overrides.clear();
   state.foldMode = reach === Infinity ? 'none' : 'all';
@@ -1812,6 +1834,8 @@ function toggleStatusFilter(status, shown, hidden = state.planHidden) {
   if (shown) hidden.delete(status);
   else hidden.add(status);
   state.revealed.clear();
+  // The filter of the list of the plan changes what the list draws: it starts again at its first batch (Plan decision 116).
+  if (hidden === state.planHidden) resetBatches();
   storeList(hidden === state.treeHidden ? CONFIG.treeFilterKey : CONFIG.planFilterKey, hidden);
   render();
 }
@@ -1920,6 +1944,7 @@ function isFolded(entry) {
 
 /** Folds or shows the nodes the way one of the three buttons asks for; what the user chose for single nodes no longer counts. */
 function setFoldMode(mode) {
+  resetBatches();
   state.foldMode = mode;
   state.overrides.clear();
   state.scrollMode = 'keep';
@@ -1986,6 +2011,7 @@ const hiddenUnder = (entry, hidden) => (state.revealed.has(entry.code) ? ALL_SHO
 /** Shows under the entry, all the same, what the filters of its list left out; the filters count again under it once they change (`toggleStatusFilter`, `toggleReviewFilter`). */
 function revealUnder(entry) {
   state.revealed.add(entry.code);
+  resetBatches();
   render();
 }
 
@@ -2622,8 +2648,9 @@ function dragSource(entry, list, { allowed, refused } = {}) {
       event.currentTarget.classList.remove('is-dragging');
       event.currentTarget.draggable = false;
       draggedCode = null;
-      // A change that was told while the row was dragged waits for the drag to be over.
+      // A change that was told while the row was dragged waits for the drag to be over; so does the loading of the list (Plan decision 116).
       applyPending();
+      resumeListLoading();
     },
     ondragover: (event) => {
       if (!event.dataTransfer.types.includes('text/plain')) return;
@@ -5102,6 +5129,7 @@ function showRoute(line = undefined) {
   // The plan page opens with the plan its address names; when the address names none — the page was just opened, or the way back to the plans was taken —, with the plan it opened last on this browser, else with the requirements that are not scheduled.
   const named = new URLSearchParams(window.location.search).get('plan');
   state.plan = named === null ? rememberedPlan() : planParam();
+  resetBatches();
   showView('plan', { route: 'replace' });
   if (route !== null) toast(t('noRequirement', { code: route.code }), { failure: true });
 }
