@@ -1913,8 +1913,8 @@ function stat(icon, label, value, attributes = {}) {
 function workspaceStats() {
   const requirements = state.tree.requirements.filter((requirement) => !requirement.reserved);
   const features = requirements.reduce((sum, requirement) => sum + requirement.features.length, 0);
-  // The tasks as the service summed them under every feature (Plan decision 116), whether or not the page holds them.
-  const tasks = requirements.reduce((sum, requirement) => sum + requirement.features.reduce((count, feature) => count + (feature.progress?.tasks ?? feature.tasks?.length ?? 0), 0), 0);
+  // How many tasks the workspace holds: every task under every feature, the cancelled ones too, as the service counted them by status (Plan decision 122 keeps the cancelled entries out of the progress alone); a feature the service counted nothing for is counted from what the page holds.
+  const tasks = requirements.reduce((sum, requirement) => sum + requirement.features.reduce((count, feature) => count + (feature.byStatus ? Object.values(feature.byStatus).reduce((total, number) => total + number, 0) : feature.tasks?.length ?? 0), 0), 0);
   const work = workOfWorkspace();
   const usage = state.tree.usage ?? { turns: 0, inputTokens: 0, outputTokens: 0 };
   return [
@@ -1998,6 +1998,8 @@ function stepState(step) {
 
 /** How many of the entries of a list are done. */
 const doneOf = (entries) => entries.filter((entry) => entry.status === 'done').length;
+// How many entries were not cancelled: an entry that was cancelled is no part of the progress (Plan decision 122).
+const liveOf = (entries) => (entries ?? []).filter((entry) => entry.status !== 'cancelled').length;
 
 /** Whether a node with children is folded: as the user chose for it, or — without a choice — the way the three buttons of the tree ask for; by default a node that is done is folded. */
 function isFolded(entry) {
@@ -2480,7 +2482,7 @@ function reviewWordOf(entry) {
 function numbersOf(entry, level) {
   const plain = level !== 'step';
   return {
-    tasks: level === 'req' || level === 'ft' ? `${entry.progress?.tasksDone ?? doneOf(entry.tasks ?? [])}/${entry.progress?.tasks ?? entry.tasks?.length ?? 0}` : '',
+    tasks: level === 'req' || level === 'ft' ? `${entry.progress?.tasksDone ?? doneOf(entry.tasks ?? [])}/${entry.progress?.tasks ?? liveOf(entry.tasks)}` : '',
     hours: plain && entry.worked > 0 ? hoursText(entry.worked) : '',
     tokens: entry.usage?.turns > 0 ? String(entry.usage.inputTokens + entry.usage.outputTokens) : '',
     // The duration of a requirement counts from the start of its first task, as its row in the list of a plan states it; that of another entry from its own start.
@@ -2723,8 +2725,8 @@ const hasChildren = (entry) => ['tasks', 'steps', 'features', 'hotfixes'].some((
  */
 function taskCell(entry, level) {
   if (level !== 'req' && level !== 'ft') return '';
-  // The progress of a requirement or of a feature as the service summed it (Plan decision 116); a feature the service summed nothing for is counted from what the page holds.
-  const { tasks, tasksDone } = level === 'req' ? entry.progress : entry.progress ?? { tasks: entry.tasks?.length ?? 0, tasksDone: doneOf(entry.tasks ?? []) };
+  // The progress of a requirement or of a feature as the service summed it (Plan decision 116), without the entries that were cancelled (Plan decision 122); a feature the service summed nothing for is counted from what the page holds, the same way.
+  const { tasks, tasksDone } = level === 'req' ? entry.progress : entry.progress ?? { tasks: liveOf(entry.tasks), tasksDone: doneOf(entry.tasks ?? []) };
   return h('span', { class: 'task-cell', 'data-testid': 'cell-tasks', title: t('tasks', { done: tasksDone, total: tasks }) }, tasks > 0 ? h('progress', { class: 'progress-bar', 'data-testid': 'progress-bar', max: String(tasks), value: String(tasksDone) }) : null, h('span', { class: 'task-count' }, `${tasksDone}/${tasks}`));
 }
 

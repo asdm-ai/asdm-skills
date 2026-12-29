@@ -460,7 +460,7 @@ function treeSource(ctx) {
   // The sub-statuses of the workspace; the word of a status with a sub-status is followed by a middle dot and the text of the sub-status (Plan decisions 92 and 93).
   const vocab = readVocab(paths.settings);
   const statusWordOf = (item) => (item.substatus ? `${wordsOf(item.status, lang)} · ${substatusText(vocab, item.kind, item.status, item.substatus, lang)}` : wordsOf(item.status, lang));
-  // What an entry holds under it, summed from the leaves up as the hours are (Plan decision 116): the progress — the tasks under the features and the steps under the tasks; the steps of a Hotfix entry are no part of it —, the entries directly under it by their status, and when the first task or Hotfix entry under it began. The page reads these where it holds no entry under the one it draws, for the entries under an entry come by a call of their own (`children`).
+  // What an entry holds under it, summed from the leaves up as the hours are (Plan decision 116): the progress — the tasks under the features and the steps under the tasks, without the entries that were cancelled (Plan decision 122); the steps of a Hotfix entry are no part of it —, the entries directly under it by their status, and when the first task or Hotfix entry under it began. The page reads these where it holds no entry under the one it draws, for the entries under an entry come by a call of their own (`children`).
   const summaries = new Map();
   const summaryOf = (item) => {
     if (summaries.has(item.id)) return summaries.get(item.id);
@@ -470,9 +470,10 @@ function treeSource(ctx) {
     const steps = item.kind === 'task' ? under.filter((child) => child.kind === 'step') : [];
     const summary = {
       progress: {
-        tasks: (item.kind === 'task' ? 1 : 0) + add('tasks'),
+        // An entry that was cancelled is no part of the progress (Plan decision 122): the progress is what was done out of what was not cancelled.
+        tasks: (item.kind === 'task' && item.status !== 'cancelled' ? 1 : 0) + add('tasks'),
         tasksDone: (item.kind === 'task' && item.status === 'done' ? 1 : 0) + add('tasksDone'),
-        steps: steps.length + add('steps'),
+        steps: steps.filter((step) => step.status !== 'cancelled').length + add('steps'),
         stepsDone: steps.filter((step) => step.status === 'done').length + add('stepsDone'),
       },
       byStatus: Object.fromEntries(STATUSES.map((status) => [status, under.filter((child) => child.status === status).length])),

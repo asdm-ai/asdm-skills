@@ -867,6 +867,7 @@ test('页面：a row of an entry stands in the columns every level of the tree s
     withIcon: (name, ...children) => ({ tag: 'span', attrs: { class: 'with-icon', icon: name }, children }),
     statButton: (attributes, name, ...children) => ({ tag: 'button', attrs: { ...attributes, icon: name }, children }),
     doneOf: (entries) => entries.filter((entry) => entry.status === 'done').length,
+    liveOf: (entries) => (entries ?? []).filter((entry) => entry.status !== 'cancelled').length,
     isFolded: () => false,
     foldButton: () => null,
     stepState: () => null,
@@ -2079,6 +2080,7 @@ test('页面：the entries picked are a table of nine columns — the words the 
   context.PICKED_COLUMNS = vm.runInNewContext(`(${lineOf('const PICKED_COLUMNS = ').replace(/^const PICKED_COLUMNS = /, '').replace(/;$/, '')})`, context);
   context.FILLED_CELLS = vm.runInNewContext(`(${lineOf('const FILLED_CELLS = ').replace(/^const FILLED_CELLS = /, '').replace(/;$/, '')})`, context);
   context.doneOf = (entries) => entries.filter((entry) => entry.status === 'done').length;
+  context.liveOf = (entries) => (entries ?? []).filter((entry) => entry.status !== 'cancelled').length;
   context.hoursText = (hours) => String(Math.round(hours * 10) / 10);
   context.DAY_MS = 24 * 60 * 60 * 1000;
   const table = JSON.parse(JSON.stringify(context.pickedTable()));
@@ -2830,13 +2832,16 @@ test('页面：the list page of a requirement and the compact tree ask for the e
 });
 
 test('页面：the numbers of a feature the page holds no entries under come from what the service summed — the column of its tasks, the tasks of the workspace and the duration of a requirement (Plan decision 116)', () => {
-  const context = { h: fakeH, state: { tree: { requirements: [{ code: 'REQ001', reserved: false, features: [{ code: 'FT01', progress: { tasks: 3, tasksDone: 1 }, byStatus: { todo: 2, doing: 0, blocked: 0, cancelled: 0, done: 1 } }], hotfixes: [] }, { code: 'REQ002', reserved: false, features: [{ code: 'FT01', tasks: [{ code: 'TASK2.1' }] }] }], usage: { turns: 0 } }, backlogs: [] }, t: (key) => key, tokensStat: () => ({ label: 'tokens', value: '0' }), hoursText: String, daysText: String, workOfWorkspace: () => ({ hours: 0, firstStartedAt: null }) };
-  for (const declaration of [partOf('function taskCell(entry, level) {', '}'), partOf('function numbersOf(entry, level) {', '}'), partOf('function workOf(requirement) {', '}'), partOf('function workspaceStats() {', '}'), source.match(/^const doneOf = .*$/m)[0]]) vm.runInNewContext(declaration, context);
+  const context = { h: fakeH, state: { tree: { requirements: [{ code: 'REQ001', reserved: false, features: [{ code: 'FT01', progress: { tasks: 3, tasksDone: 1 }, byStatus: { todo: 2, doing: 0, blocked: 0, cancelled: 0, done: 1 } }], hotfixes: [] }, { code: 'REQ002', reserved: false, features: [{ code: 'FT01', tasks: [{ code: 'TASK2.1', status: 'done' }, { code: 'TASK2.2', status: 'cancelled' }] }] }], usage: { turns: 0 } }, backlogs: [] }, t: (key) => key, tokensStat: () => ({ label: 'tokens', value: '0' }), hoursText: String, daysText: String, workOfWorkspace: () => ({ hours: 0, firstStartedAt: null }) };
+  for (const declaration of [partOf('function taskCell(entry, level) {', '}'), partOf('function numbersOf(entry, level) {', '}'), partOf('function workOf(requirement) {', '}'), partOf('function workspaceStats() {', '}'), source.match(/^const doneOf = .*$/m)[0], source.match(/^const liveOf = .*$/m)[0]]) vm.runInNewContext(declaration, context);
   const [taskCell, numbersOf, workOf, workspaceStats] = vm.runInNewContext('[taskCell, numbersOf, workOf, workspaceStats]', context);
   // A feature the page holds no tasks under: its column states what the service summed; a requirement counts its tasks from the features alike.
   const feature = context.state.tree.requirements[0].features[0];
   assert.deepEqual([taskCell(feature, 'ft').attrs.title, numbersOf(feature, 'ft').tasks], ['tasks', '1/3']);
-  assert.equal(workspaceStats().find(([name]) => name === 'task')[2], 4);
+  assert.equal(workspaceStats().find(([name]) => name === 'task')[2], 5);
+  // A feature the service summed nothing for is counted on the page the same way: a task that was cancelled is no part of the progress (Plan decision 122), while the count of the tasks of the workspace still holds it.
+  const counted = context.state.tree.requirements[1].features[0];
+  assert.deepEqual([taskCell(counted, 'ft').attrs.title, numbersOf(counted, 'ft').tasks], ['tasks', '1/1']);
   // The duration of a requirement counts from the start the service summed; without that, from the tasks the page holds.
   assert.deepEqual([workOf({ code: 'REQ001', worked: 1, firstStartedAt: '2026-01-02T03:04:05.000Z', features: [] }).firstStartedAt, workOf({ code: 'REQ002', worked: 1, features: [], hotfixes: [{ code: 'HOTFIX1', startedAt: '2026-02-03T04:05:06.000Z' }] }).firstStartedAt], ['2026-01-02T03:04:05.000Z', '2026-02-03T04:05:06.000Z']);
 });

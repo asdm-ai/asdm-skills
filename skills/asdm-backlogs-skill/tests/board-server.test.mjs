@@ -370,6 +370,27 @@ test('读取：the progress of an entry follows the entries under it — a step 
   assert.deepEqual([whole.progress, whole.features[0].progress, whole.features[0].tasks[0].progress, whole.firstStartedAt], [requirement.progress, feature.progress, task.progress, requirement.firstStartedAt]);
 });
 
+test('读取：a task or a step that was cancelled is no part of the progress — the progress is what was done out of what was not cancelled, while the entries by status still name it (Plan decision 122)', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  for (const [code, status] of [['STEP1.1.1', 'done'], ['STEP1.1.2', 'done'], ['TASK1.1', 'done'], ['STEP1.2.1', 'cancelled'], ['TASK1.2', 'cancelled']]) {
+    // A step that was not begun is cancelled only with a reason.
+    const set = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code, status, ...(status === 'cancelled' ? { force: 'cancelled for the test of the progress' } : {}) } });
+    assert.equal(set.status, 200, `${code}: ${set.text}`);
+  }
+  const [requirement] = (await callApi(board, '/api/tree')).json.requirements;
+  const [feature] = requirement.features;
+  const [task, other] = (await callApi(board, '/api/tree/children?req=REQ001&parents=FT01')).json.children.FT01;
+  // One task of two was cancelled: the feature and the requirement are done to the last task that was not cancelled; the step under the cancelled task counts no more; the cancelled task itself counts no task, and the entries by status still name both.
+  assert.deepEqual([requirement.progress, feature.progress, feature.byStatus, task.progress, other.progress, other.byStatus], [
+    { tasks: 1, tasksDone: 1, steps: 2, stepsDone: 2 },
+    { tasks: 1, tasksDone: 1, steps: 2, stepsDone: 2 },
+    { todo: 0, doing: 0, blocked: 0, cancelled: 1, done: 1 },
+    { tasks: 1, tasksDone: 1, steps: 2, stepsDone: 2 },
+    { tasks: 0, tasksDone: 0, steps: 0, stepsDone: 0 },
+    { todo: 0, doing: 0, blocked: 0, cancelled: 1, done: 0 },
+  ]);
+});
+
 test('属性：GET /api/properties states the frontmatter of an entry and what is read from it — the review with its decision and whether the document changed after it, the owner and the assignee, the four hours, the dependencies, the plan, the environment and the children; the tree carries the recorded results of every step', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, suite, read } = await setup(t);
   // A recorded result under the first step of TASK1.1: one the tool captured, and one written in any other form.
