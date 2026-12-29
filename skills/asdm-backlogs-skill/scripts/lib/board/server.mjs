@@ -574,15 +574,24 @@ function tree(ctx, full = false) {
  * stands under an entry when it opens it (Plan decision 116). `parents`
  * names the entries whose entries are asked for; `path` names one entry and
  * asks for the entries under every entry above it, down to the requirement —
- * the page takes them to show an entry it does not hold yet. An entry that is
- * not there is left out of the answer; a requirement that is not there is
- * refused.
+ * the page takes them to show an entry it does not hold yet. A path may be
+ * read with no requirement named: the entry is named by its identifier in
+ * the index then, and the answer names the requirement it belongs to. An
+ * entry that is not there is left out of the answer; a requirement that is
+ * not there is refused.
  */
 function children(ctx, url) {
   const req = url.searchParams.get('req');
-  if (req === null || req === '') throw badRequest('req is required');
+  const path = url.searchParams.get('path');
+  if ((req === null || req === '') && (path === null || path === '')) throw badRequest('req is required');
   const { db, kids, view, recordsOf } = treeSource(ctx);
-  const requirement = db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL").get(req);
+  // The requirement is the one the call names; when the call names a path alone, it is the one the entry of the path belongs to — the entry is named by its identifier in the index then, for a code is unique inside its requirement alone.
+  let requirement = req === null || req === '' ? undefined : db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL").get(req);
+  if (requirement === undefined && path !== null && path !== '') {
+    let above = db.prepare('SELECT * FROM item WHERE id = ? AND deleted_at IS NULL').get(path);
+    while (above !== undefined && above.kind !== 'req') above = db.prepare('SELECT * FROM item WHERE id = ?').get(above.parent_id);
+    requirement = above;
+  }
   if (requirement === undefined) throw notFound(`there is no requirement ${req}`);
   const itemOf = (code) => db.prepare('SELECT * FROM item WHERE req_code = ? AND code = ? AND deleted_at IS NULL').get(requirement.code, code);
   // The entries under an entry as the tree states them: a feature holds tasks — without the steps under them —, a task or a Hotfix entry holds steps with their records.
@@ -592,7 +601,6 @@ function children(ctx, url) {
     const found = under(itemOf(code));
     if (found !== undefined) answer.set(code, found);
   }
-  const path = url.searchParams.get('path');
   if (path !== null && path !== '') {
     let entry = db.prepare('SELECT * FROM item WHERE req_code = ? AND (code = ? OR id = ?) AND deleted_at IS NULL').get(requirement.code, path, path);
     while (entry !== undefined && entry.parent_id !== null && entry.parent_id !== requirement.id) {

@@ -338,6 +338,9 @@ test('读取：GET /api/tree/children returns the tasks under a feature and the 
   assert.deepEqual([Object.keys(path), path.FT01.map((task) => task.code), path['TASK1.2'].map((step) => step.code)], [['TASK1.2', 'FT01'], ['TASK1.1', 'TASK1.2'], ['STEP1.2.1']]);
   // An entry named by its identifier in the index is found the same way; an entry that stands right under the requirement has no entry above it but the requirement.
   assert.deepEqual(Object.keys((await callApi(board, `/api/tree/children?req=REQ001&path=${whole.tasks[0].steps[0].id}`)).json.children), ['TASK1.1', 'FT01']);
+  // The same path with no requirement named: the requirement is the one the entry belongs to, and the answer names it.
+  const byId = (await callApi(board, `/api/tree/children?path=${whole.tasks[1].steps[0].id}`)).json;
+  assert.deepEqual([byId.req, Object.keys(byId.children)], ['REQ001', ['TASK1.2', 'FT01']]);
   assert.deepEqual((await callApi(board, '/api/tree/children?req=REQ001&path=FT01')).json.children, {});
   // A requirement that is not there is refused; the call has to name one.
   assert.equal((await callApi(board, '/api/tree/children?req=REQ999&parents=FT01')).status, 404);
