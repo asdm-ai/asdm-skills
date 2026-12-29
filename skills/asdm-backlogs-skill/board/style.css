@@ -4664,3 +4664,36 @@ input[type='checkbox'] {
 .plan-card {
   position: relative;
 }
+
+/* The hint of the picked entries stands at the bottom right while entries are picked; a message shown meanwhile stands above it (Plan decision 112) */
+.pick-hint {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 40px));
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+
+.pick-hint[hidden] {
+  display: none;
+}
+
+.pick-hint > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+}
+
+.toast.is-raised {
+  bottom: 68px;
+}

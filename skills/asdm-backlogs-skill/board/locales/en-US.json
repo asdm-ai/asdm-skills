@@ -307,6 +307,8 @@
   "columnProgress": "Progress",
   "columnActions": "Actions",
   "priorityHint": "This number states the priority within the section only",
+  "planReordered": "The order of the plans was updated",
+  "pickedHint": "{count} entries selected · Press {key} to copy them for a spreadsheet",
   "reordered": "The order of the requirements is updated",
   "outline": "Outline",
   "outlineTitle": "The headings of the document: click one to move the document there",

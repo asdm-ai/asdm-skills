@@ -2300,3 +2300,54 @@ test('页面：a plan dropped on a card of its own group takes its place above o
   target.ondrop({ ...event, dataTransfer: { types: ['text/plain'], getData: () => 'REQ001', dropEffect: '' }, clientY: 140 });
   assert.deepEqual(calls.at(-1), ['moveTo', 'REQ001']);
 });
+
+test('页面：a message carries the picture of its kind — success, failure, warning, tip and info —, a message that states failure alone is a failure and one that states nothing is a success; the hint of the picked entries names the count and the copy shortcut of the system, stands while entries are picked and raises a message above it (Plan decision 112)', () => {
+  const icons = vm.runInNewContext(`${source.match(/^const TOAST_ICONS = .*$/m)[0]}\nTOAST_ICONS`, {});
+  assert.deepEqual(JSON.parse(JSON.stringify(icons)), { success: 'check', failure: 'error', warning: 'warning', tip: 'tip', info: 'info' });
+  // Every picture the kinds name is drawn among the icons of the page.
+  const names = [...source.slice(source.indexOf('const ICONS = {'), source.indexOf('const FOLD_VIEWS')).matchAll(/^\s+'?([a-zA-Z]+)'?: \[/gm)].map((found) => found[1]);
+  for (const icon of Object.values(icons)) assert.ok(names.includes(icon), `the page has no icon ${icon}`);
+  // The shortcut of the system: ⌘C on a Mac, Ctrl+C elsewhere.
+  for (const [platform, data, expected] of [['MacIntel', undefined, '⌘C'], ['Win32', undefined, 'Ctrl+C'], ['', 'macOS', '⌘C'], ['Linux x86_64', 'Linux', 'Ctrl+C']]) {
+    const shortcut = vm.runInNewContext(`${source.match(/^const ON_MAC = .*$/m)[0]}\n${source.match(/^const copyShortcut = .*$/m)[0]}\ncopyShortcut`, { navigator: { platform, userAgentData: data === undefined ? undefined : { platform: data } } });
+    assert.equal(shortcut(), expected);
+  }
+  // The toast: a message of each kind with its picture, a failure twice as long, and raised above the hint while the hint stands.
+  const nodes = { toast: { hidden: true, classes: new Set(), children: [], replaceChildren(...children) { this.children = children; }, classList: { toggle: (name, on) => (on ? nodes.toast.classes.add(name) : nodes.toast.classes.delete(name)) } }, 'pick-hint': { hidden: true, classes: new Set(), children: [], replaceChildren(...children) { this.children = children; } } };
+  let timer = null;
+  const context = vm.createContext({ ICONS: new Proxy({}, { get: (_, name) => `icon:${name}` }), svgIcon: (shape) => shape, find: (selector) => nodes[selector.match(/testid=([\w-]+)/)[1]], modal: { open: false }, state: { picked: new Set() }, t: (key, args) => `${key}:${JSON.stringify(args)}`, clearTimeout: () => {}, setTimeout: (run, ms) => { timer = ms; } });
+  context.toastTimer = null;
+  context.TOAST_ICONS = icons;
+  const toast = vm.runInNewContext(`(${partOf('function toast(message, { failure = false, kind } = {}) {', '}')})`, context);
+  const hint = vm.runInNewContext(`(${partOf('function updatePickHint() {', '}')})`, context);
+  const copyShortcut = vm.runInNewContext(`${source.match(/^const ON_MAC = .*$/m)[0]}\n${source.match(/^const copyShortcut = .*$/m)[0]}\ncopyShortcut`, { navigator: { platform: 'MacIntel' } });
+  context.copyShortcut = copyShortcut;
+  context.pickHintShown = vm.runInNewContext(`${source.match(/^const pickHintShown = .*$/m)[0]}\npickHintShown`, context);
+  toast('done', {});
+  assert.deepEqual([nodes.toast.children, nodes.toast.classes.has('is-failure'), timer], [['icon:check', 'done'], false, 2500]);
+  toast('no', { failure: true });
+  assert.deepEqual([nodes.toast.children, nodes.toast.classes.has('is-failure'), timer], [['icon:error', 'no'], true, 6000]);
+  toast('careful', { kind: 'warning' });
+  assert.deepEqual([nodes.toast.children, nodes.toast.classes.has('is-failure')], [['icon:warning', 'careful'], false]);
+  toast('a tip', { kind: 'tip' });
+  assert.deepEqual(nodes.toast.children, ['icon:tip', 'a tip']);
+  toast('fyi', { kind: 'info' });
+  assert.deepEqual(nodes.toast.children, ['icon:info', 'fyi']);
+  // The hint stands while entries are picked, names the count and the shortcut, and hides when none is picked or the modal window is open.
+  hint();
+  assert.deepEqual([nodes['pick-hint'].hidden, nodes.toast.classes.has('is-raised')], [true, false]);
+  context.state.picked.add('TASK1.1');
+  context.state.picked.add('STEP1.1.1');
+  hint();
+  assert.deepEqual([nodes['pick-hint'].hidden, nodes['pick-hint'].children, nodes.toast.classes.has('is-raised')], [false, ['icon:copy', 'pickedHint:{"count":2,"key":"⌘C"}'], true]);
+  context.modal.open = true;
+  hint();
+  assert.equal(nodes['pick-hint'].hidden, true);
+  context.modal.open = false;
+  context.state.picked.clear();
+  hint();
+  assert.equal(nodes['pick-hint'].hidden, true);
+  // The words of the hint exist in both languages, with the count and the key in them.
+  for (const lang of ['zh-CN', 'en-US']) assert.match(readJson(`${lang}.json`).pickedHint, /\{count\}.*\{key\}/);
+  assert.match(readFileSync(new URL('../board/index.html', import.meta.url), 'utf8'), /data-testid="pick-hint"/);
+});

@@ -357,7 +357,29 @@ const shown = () => JSON.stringify([state.lang, state.workspace, state.tree, sta
 
 /** A message that shows for a moment; one about a failure stays longer. */
 let toastTimer;
-function toast(message, { failure = false } = {}) {
+/**
+ * The picture of a message by its kind (Plan decision 112): success — a
+ * tick; failure — a circle with a cross; warning — a triangle with a mark;
+ * tip — a lightbulb; info — a circle with an i.
+ */
+const TOAST_ICONS = { success: 'check', failure: 'error', warning: 'warning', tip: 'tip', info: 'info' };
+
+/** Whether the page runs on a Mac, where the shortcut of the system is the Command key; `navigator.platform` is kept for the browsers that do not state the platform otherwise. */
+const ON_MAC = /Mac|iPhone|iPad/.test(navigator.platform ?? '') || /mac/i.test(navigator.userAgentData?.platform ?? '');
+
+/** The copy shortcut of the system the page runs on, as a line names it: ⌘C on a Mac, Ctrl+C elsewhere (Plan decision 112). */
+const copyShortcut = () => (ON_MAC ? '⌘C' : 'Ctrl+C');
+
+/**
+ * States a message at the bottom right of the page for a moment, with the
+ * picture of its kind: `kind` is one of `success`, `failure`, `warning`,
+ * `tip` and `info`; a message that states `failure` alone is a failure,
+ * and a message that states nothing is a success. A failure stays twice as
+ * long. A message about a form that is open in the modal window is stated
+ * there: the window covers the message of the page. While the hint of the
+ * picked entries stands at the bottom right, the message stands above it.
+ */
+function toast(message, { failure = false, kind } = {}) {
   // A message about a form that is open in the modal window is stated there: the window covers the message of the page.
   if (modal.open) {
     const inModal = modal.querySelector('[data-testid=modal-message]');
@@ -368,13 +390,33 @@ function toast(message, { failure = false } = {}) {
     return;
   }
   const element = find('[data-testid=toast]');
-  element.replaceChildren(svgIcon(failure ? ICONS.warning : ICONS.check), message);
-  element.classList.toggle('is-failure', failure);
+  const failureMessage = failure || kind === 'failure';
+  element.replaceChildren(svgIcon(ICONS[TOAST_ICONS[kind ?? (failure ? 'failure' : 'success')]]), message);
+  element.classList.toggle('is-failure', failureMessage);
+  element.classList.toggle('is-raised', pickHintShown());
   element.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     element.hidden = true;
-  }, failure ? 6000 : 2500);
+  }, failureMessage ? 6000 : 2500);
+}
+
+/** Whether the hint of the picked entries stands at the bottom right now. */
+const pickHintShown = () => state.picked.size > 0 && !modal.open;
+
+/**
+ * Shows the hint of the picked entries at the bottom right while entries
+ * are picked, and hides it when none is (Plan decision 112): it says how
+ * many are picked and by which shortcut of the system they are copied for a
+ * spreadsheet. A message shown meanwhile stands above the hint.
+ */
+function updatePickHint() {
+  const hint = find('[data-testid=pick-hint]');
+  const shown = pickHintShown();
+  hint.hidden = !shown;
+  find('[data-testid=toast]').classList.toggle('is-raised', shown && !find('[data-testid=toast]').hidden);
+  if (!shown) return;
+  hint.replaceChildren(svgIcon(ICONS.copy), t('pickedHint', { count: state.picked.size, key: copyShortcut() }));
 }
 
 /**
@@ -827,7 +869,7 @@ function planDroppedOnGroup(id, status) {
 function reorderPlan(plan, order) {
   const current = state.backlogs.filter((candidate) => candidate.status === plan.status);
   if (order.length === current.length && order.every((candidate, at) => candidate.id === current[at].id)) return;
-  perform(() => api('/plan-order', { method: 'POST', body: { status: plan.status, ids: order.map((candidate) => candidate.id) } }), () => t('reordered'), { focus: `[data-plan="${plan.id}"]` });
+  perform(() => api('/plan-order', { method: 'POST', body: { status: plan.status, ids: order.map((candidate) => candidate.id) } }), () => t('planReordered'), { focus: `[data-plan="${plan.id}"]` });
 }
 
 // The type a drag of a plan carries its identifier under — not `text/plain`, which carries the code of a requirement —, so that no card takes a plan for a requirement.
@@ -916,6 +958,10 @@ const ICONS = {
   text: [{ d: 'M2.5 3.5h11M2.5 7h11M2.5 10.5h7' }],
   flag: [{ d: 'M3.5 14V2' }, { d: 'M3.5 3h9l-2 3 2 3h-9' }],
   warning: [{ d: 'M8 2l6.5 11h-13z' }, { d: 'M8 6.5v3.5' }, { d: 'M8 12.5h.01' }],
+  // A circle with a cross for a failure, a circle with an i for information, a lightbulb for a tip (Plan decision 112).
+  error: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M5.8 5.8l4.4 4.4' }, { d: 'M10.2 5.8l-4.4 4.4' }],
+  info: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M8 7.5v4' }, { d: 'M8 4.5h.01' }],
+  tip: [{ d: 'M6 11.5h4' }, { d: 'M6.5 13.5h3' }, { d: 'M8 1.5a4.5 4.5 0 0 0-2.5 8.2v1.8h5V9.7A4.5 4.5 0 0 0 8 1.5z' }],
   grip: [{ d: 'M5.5 4.5h.01M10.5 4.5h.01M5.5 8h.01M10.5 8h.01M5.5 11.5h.01M10.5 11.5h.01' }],
   clock: [{ d: 'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0z' }, { d: 'M8 4.5V8l2.5 1.5' }],
   workspace: [{ d: 'M2 2.5h12v11H2z' }, { d: 'M2 6.5h12' }, { d: 'M6.5 6.5v7' }],
@@ -4425,6 +4471,8 @@ function render({ route = 'replace' } = {}) {
   // The plan the page stands on is kept for the next time the page opens.
   if (state.view !== 'detail') rememberPlan(state.plan);
   syncModal();
+  // The hint of the picked entries follows the drawing and the modal window, which may cover it (Plan decision 112).
+  updatePickHint();
 }
 
 /** The title of the tab: the pages above the one that is open — or the name of the activity page —, the number of what needs a person when something does, and the name of the board. */
