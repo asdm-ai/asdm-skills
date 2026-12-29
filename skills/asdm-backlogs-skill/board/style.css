@@ -4639,3 +4639,28 @@ input[type='checkbox'] {
 .export-menu {
   min-width: 240px;
 }
+
+/* A plan dragged over a card of its own group lands above or below it: a line says where (Plan decision 111) */
+.plan-card.is-drop-before::before,
+.plan-card.is-drop-after::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.plan-card.is-drop-before::before {
+  top: -2px;
+}
+
+.plan-card.is-drop-after::after {
+  bottom: -2px;
+}
+
+.plan-card {
+  position: relative;
+}

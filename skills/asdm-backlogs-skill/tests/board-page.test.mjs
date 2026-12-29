@@ -2254,3 +2254,49 @@ test('页面：the status filter of a list reaches the entries under every level
   assert.match(treeRows, /shownEntries\(entry\.tasks\)\.map\(\(task\) => row\(task, 'task', shownEntries\(task\.steps\)/);
   assert.match(treeRows, /shownEntries\(entry\.steps\)\.map\(\(step\) => row\(step, 'step'/);
 });
+
+test('页面：a plan dropped on a card of its own group takes its place above or below the card, and the order of the group is kept; on a card of another group it changes its status; a card takes the drop so that the group does not take it twice (Plan decision 111)', () => {
+  const calls = [];
+  const context = vm.createContext({ state: { backlogs: [{ id: 'a', status: 'planning' }, { id: 'b', status: 'planning' }, { id: 'c', status: 'planning' }, { id: 'd', status: 'active' }] }, t: (key) => key, api: (path, options) => { calls.push([path, options.body]); if (path === '/plan-order') context.state.backlogs = [...context.state.backlogs.filter((plan) => plan.status !== options.body.status), ...options.body.ids.map((id) => context.state.backlogs.find((plan) => plan.id === id))]; return {}; }, perform: (write, message, options) => { calls.push(['perform', 'perform', options]); write(); }, movePlanTo: (id, status) => calls.push(['move', id, status]) });
+  // The three ways of the page work together through the context they share.
+  context.movePlanTo = (id, status) => calls.push(['move', id, status]);
+  const reorder = vm.runInNewContext(`(${partOf('function reorderPlan(plan, order) {', '}')})`, context);
+  context.reorderPlan = reorder;
+  const drop = vm.runInNewContext(`(${partOf('function planDroppedOnCard(id, targetId, above) {', '}')})`, context);
+  context.planDroppedOnCard = drop;
+  const group = vm.runInNewContext(`(${partOf('function planDroppedOnGroup(id, status) {', '}')})`, context);
+  // Above the second card: the dragged plan takes the second place.
+  drop('c', 'b', true);
+  drop('c', 'b', false);
+  // The first card dragged below itself does nothing; a drag that changes nothing asks nothing.
+  drop('a', 'a', true);
+  drop('a', 'b', true);
+  // Two orders were asked — above and below the second card —, each with the dragged card focused after it; the two drags that change nothing ask nothing.
+  assert.deepEqual(calls.filter((call) => call[0] === '/plan-order').map((call) => JSON.parse(JSON.stringify(call[1].ids))), [['a', 'c', 'b'], ['a', 'b', 'c']]);
+  assert.deepEqual(calls.filter((call) => call[0] === 'perform').map((call) => call[2].focus), ['[data-plan="c"]', '[data-plan="c"]']);
+  // A plan dropped on a card of another group takes the status of that group.
+  drop('a', 'd', true);
+  assert.deepEqual(calls.at(-1), ['move', 'a', 'active']);
+  // A plan dropped on the empty part of its own group goes to the end of the group.
+  calls.length = 0;
+  group('a', 'planning');
+  const asked = calls.find((call) => call[0] === '/plan-order')[1];
+  assert.deepEqual([asked.status, JSON.parse(JSON.stringify(asked.ids))], ['planning', ['b', 'c', 'a']]);
+  group('a', 'active');
+  assert.deepEqual(calls.at(-1), ['move', 'a', 'active']);
+  // A card takes a plan dropped on it, so the group around does not take it again; a requirement dropped on a card still moves to the plan.
+  const card = vm.runInNewContext(`(${partOf('function dropTarget(attributes, id) {', '}')})`, { ...context, PLAN_TYPE: 'application/x-asdm-plan', draggedRequirement: () => ({ code: 'REQ001', backlog: null }), moveTo: (code) => calls.push(['moveTo', code]) });
+  const classes = new Set();
+  const element = { classList: { add: (...names) => names.forEach((name) => classes.add(name)), remove: (...names) => names.forEach((name) => classes.delete(name)), toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) }, getBoundingClientRect: () => ({ top: 100, height: 40 }), contains: () => false };
+  let stopped = 0;
+  const event = { dataTransfer: { types: ['application/x-asdm-plan', 'text/plain'], getData: () => 'c', dropEffect: '' }, preventDefault() {}, stopPropagation() { stopped += 1; }, currentTarget: element, clientY: 110 };
+  const target = card({ class: 'plan-card' }, 'b');
+  target.ondragover(event);
+  // The pointer is in the upper half of the card: the card says the plan would land above it.
+  assert.deepEqual([...classes], ['is-drop-before']);
+  target.ondrop(event);
+  assert.equal(stopped, 1);
+  assert.deepEqual([...classes], []);
+  target.ondrop({ ...event, dataTransfer: { types: ['text/plain'], getData: () => 'REQ001', dropEffect: '' }, clientY: 140 });
+  assert.deepEqual(calls.at(-1), ['moveTo', 'REQ001']);
+});

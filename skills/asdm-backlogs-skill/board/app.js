@@ -752,24 +752,82 @@ function draggedRequirement(event) {
 
 /** What every card that takes a requirement does while a requirement is dragged over it: it says so, and takes the drop. */
 function dropTarget(attributes, id) {
+  // A plan dragged over a card of its own group is told where it would land: above the card while the pointer is in its upper half, below it in its lower half (Plan decision 111).
+  const planOver = (event) => {
+    if (!event.dataTransfer.types.includes(PLAN_TYPE)) return false;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const box = event.currentTarget.getBoundingClientRect();
+    const above = event.clientY < box.top + box.height / 2;
+    event.currentTarget.classList.toggle('is-drop-before', above);
+    event.currentTarget.classList.toggle('is-drop-after', !above);
+    event.currentTarget.classList.remove('is-over');
+    return true;
+  };
   return {
     ...attributes,
     ondragover: (event) => {
+      if (planOver(event)) return;
       if (!event.dataTransfer.types.includes('text/plain')) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       event.currentTarget.classList.add('is-over');
     },
     ondragleave: (event) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.classList.remove('is-over');
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.classList.remove('is-over', 'is-drop-before', 'is-drop-after');
     },
     ondrop: (event) => {
       event.preventDefault();
-      event.currentTarget.classList.remove('is-over');
+      event.currentTarget.classList.remove('is-over', 'is-drop-before', 'is-drop-after');
+      if (event.dataTransfer.types.includes(PLAN_TYPE)) {
+        // The card takes a plan dropped on it; the group around it does not take it a second time.
+        event.stopPropagation();
+        const box = event.currentTarget.getBoundingClientRect();
+        planDroppedOnCard(event.dataTransfer.getData(PLAN_TYPE), id, event.clientY < box.top + box.height / 2);
+        return;
+      }
       const requirement = draggedRequirement(event);
       if (requirement && (requirement.backlog?.id ?? null) !== id) moveTo(requirement.code, id);
     },
   };
+}
+
+/**
+ * A plan dropped on the card of the plan `targetId`: in the group of its
+ * own status it takes its place — above the card when `above`, below it
+ * otherwise —, and the order of the group is kept; in a group of another
+ * status the plan changes its status as a drop on the group does (Plan
+ * decision 111).
+ */
+function planDroppedOnCard(id, targetId, above) {
+  const plan = state.backlogs.find((candidate) => String(candidate.id) === id);
+  const target = state.backlogs.find((candidate) => String(candidate.id) === String(targetId));
+  if (!plan || !target || plan.id === target.id) return;
+  if (plan.status !== target.status) {
+    movePlanTo(id, target.status);
+    return;
+  }
+  const group = state.backlogs.filter((candidate) => candidate.status === plan.status && candidate.id !== plan.id);
+  const at = group.findIndex((candidate) => candidate.id === target.id) + (above ? 0 : 1);
+  reorderPlan(plan, [...group.slice(0, at), plan, ...group.slice(at)]);
+}
+
+/** Puts the plan `id` at the end of the group of its own status — a plan dropped on the empty part of its group (Plan decision 111). */
+function planDroppedOnGroup(id, status) {
+  const plan = state.backlogs.find((candidate) => String(candidate.id) === id);
+  if (!plan) return;
+  if (plan.status !== status) {
+    movePlanTo(id, status);
+    return;
+  }
+  reorderPlan(plan, [...state.backlogs.filter((candidate) => candidate.status === status && candidate.id !== plan.id), plan]);
+}
+
+/** Keeps the order `order` of the plans of the status of the plan `plan` — every plan of the status, in the order the cards now stand. */
+function reorderPlan(plan, order) {
+  const current = state.backlogs.filter((candidate) => candidate.status === plan.status);
+  if (order.length === current.length && order.every((candidate, at) => candidate.id === current[at].id)) return;
+  perform(() => api('/plan-order', { method: 'POST', body: { status: plan.status, ids: order.map((candidate) => candidate.id) } }), () => t('reordered'), { focus: `[data-plan="${plan.id}"]` });
 }
 
 // The type a drag of a plan carries its identifier under — not `text/plain`, which carries the code of a requirement —, so that no card takes a plan for a requirement.
@@ -811,7 +869,7 @@ function planDropTarget(status) {
       if (!event.dataTransfer.types.includes(PLAN_TYPE)) return;
       event.preventDefault();
       event.currentTarget.classList.remove('is-plan-over');
-      movePlanTo(event.dataTransfer.getData(PLAN_TYPE), status);
+      planDroppedOnGroup(event.dataTransfer.getData(PLAN_TYPE), status);
     },
   };
 }

@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, isAbsolute, join, sep } from 'node:path';
-import { assignRequirement, backlogOf, checkedName, createPlanOn, entryOrder, listBacklogs, orderEntriesOn, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
+import { assignRequirement, backlogOf, checkedName, createPlanOn, entryOrder, listBacklogs, orderEntriesOn, orderPlansOn, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
 import { hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
 import { compareCodes, compareItems, kindOfCode, parentCode } from '../codes.mjs';
@@ -920,6 +920,18 @@ function order(ctx, body) {
   return { order: result, problems: problemLines(report, lang) };
 }
 
+/** `POST /api/plan-order` `{ status, ids }`: sets the order of the plans of the status `status` — planning, active or closed — to the order the identifiers name, as the user dragged them on the board (Plan decision 111); the ledger is exported. */
+function planOrderWrite(ctx, body) {
+  const { lang } = ctx.workspace;
+  const status = textOf(body, 'status');
+  const ids = body.ids;
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) throw badRequest('ids must be the identifiers of the plans of the status, in their order');
+  keepInStep(ctx);
+  const order = orderPlansOn(ctx.workspace, status, ids);
+  const report = keepInStep(ctx);
+  return { order, problems: problemLines(report, lang) };
+}
+
 /** `POST /api/entry-order` `{ req, entries }`: sets the order of the entries at the top of the tree of the requirement `req` — its features and its Hotfix entries — to the order the codes name, as the priority of the moment on this workspace; the ledger is exported. */
 function entryOrderWrite(ctx, body) {
   const { lang } = ctx.workspace;
@@ -1122,6 +1134,7 @@ async function route(ctx, req, url) {
     'POST /api/assign': assign,
     'POST /api/order': order,
     'POST /api/entry-order': entryOrderWrite,
+    'POST /api/plan-order': planOrderWrite,
     'POST /api/requirements': createReq,
     'POST /api/open': openDocument,
   };

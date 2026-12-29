@@ -1381,3 +1381,50 @@ test('写入：a requirement takes a status through the status interface — the
   // A word that is no status and no sub-status is still refused.
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'paused' } })).status, 400);
 });
+
+test('写入：POST /api/plan-order keeps the order of the plans of a status as the board dragged them, and the plans are listed in that order — every plan of the status has to be named, and no other (Plan decision 111)', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, board } = await setup(t);
+  const made = [];
+  for (const name of ['迭代甲', '迭代乙', '迭代丙']) {
+    const result = await post(board, '/api/backlogs', { name, status: 'planning' });
+    assert.equal(result.status, 200, result.text);
+    made.push(result.json.plan?.id ?? result.json.id ?? result.json.backlog?.id);
+  }
+  assert.ok(made.every((id) => typeof id === 'string'), JSON.stringify(made));
+  const names = async () => (await callApi(board, '/api/backlogs')).json.backlogs.map((plan) => plan.name);
+  // Made in their turn, the plans stand in the order they were created.
+  assert.deepEqual(await names(), ['迭代甲', '迭代乙', '迭代丙']);
+  // A plan dragged below the last one of its group: the order is kept for the status, and the plans are listed in it.
+  const [first, second, third] = made;
+  const reordered = await post(board, '/api/plan-order', { status: 'planning', ids: [second, third, first] });
+  assert.equal(reordered.status, 200, reordered.text);
+  assert.deepEqual([reordered.json.order, await names()], [[second, third, first], ['迭代乙', '迭代丙', '迭代甲']]);
+  // The order is kept in the store: a board started again lists the plans the same way.
+  const { planOrder } = await import('../scripts/lib/backlogs.mjs');
+  const db = openDatabase(join(root, '.asdm', 'workspace', '.data', 'backlogs.db'), { readOnly: true });
+  t.after(() => db.close());
+  assert.deepEqual(planOrder(db, 'planning'), [second, third, first]);
+  assert.equal(planOrder(db, 'active'), null);
+  // Every plan of the status has to be named once, and no plan of another status.
+  const short = await post(board, '/api/plan-order', { status: 'planning', ids: [first, second] });
+  assert.equal(short.status, 400, short.text);
+  const twice = await post(board, '/api/plan-order', { status: 'planning', ids: [first, first, second] });
+  assert.equal(twice.status, 400, twice.text);
+  const other = await post(board, '/api/plan-order', { status: 'active', ids: [first, second, third] });
+  assert.equal(other.status, 400, other.text);
+  const badStatus = await post(board, '/api/plan-order', { status: 'done', ids: [] });
+  assert.equal(badStatus.status, 400, badStatus.text);
+  assert.deepEqual(await names(), ['迭代乙', '迭代丙', '迭代甲']);
+  // A plan made since the order was kept follows the named ones; a plan of another status is not moved.
+  const late = await post(board, '/api/backlogs', { name: '迭代丁', status: 'planning' });
+  const later = await post(board, '/api/backlogs', { name: '迭代戊', status: 'active' });
+  assert.equal(late.status, 200, late.text);
+  assert.equal(later.status, 200, later.text);
+  const listed = (await callApi(board, '/api/backlogs')).json.backlogs;
+  assert.deepEqual(listed.filter((plan) => plan.status === 'planning').map((plan) => plan.name), ['迭代乙', '迭代丙', '迭代甲', '迭代丁']);
+  // A plan dragged into another group stands at the end of that group's order.
+  const moved = await post(board, '/api/backlog', { id: made[1], status: 'active' });
+  assert.equal(moved.status, 200, moved.text);
+  const active = (await callApi(board, '/api/backlogs')).json.backlogs.filter((plan) => plan.status === 'active').map((plan) => plan.name);
+  assert.deepEqual(active.slice(-1), ['迭代乙']);
+});

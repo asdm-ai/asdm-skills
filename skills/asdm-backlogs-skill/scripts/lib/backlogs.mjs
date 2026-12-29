@@ -174,11 +174,17 @@ export function orderRequirements(db, codes) {
 }
 
 /**
- * The plans that are not deleted, in the order they were created, each with
- * the codes of the requirements it holds now in the order they entered it.
+ * The plans that are not deleted, each with the codes of the requirements it
+ * holds now in the order they entered it. Within a status the plans stand
+ * in the order the user gave them on the board (Plan decision 111); a plan
+ * the order does not name — one made since — follows in the order the plans
+ * were created.
  */
 export function listBacklogs(db) {
   const backlogs = db.prepare('SELECT * FROM backlog WHERE deleted_at IS NULL ORDER BY created_at, name').all();
+  // The place of a plan in the order of its status; a plan the order does not name stands last.
+  const place = (plan) => planOrder(db, plan.status)?.indexOf(plan.id) ?? -1;
+  backlogs.sort((one, other) => (place(one) === -1 || place(other) === -1 ? (place(one) === -1 ? 1 : 0) - (place(other) === -1 ? 1 : 0) : place(one) - place(other)));
   const members = new Map();
   const rows = db
     .prepare("SELECT backlog_item.backlog_id, item.code FROM backlog_item JOIN item ON item.id = backlog_item.item_id WHERE backlog_item.removed_at IS NULL AND item.kind = 'req' AND item.deleted_at IS NULL ORDER BY backlog_item.added_at, item.seq")
@@ -207,11 +213,22 @@ export function createPlanOn(workspace, fields) {
   return plan;
 }
 
-/** Changes a plan on an open workspace and exports the ledger. */
+/** Changes a plan on an open workspace and exports the ledger. A plan dragged into a group of another status stands at the end of that group's order (Plan decision 111). */
 export function updatePlanOn(workspace, id, changes = {}) {
-  const plan = updateBacklog(workspace.db, id, changes);
+  const before = getRow(workspace.db, 'backlog', id);
+  const plan = transaction(workspace.db, () => {
+    const changed = updateBacklog(workspace.db, id, changes);
+    if (changes.status !== undefined && before !== undefined && before.status !== changes.status) appendPlanToOrder(workspace.db, id, changes.status);
+    return changed;
+  });
   writeLedger(workspace.paths, workspace.db);
   return plan;
+}
+
+/** Puts the plan `id` last in the order of the plans of the status `status`. */
+function appendPlanToOrder(db, id, status) {
+  const ids = listBacklogs(db).filter((plan) => plan.status === status && plan.id !== id).map((plan) => plan.id);
+  setMeta(db, `${PLAN_ORDER}${status}`, JSON.stringify([...ids, id]));
 }
 
 /** Removes a plan on an open workspace and exports the ledger; returns how many requirements it held. */
@@ -226,6 +243,46 @@ export function assignRequirement(workspace, { itemId, backlogId = null }) {
   const plan = assignBacklog(workspace.db, { itemId, backlogId });
   writeLedger(workspace.paths, workspace.db);
   return plan;
+}
+
+// The order of the plans of a status — planning, active or closed — is kept in the table of settings, by the status: like the order of the entries of a requirement.
+const PLAN_ORDER = 'plan-order:';
+
+/**
+ * The order of the plans of the status `status` as the user gave it on the
+ * board: the identifiers of its plans, or `null` when none was given.
+ */
+export function planOrder(db, status) {
+  const value = getMeta(db, `${PLAN_ORDER}${status}`);
+  if (value === undefined) return null;
+  try {
+    const ids = JSON.parse(value);
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sets the order of the plans of the status `status` to the order `ids`
+ * names (Plan decision 111). Every plan of that status has to be named once
+ * and no plan of another status; a usage error otherwise.
+ */
+export function orderPlans(db, status, ids) {
+  if (!BACKLOG_STATUSES.includes(status)) throw new CommandError(`${status} is not a status of a plan`, 2);
+  if (new Set(ids).size !== ids.length) throw new CommandError('a plan is named twice in the order', 2);
+  const plans = db.prepare('SELECT id FROM backlog WHERE status = ? AND deleted_at IS NULL').all(status).map((plan) => plan.id);
+  const named = new Set(ids);
+  if (plans.some((id) => !named.has(id)) || ids.some((id) => !plans.includes(id))) throw new CommandError('every plan of the status has to be named in the order, and no other', 2);
+  setMeta(db, `${PLAN_ORDER}${status}`, JSON.stringify(ids));
+  return ids;
+}
+
+/** Sets the order of the plans of the status `status` of an open workspace and exports the ledger; returns their identifiers in that order. */
+export function orderPlansOn(workspace, status, ids) {
+  const order = transaction(workspace.db, () => orderPlans(workspace.db, status, ids));
+  writeLedger(workspace.paths, workspace.db);
+  return order;
 }
 
 /** Sets the order of the requirements of an open workspace and exports the ledger; returns their codes in that order. */
