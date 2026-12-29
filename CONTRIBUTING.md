@@ -16,6 +16,20 @@ npm run check:dco     # 检查提交是否带签署声明 / check commits for a 
 
 `skills/<名称>/scripts/` 下的入口脚本（例如 `skills/azure-devops-skill/scripts/asdm-ado.mjs`）是 skill 的命令行入口。/ The entry script under `skills/<name>/scripts/` (for example `skills/azure-devops-skill/scripts/asdm-ado.mjs`) is the command line of a skill.
 
+### 看板列表的浏览器核对 / Browser check of the board list
+
+`skills/asdm-backlogs-skill/tests/browser/` 下的脚本不在 `npm test` 里：它们用 `playwright-cli` 对着本地起的一个看板运行，核对计划视图列表的滚动加载、重绘后页面的位置、拖动排序与原有功能（A1 至 A7），输出一份 JSON 报告。脚本会改变一个任务的状态和两个条目的顺序，只能对着工作区的**副本**运行：/ The scripts under `skills/asdm-backlogs-skill/tests/browser/` are not part of `npm test`: they run with `playwright-cli` against a board started locally and check the list of the plan view — loading while scrolling, the place the page keeps after a drawing, dragging to reorder and the features that existed before (A1 to A7) — and print a JSON report. A script changes the status of a task and the order of two entries, so it must run against a **copy** of a workspace:
+
+```bash
+mkdir -p /tmp/board-copy/.asdm
+cp -R <workspace>/.asdm/workspace <workspace>/.asdm/config.json /tmp/board-copy/.asdm/
+rm -f /tmp/board-copy/.asdm/workspace/.data/backlogs.lock*
+cd /tmp/board-copy && node <repository>/skills/asdm-backlogs-skill/scripts/asdm-backlogs.mjs board --port 5281
+playwright-cli open about:blank && playwright-cli run-code "$(cat <repository>/skills/asdm-backlogs-skill/tests/browser/list-lazy-check.js)"
+```
+
+结果在输出里 `### Result` 的下一行（一份 JSON），`### Ran Playwright code` 之后是运行的代码；两张截图写在运行命令的目录里。/ The result is the line after `### Result` in the output (one JSON document); the code that ran follows `### Ran Playwright code`. Two screenshots are written to the directory the command runs from.
+
 ## 新增一个 skill / Adding a skill
 
 1. 在 `skills/` 下新建目录，目录名就是 skill 的名称：小写字母、数字与连字符，并以 `-skill` 结尾。/ Create a directory under `skills/`; its name is the skill name — lowercase letters, digits and hyphens, ending in `-skill`.
