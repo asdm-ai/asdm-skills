@@ -244,6 +244,7 @@
   "childrenLoading": "正在读取子条目…",
   "childrenFailed": "没有取回子条目：{message}",
   "retry": "重试",
+  "noPlanDocument": "这个需求没有 Plan 文档。条目的文档从左侧的树里打开，文件用「浏览文件」查看。",
   "noRequirement": "没有打开 {code} 的需求详情页：这个编号不存在，或者只是预留的编号。",
   "noEntry": "{requirement} 里没有条目 {code}，显示的是它的列表页。",
   "loadFailed": "看板读取失败：{message}",

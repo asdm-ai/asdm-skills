@@ -481,7 +481,9 @@ test('页面：the outline marks the heading the document stands at, and scrolls
 
 test('页面：the outline stands at the right of the document, is shown when a document opens and folds away to the right', () => {
   // The reading view: the tree of the entries, the document and the outline of the document, in this order.
-  assert.match(partOf('function readingView(requirement) {', '}'), /treePane\(requirement\), paneResizer\('tree'\), pane, outlinePane\(/);
+  // A requirement without a Plan has a note in place of the document and no outline beside it (Plan decision 125).
+  assert.match(partOf('function readingView(requirement) {', '}'), /treePane\(requirement\), paneResizer\('tree'\), pane, state\.doc === null \? null : outlinePane\(/);
+  assert.match(partOf('function readingView(requirement) {', '}'), /state\.doc === null \? missingPlanPane\(\) : documentPane\(\)/);
   assert.match(stated('const state = ', '};'), /outlineFolded: false/);
   for (const part of ['outline-pane', 'outline-view', 'outline-item', 'outline-fold', 'outline-show']) assert.ok(source.includes(`'${part}'`), `the page has no ${part}`);
   // The outline takes a column of its own; folded away, the column is as wide as its button. The page of the plans keeps its two columns.
@@ -999,7 +1001,8 @@ test('页面：the tree at the left of the document shows the entries or the fil
   const [modes, tools] = head.children;
   assert.equal(modes.attrs['data-testid'], 'tree-mode');
   assert.deepEqual(modes.children.map((button) => [button.attrs['data-testid'], button.attrs['aria-pressed'], textOf(button)]), [['tree-mode-entries', 'true', 'entries:'], ['tree-mode-files', 'false', 'treeFiles:']]);
-  assert.equal(tools.children[0].attrs['data-testid'], 'back-to-list');
+  // The way back to the list is gone with the list (Plan decision 125): the head holds the two ways of the tree alone.
+  assert.equal(tools.children.length, 0);
   assert.equal(body.attrs.class, 'tree-view');
   // The way of the files shows the tree of the directory in the place of the entries; the pressed way changes with it.
   modes.children[1].attrs.onclick();
@@ -1204,8 +1207,8 @@ test('页面：the Hotfix entries of a requirement are one node that folds like 
   assert.equal(hotfixGroupOf(requirement('todo')).folded, true);
   state.overrides.set('HOTFIX', true);
   assert.equal(hotfixGroupOf(requirement('done')).folded, false);
-  // The list names the Hotfix entries among the entries at the top of the tree, in the sections by status; the tree gives the group the button of a node, and hides its entries while it is folded.
-  assert.match(partOf('function detailView(requirement) {', '}'), /entrySections\(entries, shown\)/);
+  // The page of a requirement is the reading view alone (Plan decision 125); the tree gives the Hotfix entries the button of a node, and hides them while the group is folded.
+  assert.match(partOf('function detailView(requirement) {', '}'), /requirementToolbar\(requirement\),\s*readingView\(requirement\),/);
   assert.match(partOf('function topEntries(requirement) {', '}'), /requirement\.hotfixes\.map\(\(entry\) => \(\{ \.\.\.entry, level: 'hotfix' \}\)\)/);
   assert.match(partOf('function treePane(requirement) {', '}'), /'data-testid': 'tree-group' \}, h\('div', \{ class: 'tree-group-head' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), t\('hotfix'\)\), h\('ol', \{ class: 'children', hidden: hotfixGroup\.folded \}/);
   assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.group:not\(\.is-folded\) \.group-title \.fold::before/);
@@ -1490,7 +1493,7 @@ test('页面：the three tools of the head of a document — to open it with the
   };
   assert.deepEqual(drawn('close-doc', 'close', 'closeDoc'), ['button', { type: 'button', class: 'link', 'data-testid': 'close-doc', title: 'words of closeDoc', 'aria-label': 'words of closeDoc' }, [['svg', null, 'the icon of closing'], ['span', 'doc-tool-text', 'words of closeDoc']]]);
   // The head of the document holds the three of them, each doing what it names.
-  assert.match(partOf('function documentPane() {', '}'), /class: 'doc-tools' \},\s*docTool\('open-with-system', 'external', 'openWithSystem', \(\) => openPath\(doc\.path\)\),\s*docTool\('copy-path', 'copy', 'copyPath', \(\) => copyPath\(doc\.path\)\),\s*docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : backToList\(\)\)\),/);
+  assert.match(partOf('function documentPane() {', '}'), /class: 'doc-tools' \},\s*docTool\('open-with-system', 'external', 'openWithSystem', \(\) => openPath\(doc\.path\)\),\s*docTool\('copy-path', 'copy', 'copyPath', \(\) => copyPath\(doc\.path\)\),\s*docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : showView\('plan'\)\)\),/);
   // Whether the words are shown is decided by the width of the document, not by the width of the window alone — the tree at the left takes the width the user gave it. The document is a container; narrow, it leaves the words out. The pane of the requirements of a plan is a pane of the same class and is left out.
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   assert.ok(style.includes('.doc-pane:not(.plan-requirements) {\n  container: document / inline-size;\n}'), 'the document is not a container of its own width');
@@ -2844,4 +2847,87 @@ test('页面：the numbers of a feature the page holds no entries under come fro
   assert.deepEqual([taskCell(counted, 'ft').attrs.title, numbersOf(counted, 'ft').tasks], ['tasks', '1/1']);
   // The duration of a requirement counts from the start the service summed; without that, from the tasks the page holds.
   assert.deepEqual([workOf({ code: 'REQ001', worked: 1, firstStartedAt: '2026-01-02T03:04:05.000Z', features: [] }).firstStartedAt, workOf({ code: 'REQ002', worked: 1, features: [], hotfixes: [{ code: 'HOTFIX1', startedAt: '2026-02-03T04:05:06.000Z' }] }).firstStartedAt], ['2026-01-02T03:04:05.000Z', '2026-02-03T04:05:06.000Z']);
+});
+
+test('页面：the page of a requirement is the reading view alone — the route of a requirement opens its Plan, a requirement without a Plan has a note in place of the document, the toolbar has no filters and no way back to a list, and closing the document goes to the plan page (Plan decision 125)', async () => {
+  const plan = '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md';
+  const withPlan = { code: 'REQ001', path: '.asdm/workspace/backlogs/REQ001', reserved: false, plan };
+  const bare = { code: 'REQ002', path: '.asdm/workspace/backlogs/REQ002', reserved: false, plan: null };
+  const calls = [];
+  const state = { tree: { requirements: [withPlan, bare] }, selected: null, doc: null, page: 'TASK1.1', properties: new Map(), children: { asked: new Set() }, browser: false, docRoom: 0, outlineFolded: false };
+  const context = {
+    state, h: fakeH, t: (key) => key,
+    // The ways of the page and of reading a document are replaced by notes of their calls.
+    putDocument: (entry) => { calls.push(['put', entry.path]); state.doc = { path: entry.path, code: entry.code, text: undefined }; return false; },
+    loadDocument: (doc) => calls.push(['load', doc.path]),
+    revokeImages: () => calls.push(['revoke']),
+    showView: (view, options) => calls.push(['view', view, options.route]),
+    readRoute: () => ({ code: 'REQ001', entry: null }),
+    isActivityRoute: () => false,
+    docParam: () => null,
+    findEntry: () => null,
+    showPath: async () => {},
+    toast: (message, options) => calls.push(['toast', message, options.failure]),
+    rememberedPlan: () => null, planParam: () => null, resetBatches: () => {}, load: async () => {},
+    // The controls of the toolbar are drawn as plain elements; what they do is not asked here.
+    foldButtonIcon: (icon, key, mode) => ({ tag: 'button', attrs: { 'data-fold': key } }),
+    nextControl: () => ({ tag: 'div', attrs: { 'data-testid': 'next-wrap' } }),
+    triggerAction: () => {},
+    svgIcon: () => null,
+    ICONS: {},
+    exportControl: () => ({ tag: 'div', attrs: { 'data-testid': 'export-wrap' } }),
+    copyPath: () => {},
+    toggleBrowser: () => {},
+    isEcho: () => false,
+    openPlanOf: () => {},
+    emptyNote: (text) => ({ tag: 'p', attrs: { class: 'empty-note' }, children: [text] }),
+    treePane: () => ({ tag: 'aside', attrs: { 'data-testid': 'tree-pane' }, children: [] }),
+    paneResizer: () => ({ tag: 'div', attrs: { class: 'resizer' }, children: [] }),
+    window: { location: { pathname: '/requirements/REQ001', search: '' } },
+    URLSearchParams,
+  };
+  for (const declaration of [partOf('function openPlanInReadingView(requirement) {', '}'), partOf('function missingPlanPane() {', '}'), partOf('function detailView(requirement) {', '}'), partOf('function readingView(requirement) {', '}'), partOf('function requirementToolbar(requirement) {', '}'), ].slice(0, 5)) vm.runInNewContext(declaration, context);
+  vm.runInNewContext(partOf('function showRoute(line = undefined, route = readRoute(window.location.pathname)) {', '}'), context);
+  // The page of a requirement: the head, the toolbar and the reading view — whatever document is shown; the list of the entries in sections is gone.
+  assert.match(partOf('function detailView(requirement) {', '}'), /requirementToolbar\(requirement\),\s*readingView\(requirement\),/);
+  assert.doesNotMatch(partOf('function detailView(requirement) {', '}'), /entrySections|state\.doc === null/);
+  const toolbar = context.requirementToolbar(withPlan).children;
+  const testids = toolbar.filter((part) => part?.attrs !== undefined).map((part) => part.attrs['data-testid'] ?? part.attrs.class);
+  assert.deepEqual([toolbar.length, testids], [8, ['icon-group', 'next-wrap', 'action-button', 'spacer', 'open-plan', 'copy-plan-path', 'export-wrap', 'file-browser']]);
+  assert.equal(source.includes("'back-to-list'"), false);
+  assert.equal(source.includes('backToList('), false);
+  // A requirement without a Plan: the tree at the left and a note in place of the document, and no outline.
+  const note = context.missingPlanPane();
+  assert.deepEqual([note.attrs['data-testid'], textOf(note)], ['doc-pane', 'noPlanDocument']);
+  state.doc = null;
+  const view = context.readingView(bare);
+  assert.deepEqual([view.children.length, view.children[2].attrs['data-testid'], textOf(view.children[2])], [3, 'doc-pane', 'noPlanDocument']);
+  // Opening a requirement puts its Plan in the reading view and reads it; shown already, nothing is read again.
+  calls.length = 0;
+  context.openPlanInReadingView(withPlan);
+  assert.deepEqual(calls, [['put', plan], ['load', plan]]);
+  calls.length = 0;
+  context.openPlanInReadingView(withPlan);
+  assert.deepEqual(calls, []);
+  // A requirement without a Plan keeps no document.
+  calls.length = 0;
+  context.openPlanInReadingView(bare);
+  assert.deepEqual([calls, state.doc], [[['revoke']], null]);
+  // The route of a requirement opens its Plan before the view is drawn, and writes the address of the requirement.
+  calls.length = 0;
+  state.selected = null;
+  state.doc = null;
+  state.page = 'TASK9.9';
+  context.showRoute();
+  assert.deepEqual([calls, state.selected, state.page], [[['put', plan], ['load', plan], ['view', 'detail', 'replace']], 'REQ001', null]);
+  // A requirement without a Plan opens its page without a document; a document read before is let go of.
+  calls.length = 0;
+  state.doc = { path: 'other.md' };
+  context.readRoute = () => ({ code: 'REQ002', entry: null });
+  context.showRoute();
+  // The document read before is let go of, and so are its images, twice over: by the route and by the opening without a Plan.
+  assert.deepEqual([calls, state.doc], [[['revoke'], ['revoke'], ['view', 'detail', 'replace']], null]);
+  // Closing the document goes to the plan page, as the back button of the head does.
+  assert.match(partOf('function documentPane() {', '}'), /docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : showView\('plan'\)\)\)/);
+  for (const lang of ['zh-CN', 'en-US']) assert.equal(typeof readJson(`${lang}.json`).noPlanDocument, 'string');
 });

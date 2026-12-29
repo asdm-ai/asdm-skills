@@ -1647,7 +1647,10 @@ function sentinelInView(sentinel) {
 /**
  * Opens the reading view of the requirement `requirement` at its Plan — the
  * tree of the entries at the left and the document at the right —, wherever
- * the click came from.
+ * the click came from. The page of the requirement is the reading view alone
+ * (Plan decision 125): its route opens the Plan. A requirement without a
+ * Plan — the tool opens its directory with the application of the system
+ * instead.
  */
 function openPlanOf(requirement) {
   // A requirement without a Plan — the tool opens its directory with the application of the system instead.
@@ -1656,7 +1659,24 @@ function openPlanOf(requirement) {
     return;
   }
   navigate(routeOf(requirement.code));
-  showDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' });
+}
+
+/**
+ * Puts the Plan of the requirement in the reading view, and reads it unless
+ * it is shown already; a requirement without a Plan keeps the tree of its
+ * entries at the left and has a note in place of the document (Plan decision
+ * 125).
+ */
+function openPlanInReadingView(requirement) {
+  if (!requirement.plan) {
+    revokeImages();
+    state.doc = null;
+    return;
+  }
+  // The Plan is shown already: nothing is read again.
+  if (state.doc?.path === requirement.plan) return;
+  const known = putDocument({ path: requirement.plan, line: 1, code: requirement.code, title: 'Plan' });
+  if (!known) loadDocument(state.doc);
 }
 
 /**
@@ -3668,15 +3688,14 @@ async function copyPath(path) {
 /**
  * The view of one requirement: its head — the code, the plan it is in, the
  * title with the status beside it, and the statistics of the requirement —,
- * the toolbar, and below them its entries in sections by status, each entry
- * with what stands under it, folded as the user chose; once a document was
- * opened, the entries shrink into a tree at the left and the document stands
- * at the right. Once the head has scrolled away, a bar of one line takes its
- * place that states the same.
+ * the toolbar, and below them the reading view: the tree of its entries at
+ * the left and its document at the right — the Plan when the requirement is
+ * opened, the document of an entry once one is opened. The list of the entries
+ * by sections, which stood in place of the reading view while no document was
+ * open, is no more (Plan decision 125). Once the head has scrolled away, a bar
+ * of one line takes its place that states the same.
  */
 function detailView(requirement) {
-  const entries = topEntries(requirement);
-  const shown = shownEntries(entries);
   const stats = requirementStats(requirement);
   return h(
     'section',
@@ -3705,10 +3724,7 @@ function detailView(requirement) {
     ),
     // The tools of the requirement and the ways of folding stand in a toolbar of their own, below the head: the head keeps the title and the status only. The toolbar sticks below the bar of one line, so that the ways of folding stay at hand however far the page scrolls.
     requirementToolbar(requirement),
-    // By default the entries are the list, in sections by status; once a document was opened, they shrink into a tree at the left and the document stands at the right.
-    state.doc === null
-      ? h('div', { class: 'detail-body' }, entries.length === 0 ? emptyNote(t('emptyDetail')) : shown.length === 0 ? emptyNote(t('emptyFiltered')) : h('div', { class: 'tree tree-list' }, entryListHead(), ...entrySections(entries, shown)))
-      : readingView(requirement),
+    readingView(requirement),
   );
 }
 
@@ -3748,16 +3764,17 @@ function hotfixGroupOf(requirement) {
 // ---- The toolbar of the requirement and the reading view
 
 /**
- * The toolbar below the head of the requirement, in the list and in the
- * reading view alike: the three ways of folding the nodes at the left, the
- * way to the entries that can be started now, the way to have the Hotfix
- * record drafted, the two filters of the list — by status and by the state of
- * the review —, and the tools of the requirement at the right: its document,
- * the way to copy the path of that document and the way to browse its files.
- * Its buttons look like the buttons of the toolbar of the list of a plan.
+ * The toolbar below the head of the requirement, in the reading view: the
+ * three ways of folding the tree of the entries at the left, the way to the
+ * entries that can be started now, the way to have the Hotfix record drafted,
+ * and the tools of the requirement at the right: its document, the way to
+ * copy the path of that document and the way to browse its files. The filters
+ * of the list that stood here — by status and by the state of the review —
+ * went with the list (Plan decision 125); the entries are filtered in the
+ * plan view. Its buttons look like the buttons of the toolbar of the list of
+ * a plan.
  */
 function requirementToolbar(requirement) {
-  const entries = state.doc === null ? topEntries(requirement) : [];
   return h(
     'div',
     { class: 'req-toolbar', 'data-testid': 'req-toolbar', role: 'toolbar', 'aria-label': t('toolbar') },
@@ -3766,9 +3783,6 @@ function requirementToolbar(requirement) {
     // The Hotfix record of the requirement is drafted by an agent: its way stands here once, for the record is the requirement's and not an entry's.
     requirement.reserved ? null : h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'action-button', 'data-action': 'draft', 'data-code': requirement.code, title: t('draftTitle'), onclick: (event) => { event.stopPropagation(); triggerAction('draft', requirement); } }, svgIcon(ICONS.file), t('actions.draft')),
     h('span', { class: 'spacer' }),
-    // The filters stand in the list alone: the tree at the left of a document shows every entry.
-    state.doc === null ? statusFilter(entries, { hidden: state.treeHidden, open: state.treeFilterOpen, openKey: 'treeFilterOpen', testid: 'tree-status-filter' }) : null,
-    state.doc === null ? reviewFilter(entries) : null,
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'open-plan', onclick: () => openPlanOf(requirement) }, svgIcon(ICONS.file), t('openDoc')),
     h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'copy-plan-path', onclick: () => copyPath(requirement.path) }, svgIcon(ICONS.copy), t('copyPath')),
     exportControl(),
@@ -3864,7 +3878,7 @@ function treePane(requirement) {
       { class: 'tree-pane-head' },
       // The two ways of the tree stand at the left of the head, where the name of the tree stood: the one that is shown is pressed.
       h('div', { class: 'tree-pane-modes', role: 'group', 'aria-label': t('treeMode'), 'data-testid': 'tree-mode' }, treeModeButton('entries'), treeModeButton('files')),
-      h('div', { class: 'tree-pane-tools' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-testid': 'back-to-list', title: t('backToList'), onclick: (event) => (isEcho(event) ? undefined : backToList()) }, svgIcon(ICONS.list), t('listView'))),
+      h('div', { class: 'tree-pane-tools' }),
     ),
     state.browser
       ? h('nav', { class: 'tree-view file-browser', 'data-testid': 'file-browser', 'aria-label': t('browseFiles') }, browserTree())
@@ -4277,7 +4291,7 @@ function documentPane() {
         { class: 'doc-tools' },
         docTool('open-with-system', 'external', 'openWithSystem', () => openPath(doc.path)),
         docTool('copy-path', 'copy', 'copyPath', () => copyPath(doc.path)),
-        docTool('close-doc', 'close', 'closeDoc', (event) => (isEcho(event) ? undefined : backToList())),
+        docTool('close-doc', 'close', 'closeDoc', (event) => (isEcho(event) ? undefined : showView('plan'))),
       ),
     ),
     properties ? propertiesPanel(properties) : null,
@@ -4529,8 +4543,14 @@ let outline = [];
 
 /** The reading view: the tree of the entries at the left, the document, and the outline of the document at the right. */
 function readingView(requirement) {
-  const pane = documentPane();
-  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}`, 'data-testid': 'split' }, treePane(requirement), paneResizer('tree'), pane, outlinePane(pane.querySelector('[data-testid=doc-body]')));
+  // A requirement without a Plan has the tree of its entries at the left and a note in place of the document (Plan decision 125); no outline stands beside a note.
+  const pane = state.doc === null ? missingPlanPane() : documentPane();
+  return h('div', { class: `split is-reading${state.outlineFolded ? ' is-outline-folded' : ''}`, 'data-testid': 'split' }, treePane(requirement), paneResizer('tree'), pane, state.doc === null ? null : outlinePane(pane.querySelector('[data-testid=doc-body]')));
+}
+
+/** The place of the document while a requirement without a Plan is open: a note that says so; the tree of its entries stands at the left all the same. */
+function missingPlanPane() {
+  return h('section', { class: 'doc-pane is-empty', 'data-testid': 'doc-pane', 'data-testid-note': 'no-plan' }, emptyNote(t('noPlanDocument')));
 }
 
 /**
@@ -4701,22 +4721,6 @@ async function loadDocument(doc) {
     doc.text = null;
     doc.error = error.message;
   }
-  render();
-}
-
-/** Leaves the reading view for the list of the requirement — its page, at a route of its own; when the address already leads there, the document is simply closed. */
-function backToList() {
-  const requirement = selected();
-  const route = requirement ? routeOf(requirement.code) : PLAN_ROUTE;
-  if (route !== window.location.pathname) {
-    navigate(route);
-    return;
-  }
-  revokeImages();
-  state.doc = null;
-  state.browser = false;
-  state.zoom = null;
-  state.scrollMode = 'auto';
   render();
 }
 
@@ -5362,22 +5366,19 @@ function showRoute(line = undefined, route = readRoute(window.location.pathname)
       if (!known) loadDocument(state.doc);
       return;
     }
-    // The entry may stand under an entry whose entries were not read yet (Plan decision 116): the entries under every entry above it are read — once — and the route is shown again when they came; the page of the requirement is shown meanwhile.
-    const asked = `${page.code}|${route.entry}`;
-    const asking = route.entry !== null && !state.children.asked.has(asked);
+    // The requirement opens in the reading view at its Plan (Plan decision 125): the list of its entries is no more — the entries are worked with in the plan view.
+    const asking = route.entry !== null && !state.children.asked.has(`${page.code}|${route.entry}`);
     if (asking) {
-      state.children.asked.add(asked);
+      // The entry may stand under an entry whose entries were not read yet (Plan decision 116): the entries under every entry above it are read — once — and the route is shown again when they came; the requirement is opened meanwhile.
+      state.children.asked.add(`${page.code}|${route.entry}`);
       showPath(page.code, route.entry)
-        // The page of the requirement is shown meanwhile, and the address follows it: the route read before is shown again, not the address of that page.
+        // The address follows the page that is shown meanwhile: the route read before is shown again, not that address.
         .then(() => showRoute(line, route))
-        .catch(() => { state.children.asked.delete(asked); });
+        .catch(() => { state.children.asked.delete(`${page.code}|${route.entry}`); });
     }
-    // The list page of the requirement, with the whole width of the page.
     state.page = null;
-    if (state.doc !== null) {
-      revokeImages();
-      state.doc = null;
-    }
+    // The Plan is put in the reading view before the view is drawn, so that the page is not drawn once without a document.
+    openPlanInReadingView(page);
     showView('detail', { route: 'replace' });
     if (route.entry !== null && !asking) toast(t('noEntry', { code: route.entry, requirement: page.code }), { failure: true });
     return;
