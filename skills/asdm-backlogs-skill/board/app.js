@@ -82,6 +82,8 @@ const state = {
   batches: 1,
   // The entries the user picked in the tree lists, by their code — with Ctrl+click on a row away from its link, or with the box of the row (Plan decision 90); kept while the page stands, not beyond.
   picked: new Set(),
+  // The entries under an entry come from the service as the entry is opened (Plan decision 116): the entries asked for in the drawing that goes on, by the requirement they belong to; the entries that were asked for and not answered yet; the reason the entries under an entry could not be read, by entry; the paths of entries that were asked for already; whether a drawing waits for the end of a drag.
+  children: { wanted: new Map(), loading: new Set(), failed: new Map(), asked: new Set(), pendingRender: false },
   // How the page is put after it is drawn: `top` puts it at its top when the view opens, `keep` leaves it where the user put it, `auto` — after every drawing — leaves it where it stood.
   scrollMode: 'auto',
   programmaticScroll: 0,
@@ -289,6 +291,7 @@ async function load() {
     }
   };
   const [settings, tree, backlogs, sessions, outside] = await Promise.all([read('settings', '/settings'), read('tree', '/tree'), read('backlogs', '/backlogs'), read('sessions', `/sessions${day}`), read('outside', '/outside')]);
+  await keepChildren(state.tree, tree);
   state.workspaceLang = settings.lang ?? null;
   state.workspace = settings.workspace;
   state.version = settings.version ?? null;
@@ -297,6 +300,50 @@ async function load() {
   state.backlogs = backlogs.backlogs;
   state.sessions = sessions;
   state.outside = outside;
+}
+
+/**
+ * The entries read under an entry stay read when the workspace is read anew
+ * (Plan decision 116): the tree the service gives holds the requirements,
+ * their features and Hotfix entries alone, so what was read under an entry
+ * of the tree that was is asked for again for the tree that comes — one call
+ * per requirement — and put under the entries of the new tree, the tasks
+ * under the features before the steps under the tasks that came with them.
+ * When a call fails, what was read before stands under the entries of the
+ * new tree as it was, until the next reading of the workspace.
+ */
+async function keepChildren(before, after) {
+  if (!before || !after) return;
+  const read = new Map();
+  const note = (requirement, entry, key) => {
+    const group = read.get(requirement) ?? new Map();
+    group.set(entry.code, [key, entry[key]]);
+    read.set(requirement, group);
+  };
+  for (const requirement of before.requirements ?? []) {
+    for (const feature of requirement.features ?? []) {
+      if (feature.tasks !== undefined) note(requirement.code, feature, 'tasks');
+      for (const task of feature.tasks ?? []) if (task.steps !== undefined) note(requirement.code, task, 'steps');
+    }
+    for (const hotfix of requirement.hotfixes ?? []) if (hotfix.steps !== undefined) note(requirement.code, hotfix, 'steps');
+  }
+  for (const [requirement, group] of read) {
+    let answer = null;
+    try {
+      answer = (await api(`/tree/children?req=${encodeURIComponent(requirement)}&parents=${[...group.keys()].map(encodeURIComponent).join(',')}`)).children ?? {};
+    } catch {
+      answer = null;
+    }
+    const put = (code) => {
+      const parent = entryUnder(code, requirement, after);
+      if (parent === undefined) return;
+      const [key, was] = group.get(code);
+      parent[key] = answer !== null && answer[code] !== undefined ? answer[code] : was;
+    };
+    for (const code of group.keys()) if (group.get(code)[0] === 'tasks') put(code);
+    for (const code of group.keys()) if (group.get(code)[0] === 'steps') put(code);
+  }
+  indexedTree = null;
 }
 
 // ---- The loading panel: what the page does while it waits for its workspace
@@ -605,9 +652,10 @@ function tokensOf(requirement) {
  * from which its duration counts; `null` when no task was started yet.
  */
 function workOf(requirement) {
-  const entries = [...requirement.features.flatMap((feature) => feature.tasks), ...(requirement.hotfixes ?? [])];
+  // When the first task began is summed by the service as well (Plan decision 116), for the page may hold none of the tasks; a requirement the service summed nothing for is read from the tasks the page holds.
+  const entries = [...requirement.features.flatMap((feature) => feature.tasks ?? []), ...(requirement.hotfixes ?? [])];
   const started = entries.map((entry) => entry.startedAt).filter((at) => typeof at === 'string' && at !== '').sort();
-  return { hours: requirement.worked ?? 0, firstStartedAt: started[0] ?? null };
+  return { hours: requirement.worked ?? 0, firstStartedAt: requirement.firstStartedAt !== undefined ? requirement.firstStartedAt : started[0] ?? null };
 }
 
 /** The days since a moment, as a line states them: up to one decimal. */
@@ -1428,7 +1476,10 @@ function requirementList(shown) {
   const order = statuses.flatMap((status) => shown.filter((requirement) => requirement.status === status));
   const list = h('ol', { class: 'list-rows', 'data-testid': 'plan-req-rows' });
   planList = list;
-  drawPlanRows(order, 0, Math.min(state.batches * BATCH_SIZE, planRowsOf(order, state.planHidden).length));
+  const data = planRowsOf(order, state.planHidden);
+  // The entries under an entry that stands open and were not read yet are asked for here, where the whole list is known — not only the rows drawn first —, so that a way of folding that opens every row takes what it needs in a call or two (Plan decision 116).
+  for (const item of data) if (item.kind === 'loading') ensureChildren(item.entry);
+  drawPlanRows(order, 0, Math.min(state.batches * BATCH_SIZE, data.length));
   return list;
 }
 
@@ -1465,8 +1516,14 @@ function resetBatches() {
   state.batches = 1;
 }
 
-/** Draws the next batch when the sentinel is in view and no row is dragged: called when a drag is over, for the sentinel may have come into view while the drag held the loading back. */
+/** Draws what waited for the end of a drag: the entries read under an entry while the drag went on, else the next batch when the sentinel is in view (Plan decision 116). */
 function resumeListLoading() {
+  if (state.children?.pendingRender) {
+    state.children.pendingRender = false;
+    state.scrollMode = 'keep';
+    render();
+    return;
+  }
   const list = main.querySelector('[data-testid="plan-req-rows"]');
   const sentinel = list === null || list === undefined ? null : sentinelOf(list);
   if (sentinel !== null && sentinel !== undefined && sentinelInView(sentinel)) drawNextBatch();
@@ -1499,7 +1556,7 @@ function drawPlanRows(order, from, to) {
     const { into, under } = placementOf(item);
     const parent = planLists.get(into);
     if (parent === undefined) continue;
-    const element = item.kind === 'req' ? requirementRow(item.entry, item.order, order) : item.kind === 'note' ? hiddenNote(item.leftOut, () => revealUnder(item.entry), item.depth) : entryRowOf(item);
+    const element = item.kind === 'req' ? requirementRow(item.entry, item.order, order) : item.kind === 'note' ? hiddenNote(item.leftOut, () => revealUnder(item.entry), item.depth) : item.kind === 'loading' ? pendingRowOf(item.entry, item.depth) : entryRowOf(item);
     appendTo(parent, element);
     drawn += 1;
     if (under === null) continue;
@@ -1746,8 +1803,15 @@ function visibleRowsOf(requirement, hidden = state.planHidden) {
   const levelUnder = { ft: 'task', task: 'step', hotfix: 'step' };
   const walk = (entry, depth, path, level = entry.level, order = null) => {
     const own = ownOf(entry);
-    rows.push({ kind: 'entry', code: entry.code, level, depth, path, foldable: own.length > 0, open: !isFolded(entry), entry, order });
+    // The entries under the entry that were not read yet are summed by the service: the row folds all the same, and a line stands under it while they are read (Plan decision 116).
+    const pending = pendingCountOf(entry);
+    rows.push({ kind: 'entry', code: entry.code, level, depth, path, foldable: own.length > 0 || pending > 0, open: !isFolded(entry), entry, order });
     if (isFolded(entry)) return;
+    if (!childrenLoaded(entry)) {
+      // The ask for them is made as the line is drawn (`requirementList`); nothing stands under the entry until they came.
+      if (pending > 0) rows.push({ kind: 'loading', code: entry.code, level, depth: depth + 1, path: [...path, entry.code], foldable: false, open: false, entry });
+      return;
+    }
     // The entries under it are drawn as the filter leaves them in — all the same once the user asked to see what it left out under it (Plan decision 114).
     const shown = shownEntries(own, hiddenUnder(entry, hidden));
     if (shown.length === 0) {
@@ -1849,7 +1913,8 @@ function stat(icon, label, value, attributes = {}) {
 function workspaceStats() {
   const requirements = state.tree.requirements.filter((requirement) => !requirement.reserved);
   const features = requirements.reduce((sum, requirement) => sum + requirement.features.length, 0);
-  const tasks = requirements.reduce((sum, requirement) => sum + requirement.features.reduce((count, feature) => count + feature.tasks.length, 0), 0);
+  // The tasks as the service summed them under every feature (Plan decision 116), whether or not the page holds them.
+  const tasks = requirements.reduce((sum, requirement) => sum + requirement.features.reduce((count, feature) => count + (feature.progress?.tasks ?? feature.tasks?.length ?? 0), 0), 0);
   const work = workOfWorkspace();
   const usage = state.tree.usage ?? { turns: 0, inputTokens: 0, outputTokens: 0 };
   return [
@@ -2026,6 +2091,159 @@ function revealUnder(entry) {
 /** The entries standing under an entry of a list in the data: the tasks under a feature, the steps under a task or a Hotfix entry. */
 const ownOf = (entry) => (entry.level === 'ft' ? entry.tasks : entry.steps) ?? [];
 
+// ---- The entries under an entry, read as the entry is opened (Plan decision 116)
+
+/** Whether the entries under an entry were read: the tree holds the tasks of a feature, or the steps of a task or of a Hotfix entry, from the moment they were read; until then the field is not there at all — an empty array means read, and there are none. */
+const childrenLoaded = (entry) => (entry.level === 'ft' ? entry.tasks : entry.steps) !== undefined;
+
+/** How many entries stand under an entry whose entries were not read yet, as the service summed them by status; `0` for an entry whose entries were read. */
+const pendingCountOf = (entry) => (childrenLoaded(entry) ? 0 : Object.values(entry.byStatus ?? {}).reduce((sum, count) => sum + count, 0));
+
+/** Whether an entry holds entries under it — read already, or summed by the service and not read yet. */
+const expandableOf = (entry) => ownOf(entry).length > 0 || pendingCountOf(entry) > 0;
+
+/** The requirement an entry of the tree belongs to, by the index of the tree; `null` when the tree does not hold the entry. */
+function requirementCodeOf(entry) {
+  return entryOf(entry.id)?.requirement.code ?? null;
+}
+
+/** The entry `code` names under the requirement `requirement` of the tree, at every level; `undefined` when the tree does not hold it. */
+function entryUnder(code, requirement, tree = state.tree) {
+  const found = tree?.requirements.find((candidate) => candidate.code === requirement);
+  if (found === undefined) return undefined;
+  const walk = (entry) => {
+    if (entry.code === code) return entry;
+    for (const key of ['features', 'tasks', 'steps', 'hotfixes']) {
+      const hit = (entry[key] ?? []).map(walk).find(Boolean);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  return walk(found);
+}
+
+/** Where the entries under an entry of a requirement go in the tree: the tasks of a feature, the steps of a task or of a Hotfix entry. */
+function underKeyOf(parent, requirement) {
+  return state.tree?.requirements.find((candidate) => candidate.code === requirement)?.features.includes(parent) ? 'tasks' : 'steps';
+}
+
+/** Puts the entries the service read under the entries of a requirement into the tree: a feature takes its tasks, a task or a Hotfix entry its steps; what was asked again and answered is no longer failed. */
+function attachChildren(requirement, children) {
+  for (const [code, under] of Object.entries(children)) {
+    const parent = entryUnder(code, requirement);
+    if (parent === undefined) continue;
+    parent[underKeyOf(parent, requirement)] = under;
+    state.children.failed.delete(`${requirement}|${code}`);
+  }
+  // The index of the tree is built from what the tree holds: it is built again now that it holds more.
+  indexedTree = null;
+}
+
+/**
+ * Asks for the entries under an entry that stands open and holds entries
+ * that were not read yet (Plan decision 116). The asks made during one
+ * drawing are gathered by the requirement they belong to and sent together
+ * when the drawing is done (`flushChildren`); an entry that was asked for
+ * already is not asked for again.
+ */
+function ensureChildren(entry) {
+  const requirement = requirementCodeOf(entry);
+  if (requirement === null) return;
+  // An entry whose entries could not be read is not asked for again until the user asks: the line under it states why and offers the way.
+  const key = `${requirement}|${entry.code}`;
+  if (childrenLoaded(entry) || state.children.loading.has(key) || state.children.failed.has(key)) return;
+  const asked = state.children.wanted.get(requirement) ?? new Set();
+  asked.add(entry.code);
+  state.children.wanted.set(requirement, asked);
+}
+
+/**
+ * Sends the asks for the entries under entries that the drawing made — one
+ * call per requirement — and puts what came under the entries; the page is
+ * drawn again then, so that the rows under the entries follow, unless a row
+ * is being dragged: a drawing would break the drag off, so it waits for the
+ * end of the drag (`resumeListLoading`). An entry whose entries could not be
+ * read states why under it, with the way to ask again.
+ */
+async function flushChildren() {
+  const asked = [...state.children.wanted.entries()];
+  state.children.wanted = new Map();
+  if (asked.length === 0) return;
+  for (const [requirement, codes] of asked) {
+    // An entry asked for is known by its requirement and its code, for a code is unique inside its requirement alone, and the page may draw the entry as a copy of what the tree holds.
+    for (const code of codes) state.children.loading.add(`${requirement}|${code}`);
+    let answer = null;
+    try {
+      answer = (await api(`/tree/children?req=${encodeURIComponent(requirement)}&parents=${[...codes].map(encodeURIComponent).join(',')}`)).children ?? {};
+    } catch (error) {
+      for (const code of codes) state.children.failed.set(`${requirement}|${code}`, error.message);
+    } finally {
+      for (const code of codes) state.children.loading.delete(`${requirement}|${code}`);
+    }
+    if (answer !== null) attachChildren(requirement, answer);
+    // An entry the answer says nothing of holds nothing: it is read, and is not asked for again — the next reading of the workspace takes it away if it is gone.
+    for (const code of codes) {
+      if (answer === null || answer[code] !== undefined) continue;
+      const parent = entryUnder(code, requirement);
+      if (parent !== undefined) parent[underKeyOf(parent, requirement)] = [];
+    }
+  }
+  if (draggedCode !== null) {
+    state.children.pendingRender = true;
+    return;
+  }
+  state.scrollMode = 'keep';
+  render();
+}
+
+/** Asks again for the entries under an entry that could not be read, and draws the page so that the ask is sent. */
+function retryChildren(entry) {
+  state.children.failed.delete(`${requirementCodeOf(entry)}|${entry.code}`);
+  ensureChildren(entry);
+  render();
+}
+
+/** A node of the compact tree that stands under a node while the entries under it are read, or states why they could not be read with the way to ask again. */
+function pendingNodeOf(entry) {
+  const failed = state.children.failed.get(`${requirementCodeOf(entry)}|${entry.code}`);
+  const pending = failed === undefined;
+  return h(
+    'li',
+    { class: `tree-node tree-node-pending ${pending ? 'children-loading' : 'children-failed'}`, 'data-testid': pending ? 'children-loading' : 'children-failed', 'data-code': entry.code },
+    h('div', { class: 'node-main' }, pending ? [h('span', { class: 'spinner', 'aria-hidden': 'true' }), t('childrenLoading')] : [t('childrenFailed', { message: failed }), h('button', { type: 'button', class: 'btn btn-ghost hidden-note-show', 'data-testid': 'retry-children', onclick: (event) => { event.stopPropagation(); retryChildren(entry); } }, t('retry'))]),
+  );
+}
+
+/**
+ * The line that stands under an entry while the entries under it are read —
+ * a spinner and a word — or, when they could not be read, the reason and the
+ * way to ask again. It is laid out like the rows it stands for, set in by
+ * the depth of those rows.
+ */
+function pendingRowOf(entry, depth) {
+  const failed = state.children.failed.get(`${requirementCodeOf(entry)}|${entry.code}`);
+  const pending = failed === undefined;
+  return h(
+    'li',
+    { class: `hidden-note ${pending ? 'children-loading' : 'children-failed'}`, 'data-testid': pending ? 'children-loading' : 'children-failed', 'data-code': entry.code },
+    h(
+      'div',
+      { class: 'row-main tree-grid', 'data-depth': String(depth) },
+      h('span', { class: 'cell cell-select' }),
+      h('span', { class: 'cell cell-order' }),
+      h('span', { class: 'cell cell-type' }),
+      h('span', { class: 'cell cell-code' }),
+      h(
+        'span',
+        { class: 'cell cell-title hidden-note-text' },
+        // The place of the way to fold is kept, so that the words stand where the titles of the rows under the entry do.
+        h('span', { class: 'fold-space', 'aria-hidden': 'true' }),
+        pending ? [h('span', { class: 'spinner', 'aria-hidden': 'true' }), t('childrenLoading')] : [t('childrenFailed', { message: failed }), h('button', { type: 'button', class: 'btn btn-ghost hidden-note-show', 'data-testid': 'retry-children', onclick: (event) => { event.stopPropagation(); retryChildren(entry); } }, t('retry'))],
+      ),
+    ),
+  );
+}
+
 function leftOutOf(entry, children) {
   const own = ownOf(entry);
   if (children.length > 0 || own.length === 0) return {};
@@ -2042,9 +2260,15 @@ function leftOutOf(entry, children) {
  * leaves in; `rest` is passed on to the row as it is.
  */
 function underOf(entry, build, rest = {}) {
-  if (isFolded(entry)) return { children: [], options: { expandable: ownOf(entry).length > 0, ...rest } };
+  const expandable = expandableOf(entry);
+  if (isFolded(entry)) return { children: [], options: { expandable, ...rest } };
+  // The entries under the entry were not read yet: they are asked for as it opens, and a line stands under it until they came (Plan decision 116).
+  if (!childrenLoaded(entry)) {
+    ensureChildren(entry);
+    return { children: expandable ? [pendingRowOf(entry, (rest.depth ?? 0) + 1)] : [], options: { expandable, ...rest } };
+  }
   const children = build();
-  return { children, options: { expandable: ownOf(entry).length > 0, ...leftOutOf(entry, children), ...rest } };
+  return { children, options: { expandable, ...leftOutOf(entry, children), ...rest } };
 }
 
 /**
@@ -2256,7 +2480,7 @@ function reviewWordOf(entry) {
 function numbersOf(entry, level) {
   const plain = level !== 'step';
   return {
-    tasks: level === 'req' || level === 'ft' ? `${entry.progress?.tasksDone ?? doneOf(entry.tasks)}/${entry.progress?.tasks ?? entry.tasks.length}` : '',
+    tasks: level === 'req' || level === 'ft' ? `${entry.progress?.tasksDone ?? doneOf(entry.tasks ?? [])}/${entry.progress?.tasks ?? entry.tasks?.length ?? 0}` : '',
     hours: plain && entry.worked > 0 ? hoursText(entry.worked) : '',
     tokens: entry.usage?.turns > 0 ? String(entry.usage.inputTokens + entry.usage.outputTokens) : '',
     // The duration of a requirement counts from the start of its first task, as its row in the list of a plan states it; that of another entry from its own start.
@@ -2488,8 +2712,8 @@ function typeLabel(level) {
   return withIcon({ req: 'req', ft: 'ft', task: 'task', step: 'box', hotfix: 'hotfix' }[level], t(`types.${level}`));
 }
 
-/** Whether an entry holds entries under it — tasks under a feature, steps under a task or a Hotfix entry, features under a requirement. */
-const hasChildren = (entry) => ['tasks', 'steps', 'features', 'hotfixes'].some((key) => (entry[key]?.length ?? 0) > 0);
+/** Whether an entry holds entries under it — tasks under a feature, steps under a task or a Hotfix entry, features under a requirement —, read already or summed by the service and not read yet (Plan decision 116). */
+const hasChildren = (entry) => ['tasks', 'steps', 'features', 'hotfixes'].some((key) => (entry[key]?.length ?? 0) > 0) || pendingCountOf(entry) > 0;
 
 /**
  * What the column of the tasks states for an entry: for a requirement or a
@@ -2499,7 +2723,8 @@ const hasChildren = (entry) => ['tasks', 'steps', 'features', 'hotfixes'].some((
  */
 function taskCell(entry, level) {
   if (level !== 'req' && level !== 'ft') return '';
-  const { tasks, tasksDone } = level === 'req' ? entry.progress : { tasks: entry.tasks.length, tasksDone: doneOf(entry.tasks) };
+  // The progress of a requirement or of a feature as the service summed it (Plan decision 116); a feature the service summed nothing for is counted from what the page holds.
+  const { tasks, tasksDone } = level === 'req' ? entry.progress : entry.progress ?? { tasks: entry.tasks?.length ?? 0, tasksDone: doneOf(entry.tasks ?? []) };
   return h('span', { class: 'task-cell', 'data-testid': 'cell-tasks', title: t('tasks', { done: tasksDone, total: tasks }) }, tasks > 0 ? h('progress', { class: 'progress-bar', 'data-testid': 'progress-bar', max: String(tasks), value: String(tasksDone) }) : null, h('span', { class: 'task-count' }, `${tasksDone}/${tasks}`));
 }
 
@@ -3165,7 +3390,7 @@ function actionsOf(entry, level) {
   // The execution actions: an agent carries out a task or a feature that is not completed from its first step that is not completed; a feature whose tasks are not worked out yet has them drafted — the Hotfix record of a requirement is drafted from the toolbar of the requirement.
   const open = entry.status !== 'done' && entry.status !== 'cancelled';
   if (open && (level === 'task' || level === 'ft' || level === 'hotfix')) parts.push(button('execute', 'code', t('actions.execute')));
-  if (open && level === 'ft' && Array.isArray(entry.tasks) && entry.tasks.length === 0) parts.push(button('draft', 'file', t('actions.draft')));
+  if (open && level === 'ft' && (entry.progress ? entry.progress.tasks : entry.tasks?.length) === 0) parts.push(button('draft', 'file', t('actions.draft')));
   return parts;
 }
 
@@ -3614,10 +3839,16 @@ function treePane(requirement) {
   // The nodes under a node are built only while it stands open, or while it lies on the path of the entry whose document is shown — that entry has to be in the tree to be marked as the current one (Plan decision 116).
   const path = currentPath(requirement);
   const nodeOf = (entry, level) => {
-    const own = (level === 'ft' ? entry.tasks : entry.steps) ?? [];
+    const read = (level === 'ft' ? entry.tasks : entry.steps) !== undefined;
+    const own = read ? (level === 'ft' ? entry.tasks : entry.steps) : [];
     const opened = path.has(entry.code);
-    const children = own.length > 0 && (!isFolded(entry) || opened) ? own.map((child) => nodeOf(child, level === 'ft' ? 'task' : 'step')) : [];
-    return treeNode(entry, level, children, { expandable: own.length > 0, opened });
+    // The entries under the node that were not read yet are summed by the service: the node folds all the same (Plan decision 116).
+    const pending = read ? 0 : Object.values(entry.byStatus ?? {}).reduce((sum, count) => sum + count, 0);
+    const shown = !isFolded(entry) || opened;
+    // The entries are asked for as the node is shown open; a node that waits for them stands under it until they came.
+    if (shown && !read && pending > 0) ensureChildren(entry);
+    const children = !shown ? [] : !read ? (pending > 0 ? [pendingNodeOf(entry)] : []) : own.map((child) => nodeOf(child, level === 'ft' ? 'task' : 'step'));
+    return treeNode(entry, level, children, { expandable: own.length > 0 || pending > 0, opened });
   };
   const nodes = requirement.features.map((feature) => nodeOf(feature, 'ft'));
   const hotfixes = requirement.hotfixes.map((entry) => nodeOf(entry, 'hotfix'));
@@ -4081,7 +4312,7 @@ function stepAtLine(requirement, code, line) {
 
 /** The entries of a requirement that hold steps: its tasks and its Hotfix entries. */
 function holdersOf(requirement) {
-  return [...requirement.features.flatMap((feature) => feature.tasks), ...(requirement.hotfixes ?? [])];
+  return [...requirement.features.flatMap((feature) => feature.tasks ?? []), ...(requirement.hotfixes ?? [])];
 }
 
 /**
@@ -4202,7 +4433,7 @@ function browserTree() {
 
 /** Every entry of a requirement, at every level, with the Hotfix entries and their verification steps. */
 function entriesOf(requirement) {
-  return [requirement, ...requirement.features, ...requirement.features.flatMap((feature) => feature.tasks), ...requirement.features.flatMap((feature) => feature.tasks.flatMap((task) => task.steps)), ...requirement.hotfixes, ...requirement.hotfixes.flatMap((entry) => entry.steps)];
+  return [requirement, ...requirement.features, ...requirement.features.flatMap((feature) => feature.tasks ?? []), ...requirement.features.flatMap((feature) => feature.tasks.flatMap((task) => task.steps ?? [])), ...requirement.hotfixes, ...requirement.hotfixes.flatMap((entry) => entry.steps)];
 }
 
 /**
@@ -4840,6 +5071,8 @@ function render({ route = 'replace' } = {}) {
   placeRowMenu();
   // The sentinel at the end of what is drawn of the list of the plan has the next batch drawn when it comes into view (Plan decision 116).
   placeListSentinel();
+  // The entries under the entries that were drawn open and not read yet are asked for now that the drawing gathered them (Plan decision 116).
+  flushChildren();
   state.drawn = shown();
   if (state.tree === null) return;
   document.title = pageTitle();
@@ -4912,7 +5145,7 @@ function findEntry(requirement, code) {
   if (!requirement || code === undefined || code === null) return null;
   return (
     requirement.features.find((feature) => feature.code === code) ??
-    requirement.features.flatMap((feature) => feature.tasks).find((task) => task.code === code) ??
+    requirement.features.flatMap((feature) => feature.tasks ?? []).find((task) => task.code === code) ??
     requirement.hotfixes.find((entry) => entry.code === code) ??
     null
   );
@@ -4922,11 +5155,11 @@ function findEntry(requirement, code) {
 function parentOf(requirement, entry) {
   if (!requirement || !entry) return null;
   for (const feature of requirement.features) {
-    if (feature.tasks.some((task) => task.code === entry.code)) return feature;
-    const task = feature.tasks.find((item) => item.steps.some((step) => step.code === entry.code));
+    if ((feature.tasks ?? []).some((task) => task.code === entry.code)) return feature;
+    const task = (feature.tasks ?? []).find((item) => (item.steps ?? []).some((step) => step.code === entry.code));
     if (task) return task;
   }
-  return requirement.hotfixes.find((hotfix) => hotfix.steps.some((step) => step.code === entry.code)) ?? null;
+  return requirement.hotfixes.find((hotfix) => (hotfix.steps ?? []).some((step) => step.code === entry.code)) ?? null;
 }
 
 /** The entry whose page is open, or `null` when the page is not the page of an entry — the list of a requirement or the plan page. A document reached by a link, or the Plan of the requirement, is shown on the page it was reached from. */
@@ -5061,6 +5294,18 @@ function showView(view, { route = 'push' } = {}) {
 }
 
 /**
+ * Reads the entries under every entry above the entry `code` of a
+ * requirement — the tasks under the feature it stands under, the steps under
+ * the task — and puts them under the entries of the tree (Plan decision 116),
+ * so that the tree holds the way to the entry; an entry the requirement
+ * does not hold leads to no call at all.
+ */
+async function showPath(requirement, code) {
+  const answer = await api(`/tree/children?req=${encodeURIComponent(requirement)}&path=${encodeURIComponent(code)}`);
+  attachChildren(requirement, answer.children ?? {});
+}
+
+/**
  * Shows the page a route names, as the browser goes back and forward, when
  * the page is opened and when the user moves to a page: the plan page, the
  * list page of a requirement, or the page of an entry — its document beside
@@ -5071,7 +5316,7 @@ function showView(view, { route = 'push' } = {}) {
  * does not hold shows the list page of the requirement instead; and that is
  * said.
  */
-function showRoute(line = undefined) {
+function showRoute(line = undefined, route = readRoute(window.location.pathname)) {
   // The activity page: its filters are the ones its address names.
   if (isActivityRoute()) {
     state.activity = readFilters(new URLSearchParams(window.location.search));
@@ -5081,7 +5326,6 @@ function showRoute(line = undefined) {
     if (state.activity.date !== null && state.sessions?.date !== state.activity.date) load().then(() => render()).catch(() => {});
     return;
   }
-  const route = readRoute(window.location.pathname);
   const requirement = route === null ? null : (state.tree?.requirements.find((candidate) => candidate.code === route.code) ?? null);
   const page = requirement && !requirement.reserved ? requirement : null;
   if (page) {
@@ -5116,6 +5360,16 @@ function showRoute(line = undefined) {
       if (!known) loadDocument(state.doc);
       return;
     }
+    // The entry may stand under an entry whose entries were not read yet (Plan decision 116): the entries under every entry above it are read — once — and the route is shown again when they came; the page of the requirement is shown meanwhile.
+    const asked = `${page.code}|${route.entry}`;
+    const asking = route.entry !== null && !state.children.asked.has(asked);
+    if (asking) {
+      state.children.asked.add(asked);
+      showPath(page.code, route.entry)
+        // The page of the requirement is shown meanwhile, and the address follows it: the route read before is shown again, not the address of that page.
+        .then(() => showRoute(line, route))
+        .catch(() => { state.children.asked.delete(asked); });
+    }
     // The list page of the requirement, with the whole width of the page.
     state.page = null;
     if (state.doc !== null) {
@@ -5123,7 +5377,7 @@ function showRoute(line = undefined) {
       state.doc = null;
     }
     showView('detail', { route: 'replace' });
-    if (route.entry !== null) toast(t('noEntry', { code: route.entry, requirement: page.code }), { failure: true });
+    if (route.entry !== null && !asking) toast(t('noEntry', { code: route.entry, requirement: page.code }), { failure: true });
     return;
   }
   state.page = null;
@@ -5334,14 +5588,14 @@ function entryOf(itemId) {
       put(requirement, null);
       for (const feature of requirement.features) {
         put(feature, requirement);
-        for (const task of feature.tasks) {
+        for (const task of feature.tasks ?? []) {
           put(task, feature);
-          for (const step of task.steps) put(step, task);
+          for (const step of task.steps ?? []) put(step, task);
         }
       }
       for (const hotfix of requirement.hotfixes) {
         put(hotfix, requirement);
-        for (const step of hotfix.steps) put(step, hotfix);
+        for (const step of hotfix.steps ?? []) put(step, hotfix);
       }
     }
     indexedTree = state.tree;
@@ -5351,8 +5605,16 @@ function entryOf(itemId) {
 
 /** Opens the page of an entry the tree holds; a step has no page of its own — the page of the entry above it opens at the line of the step. */
 function openEntryById(itemId) {
+  if (entryOf(itemId) === undefined) {
+    // The entry stands under an entry whose entries were not read yet (Plan decision 116): the entries under every entry above it are read by the identifier of the entry, and the page opens when they came.
+    if (state.children.asked.has(itemId)) return;
+    state.children.asked.add(itemId);
+    api(`/tree/children?path=${encodeURIComponent(itemId)}`)
+      .then((answer) => { attachChildren(answer.req, answer.children ?? {}); openEntryById(itemId); })
+      .catch(() => { state.children.asked.delete(itemId); });
+    return;
+  }
   const found = entryOf(itemId);
-  if (!found) return;
   const { requirement, entry, parent } = found;
   if (entry.kind === 'step') navigate(routeOfEntry(requirement.code, parent.code), entry.line);
   else if (entry.kind === 'req') navigate(routeOf(requirement.code));

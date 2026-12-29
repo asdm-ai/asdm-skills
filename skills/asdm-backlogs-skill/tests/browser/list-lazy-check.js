@@ -22,8 +22,10 @@
 // `playwright-cli run-code` takes one function alone, so every constant is declared inside it.
 async (page) => {
   const BOARD = 'http://localhost:5281/';
-  const out = { checks: {}, consoleErrors: [] };
+  const out = { checks: {}, consoleErrors: [], requests: { tree: [], children: [] } };
   const errors = out.consoleErrors;
+  // What the page read of the tree (Plan decision 116): the tree itself — down to the features and the Hotfix entries —, and the entries under entries, as they were opened.
+  page.on("response", async (response) => { const path = response.url().replace(/^https?:\/\/[^/]+/, "").split("?")[0]; if (path === "/api/tree") { try { out.requests.tree.push((await response.body()).length); } catch { out.requests.tree.push(-1); } } if (path === "/api/tree/children") out.requests.children.push(response.url().split("?")[1] ?? ""); });
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('pageerror', (error) => errors.push(String(error)));
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BOARD.replace(/\/$/, '') });
@@ -34,7 +36,8 @@ async (page) => {
   await page.selectOption('select', 'zh-CN');
   await page.waitForTimeout(800);
   // The plan that holds the most requirements is the one checked.
-  const tree = await (await page.request.get(`${BOARD}api/tree`)).json();
+  // The whole tree, for what the plan holds at every level; the page itself reads the tree down to the features and takes the rest as entries are opened (Plan decision 116).
+  const tree = await (await page.request.get(`${BOARD}api/tree?full=1`)).json();
   const planOf = (requirement) => requirement.backlog?.name ?? '';
   const plans = new Map();
   for (const requirement of tree.requirements) plans.set(planOf(requirement), (plans.get(planOf(requirement)) ?? 0) + 1);
@@ -70,16 +73,21 @@ async (page) => {
     const keys = rows.map((node) => node.matches('li[data-testid="req-row"]') ? node.dataset.code : node.matches('li[data-testid="hidden-children-note"]') ? `${node.closest('li[data-testid="req-row"]')?.dataset.code}:note` : `${node.closest('li[data-testid="req-row"]')?.dataset.code}:${node.dataset.code}`);
     return { rows: rows.length, nodes: list.querySelectorAll('*').length, lists: list.querySelectorAll('ol.children').length, sentinel: list.querySelectorAll('[data-testid="list-sentinel"]').length, duplicates: keys.filter((key, at) => keys.indexOf(key) !== at).length };
   });
-  const toBottom = async () => { await page.evaluate(() => { const main = document.querySelector('main'); main.scrollTop = main.scrollHeight; }); await page.waitForTimeout(900); };
+  // The entries under an entry that was opened are read as it opens: the page waits for the lines that say so before it is measured.
+  const settled = async () => { for (let round = 0; round < 80 && (await page.evaluate(() => document.querySelectorAll('[data-testid="children-loading"]').length)) > 0; round += 1) await page.waitForTimeout(250); };
+  // The entries under an entry that was opened are read as it opens: the page waits for the lines that say so before anything is counted.
+  const toBottom = async () => { await page.evaluate(() => { const main = document.querySelector('main'); main.scrollTop = main.scrollHeight; }); await page.waitForTimeout(900); await settled(); };
   const firstRequirement = () => page.evaluate(() => document.querySelector('[data-testid="plan-req-rows"] li[data-testid="req-row"]')?.dataset.code ?? null);
 
   // A4: a folded node builds no list under it — with every requirement folded the list holds their rows alone.
   await view('all');
+  await settled();
   const folded = await measure();
   out.checks.A4 = { ...folded, ok: folded.lists === 0 };
 
   // A1: with everything open the list is drawn to its first batch alone until the user scrolls.
   await view('none');
+  await settled();
   const first = await measure();
   out.checks.A1 = { ...first, ok: first.rows <= 100 && first.nodes <= 5000 && first.sentinel === 1 };
   await page.screenshot({ path: 'list-lazy-check-plan-view.png' });

@@ -2295,7 +2295,7 @@ test('页面：an entry whose children the filters left out entirely keeps its w
     dragSource: () => ({}), refuseMenuAfterPick: () => {}, rowClick: () => {},
     routeOfEntry: () => null, showDocument: () => {}, openFilesOf: () => {},
   };
-  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], partOf('function revealUnder(entry) {', '}'), partOf('function leftOutOf(entry, children) {', '}'), partOf('function hiddenNote(leftOut, reveal, depth) {', '}'), partOf('function isFolded(entry) {', '}'), partOf('function foldButton(entry, folded) {', '}'), partOf('function toggleStatusFilter(status, shown, hidden = state.planHidden) {', '}'), partOf('function toggleReviewFilter(review, shown) {', '}'), partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}'), source.match(/^const ownOf = .*$/m)[0], partOf('function underOf(entry, build, rest = {}) {', '}')]) vm.runInNewContext(declaration, context);
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], partOf('function revealUnder(entry) {', '}'), partOf('function leftOutOf(entry, children) {', '}'), partOf('function hiddenNote(leftOut, reveal, depth) {', '}'), partOf('function isFolded(entry) {', '}'), partOf('function foldButton(entry, folded) {', '}'), partOf('function toggleStatusFilter(status, shown, hidden = state.planHidden) {', '}'), partOf('function toggleReviewFilter(review, shown) {', '}'), partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}'), source.match(/^const ownOf = .*$/m)[0], source.match(/^const childrenLoaded = .*$/m)[0], source.match(/^const pendingCountOf = .*$/m)[0], source.match(/^const expandableOf = .*$/m)[0], partOf('function underOf(entry, build, rest = {}) {', '}')]) vm.runInNewContext(declaration, context);
   const { row, leftOutOf, hiddenNote, toggleStatusFilter, toggleReviewFilter, underOf } = context;
   const ownOf = vm.runInNewContext('ownOf', context);
   // What is declared with a const in the context is read back from it.
@@ -2366,7 +2366,7 @@ test('页面：an entry whose children the filters left out entirely keeps its w
 test('页面：the rows of the list of the plan are computed as data before anything is drawn — in the order of the list, as the filter and the folding leave them in — and cut into batches that run on from one to the next (Plan decision 116)', () => {
   const state = { planHidden: new Set(['done']), treeHidden: new Set(['done']), reviewHidden: new Set(), revealed: new Set(), overrides: new Map(), foldMode: 'all' };
   const context = vm.createContext({ state, compareText: (a, b) => (a < b ? -1 : 1) });
-  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0], source.match(/^const batchesFor = .*$/m)[0], partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'), partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function batchOf(rows, { from = 0, size = BATCH_SIZE } = {}) {', '}')]) vm.runInNewContext(declaration, context);
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0], source.match(/^const childrenLoaded = .*$/m)[0], source.match(/^const pendingCountOf = .*$/m)[0], source.match(/^const expandableOf = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0], source.match(/^const batchesFor = .*$/m)[0], partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'), partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function batchOf(rows, { from = 0, size = BATCH_SIZE } = {}) {', '}')]) vm.runInNewContext(declaration, context);
   const [visibleRowsOf, planRowsOf, batchOf, batchesFor] = vm.runInNewContext('[visibleRowsOf, planRowsOf, batchOf, batchesFor]', context);
   // One requirement: two features and one Hotfix entry; the second feature holds only tasks that are done.
   const step = (code, status) => ({ code, status, steps: [] });
@@ -2449,7 +2449,7 @@ test('页面：the list of the plan is drawn batch by batch — the first batch 
   };
   // Every list of the page, to take elements out of them.
   const allLists = () => { const found = []; const walk = (node) => { if (node === null || node === undefined || typeof node !== 'object') return; if (Array.isArray(node.children)) { found.push(node); node.children.forEach(walk); } }; walk(list); return found; };
-  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0].replace('100', '3'), partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'), partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function orderedRequirements() {', '}'), partOf('function placementOf(item) {', '}'), partOf('function drawPlanRows(order, from, to) {', '}'), partOf('function requirementList(shown) {', '}'), partOf('function placeListSentinel() {', '}'), partOf('function drawNextBatch() {', '}'), 'let planList = null;', 'let planLists = new Map();', 'let listObserver = null;', 'let draggedCode = null;', partOf('function resetBatches() {', '}'), partOf('function resumeListLoading() {', '}')]) vm.runInNewContext(declaration, context);
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0], source.match(/^const childrenLoaded = .*$/m)[0], source.match(/^const pendingCountOf = .*$/m)[0], source.match(/^const expandableOf = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0].replace('100', '3'), partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'), partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function orderedRequirements() {', '}'), partOf('function placementOf(item) {', '}'), partOf('function drawPlanRows(order, from, to) {', '}'), partOf('function requirementList(shown) {', '}'), partOf('function placeListSentinel() {', '}'), partOf('function drawNextBatch() {', '}'), 'let planList = null;', 'let planLists = new Map();', 'let listObserver = null;', 'let draggedCode = null;', partOf('function resetBatches() {', '}'), partOf('function resumeListLoading() {', '}')]) vm.runInNewContext(declaration, context);
   context.compareText = (a, b) => (a < b ? -1 : 1);
   vm.runInNewContext(partOf('function topEntries(requirement) {', '}'), context);
   const [requirementList, placeListSentinel, drawNextBatch, placementOf, planRowsOf, orderedRequirements, resetBatches, resumeListLoading] = vm.runInNewContext('[requirementList, placeListSentinel, drawNextBatch, placementOf, planRowsOf, orderedRequirements, resetBatches, resumeListLoading]', context);
@@ -2666,4 +2666,177 @@ test('页面：a message carries the picture of its kind — success, failure, w
   // The words of the hint exist in both languages, with the count and the key in them.
   for (const lang of ['zh-CN', 'en-US']) assert.match(readJson(`${lang}.json`).pickedHint, /\{count\}.*\{key\}/);
   assert.match(readFileSync(new URL('../board/index.html', import.meta.url), 'utf8'), /data-testid="pick-hint"/);
+});
+
+/** What the page needs to read the entries under an entry (Plan decision 116): the declarations of the page and the state they read, around a tree the service stated down to its features. */
+function onDemandContext({ steps, fail = false } = {}) {
+  const byStatus = (todo) => ({ todo, doing: 0, blocked: 0, cancelled: 0, done: 0 });
+  const tasks = [
+    { id: 't1', code: 'TASK1.1', status: 'todo', byStatus: byStatus(1) },
+    { id: 't2', code: 'TASK1.2', status: 'done', byStatus: byStatus(0) },
+  ];
+  // The features as the service states them before the tasks under them were read: no `tasks`, but what stands under them by status and the progress summed.
+  const open = { id: 'ft1', code: 'FT01', status: 'doing', byStatus: byStatus(2), progress: { tasks: 2, tasksDone: 0, steps: 1, stepsDone: 0 } };
+  const folded = { id: 'ft2', code: 'FT02', status: 'doing', byStatus: byStatus(1), progress: { tasks: 1, tasksDone: 0, steps: 0, stepsDone: 0 } };
+  const bare = { id: 'ft3', code: 'FT03', status: 'todo', byStatus: byStatus(0), progress: { tasks: 0, tasksDone: 0, steps: 0, stepsDone: 0 } };
+  const first = { id: 'r1', code: 'REQ001', status: 'doing', features: [open, folded, bare], hotfixes: [] };
+  const second = { id: 'r2', code: 'REQ002', status: 'todo', features: [], hotfixes: [] };
+  // What the service answers: the tasks under the first feature and the steps under its first task.
+  const answer = { FT01: tasks, 'TASK1.1': steps, FT09: tasks };
+  const calls = [];
+  let renders = 0;
+  let failing = fail;
+  const state = { tree: { requirements: [first, second] }, planHidden: new Set(), treeHidden: new Set(), reviewHidden: new Set(), revealed: new Set(), overrides: new Map([['FT02', false]]), foldMode: 'none', batches: 1, scrollMode: 'auto', browser: false, doc: null, filesOpen: new Set(), rowMenu: null, children: { wanted: new Map(), loading: new Set(), failed: new Map(), asked: new Set(), pendingRender: false } };
+  const context = {
+    state, h: fakeH, inPlan: () => [first, second],
+    SECTION_ORDER: ['doing', 'todo'], REQUIREMENT_STATUSES: ['todo', 'doing', 'done', 'blocked', 'cancelled'],
+    t: (key, args) => `${key}:${JSON.stringify(args ?? {})}`,
+    api: async (path) => {
+      calls.push(path);
+      if (failing) throw new Error('the service is away');
+      const parents = new URL(path, 'http://board').searchParams.get('parents');
+      return { children: Object.fromEntries((parents === null ? [] : parents.split(',')).filter((code) => answer[code] !== undefined).map((code) => [code, answer[code]])) };
+    },
+    render: () => { renders += 1; },
+    compareText: (a, b) => (a < b ? -1 : 1),
+    svgIcon: (name) => ({ icon: name }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    statusIcon: () => null,
+    readyMark: () => null,
+    showDocument: () => {},
+    toggleIn: () => {},
+    fileNodes: () => [],
+    treeModeButton: () => null,
+    browserTree: () => null,
+    backToList: () => {},
+    isEcho: () => false,
+    toggleBrowser: () => {},
+    // The rows of the list of the plan as plain elements; a row that can be folded and stands open has the list under it, as the page draws it.
+    requirementRow: (entry) => ({ tag: 'li', attrs: { 'data-code': entry.code, 'data-testid': 'req-row' }, children: [{ tag: 'ol', attrs: {}, children: [] }] }),
+    entryRowOf: (item) => ({ tag: 'li', attrs: { 'data-code': item.code, 'data-testid': 'item-row' }, children: item.foldable && item.open ? [{ tag: 'ol', attrs: {}, children: [] }] : [] }),
+    appendTo: (parent, child) => { parent.children.push(child); },
+    childListOf: (row) => row.children.find((child) => child.tag === 'ol') ?? null,
+  };
+  for (const declaration of [
+    source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0],
+    source.match(/^const childrenLoaded = .*$/m)[0], source.match(/^const pendingCountOf = .*$/m)[0], source.match(/^const expandableOf = .*$/m)[0], source.match(/^const hasChildren = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0],
+    partOf('function isFolded(entry) {', '}'), partOf('function leftOutOf(entry, children) {', '}'), partOf('function underOf(entry, build, rest = {}) {', '}'), partOf('function topEntries(requirement) {', '}'),
+    partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function orderedRequirements() {', '}'), partOf('function placementOf(item) {', '}'), partOf('function drawPlanRows(order, from, to) {', '}'), partOf('function requirementList(shown) {', '}'),
+    'let planList = null;', 'let planLists = new Map();', 'let draggedCode = null;', 'let indexedTree = null;', 'let indexed = new Map();',
+    partOf('function entryOf(itemId) {', '}'), partOf('function requirementCodeOf(entry) {', '}'), partOf('function entryUnder(code, requirement, tree = state.tree) {', '}'), partOf('function underKeyOf(parent, requirement) {', '}'), partOf('function attachChildren(requirement, children) {', '}'), partOf('function ensureChildren(entry) {', '}'), partOf('async function flushChildren() {', '}'), partOf('function retryChildren(entry) {', '}'), partOf('function pendingRowOf(entry, depth) {', '}'), partOf('function pendingNodeOf(entry) {', '}'),
+    partOf('async function keepChildren(before, after) {', '}'),
+    partOf('function foldButton(entry, folded) {', '}'), partOf('function treeNode(entry, level, children = [], { expandable = children.length > 0, opened = false } = {}) {', '}'), source.match(/^const linkedFiles = .*$/m)[0], partOf('function hotfixGroupOf(requirement) {', '}'), partOf('function currentPath(requirement) {', '}'), partOf('function treePane(requirement) {', '}'),
+  ]) vm.runInNewContext(declaration, context);
+  context.isFolded = vm.runInNewContext(`(${partOf('function isFolded(entry) {', '}')})`, context);
+  context.functions = vm.runInNewContext('[requirementList, planRowsOf, orderedRequirements, flushChildren, retryChildren, hasChildren, expandableOf, underOf, treePane, keepChildren]', context);
+  return { context, state, calls, first, second, open, folded, bare, tasks, answer, renders: () => renders, fail: (value) => { failing = value; } };
+}
+
+test('页面：the entries under an entry are read as the entry opens (Plan decision 116) — an entry that holds entries the page does not have yet keeps its way to fold, a line stands under it while they are read, they are asked for once, the rows follow when they came, and a failure is stated with the way to ask again', async () => {
+  const { context, state, calls, first, open, folded, bare, tasks, renders, fail } = onDemandContext({ steps: [{ id: 's1', code: 'STEP1.1.1', status: 'todo' }] });
+  const [requirementList, planRowsOf, orderedRequirements, flushChildren, retryChildren, hasChildren, expandableOf] = context.functions;
+  // `listOf` is the list under a row; `rowsOf` names the rows a list holds.
+  const listOf = (row) => row.children.find((child) => child.tag === 'ol');
+  const rowsOf = (node) => node.children.filter((child) => child.attrs !== undefined).map((child) => child.attrs['data-testid'] ?? child.attrs['data-code']);
+  // The rows as data: the open feature keeps a way to fold although the page holds no task under it yet, and a line to load stands under it; the folded feature has no line; a feature that holds nothing has neither.
+  const data = planRowsOf(orderedRequirements(), state.planHidden);
+  assert.deepEqual(plain(data.filter((item) => item.depth <= 1 && (item.kind === 'req' ? item.code === 'REQ001' : item.path[0] === 'REQ001')).map((item) => [item.kind, item.code, item.foldable])), [['req', 'REQ001', true], ['entry', 'FT01', true], ['loading', 'FT01', false], ['entry', 'FT02', true], ['entry', 'FT03', false]]);
+  assert.deepEqual([hasChildren(open), expandableOf(folded), hasChildren(bare)], [true, true, false]);
+  // The list is drawn with its first batch: under the open feature, in the list where the rows of its tasks will stand, a line says the entries are being read; the ask was gathered while the list was drawn, by requirement.
+  const list = requirementList(orderedRequirements());
+  const entries = listOf(list.children[0]);
+  assert.deepEqual([rowsOf(entries), rowsOf(listOf(entries.children[0])), textOf(listOf(entries.children[0]).children[0])], [['item-row', 'item-row', 'item-row'], ['children-loading'], 'childrenLoading:{}']);
+  assert.deepEqual([...state.children.wanted.entries()].map(([requirement, codes]) => [requirement, [...codes]]), [['REQ001', ['FT01']]]);
+  // The ask is sent when the drawing is done — once — and the entries that came are put under the feature; the page is drawn again then, and nothing more is asked for.
+  await flushChildren();
+  assert.deepEqual([calls, open.tasks === tasks, renders()], [['/tree/children?req=REQ001&parents=FT01'], true, 1]);
+  await flushChildren();
+  assert.deepEqual([calls.length, renders()], [1, 1]);
+  // Drawn again, the tasks stand under the feature; the task that stands open asks for its own entries — the steps —, and they come in a second call; the row of the task then holds the step.
+  const again = requirementList(orderedRequirements());
+  const tasksList = listOf(listOf(again.children[0]).children[0]);
+  assert.deepEqual([rowsOf(tasksList), rowsOf(listOf(tasksList.children[0]))], [['item-row', 'item-row'], ['children-loading']]);
+  await flushChildren();
+  assert.deepEqual(calls, ['/tree/children?req=REQ001&parents=FT01', '/tree/children?req=REQ001&parents=TASK1.1']);
+  const last = listOf(listOf(listOf(requirementList(orderedRequirements()).children[0]).children[0]).children[0]);
+  assert.deepEqual(rowsOf(last), ['item-row']);
+  // The service does not answer: the line under the entry states why and offers to ask again; asking again reads the entries.
+  const later = { id: 'ft9', code: 'FT09', status: 'todo', byStatus: { todo: 1, doing: 0, blocked: 0, cancelled: 0, done: 0 }, progress: { tasks: 1, tasksDone: 0, steps: 0, stepsDone: 0 } };
+  first.features.push(later);
+  fail(true);
+  requirementList(orderedRequirements());
+  const rendersBefore = renders();
+  await flushChildren();
+  assert.deepEqual([renders(), state.children.failed.has('REQ001|FT09'), calls.length], [rendersBefore + 1, true, 3]);
+  const failedRow = byTestid(requirementList(orderedRequirements()), 'children-failed')[0];
+  assert.deepEqual([failedRow.attrs['data-code'], textOf(failedRow)], ['FT09', 'childrenFailed:{"message":"the service is away"}retry:{}']);
+  fail(false);
+  byTestid(failedRow, 'retry-children')[0].attrs.onclick({ stopPropagation() {} });
+  await flushChildren();
+  assert.deepEqual([later.tasks === tasks, state.children.failed.size, calls.at(-1)], [true, 0, '/tree/children?req=REQ001&parents=FT09']);
+  // An entry the answer says nothing of holds nothing from then on: it is not asked for again.
+  const gone = { id: 'ft8', code: 'FT08', status: 'todo', byStatus: { todo: 1, doing: 0, blocked: 0, cancelled: 0, done: 0 } };
+  first.features.push(gone);
+  requirementList(orderedRequirements());
+  await flushChildren();
+  const asked = calls.length;
+  requirementList(orderedRequirements());
+  await flushChildren();
+  assert.deepEqual([plain(gone.tasks), calls.length], [[], asked]);
+  // The words of the line exist in both languages, with the message in the failure.
+  for (const lang of ['zh-CN', 'en-US']) assert.deepEqual([/\{message\}/.test(readJson(`${lang}.json`).childrenFailed), readJson(`${lang}.json`).retry.length > 0], [true, true]);
+});
+
+test('页面：the list page of a requirement and the compact tree ask for the entries under an entry the same way; after the workspace is read anew the entries read under an entry are read again for the new tree, or stay as they were when that fails (Plan decision 116)', async () => {
+  const steps = [{ id: 's1', code: 'STEP1.1.1', status: 'todo' }];
+  const { context, state, calls, first, open, tasks, fail } = onDemandContext({ steps });
+  const [, , , flushChildren, , , , underOf, treePane, keepChildren] = context.functions;
+  // The list page of a requirement: an entry that stands open and holds entries the page does not have shows a line under it and asks; a folded one asks nothing but keeps its way to fold; one whose entries were read shows them.
+  // As the list page draws a feature: a copy of what the tree holds, named by its level.
+  const featureRow = { ...open, level: 'ft' };
+  assert.deepEqual(plain(underOf(featureRow, () => [{ tag: 'li' }]).children.map((node) => node.attrs['data-testid'])), ['children-loading']);
+  const foldedRow = underOf({ ...open, code: 'FT02' }, () => [{ tag: 'li' }]);
+  assert.deepEqual([foldedRow.children.length, foldedRow.options.expandable, [...state.children.wanted.get('REQ001')]], [0, true, ['FT01']]);
+  await flushChildren();
+  assert.deepEqual([calls, underOf({ ...open, level: 'ft' }, () => ['drawn']).children], [['/tree/children?req=REQ001&parents=FT01'], ['drawn']]);
+  // The compact tree: with every node folded nothing is asked; a node that stands open and holds entries the page does not have shows a node that waits and asks, keeping its way to fold.
+  state.overrides = new Map();
+  state.foldMode = 'all';
+  const pane = () => treePane(first);
+  const nodesOf = (node) => allOf(node).filter((element) => element.tag === 'li' && element.attrs?.['data-testid'] === 'tree-node');
+  assert.deepEqual([byTestid(pane(), 'children-loading').length, state.children.wanted.size], [0, 0]);
+  state.overrides.set('FT02', true);
+  const waiting = pane();
+  const node = nodesOf(waiting).find((element) => element.attrs['data-code'] === 'FT02');
+  assert.deepEqual([byTestid(waiting, 'children-loading').map(textOf), node.attrs.class.includes('is-folded'), byTestid(node, 'fold').length, [...state.children.wanted.get('REQ001')]], [['childrenLoading:{}'], false, 1, ['FT02']]);
+  // The document of an entry under a folded node is shown: the node stands open for the path, and the entry shown asks for its own entries all the same.
+  state.overrides.clear();
+  state.children.wanted = new Map();
+  state.doc = { code: 'TASK1.1' };
+  pane();
+  assert.deepEqual([...state.children.wanted.entries()].map(([requirement, codes]) => [requirement, [...codes]]), [['REQ001', ['TASK1.1']]]);
+  state.children.wanted = new Map();
+  // The workspace is read anew: the new tree holds the features without the tasks; the entries read before are asked for again — the tasks under the feature and the steps under a task in one call — and put under the entries of the new tree.
+  const loaded = { ...open, tasks: tasks.map((task) => ({ ...task, steps })) };
+  const before = { requirements: [{ ...first, features: [loaded] }] };
+  const after = { requirements: [{ ...first, features: [{ ...open }] }] };
+  await keepChildren(before, after);
+  assert.deepEqual([calls.at(-1), after.requirements[0].features[0].tasks === tasks, after.requirements[0].features[0].tasks[0].steps === steps, after.requirements[0].features[0].tasks[1].steps === steps], ['/tree/children?req=REQ001&parents=FT01,TASK1.1,TASK1.2', true, true, true]);
+  // When the call fails, what was read before stands under the entries of the new tree as it was.
+  fail(true);
+  const again = { requirements: [{ ...first, features: [{ ...open }] }] };
+  await keepChildren(before, again);
+  assert.deepEqual([again.requirements[0].features[0].tasks === loaded.tasks, again.requirements[0].features[0].tasks[0].steps === steps], [true, true]);
+});
+
+test('页面：the numbers of a feature the page holds no entries under come from what the service summed — the column of its tasks, the tasks of the workspace and the duration of a requirement (Plan decision 116)', () => {
+  const context = { h: fakeH, state: { tree: { requirements: [{ code: 'REQ001', reserved: false, features: [{ code: 'FT01', progress: { tasks: 3, tasksDone: 1 }, byStatus: { todo: 2, doing: 0, blocked: 0, cancelled: 0, done: 1 } }], hotfixes: [] }, { code: 'REQ002', reserved: false, features: [{ code: 'FT01', tasks: [{ code: 'TASK2.1' }] }] }], usage: { turns: 0 } }, backlogs: [] }, t: (key) => key, tokensStat: () => ({ label: 'tokens', value: '0' }), hoursText: String, daysText: String, workOfWorkspace: () => ({ hours: 0, firstStartedAt: null }) };
+  for (const declaration of [partOf('function taskCell(entry, level) {', '}'), partOf('function numbersOf(entry, level) {', '}'), partOf('function workOf(requirement) {', '}'), partOf('function workspaceStats() {', '}'), source.match(/^const doneOf = .*$/m)[0]]) vm.runInNewContext(declaration, context);
+  const [taskCell, numbersOf, workOf, workspaceStats] = vm.runInNewContext('[taskCell, numbersOf, workOf, workspaceStats]', context);
+  // A feature the page holds no tasks under: its column states what the service summed; a requirement counts its tasks from the features alike.
+  const feature = context.state.tree.requirements[0].features[0];
+  assert.deepEqual([taskCell(feature, 'ft').attrs.title, numbersOf(feature, 'ft').tasks], ['tasks', '1/3']);
+  assert.equal(workspaceStats().find(([name]) => name === 'task')[2], 4);
+  // The duration of a requirement counts from the start the service summed; without that, from the tasks the page holds.
+  assert.deepEqual([workOf({ code: 'REQ001', worked: 1, firstStartedAt: '2026-01-02T03:04:05.000Z', features: [] }).firstStartedAt, workOf({ code: 'REQ002', worked: 1, features: [], hotfixes: [{ code: 'HOTFIX1', startedAt: '2026-02-03T04:05:06.000Z' }] }).firstStartedAt], ['2026-01-02T03:04:05.000Z', '2026-02-03T04:05:06.000Z']);
 });
