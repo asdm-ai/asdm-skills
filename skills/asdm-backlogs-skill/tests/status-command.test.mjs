@@ -320,3 +320,28 @@ test('status：in an English workspace a status word is read whatever the case o
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout.trim(), 'TASK1.2: 🔶 IN PROGRESS → ⬜ NOT STARTED');
 });
+
+test('work start --at / work stop --at：a work session is recorded after the fact at the moment named — for a task implemented together with another —; a moment in the future or one that cannot be read is refused (Plan decision 115)', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const started = await call(suite.root, ['work', 'start', 'TASK1.1', '--at', '2026-12-28T21:28:13+08:00', '--note', '与 TASK1.2 合并实现，补记']);
+  assert.equal(started.code, 0, started.stderr);
+  assert.equal(started.stdout.trim(), 'TASK1.1：开始计时（2026-12-28 21:28）');
+  // The session began at the moment named, with its note.
+  assert.deepEqual(suite.rows('work_log').map((row) => [row.code, row.started_at, row.ended_at, row.note]), [['TASK1.1', '2026-12-28T13:28:13.000Z', null, '与 TASK1.2 合并实现，补记']]);
+  const stopped = await call(suite.root, ['work', 'stop', 'TASK1.1', '--at', '2026-12-28T21:31:59+08:00']);
+  assert.equal(stopped.code, 0, stopped.stderr);
+  assert.deepEqual(suite.rows('work_log').map((row) => [row.code, row.started_at, row.ended_at]), [['TASK1.1', '2026-12-28T13:28:13.000Z', '2026-12-28T13:31:59.000Z']]);
+  // The list states the session with its note.
+  const listed = await call(suite.root, ['work', 'list']);
+  assert.match(listed.stdout, /TASK1\.1  2026-12-28 21:28 → 2026-12-28 21:31 .*与 TASK1\.2 合并实现，补记/);
+  // The events of the work session state its moments and its reason.
+  assert.deepEqual(suite.rows('event').filter((event) => event.kind === 'work').map((event) => [event.code, event.at, event.reason]), [['TASK1.1', '2026-12-28T13:28:13.000Z', '与 TASK1.2 合并实现，补记'], ['TASK1.1', '2026-12-28T13:31:59.000Z', null]]);
+  // A moment in the future, or one that cannot be read, is refused and nothing is recorded.
+  const future = await call(suite.root, ['work', 'start', 'TASK1.2', '--at', '2999-01-01T00:00:00+08:00']);
+  assert.notEqual(future.code, 0);
+  assert.match(future.stderr, /--at 要写一个不晚于现在的时间/);
+  const unreadable = await call(suite.root, ['work', 'start', 'TASK1.2', '--at', 'yesterday']);
+  assert.notEqual(unreadable.code, 0);
+  assert.match(unreadable.stderr, /--at 要写一个不晚于现在的时间/);
+  assert.equal(suite.rows('work_log').length, 1);
+});

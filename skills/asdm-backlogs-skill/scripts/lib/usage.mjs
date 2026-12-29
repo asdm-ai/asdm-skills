@@ -146,6 +146,18 @@ export function turnOf(calls) {
   };
 }
 
+/**
+ * One share of the usage of a segment among `count` entries that were in
+ * progress together — the `at`th share from 0 (Plan decision 115): the
+ * numbers are divided and what does not divide goes to the first, so that
+ * the shares add up to the whole.
+ */
+function sharedPart(usage, count, at) {
+  const share = (value) => Math.floor(value / count) + (at === 0 ? value % count : 0);
+  const credit = usage.credit === null ? null : roundCredit(usage.credit / count);
+  return { ...usage, modelCalls: share(usage.modelCalls), inputTokens: share(usage.inputTokens), cacheHitTokens: share(usage.cacheHitTokens), cacheMissTokens: share(usage.cacheMissTokens), outputTokens: share(usage.outputTokens), thinkingTokens: share(usage.thinkingTokens), credit: credit === null ? null : (at === 0 ? roundCredit(usage.credit - credit * (count - 1)) : credit), modelMs: share(usage.modelMs) };
+}
+
 /** The usage records of the lines of a record file that belong to the turn `conversationRequestId`, in the order of the file. */
 function callsOf(buffer, file, conversationRequestId) {
   return recordsOf(completeLines(buffer), file)
@@ -327,11 +339,13 @@ const workSessionsOf = (db) => db.prepare('SELECT work_log.*, item.status, item.
  * is counted for the feature until its tasks exist, and once a task exists
  * the work done while it is in progress is counted for the task (Plan
  * decision 77). One entry left, the turn is attributed to it; several
- * entries of one requirement that do not lie under one another are
- * attributed to the requirement alone, and so is a turn during which nobody
- * worked; entries of several requirements, or no work session at all, leave
- * the turn to the workspace alone. `work` is the work sessions read already,
- * when the caller reads them for many turns or calls at once (Plan decision 96).
+ * entries of one requirement that do not lie under one another share the
+ * turn — tasks implemented together, whose work cannot be told apart (Plan
+ * decision 115) —, and the attribution names them all in `shared`; a turn
+ * during which nobody worked counts for the workspace alone; entries of
+ * several requirements, or no work session at all, leave the turn to the
+ * workspace alone. `work` is the work sessions read already, when the caller
+ * reads them for many turns or calls at once (Plan decision 96).
  */
 export function attributeTurn(db, { agentSessionId, startedAt, endedAt }, { work } = {}) {
   const start = Date.parse(startedAt);
@@ -356,9 +370,11 @@ export function attributeTurn(db, { agentSessionId, startedAt, endedAt }, { work
     // The entries under which no other entry of the sessions lies take the usage — the task and not the feature above it: once a task exists and is in progress, its work is not counted for the feature.
     const deepest = sessions.filter((work) => !sessions.some((other) => other !== work && under(other, work)));
     if (deepest.length === 1 && deepest.length < sessions.length) return { reqCode: deepest[0].req_code, code: deepest[0].code };
-    // Several entries of one requirement that do not lie under one another are attributed to the requirement alone.
+    // Entries of several requirements leave the turn to the workspace alone.
     const roots = new Set(sessions.map((work) => work.req_code));
-    return { reqCode: roots.size === 1 ? [...roots][0] : null, code: null };
+    if (roots.size > 1) return { reqCode: null, code: null };
+    // Several entries of one requirement that do not lie under one another share the turn equally (Plan decision 115): the attribution names them all, by their code, and the caller divides the numbers among them.
+    return { reqCode: [...roots][0], code: null, shared: deepest.map((work) => ({ reqCode: work.req_code, code: work.code })).sort((one, other) => (one.code < other.code ? -1 : one.code > other.code ? 1 : 0)) };
   };
   // The entry a work session that names the conversation claimed comes first: the agent opened it while it worked in this conversation.
   const own = open.filter((work) => work.session_id === agentSessionId);
@@ -371,10 +387,13 @@ export function attributeTurn(db, { agentSessionId, startedAt, endedAt }, { work
  * the work sessions open when the call ended (Plan decision 96) —; the calls
  * that follow one another with the same entry form one segment, so that a
  * turn that ran across two tasks in turn is two segments, and a turn spent
- * on one entry is one. `work` is the work sessions read already.
+ * on one entry is one; calls whose usage is shared by the same entries form
+ * one segment as well (Plan decision 115). `work` is the work sessions read
+ * already.
  */
 function segmentsOf(db, calls, agentSessionId, { work } = {}) {
-  const keyOf = (entry) => `${entry.reqCode}|${entry.code}`;
+  // What tells two attributions apart: the entry, or the entries that share the usage.
+  const keyOf = (entry) => (entry.shared === undefined ? `${entry.reqCode}|${entry.code}` : `${entry.reqCode}|(${entry.shared.map((sharer) => sharer.code).join('+')})`);
   const segments = [];
   for (const call of calls) {
     const endedAt = new Date(call.at).toISOString();
@@ -494,14 +513,21 @@ export function collectUsage(workspace, { home = workspace.usageHome ?? homedir(
         if (turn.calls.length === 0) continue;
         // The rows the turn has in the store — the board may have written one —, in the order of their segments.
         const known = db.prepare('SELECT id, turn, source FROM usage WHERE agent_session_id = ? AND request_id = ? ORDER BY segment').all(conversation, turn.id);
-        // A turn the board wrote is one segment the board attributed by its session: it is not cut by its calls, and only its numbers are completed (writeTurn keeps what the board wrote).
+        // A turn the board wrote is one segment the board attributed by its session: it is not cut by its calls, and only its numbers are completed (writeTurn keeps what the board wrote — the entry named here does not matter, and the turn is never shared).
         const whole = turnOf(turn.calls);
-        const segments = known.some((row) => row.source === 'ui-agent') ? [{ entry: attributeTurn(db, { agentSessionId: conversation, startedAt: whole.startedAt, endedAt: whole.endedAt }, { work }), calls: turn.calls }] : segmentsOf(db, turn.calls, conversation, { work });
+        const segments = known.some((row) => row.source === 'ui-agent') ? [{ entry: null, calls: turn.calls }] : segmentsOf(db, turn.calls, conversation, { work });
         // The number of the turn in its conversation follows the turns that are in the store already — the board may have written some —, as the file is read in order; the number of a turn the store holds already is the one it was written with.
         const number = known.length === 0 ? db.prepare('SELECT COUNT(DISTINCT request_id) AS count FROM usage WHERE agent_session_id = ?').get(conversation).count + 1 : known[0].turn;
-        segments.forEach((segment, index) => writeTurn(db, { entry: segment.entry.reqCode === null ? null : segment.entry, agentSessionId: conversation, requestId: turn.id, segment: index + 1, turn: number, source: 'cli', complete: true, ...turnOf(segment.calls) }));
+        // The rows of the turn are numbered in a row: a segment shared by several entries is a row for each of them, with the numbers divided equally among them (Plan decision 115).
+        let rows = 0;
+        for (const segment of segments) {
+          const usage = turnOf(segment.calls);
+          // The entry of the segment — none when the usage counts for the workspace alone, or the turn is the board's —, or the entries that share it.
+          const sharers = segment.entry?.shared ?? [segment.entry === null || segment.entry?.reqCode === null ? null : segment.entry];
+          sharers.forEach((entry, at) => writeTurn(db, { entry, agentSessionId: conversation, requestId: turn.id, segment: ++rows, turn: number, source: 'cli', complete: true, ...sharedPart(usage, sharers.length, at) }));
+        }
         // A segment the turn no longer has — its attribution changed as it went on — is taken away; what the board wrote stays.
-        for (const row of known.slice(segments.length)) if (row.source !== 'ui-agent') deleteRow(db, 'usage', row.id);
+        for (const row of known.slice(rows)) if (row.source !== 'ui-agent') deleteRow(db, 'usage', row.id);
         if (known.length === 0) count += 1;
       }
       return count;

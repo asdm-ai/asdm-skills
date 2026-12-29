@@ -50,6 +50,7 @@ const TEXT = {
     stopped: (code, at, time) => `${code}：结束计时（${at}），这一段 ${time}`,
     nothingToStop: (code) => `${code}：没有进行中的工作时段`,
     openAlready: (code, at) => `${code} has a work session open already, since ${at}; stop it with \`asdm-backlogs work stop ${code}\``,
+    badMoment: (value) => `--at 要写一个不晚于现在的时间，如 2026-12-29T05:28:13+08:00；现在写的是 ${value}`,
     open: '进行中',
     total: (count, open) => `共 ${count} 个工作时段（进行中 ${open} 个）`,
     unknownAction: (action) => `unknown action: ${action}; work start <code>, work stop <code> or work list`,
@@ -86,6 +87,7 @@ const TEXT = {
     stopped: (code, at, time) => `${code}: work session closed (${at}), ${time} in this session`,
     nothingToStop: (code) => `${code} has no work session open`,
     openAlready: (code, at) => `${code} has a work session open already, since ${at}; stop it with \`asdm-backlogs work stop ${code}\``,
+    badMoment: (value) => `--at takes a moment that is not in the future, as 2026-12-29T05:28:13+08:00; what is given is ${value}`,
     open: 'open',
     total: (count, open) => `${count} work session(s), ${open} of them open`,
     unknownAction: (action) => `unknown action: ${action}; work start <code>, work stop <code> or work list`,
@@ -357,7 +359,7 @@ export function listSessions(db, { open = false, req, at = clock() } = {}) {
     .prepare('SELECT work_log.* FROM work_log ORDER BY work_log.started_at DESC, work_log.rowid DESC')
     .all()
     .filter((session) => !open || session.ended_at === null)
-    .filter((session) => requirement === undefined || session.req_code === req)
+    .filter((session) => req === undefined || session.req_code === req)
     .map((session) => ({ ...session, ms: Math.max(0, new Date(session.ended_at ?? at).getTime() - new Date(session.started_at).getTime()) }));
 }
 
@@ -370,6 +372,13 @@ export const workStop = (options) => work({ ...options, action: 'stop' });
 /** `work list [--open]`: lists the work sessions of the workspace, the latest first — only the open ones with `--open`. */
 export const workList = (options) => work({ ...options, action: 'list' });
 
+/** The moment `--at` names, as the store states time; a moment that cannot be read or that lies after `now` is refused. */
+function momentOf(value, now, text) {
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms) || ms > Date.parse(now)) throw new CommandError(text.badMoment(value));
+  return new Date(ms).toISOString();
+}
+
 /** The three commands of the work sessions; the command line names the action. */
 function work({ action, args = [], cwd, stdout, env = process.env }) {
   const rest = args;
@@ -380,9 +389,11 @@ function work({ action, args = [], cwd, stdout, env = process.env }) {
   const identity = identityFrom(env, lang);
   try {
     if (action === 'start' || action === 'stop') {
-      const { words, options } = parseArguments(rest, { count: 1, values: ['note', 'req'], command: `work ${action}` });
+      const { words, options } = parseArguments(rest, { count: 1, values: ['note', 'req', 'at'], command: `work ${action}` });
       const item = resolveEntry(db, words[0], { req: options.req });
-      const at = clock();
+      // The session opens or closes now, or at the moment `--at` names — a work session recorded after the fact, as one for a task implemented together with another (Plan decision 115); the moment cannot lie in the future.
+      const now = clock();
+      const at = options.at === undefined ? now : momentOf(options.at, now, text);
       const open = openSessions(db, item);
       if (action === 'start') {
         if (open.length > 0) throw new CommandError(text.openAlready(item.code, displayTime(open[0].started_at)));

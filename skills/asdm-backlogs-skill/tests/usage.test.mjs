@@ -9,7 +9,8 @@ import { changeRow, getRow, insertRow, listRows } from '../scripts/lib/schema.mj
 import { changeStatus, closeWork, confirmHumanHours, hoursOf, hoursTotalOf, openWork, recordEvent, recordHumanEstimate } from '../scripts/lib/tracking.mjs';
 import { openWorkspace } from '../scripts/lib/workspace.mjs';
 import { attributeTurn, callOf, collectUsage, estimateHumanPresence, exportUsage, humanActionsOf, noteFailure, readUsage, recordDirOf, recordPathOf, removeRecord, turnOf, usageReader, usageTotals, writeTurn } from '../scripts/lib/usage.mjs';
-import { addItem, makeSuite, NEEDS_SQLITE, openStore } from './helpers.mjs';
+import { addItem, collector, makeSuite, NEEDS_SQLITE, openStore } from './helpers.mjs';
+import { usageReattribute } from '../scripts/lib/cli-usage.mjs';
 
 // The record files of the tests: made after the format of the command line, with the fields and the numbers alone.
 const FIXTURES = new URL('./fixtures/', import.meta.url);
@@ -193,7 +194,7 @@ function workingStore() {
   return { db, requirement, feature, task, other, elsewhere, task2, work };
 }
 
-test('用量：a turn of a conversation nobody started from the page is attributed by time — to the one entry whose work session was open, to the one naming the conversation first, to the requirement alone when several are open, and to nothing when they lie in several requirements or none was open', { skip: NEEDS_SQLITE }, () => {
+test('用量：a turn of a conversation nobody started from the page is attributed by time — to the one entry whose work session was open, to the one naming the conversation first, shared by the entries in progress when several are open, and to nothing when they lie in several requirements or none was open', { skip: NEEDS_SQLITE }, () => {
   const { db, requirement, task, other, elsewhere, task2, work } = workingStore();
   const turn = { agentSessionId: 'conversation-1', startedAt: at(1797800001071), endedAt: at(1797800005000) };
   // Nobody worked while the turn ran: the usage counts for the workspace alone.
@@ -201,9 +202,9 @@ test('用量：a turn of a conversation nobody started from the page is attribut
   // One work session was open: the turn is attributed to its entry.
   work(task, at(1797799000000), at(1797800100000));
   assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: 'TASK1.1' });
-  // Two work sessions of the requirement are open and neither names the conversation: the entry cannot be told, the requirement can.
+  // Two work sessions of the requirement are open and neither names the conversation: which entry did the work cannot be told — the two share the turn (Plan decision 115), named by their code.
   work(other, at(1797799500000), at(1797800200000));
-  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: null });
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: null, shared: [{ reqCode: 'REQ001', code: 'TASK1.1' }, { reqCode: 'REQ001', code: 'TASK1.2' }] });
   // A work session that names the conversation comes first among the ones that are open.
   work(other, at(1797799600000), at(1797800200000), 'conversation-1');
   assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: 'TASK1.2' });
@@ -232,9 +233,9 @@ test('用量：an entry that lies under another one whose work session is open t
   // The requirement above them is in progress as well: the task still does.
   work(requirement, at(1797799500000), at(1797800200000));
   assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: 'TASK1.1' });
-  // A second task of the feature is in progress too: which of the two did the work cannot be told — the requirement alone.
+  // A second task of the feature is in progress too: which of the two did the work cannot be told — the two tasks share the turn, and the feature and the requirement above them do not (Plan decision 115).
   work(other, at(1797799600000), at(1797800200000));
-  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: null });
+  assert.deepEqual(attributeTurn(db, turn), { reqCode: 'REQ001', code: null, shared: [{ reqCode: 'REQ001', code: 'TASK1.1' }, { reqCode: 'REQ001', code: 'TASK1.2' }] });
 });
 
 test('用量：a step that is in progress takes the usage before the task that holds it — the step is the entry that lies under the others (Plan decisions 77 and 92)', { skip: NEEDS_SQLITE }, () => {
@@ -412,6 +413,57 @@ test('用量：a turn nobody started from the page is attributed by its calls �
   // The totals count the turn once under each task.
   const totals = usageTotals(db);
   assert.deepEqual([totals.byEntry.get('REQ001|TASK1.1').turns, totals.byEntry.get('REQ001|TASK1.1').inputTokens, totals.byEntry.get('REQ001|TASK1.2').turns, totals.byEntry.get('REQ001|TASK1.2').inputTokens], [1, 3000, 1, 7000]);
+});
+
+test('用量：calls made while two tasks of one requirement were in progress together are shared by them equally — a row for each with what does not divide going to the first by code, and the rows of a turn numbered in a row (Plan decision 115)', { skip: NEEDS_SQLITE }, async (t) => {
+  const { workspace, dir, root, work, db } = await workspaceWithRecords(t);
+  recordWith(dir, root, [{ id: 'turn-1', startedAt: at(1797800000000), calls: [{ at: 1797800001000, input: 1000 }, { at: 1797800005000, input: 2001 }, { at: 1797800009000, input: 4000 }] }]);
+  work('TASK1.1', 1797800000000, 1797800020000);
+  work('TASK1.2', 1797800000000, 1797800020000);
+  assert.deepEqual(collected(workspace), [1, 1, 0]);
+  // One segment — the calls share one attribution —, and two rows: TASK1.1 comes first by code and takes what does not divide; the calls and the time of the model are divided the same way.
+  assert.deepEqual(segmentsOf(db).map((row) => [row[0], row[1], row[3], row[5], row[6]]), [[1, 1, 'TASK1.1', 2, 3501], [1, 2, 'TASK1.2', 1, 3500]]);
+  const parts = db.prepare('SELECT code, model_calls, model_ms, cache_hit_tokens, cache_miss_tokens, output_tokens FROM usage ORDER BY segment').all();
+  // Every column of the segment is divided the same way — the 30 output tokens of the three calls are 15 and 15, as the calls are not shared out one by one; the hits and the misses of the cache add up to the input of their row.
+  assert.deepEqual([parts.map((row) => [row.code, row.model_calls, row.model_ms, row.output_tokens]), parts.map((row) => row.cache_hit_tokens + row.cache_miss_tokens)], [[['TASK1.1', 2, 1500, 15], ['TASK1.2', 1, 1500, 15]], [3501, 3500]]);
+  // The whole is kept: the turn counts once under each task and the tokens add up to what the turn used.
+  const totals = usageTotals(db);
+  assert.deepEqual([totals.byEntry.get('REQ001|TASK1.1').turns, totals.byEntry.get('REQ001|TASK1.1').inputTokens, totals.byEntry.get('REQ001|TASK1.2').turns, totals.byEntry.get('REQ001|TASK1.2').inputTokens], [1, 3501, 1, 3500]);
+});
+
+test('用量：a turn that ran first under one task alone and then under two is two segments — one row, then two that share —, and the rows are numbered in a row', { skip: NEEDS_SQLITE }, async (t) => {
+  const { workspace, dir, root, work, db } = await workspaceWithRecords(t);
+  recordWith(dir, root, [{ id: 'turn-1', startedAt: at(1797800000000), calls: [{ at: 1797800001000, input: 1000 }, { at: 1797800005000, input: 2001 }, { at: 1797800009000, input: 4000 }] }]);
+  work('TASK1.1', 1797800000000, 1797800020000);
+  // The second task was set in progress after the first call ended.
+  work('TASK1.2', 1797800004000, 1797800020000);
+  assert.deepEqual(collected(workspace), [1, 1, 0]);
+  assert.deepEqual(segmentsOf(db).map((row) => [row[0], row[1], row[3], row[5], row[6]]), [[1, 1, 'TASK1.1', 1, 1000], [1, 2, 'TASK1.1', 1, 3001], [1, 3, 'TASK1.2', 1, 3000]]);
+});
+
+test('用量：usage reattribute reads every record again and attributes the usage by the work sessions as they are now — a work session recorded after the fact lets a task share the usage of its time; what the board wrote stays, and the ledger is written again (Plan decision 115)', { skip: NEEDS_SQLITE }, async (t) => {
+  const { workspace, dir, root, work, db } = await workspaceWithRecords(t);
+  recordWith(dir, root, [{ id: 'turn-1', startedAt: at(1797800000000), calls: [{ at: 1797800001000, input: 1001 }, { at: 1797800005000, input: 2000 }] }]);
+  work('TASK1.1', 1797800000000, 1797800020000);
+  // The board wrote a turn of another conversation, for the session on TASK1.1.
+  writeTurn(db, { entry: { reqCode: 'REQ001', code: 'TASK1.1' }, sessionId: 'sess-1', agentSessionId: 'board-1', requestId: 'turn-9', turn: 1, source: 'ui-agent', ...turnOf([{ at: 1797800001000, input: 1000, hit: 0, miss: 1000, output: 10, thinking: 0, credit: null, modelMs: 1000, model: 'glm-5.4' }]) });
+  assert.deepEqual(collected(workspace), [1, 1, 0]);
+  // A second task was in progress at the same time, as the work session recorded afterwards states: read again from the beginning, the turn is shared by the two; the row the board wrote is as it was.
+  work('TASK1.2', 1797800000000, 1797800020000);
+  const rows = () => db.prepare('SELECT agent_session_id, code, source, model_calls, input_tokens FROM usage ORDER BY agent_session_id, segment').all();
+  const before = rows();
+  const run = async () => { const stdout = collector(); const code = await usageReattribute({ cwd: root, stdout, home: workspace.usageHome }); return { code, stdout: stdout.text }; };
+  const result = await run();
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /^重新归属：清除 1 行命令行写入的用量，重读 1 个记录文件，写入 1 轮，现有 2 行；看板写入的用量行保持不动\n$/);
+  const shared = [['board-1', 'TASK1.1', 'ui-agent', 1, 1000], ['fixture-session-1', 'TASK1.1', 'cli', 1, 1501], ['fixture-session-1', 'TASK1.2', 'cli', 1, 1500]];
+  assert.deepEqual(rows().map((row) => [row.agent_session_id, row.code, row.source, row.model_calls, row.input_tokens]), shared);
+  // The rows the board wrote were not touched.
+  assert.equal(before.some((row) => row.agent_session_id === 'board-1'), true);
+  // The ledger states the rows as they are now, and reading again changes nothing.
+  assert.match(readFileSync(workspace.paths.ledger, 'utf8'), /"table":"usage"[^\n]*"code":"TASK1.2"/);
+  assert.equal((await run()).code, 0);
+  assert.deepEqual(rows().map((row) => [row.agent_session_id, row.code, row.source, row.model_calls, row.input_tokens]), shared);
 });
 
 test('用量：a call that ends after the next entry was set in progress counts for the next entry — what matters is when the call ended', { skip: NEEDS_SQLITE }, async (t) => {
