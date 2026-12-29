@@ -78,6 +78,8 @@ const state = {
   foldOpen: false,
   // The entry whose menu of actions stands open at the right end of its row, by its code; `null` when none does.
   rowMenu: null,
+  // How many batches of the list of the plan are drawn; the rest follows as the user scrolls (Plan decision 116).
+  batches: 1,
   // The entries the user picked in the tree lists, by their code — with Ctrl+click on a row away from its link, or with the box of the row (Plan decision 90); kept while the page stands, not beyond.
   picked: new Set(),
   // How the page is put after it is drawn: `top` puts it at its top when the view opens, `keep` leaves it where the user put it, `auto` — after every drawing — leaves it where it stood.
@@ -475,13 +477,11 @@ let draggedCode = null;
  */
 function requirementRow(requirement, index, list) {
   const work = workOf(requirement);
-  // Under the requirement stand its entries — the features and the Hotfix entries, and under them the tasks and the steps —, as the list of the requirement draws them; the requirement folds like any node. The rows are made when the requirement stands open: a folded one costs no rows, and the page opens the sooner.
-  // The entries under the requirement are drawn as the filter of the list leaves them in, at every level (Plan decision 110). The requirement folds as long as it holds entries, whether the filter leaves them in or leaves every one out: what it left out is stated by a line in their place, with the way to show it here (Plan decision 114). The rows are made when the requirement stands open: a folded one costs no rows, and the page opens the sooner.
+  // Under the requirement stand its entries — the features and the Hotfix entries, and under them the tasks and the steps —. The row is drawn alone here: the rows under it are drawn by `drawPlanRows`, batch by batch as the user scrolls (Plan decision 116), only while the requirement stands open. The requirement folds as long as it holds entries, whether the filter leaves them in or leaves every one out: what it left out is stated by a line in their place, with the way to show it here (Plan decision 114).
   const top = topEntries(requirement);
-  const hidden = hiddenUnder(requirement, state.planHidden);
   const foldable = !requirement.reserved && top.length > 0;
   const folded = foldable && isFolded(requirement);
-  const children = foldable && !folded ? (shownEntries(top, hidden).length > 0 ? entryRowsOf(requirement, hidden) : [hiddenNote(top, () => revealUnder(requirement), 0)]) : [];
+  const children = [];
   // A click on the line of a requirement opens the reading view of the requirement at its Plan — the tree of the entries at the left, the document at the right; a requirement without a Plan opens its list.
   const open = () => {
     if (requirement.reserved) return;
@@ -586,8 +586,8 @@ function requirementRow(requirement, index, list) {
       h('span', { class: 'cell cell-tokens', 'data-testid': 'req-tokens', title: t('statTokensTitle') }, tokensOf(requirement)),
       h('span', { class: 'cell cell-duration', 'data-testid': 'req-duration', title: t('statDuration') }, work.firstStartedAt === null ? '' : daysText(work.firstStartedAt)),
     ),
-    // The entries of the requirement, under its line, while it is not folded; a folded requirement builds no list at all (Plan decision 116).
-    children.length > 0 ? h('ol', { class: 'children', 'data-testid': 'req-entries', hidden: folded }, children) : null,
+    // The list under the requirement's line, set in by one depth, while it is not folded: it is filled by `drawPlanRows`, batch by batch; a folded requirement builds no list at all (Plan decision 116).
+    foldable && !folded ? h('ol', { class: 'children', 'data-testid': 'req-entries' }, children) : null,
   );
 }
 
@@ -1404,35 +1404,166 @@ function requirementsPane(plan) {
 }
 
 /**
- * The rows of the entries of the requirement `requirement` as they stand
- * under its row in the list of a plan: the entries at the top of its tree in
- * sections by status — a head names the status and counts its rows, as in the
- * list of the requirement —, numbered from one in their section, and only
- * those the filters of that list leave in; under each the tasks and the
- * steps, folded as the user chose. A click on one opens the reading view of
- * the requirement at the entry (`openEntryOf`).
+ * The list of the plan, drawn batch by batch as the user scrolls (Plan
+ * decision 116). The rows of the list are computed as data first
+ * (`planRowsOf`): the row of each requirement of the list in its order, and
+ * under a requirement that stands open the rows of its entries as the filter
+ * of the list leaves them in — at every level (Plan decision 110), with the
+ * line that states what it left out under an entry (Plan decision 114). What
+ * is drawn at first is the first `state.batches` batches; the rest follows
+ * when the sentinel at the end of what is drawn comes into view
+ * (`placeListSentinel`), row by row into the lists that are already drawn, so
+ * that nothing else on the page is drawn again. Returns the list.
  */
-function entryRowsOf(requirement, hidden = state.treeHidden) {
-  const top = topEntries(requirement);
-  // The entries stand in the order of the list of the requirement — the sections by status follow one another —, but without the heads of the sections (Plan decision 84): the status filter tells the statuses apart, and the places run on from one entry to the next.
-  const shown = shownEntries(top, hidden);
-  return shown.map((entry, at) => {
-    const open = (level) => () => openEntryOf(requirement, entry, level);
-    const openFiles = (level) => () => {
-      state.filesOpen.add(entry.code);
-      state.browser = false;
-      openEntryOf(requirement, entry, level);
-    };
-    // The tasks under a feature, and the steps under a task or a Hotfix entry, are drawn as the filter leaves them in (Plan decision 110) — all the same once the user asked to see what it left out under this entry (Plan decision 114) —, and only while the entry above them stands open (Plan decision 116).
-    const under = hiddenUnder(entry, hidden);
-    const stepRow = (step, depth) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth, href: entryAddress(requirement, step, 'step') });
-    const taskRow = (task) => {
-      const built = underOf(task, () => shownEntries(task.steps, under).map((step) => stepRow(step, 2)), { open: () => openEntryOf(requirement, task, 'task'), depth: 1, href: entryAddress(requirement, task, 'task') });
-      return row(task, 'task', built.children, built.options);
-    };
-    const built = underOf(entry, () => (entry.level === 'ft' ? shownEntries(entry.tasks, under).map(taskRow) : shownEntries(entry.steps, under).map((step) => stepRow(step, 1))), { order: at + 1, open: open(entry.level), openFiles: openFiles(entry.level), list: top, depth: 0, href: entryAddress(requirement, entry, entry.level) });
-    return row(entry, entry.level, built.children, built.options);
-  });
+function requirementList(shown) {
+  // The whole list of the plan gives each row its place and tells whether the order may change; the rows drawn are the ones the filters leave in.
+  const all = inPlan(state.plan ?? null);
+  const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
+  const order = statuses.flatMap((status) => shown.filter((requirement) => requirement.status === status));
+  const list = h('ol', { class: 'list-rows', 'data-testid': 'plan-req-rows' });
+  planList = list;
+  drawPlanRows(order, 0, Math.min(state.batches * BATCH_SIZE, planRowsOf(order, state.planHidden).length));
+  return list;
+}
+
+/**
+ * Where a row of the list of the plan goes when it is drawn: into the list
+ * under its parent — the list of the plan itself for the row of a
+ * requirement —, by the path of the row; and, when the row stands open and
+ * can be folded, the list under it that the rows after it go into, by the
+ * codes of the path and of the row itself. A batch may be cut anywhere, even
+ * between a row and the rows under it: each row finds its list by its path,
+ * whatever batch it is drawn in.
+ */
+function placementOf(item) {
+  return { into: item.path.join('/'), under: item.foldable && item.open ? [...item.path, item.code].join('/') : null };
+}
+
+/** Puts a child element at the end of its parent; the page appends to the DOM, a test may keep the elements as data. */
+function appendTo(parent, child) {
+  parent.append(child);
+}
+
+/** The list under a row that was drawn — `null` when the row has none. */
+function childListOf(row) {
+  return row.querySelector(':scope > ol.children');
+}
+
+/** The sentinel at the end of what is drawn of the list of the plan — `null` when none stands there. */
+function sentinelOf(list) {
+  return list.querySelector(':scope > [data-testid="list-sentinel"]');
+}
+
+/** Takes an element out of the page. */
+function removeElement(element) {
+  element.remove();
+}
+
+// The list of the plan as it was last drawn, and the lists under its rows that stand open, by the path of the rows that go into them — the list of the plan itself is named by an empty path; filled as the rows are drawn, from the first batch on.
+let planList = null;
+let planLists = new Map();
+
+/**
+ * Draws the rows of the list of the plan from the row at `from` to the row
+ * before `to`, each into the list under its parent, which stands drawn
+ * already — the rows come in the order of the page, so a parent is drawn
+ * before the rows under it. The lists under the rows are kept in `planLists`
+ * from the first batch on, so that a later batch finds them. A row whose
+ * list is not there — its parent was folded since the rows were computed —
+ * is not drawn; it comes with the next drawing of the page. Returns how many
+ * rows were drawn.
+ */
+function drawPlanRows(order, from, to) {
+  const data = planRowsOf(order, state.planHidden);
+  if (from === 0) planLists = new Map([['', planList]]);
+  let drawn = 0;
+  for (const item of data.slice(from, to)) {
+    const { into, under } = placementOf(item);
+    const parent = planLists.get(into);
+    if (parent === undefined) continue;
+    const element = item.kind === 'req' ? requirementRow(item.entry, item.order, order) : item.kind === 'note' ? hiddenNote(item.leftOut, () => revealUnder(item.entry), item.depth) : entryRowOf(item);
+    appendTo(parent, element);
+    drawn += 1;
+    if (under === null) continue;
+    // The list under the row is made by the row itself; the row of a requirement has it from its start (Plan decision 116).
+    const list = childListOf(element);
+    if (list !== null && list !== undefined) planLists.set(under, list);
+  }
+  return drawn;
+}
+
+/**
+ * One row of an entry of the list of the plan, drawn alone — the rows under
+ * it are drawn after it, batch by batch (`drawPlanRows`). `item` is the row
+ * as `visibleRowsOf` states it: an entry at the top of its tree is numbered
+ * and dragged, the ones under it are set in by their depth; the way to fold
+ * states whether the entry holds entries whatever the filter leaves in.
+ */
+function entryRowOf(item) {
+  const { entry, level } = item;
+  const requirement = state.tree.requirements.find((candidate) => candidate.code === item.path[0]);
+  const href = entryAddress(requirement, entry, level);
+  const open = () => openEntryOf(requirement, entry, level);
+  return item.depth === 0
+    ? row(entry, level, [], { order: item.order, open, openFiles: () => { state.filesOpen.add(entry.code); state.browser = false; openEntryOf(requirement, entry, level); }, list: topEntries(requirement), depth: 0, href, expandable: item.foldable })
+    : row(entry, level, [], { open, depth: item.depth, href, expandable: item.foldable });
+}
+
+/** The requirements of the list of the plan as the list draws them: the ones the filter leaves in, the requirements of one status next to one another in the order of `SECTION_ORDER`. */
+function orderedRequirements() {
+  const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
+  const shown = inPlan(state.plan ?? null).filter((requirement) => !state.planHidden.has(requirement.status));
+  return statuses.flatMap((status) => shown.filter((requirement) => requirement.status === status));
+}
+
+// Watches the sentinel at the end of what is drawn of the list of the plan; `null` when nothing is watched.
+let listObserver = null;
+
+/**
+ * Puts the sentinel at the end of what is drawn of the list of the plan when
+ * rows of the list are left to draw (Plan decision 116): coming into view, it
+ * has the next batch drawn. Nothing is drawn again elsewhere on the page.
+ */
+function placeListSentinel() {
+  listObserver?.disconnect();
+  listObserver = null;
+  const list = main.querySelector('[data-testid="plan-req-rows"]');
+  if (list === null || state.batches * BATCH_SIZE >= planRowsOf(orderedRequirements(), state.planHidden).length) return;
+  const sentinel = h('li', { class: 'list-sentinel', 'data-testid': 'list-sentinel', 'aria-hidden': 'true' });
+  appendTo(list, sentinel);
+  // The sentinel is watched in the room the page scrolls in.
+  listObserver = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) drawNextBatch(); }, { root: main });
+  listObserver.observe(sentinel);
+}
+
+/**
+ * Draws the next batch of the list of the plan into the lists that are
+ * drawn already, and moves the sentinel after it; when the sentinel is still
+ * in view after that — a batch did not fill the page — the next one follows
+ * at once, until the list is drawn to its end and the sentinel is gone.
+ */
+function drawNextBatch() {
+  const list = main.querySelector('[data-testid="plan-req-rows"]');
+  const sentinel = list === null || list === undefined ? null : sentinelOf(list);
+  if (sentinel === null || sentinel === undefined) return;
+  const total = planRowsOf(orderedRequirements(), state.planHidden).length;
+  const from = state.batches * BATCH_SIZE;
+  state.batches = Math.min(state.batches + 1, Math.ceil(total / BATCH_SIZE));
+  drawPlanRows(orderedRequirements(), from, Math.min(state.batches * BATCH_SIZE, total));
+  if (state.batches * BATCH_SIZE >= total) {
+    removeElement(sentinel);
+    listObserver?.disconnect();
+    listObserver = null;
+    return;
+  }
+  appendTo(list, sentinel);
+  // A batch that left the sentinel in view goes on at once; the next one waits for the scroll.
+  if (sentinelInView(sentinel)) drawNextBatch();
+}
+
+/** Whether the sentinel stands in the room the page scrolls in; a batch that left it there did not fill the page. */
+function sentinelInView(sentinel) {
+  return sentinel.getBoundingClientRect().top < main.getBoundingClientRect().bottom;
 }
 
 /**
@@ -1569,21 +1700,6 @@ function foldControl() {
   );
 }
 
-/**
- * The requirements `shown` of a plan as one list (Plan decision 85): with no
- * heads of sections by status — the status filter tells the statuses apart —,
- * but still with the requirements of one status next to one another, in the
- * order of `SECTION_ORDER`, for a requirement changes its place among the
- * ones of its status alone; the places run on from one row to the next.
- */
-function requirementList(shown) {
-  // The whole list of the plan gives each row its place and tells whether the order may change; the rows drawn are the ones the filters leave in.
-  const all = inPlan(state.plan ?? null);
-  const statuses = [...SECTION_ORDER, ...REQUIREMENT_STATUSES.filter((status) => !SECTION_ORDER.includes(status))];
-  const rows = statuses.flatMap((status) => shown.filter((requirement) => requirement.status === status));
-  return h('ol', { class: 'list-rows', 'data-testid': 'plan-req-rows' }, rows.map((requirement, at) => requirementRow(requirement, at, all)));
-}
-
 // ---- The rows of the list of the plan as data, before anything is drawn (Plan decision 116)
 
 /** How many rows one batch of a list holds; a list is drawn batch by batch as the user scrolls. */
@@ -1605,20 +1721,21 @@ function visibleRowsOf(requirement, hidden = state.planHidden) {
   const rows = [];
   // The level follows the depth: a feature holds tasks and they hold steps; a Hotfix entry holds steps.
   const levelUnder = { ft: 'task', task: 'step', hotfix: 'step' };
-  const walk = (entry, depth, path, level = entry.level) => {
+  const walk = (entry, depth, path, level = entry.level, order = null) => {
     const own = ownOf(entry);
-    rows.push({ kind: 'entry', code: entry.code, level, depth, path, foldable: own.length > 0, open: !isFolded(entry) });
+    rows.push({ kind: 'entry', code: entry.code, level, depth, path, foldable: own.length > 0, open: !isFolded(entry), entry, order });
     if (isFolded(entry)) return;
     // The entries under it are drawn as the filter leaves them in — all the same once the user asked to see what it left out under it (Plan decision 114).
     const shown = shownEntries(own, hiddenUnder(entry, hidden));
     if (shown.length === 0) {
       // Every one of them was left out: a line stands in their place while the entry is open.
-      if (own.length > 0) rows.push({ kind: 'note', code: entry.code, level, depth: depth + 1, path: [...path, entry.code], foldable: false, open: false, leftOut: own });
+      if (own.length > 0) rows.push({ kind: 'note', code: entry.code, level, depth: depth + 1, path: [...path, entry.code], foldable: false, open: false, leftOut: own, entry });
       return;
     }
     for (const child of shown) walk(child, depth + 1, [...path, entry.code], levelUnder[level] ?? 'step');
   };
-  for (const entry of shownEntries(topEntries(requirement), hidden)) walk(entry, 0, [requirement.code]);
+  // The entries at the top of the tree are numbered from one, for they are ordered by hand within their section.
+  for (const [at, entry] of shownEntries(topEntries(requirement), hidden).entries()) walk(entry, 0, [requirement.code], entry.level, at + 1);
   return rows;
 }
 
@@ -1630,13 +1747,13 @@ function visibleRowsOf(requirement, hidden = state.planHidden) {
  */
 function planRowsOf(requirements, hidden = state.planHidden) {
   const rows = [];
-  for (const requirement of requirements) {
+  for (const [index, requirement] of requirements.entries()) {
     const holds = topEntries(requirement).length > 0;
-    rows.push({ kind: 'req', code: requirement.code, level: 'req', depth: 0, path: [], foldable: holds, open: !isFolded(requirement) });
+    rows.push({ kind: 'req', code: requirement.code, level: 'req', depth: 0, path: [], foldable: holds, open: !isFolded(requirement), entry: requirement, order: index });
     if (!holds || isFolded(requirement)) continue;
     const under = visibleRowsOf(requirement, hidden);
     // Every entry at the top was left out by the filter: a line stands in their place while the requirement is open (Plan decision 114).
-    rows.push(...(under.length > 0 ? under : [{ kind: 'note', code: requirement.code, level: 'req', depth: 1, path: [requirement.code], foldable: false, open: false, leftOut: topEntries(requirement) }]));
+    rows.push(...(under.length > 0 ? under : [{ kind: 'note', code: requirement.code, level: 'req', depth: 1, path: [requirement.code], foldable: false, open: false, leftOut: topEntries(requirement), entry: requirement }]));
   }
   return rows;
 }
@@ -2009,8 +2126,8 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
       h('span', { class: 'cell cell-duration', 'data-testid': 'cell-duration', title: t('statDuration') }, level === 'step' || !entry.startedAt ? '' : daysText(entry.startedAt)),
     ),
     // The rows under the entry stand below its line, set in by one depth, while it is not folded; when the filters of the list left every one of them out, the line that states so stands in their place — under an open row alone (Plan decision 116).
-    // The list under the row is made only when it holds something: a folded row builds no list at all (Plan decision 116).
-    children.length > 0 || (!folded && leftOut.length > 0) ? h('ol', { class: 'children', hidden: folded }, children.length > 0 ? children : [hiddenNote(leftOut, reveal, depth + 1)]) : null,
+    // The list under the row is made while the row stands open and holds something, or can be folded — the rows under it are drawn batch by batch (`drawPlanRows`, Plan decision 116), so the list is there before anything stands in it —; when the filter left every one of them out, the line that states so stands in it. A folded row builds no list at all.
+    children.length > 0 || (!folded && (leftOut.length > 0 || expandable === true)) ? h('ol', { class: 'children', hidden: folded }, children.length > 0 ? children : leftOut.length > 0 ? [hiddenNote(leftOut, reveal, depth + 1)] : []) : null,
   );
 }
 
@@ -4692,6 +4809,8 @@ function render({ route = 'replace' } = {}) {
   animateChangedStats(statsBefore);
   // The menu of a row stands where its button is in the window (Plan decision 100).
   placeRowMenu();
+  // The sentinel at the end of what is drawn of the list of the plan has the next batch drawn when it comes into view (Plan decision 116).
+  placeListSentinel();
   state.drawn = shown();
   if (state.tree === null) return;
   document.title = pageTitle();

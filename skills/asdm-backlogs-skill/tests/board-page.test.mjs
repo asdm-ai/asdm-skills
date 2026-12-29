@@ -2252,15 +2252,16 @@ test('页面：the status filter of a list reaches the entries under every level
   // What stands under an entry is shown all the same once the user asked to see what the filters left out there (Plan decision 114): no status and no state of the review is left out.
   assert.deepEqual(plain(shown(entries, vm.runInNewContext('ALL_SHOWN', context)).map((entry) => entry.code)), ['A', 'B', 'C', 'D']);
   // The list of a plan draws the entries under a requirement through its own filter; the list of a requirement draws those under a feature through its filter.
-  const planRows = partOf('function entryRowsOf(requirement, hidden = state.treeHidden) {', '}');
-  assert.match(planRows, /const shown = shownEntries\(top, hidden\);/);
-  // What stands under each entry is filtered as the list filters it — or not at all under an entry the user asked to see whole (Plan decision 114).
-  assert.match(planRows, /const under = hiddenUnder\(entry, hidden\);/);
-  assert.match(planRows, /shownEntries\(entry\.tasks, under\)\.map\(taskRow\)/);
-  assert.match(planRows, /shownEntries\(task\.steps, under\)\.map\(\(step\) => stepRow\(step, 2\)\)/);
-  assert.match(planRows, /shownEntries\(entry\.steps, under\)\.map\(\(step\) => stepRow\(step, 1\)\)/);
+  // The list of the plan draws its rows from the data of `visibleRowsOf`, which filters what stands under each entry as the list filters it — or not at all under an entry the user asked to see whole (Plan decision 114).
+  const planRows = partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}');
+  assert.match(planRows, /shownEntries\(own, hiddenUnder\(entry, hidden\)\)/);
+  // The list is drawn from that data by `drawPlanRows`, as the filter of the plan leaves it in.
+  assert.match(partOf('function requirementList(shown) {', '}'), /planRowsOf\(order, state\.planHidden\)/);
+  assert.match(partOf('function drawPlanRows(order, from, to) {', '}'), /planRowsOf\(order, state\.planHidden\)/);
+  // The row of a requirement is drawn alone; the rows under it follow batch by batch.
   const requirementRow = partOf('function requirementRow(requirement, index, list) {', '}');
-  assert.match(requirementRow, /const hidden = hiddenUnder\(requirement, state\.planHidden\);\s*const foldable = !requirement\.reserved && top\.length > 0;\s*const folded = foldable && isFolded\(requirement\);\s*const children = foldable && !folded \? \(shownEntries\(top, hidden\)\.length > 0 \? entryRowsOf\(requirement, hidden\) : \[hiddenNote\(top, \(\) => revealUnder\(requirement\), 0\)\]\) : \[\];/);
+  assert.match(requirementRow, /const foldable = !requirement\.reserved && top\.length > 0;\s*const folded = foldable && isFolded\(requirement\);\s*const children = \[\];/);
+  assert.match(requirementRow, /foldable && !folded \? h\('ol', \{ class: 'children', 'data-testid': 'req-entries' \}, children\) : null/);
   const treeRows = partOf('function entrySections(all, shown) {', '}');
   assert.match(treeRows, /const under = hiddenUnder\(entry, state\.treeHidden\);/);
   assert.match(treeRows, /shownEntries\(entry\.tasks, under\)\.map\(taskRow\)/);
@@ -2414,6 +2415,75 @@ test('页面：the rows of the list of the plan are computed as data before anyt
   assert.deepEqual(plain(batchOf(all, { from: 8, size: 3 })), { rows: [], next: 8, done: true });
   // A row is drawn with the batch that holds it: the first row with the first batch, the row at the place of a batch's size with the next.
   assert.deepEqual([0, 99, 100, 199, 250].map((position) => batchesFor(position)), [1, 1, 2, 2, 3]);
+});
+
+test('页面：the list of the plan is drawn batch by batch — the first batch when the page is drawn, the next when the sentinel at the end comes into view —, each row into the list under its parent, whatever batch it is drawn in (Plan decision 116)', () => {
+  const step = (code) => ({ code, status: 'todo', steps: [] });
+  const task = (code, steps) => ({ code, status: 'todo', steps });
+  const feature = (code, tasks) => ({ code, status: 'todo', tasks });
+  const first = { code: 'REQ001', status: 'doing', features: [feature('FT01', [task('TASK1.1', [step('STEP1.1.1'), step('STEP1.1.2')])]), feature('FT02', [])], hotfixes: [] };
+  const second = { code: 'REQ002', status: 'todo', features: [feature('FT09', [task('TASK9.1', [])])], hotfixes: [] };
+  const state = { plan: null, planHidden: new Set(), treeHidden: new Set(), reviewHidden: new Set(), revealed: new Set(), overrides: new Map(), foldMode: 'none', batches: 1 };
+  // The rows are kept as data: every row is an element with its code and, when it stands open, a list under it.
+  const rowOf = (item) => ({ tag: 'li', attrs: { 'data-code': item.code }, children: item.foldable && item.open ? [{ tag: 'ol', attrs: {}, children: [] }] : [] });
+  const observers = [];
+  const context = {
+    state, h: fakeH, inPlan: () => [first, second],
+    SECTION_ORDER: ['doing', 'todo'], REQUIREMENT_STATUSES: ['todo', 'doing', 'done', 'blocked', 'cancelled'],
+    requirementRow: (entry, order) => ({ ...rowOf({ code: entry.code, foldable: true, open: true }), attrs: { 'data-code': entry.code, 'data-testid': 'req-row', order } }),
+    entryRowOf: (item) => rowOf(item),
+    hiddenNote: (leftOut, reveal, depth) => ({ tag: 'li', attrs: { 'data-testid': 'hidden-children-note' }, children: [] }),
+    // As in the page, putting an element that stands somewhere else moves it.
+    parents: new WeakMap(),
+    appendTo: (parent, child) => { const before = context.parents.get(child); if (before !== undefined) before.children.splice(before.children.indexOf(child), 1); context.parents.set(child, parent); parent.children.push(child); },
+    childListOf: (row) => row.children.find((child) => child.tag === 'ol') ?? null,
+    sentinelOf: (list) => list.children.find((child) => child.attrs?.['data-testid'] === 'list-sentinel') ?? null,
+    sentinelInView: () => false,
+    removeElement: (element) => { const parent = [list, ...allLists()].find((node) => node.children.includes(element)); parent.children.splice(parent.children.indexOf(element), 1); },
+    main: { querySelector: () => list, getBoundingClientRect: () => ({ bottom: 0 }) },
+    IntersectionObserver: class { constructor(callback) { this.callback = callback; } observe(target) { this.target = target; observers.push(this); } disconnect() { this.disconnected = true; } },
+  };
+  // Every list of the page, to take elements out of them.
+  const allLists = () => { const found = []; const walk = (node) => { if (node === null || node === undefined || typeof node !== 'object') return; if (Array.isArray(node.children)) { found.push(node); node.children.forEach(walk); } }; walk(list); return found; };
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0].replace('100', '3'), partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'), partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function orderedRequirements() {', '}'), partOf('function placementOf(item) {', '}'), partOf('function drawPlanRows(order, from, to) {', '}'), partOf('function requirementList(shown) {', '}'), partOf('function placeListSentinel() {', '}'), partOf('function drawNextBatch() {', '}'), 'let planList = null;', 'let planLists = new Map();', 'let listObserver = null;']) vm.runInNewContext(declaration, context);
+  context.compareText = (a, b) => (a < b ? -1 : 1);
+  vm.runInNewContext(partOf('function topEntries(requirement) {', '}'), context);
+  const [requirementList, placeListSentinel, drawNextBatch, placementOf, planRowsOf, orderedRequirements] = vm.runInNewContext('[requirementList, placeListSentinel, drawNextBatch, placementOf, planRowsOf, orderedRequirements]', context);
+  // Where a row goes follows from its path alone: a requirement's row into the list of the plan, an entry into the list under its parent, and the rows under an open row into its own list; a folded row holds no list.
+  const data = planRowsOf(orderedRequirements(), state.planHidden);
+  assert.deepEqual(plain(data.map((item) => { const { into, under } = placementOf(item); return [into, under]; })), [['', 'REQ001'], ['REQ001', 'REQ001/FT01'], ['REQ001/FT01', 'REQ001/FT01/TASK1.1'], ['REQ001/FT01/TASK1.1', null], ['REQ001/FT01/TASK1.1', null], ['REQ001', null], ['', 'REQ002'], ['REQ002', 'REQ002/FT09'], ['REQ002/FT09', null]]);
+  // The page is drawn with the first batch alone: three rows, each under its parent; the sentinel stands after them and is watched.
+  const list = requirementList(orderedRequirements());
+  const codesOf = (node) => plain((node.children ?? []).filter((child) => child.attrs !== undefined).map((child) => child.attrs['data-code'] ?? child.attrs['data-testid']));
+  // `listOf` is the list under a row.
+  const listOf = (row) => row.children.find((child) => child.tag === 'ol');
+  assert.deepEqual([codesOf(list), codesOf(listOf(list.children[0])), codesOf(listOf(listOf(list.children[0]).children[0]))], [['REQ001'], ['FT01'], ['TASK1.1']]);
+  vm.runInNewContext('planList', context);
+  placeListSentinel();
+  const sentinel = list.children.at(-1);
+  assert.deepEqual([sentinel.attrs['data-testid'], observers.length, observers[0].target], ['list-sentinel', 1, sentinel]);
+  assert.notEqual(vm.runInNewContext('listObserver', context), null);
+  // The sentinel comes into view: the next batch is drawn into the lists that stand already — the steps under the task drawn in the first batch —, and the sentinel moves after them; nothing else is drawn again.
+  const [reqRow, ftRow] = list.children;
+  observers[0].callback([{ isIntersecting: true }]);
+  assert.deepEqual([codesOf(list), codesOf(listOf(list.children[0])), codesOf(listOf(listOf(list.children[0]).children[0])), codesOf(listOf(listOf(listOf(list.children[0]).children[0]).children[0])), list.children.at(-1).attrs['data-testid'], state.batches], [['REQ001', 'list-sentinel'], ['FT01', 'FT02'], ['TASK1.1'], ['STEP1.1.1', 'STEP1.1.2'], 'list-sentinel', 2]);
+  assert.equal(list.children[0] === reqRow, true);
+  assert.equal(list.children[1] === ftRow, true);
+  // Batch by batch to the end: the sentinel is taken away and nothing is watched any more; a further call draws nothing.
+  observers[0].callback([{ isIntersecting: true }]);
+  observers[0].callback([{ isIntersecting: true }]);
+  assert.deepEqual([codesOf(list), list.children.filter((child) => child.attrs?.['data-testid'] === 'req-row').map((row) => row.attrs['data-code']), allLists().some((node) => node.children.some((child) => child.attrs?.['data-testid'] === 'list-sentinel'))], [['REQ001', 'REQ002'], ['REQ001', 'REQ002'], false]);
+  assert.equal(vm.runInNewContext('listObserver', context), null);
+  const before = codesOf(list);
+  drawNextBatch();
+  assert.deepEqual(codesOf(list), before);
+  // When everything is drawn already, no sentinel is placed.
+  placeListSentinel();
+  assert.equal(allLists().some((node) => node.children.some((child) => child.attrs?.['data-testid'] === 'list-sentinel')), false);
+  // When the page is drawn again after two batches, the first two are drawn at once.
+  state.batches = 2;
+  const again = requirementList(orderedRequirements());
+  assert.deepEqual([codesOf(listOf(again.children[0])), codesOf(listOf(listOf(again.children[0]).children[0]))], [['FT01', 'FT02'], ['TASK1.1']]);
 });
 
 test('页面：the compact tree at the left of a document builds the nodes under a node only while it stands open, or while the node lies on the path of the entry whose document is shown (Plan decision 116)', () => {

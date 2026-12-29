@@ -2034,6 +2034,12 @@ select {
 
 .tree,
 .children,
+/* The sentinel at the end of what is drawn of the list of the plan: a line of no height that brings the next batch into view (Plan decision 116) */
+.list-sentinel {
+  height: 0;
+  list-style: none;
+}
+
 .list-rows {
   margin: 0;
   padding: 0;
