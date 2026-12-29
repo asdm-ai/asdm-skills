@@ -586,8 +586,8 @@ function requirementRow(requirement, index, list) {
       h('span', { class: 'cell cell-tokens', 'data-testid': 'req-tokens', title: t('statTokensTitle') }, tokensOf(requirement)),
       h('span', { class: 'cell cell-duration', 'data-testid': 'req-duration', title: t('statDuration') }, work.firstStartedAt === null ? '' : daysText(work.firstStartedAt)),
     ),
-    // The entries of the requirement, under its line, while it is not folded.
-    foldable ? h('ol', { class: 'children', 'data-testid': 'req-entries', hidden: folded }, children) : null,
+    // The entries of the requirement, under its line, while it is not folded; a folded requirement builds no list at all (Plan decision 116).
+    children.length > 0 ? h('ol', { class: 'children', 'data-testid': 'req-entries', hidden: folded }, children) : null,
   );
 }
 
