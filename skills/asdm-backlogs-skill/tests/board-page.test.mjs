@@ -2076,17 +2076,20 @@ test('页面：the entries picked are a table of nine columns — the words the 
   // The declarations on one line are cut out of the page as text.
   const lineOf = (start) => source.slice(source.indexOf(start), source.indexOf('\n', source.indexOf(start)));
   context.PICKED_COLUMNS = vm.runInNewContext(`(${lineOf('const PICKED_COLUMNS = ').replace(/^const PICKED_COLUMNS = /, '').replace(/;$/, '')})`, context);
+  context.FILLED_CELLS = vm.runInNewContext(`(${lineOf('const FILLED_CELLS = ').replace(/^const FILLED_CELLS = /, '').replace(/;$/, '')})`, context);
   context.doneOf = (entries) => entries.filter((entry) => entry.status === 'done').length;
   context.hoursText = (hours) => String(Math.round(hours * 10) / 10);
   context.DAY_MS = 24 * 60 * 60 * 1000;
   const table = JSON.parse(JSON.stringify(context.pickedTable()));
-  // The rows in the order of the page; the status with its sub-status word, the review with its note, the tasks of a feature, the hours, the tokens and the duration as plain numbers — nothing of these for a step.
+  // The rows in the order of the page; the status with its sub-status word, the review with its note, the tasks of a feature, the hours, the tokens and the duration as plain numbers.
   assert.deepEqual(table.columns, ['pickedColumns.type', 'pickedColumns.code', 'pickedColumns.title', 'pickedColumns.status', 'pickedColumns.review', 'pickedColumns.tasks', 'pickedColumns.hours', 'pickedColumns.tokens', 'pickedColumns.duration']);
+  // A cell that states nothing is filled: the numbers as 0, the progress of tasks as 0/0, the review of a step as a dash — no cell is left empty (Plan decision 113).
   assert.deepEqual(table.rows.map((row) => [row[1], row[3], row[4], row[5], row[6], row[7]]), [
-    ['FT01', '进行中', '已确认 (评审通过后被改动)', '0/2', '', ''],
-    ['TASK1.1', '待开始', '草稿', '', '12.5', '1040'],
-    ['STEP1.1.1', '已完成', '', '', '', ''],
+    ['FT01', '进行中', '已确认 (评审通过后被改动)', '0/2', '0', '0'],
+    ['TASK1.1', '待开始', '草稿', '0/0', '12.5', '1040'],
+    ['STEP1.1.1', '已完成', '—', '0/0', '0', '0'],
   ]);
+  assert.equal(table.rows.every((row) => row.length === 9 && row.every((cell) => String(cell).trim() !== '')), true);
   // The text with tabs: a line per row, the head first; a cell with a tab or a line break keeps to one line.
   const cellText = vm.runInNewContext(`(${lineOf('const cellText = ').replace(/^const cellText = /, '').replace(/;$/, '')})`, {});
   const tsv = vm.runInNewContext(`(${lineOf('const toTsv = ').replace(/^const toTsv = /, '').replace(/;$/, '')})`, { cellText });

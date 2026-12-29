@@ -1902,6 +1902,15 @@ function refuseMenuAfterPick(event) {
 const PICKED_COLUMNS = ['type', 'code', 'title', 'status', 'review', 'tasks', 'hours', 'tokens', 'duration'];
 
 /**
+ * What a cell of the table of the entries picked states when the entry has
+ * nothing for its column (Plan decision 113): no cell is left empty, so that
+ * a spreadsheet keeps its columns and an agent reads the row whole. The
+ * numbers are 0, the progress of tasks 0/0, and the review of a step —
+ * which has no document of its own — a dash.
+ */
+const FILLED_CELLS = { hours: '0', tokens: '0', duration: '0', tasks: '0/0', review: '—' };
+
+/**
  * Every entry of the trees of the page by its code, with its level: a
  * requirement, its features, the tasks under a feature, the steps under a
  * task or a Hotfix entry, and the Hotfix entries.
@@ -1939,7 +1948,8 @@ function numbersOf(entry, level) {
     tasks: level === 'req' || level === 'ft' ? `${entry.progress?.tasksDone ?? doneOf(entry.tasks)}/${entry.progress?.tasks ?? entry.tasks.length}` : '',
     hours: plain && entry.worked > 0 ? hoursText(entry.worked) : '',
     tokens: entry.usage?.turns > 0 ? String(entry.usage.inputTokens + entry.usage.outputTokens) : '',
-    duration: plain && entry.startedAt ? daysText(entry.startedAt) : '',
+    // The duration of a requirement counts from the start of its first task, as its row in the list of a plan states it; that of another entry from its own start.
+    duration: plain ? ((level === 'req' ? workOf(entry).firstStartedAt : entry.startedAt) ? daysText(level === 'req' ? workOf(entry).firstStartedAt : entry.startedAt) : '0') : '0',
   };
 }
 
@@ -1959,7 +1969,9 @@ function pickedTable() {
     const found = entries.get(code);
     if (found === undefined) return [];
     const { entry, level } = found;
-    return [[t(`types.${level}`), entry.code, entry.title ?? '', statusWordOf(entry), reviewWordOf(entry), ...Object.values(numbersOf(entry, level))]];
+    const row = [t(`types.${level}`), entry.code, entry.title ?? '', statusWordOf(entry), reviewWordOf(entry), ...Object.values(numbersOf(entry, level))];
+    // A cell that states nothing takes what stands for nothing in its column (Plan decision 113).
+    return [row.map((cell, at) => (String(cell).trim() === '' ? FILLED_CELLS[PICKED_COLUMNS[at]] ?? '—' : cell))];
   });
   return rows.length === 0 ? null : { columns: PICKED_COLUMNS.map((key) => t(`pickedColumns.${key}`)), rows };
 }

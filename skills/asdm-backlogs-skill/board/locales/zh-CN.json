@@ -308,7 +308,7 @@
   "columnActions": "操作",
   "priorityHint": "此编号仅代表所在分区内的优先级",
   "planReordered": "已更新计划的顺序",
-  "pickedHint": "已选中 {count} 个条目 · 按 {key} 复制，可直接粘贴到电子表格",
+  "pickedHint": "已选中 {count} 个条目 · 按 {key} 复制为表格，可粘贴到电子表格或发给 agent",
   "reordered": "已更新需求的顺序",
   "outline": "目录",
   "outlineTitle": "文档里的标题：点击一个，文档就移到那里",
