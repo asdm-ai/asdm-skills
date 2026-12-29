@@ -24,8 +24,15 @@ try {
  * plans and the reserved numbers — name an entry by the code of its
  * requirement and its own code, not by an identifier of the index. A work
  * session states when it was last active. A store of an earlier version is
- * not converted: this version reads version 6 only, and a store of another
- * version is refused without a file being changed (Plan decision 64).
+ * not converted: a store of a version no migration starts from is refused
+ * without a file being changed (Plan decision 64).
+ *
+ * Version 7 appends the columns of the sub-status of an entry — `substatus`
+ * on the entries of the index, `from_substatus` and `to_substatus` on the
+ * events (Plan decisions 92 and 93). A store of version 6 is brought to it
+ * the first time it is opened for writing. The columns stand last in a store
+ * that is created now as well, so that a migrated store and a new one hold
+ * them in the same place.
  *
  * The columns of the index that callers still read: the identifier of an
  * entry in the index (`item_id`) — the history names an entry by its codes
@@ -35,7 +42,26 @@ try {
  * run went with the last caller that read it when the window of STEP4G.3.2
  * to STEP4G.7.2 closed: the documents are the one source of the status.
  */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 8;
+
+/**
+ * The migrations of the table structure, by the version a store states: each
+ * brings a store of that version to the next one.
+ */
+const MIGRATIONS = {
+  6: (db) => {
+    db.exec('ALTER TABLE item ADD COLUMN substatus TEXT');
+    db.exec('ALTER TABLE event ADD COLUMN from_substatus TEXT');
+    db.exec('ALTER TABLE event ADD COLUMN to_substatus TEXT');
+  },
+  7: (db) => {
+    db.exec('ALTER TABLE usage ADD COLUMN segment INTEGER NOT NULL DEFAULT 1');
+    db.exec('DROP INDEX IF EXISTS usage_turn');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS usage_turn ON usage (agent_session_id, request_id, segment) WHERE agent_session_id IS NOT NULL AND request_id IS NOT NULL');
+    // The usage read so far was attributed by the turn: every conversation whose record file is still there is read again from its beginning and attributed by the call (Plan decision 96).
+    db.exec('UPDATE usage_progress SET offset = 0, size = 0');
+  },
+};
 
 /**
  * The identifier an entry of the index takes while callers still name an entry by it: the same for the same entry on every run, as it is worked out of the code of the requirement and the code of the entry — the index is built again out of the documents, and the history that names an entry by its identifier keeps reaching it.
@@ -104,6 +130,7 @@ export const SESSION_STAGES = ['waiting', 'evaluating', 'confirming', 'committin
 // other levels are unique inside one requirement. A requirement has at most one
 // record that was not removed from a backlog.
 // The columns of the item table, apart from its name.
+// The column of the sub-status is the last one: the migration of version 7 appends it to the stores that exist, and a store that is created now holds it in the same place (Plan decisions 92 and 93).
 // The columns that state the estimate in hours, the planned period, the time the review passed, and the times of the actual start and completion: they are read by the callers that are not rewritten on the frontmatter yet and go with the steps that rewrite them; the documents state all of it.
 const ITEM_TRACKING_COLUMNS = [
   ['estimate_hours', 'REAL'],
@@ -131,7 +158,8 @@ const ITEM_COLUMNS = `
   deleted_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-${ITEM_TRACKING}
+${ITEM_TRACKING},
+  substatus  TEXT
 `;
 
 // The columns of the plan table: the table is created from them, and so is the table that replaces it in a migration.
@@ -195,7 +223,7 @@ CREATE TABLE IF NOT EXISTS link (
 
 CREATE INDEX IF NOT EXISTS link_to ON link (to_id);
 
--- The events of an entry, appended to and never changed: what happened to it — its kind —, the status it had and the one it took, when, who brought it about, where the change came from, the session of an agent when an agent did it, and the reason when a rule was overridden. The entry is named by the code of its requirement and its own code; the column item_id names it in the index while callers still do (see the note on the version at the top of this module).
+-- The events of an entry, appended to and never changed: what happened to it — its kind —, the status it had and the one it took, when, who brought it about, where the change came from, the session of an agent when an agent did it, and the reason when a rule was overridden. The entry is named by the code of its requirement and its own code; the column item_id names it in the index while callers still do (see the note on the version at the top of this module). The two columns of the sub-status are the last ones: the migration of version 7 appends them to the stores that exist, and a store that is created now holds them in the same order.
 CREATE TABLE IF NOT EXISTS event (
   id          TEXT PRIMARY KEY,
   req_code    TEXT,
@@ -209,7 +237,9 @@ CREATE TABLE IF NOT EXISTS event (
   source      TEXT NOT NULL CHECK (source IN ('cli', 'board', 'ui-agent', 'document', 'ledger', 'migration', 'estimate', 'confirm')),
   session_id  TEXT,
   reason      TEXT,
-  who         TEXT
+  who         TEXT,
+  from_substatus TEXT,
+  to_substatus   TEXT
 );
 
 CREATE INDEX IF NOT EXISTS event_entry ON event (req_code, code);
@@ -276,7 +306,7 @@ CREATE INDEX IF NOT EXISTS session_item ON session (item_id);
 CREATE INDEX IF NOT EXISTS session_open ON session (item_id) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS session_batch ON session (batch_id);
 
--- The usage of one turn of a conversation, one row per turn: the entry it is attributed to — the entry of the session for a session the board starts, the entry whose work session was open at the time otherwise; empty when it cannot be told —, the requirement whose statistics count it (empty when even that cannot be told), the session of the board and the conversation of the agent it belongs to, the number the command line gave the turn and its number in the conversation, when the turn began and ended, the model and how many calls the turn made, the tokens — input, of which cache hits and misses; output, of which reasoning —, the credit the command line converted it to (empty when it states none; it is not converted into money), the time the model calls took altogether, where it comes from, and whether every call of the turn was read. A turn of a conversation is in the store once: the records travel with the ledger.
+-- The usage of one segment of a turn of a conversation, one row per segment: the entry it is attributed to — the entry of the session for a session the board starts, the entry whose work session was open when the call ended otherwise —, the requirement whose statistics count it (empty when even that cannot be told), the session of the board and the conversation of the agent it belongs to, the number the command line gave the turn, its number in the conversation and the number of the segment of the turn the row holds (a turn the board wrote is one segment), when the segment began and ended, the model and how many calls the segment holds, the tokens — input, of which cache hits and misses; output, of which reasoning —, the credit the command line converted it to (empty when it states none; it is not converted into money), the time the model calls took altogether, where it comes from, and whether every call of the turn was read. A segment of a turn of a conversation is in the store once: the records travel with the ledger.
 CREATE TABLE IF NOT EXISTS usage (
   id                TEXT PRIMARY KEY,
   req_code          TEXT,
@@ -286,6 +316,7 @@ CREATE TABLE IF NOT EXISTS usage (
   session_id        TEXT,
   agent_session_id  TEXT,
   request_id        TEXT,
+  segment           INTEGER NOT NULL DEFAULT 1 CHECK (segment >= 1),
   turn              INTEGER NOT NULL CHECK (turn >= 1),
   started_at        TEXT NOT NULL,
   ended_at          TEXT NOT NULL,
@@ -304,7 +335,7 @@ CREATE TABLE IF NOT EXISTS usage (
   updated_at        TEXT NOT NULL
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS usage_turn ON usage (agent_session_id, request_id) WHERE agent_session_id IS NOT NULL AND request_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS usage_turn ON usage (agent_session_id, request_id, segment) WHERE agent_session_id IS NOT NULL AND request_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS usage_entry ON usage (req_code, code);
 CREATE INDEX IF NOT EXISTS usage_item ON usage (item_id);
 CREATE INDEX IF NOT EXISTS usage_root ON usage (root_id);
@@ -417,27 +448,51 @@ function oldData(version, file) {
 
 /**
  * Creates the tables and the indexes of a store that holds no table
- * structure yet and records the schema version. A file that states another
- * version is refused before anything is written: a store of an earlier
- * version is not converted (Plan decision 64), and one of a later version is
- * for the skill that wrote it.
+ * structure yet and records the schema version. A file that states a later
+ * version is refused before anything is written: it is for the skill that
+ * wrote it. A file of an earlier version is brought to this version when a
+ * migration starts from the version it states (Plan decisions 92 and 93),
+ * and refused — nothing converted (Plan decision 64) — when none does.
  */
 export function applySchema(db, { file = ':memory:' } = {}) {
   const stated = statedVersion(db, file);
-  if (stated !== undefined) {
-    if (stated < SCHEMA_VERSION) throw oldData(stated, file);
-    if (stated > SCHEMA_VERSION) throw new Error(`the tracking store has schema version ${stated}; this version of the skill reads version ${SCHEMA_VERSION}`);
+  if (stated === undefined) {
+    db.exec(SCHEMA);
+    setMeta(db, 'schema_version', SCHEMA_VERSION);
     return;
   }
-  db.exec(SCHEMA);
-  setMeta(db, 'schema_version', SCHEMA_VERSION);
+  if (stated > SCHEMA_VERSION) throw new Error(`the tracking store has schema version ${stated}; this version of the skill reads version ${SCHEMA_VERSION}`);
+  if (stated < SCHEMA_VERSION) migrate(db, stated, file);
+}
+
+/**
+ * Brings a store of an earlier version to the version of this module: one
+ * migration after the other, each inside a transaction that writes the
+ * version it brought the store to. A version no migration starts from is
+ * refused before anything is changed.
+ */
+function migrate(db, stated, file) {
+  let version = stated;
+  while (version < SCHEMA_VERSION) {
+    const step = MIGRATIONS[version];
+    if (step === undefined) throw oldData(version, file);
+    transaction(db, () => {
+      step(db);
+      version += 1;
+      setMeta(db, 'schema_version', version);
+    });
+  }
 }
 
 /** The tables of the store are checked, not applied: a file that is not a store of this module's version is an error. */
 function assertStore(db, file) {
   const version = statedVersion(db, file);
   if (version === undefined) throw new Error(`the tracking store at ${file} has no table structure; run \`asdm-backlogs init\` on a workspace whose store can be written`);
-  if (version < SCHEMA_VERSION) throw oldData(version, file);
+  if (version < SCHEMA_VERSION) {
+    // A store a migration brings further is not converted while it is read only: the next opening for writing migrates it.
+    if (MIGRATIONS[version] !== undefined) throw new Error(`the tracking store at ${file} has table structure version ${version}; it is brought to version ${SCHEMA_VERSION} the first time it is opened for writing — run \`asdm-backlogs sync\` and try again. Nothing was changed`);
+    throw oldData(version, file);
+  }
   if (version > SCHEMA_VERSION) throw new Error(`the tracking store has schema version ${version}; this version of the skill reads version ${SCHEMA_VERSION}`);
 }
 

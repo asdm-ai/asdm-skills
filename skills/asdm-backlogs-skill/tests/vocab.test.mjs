@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { FOUND_IN, STEP_CATEGORIES, validateFrontmatter } from '../scripts/lib/dictionary.mjs';
-import { addValue, codesOf, LANGS, mergeVocab, readVocab, removeValue, renameValue, vocabOf, VOCAB_TABLES, writeVocab } from '../scripts/lib/vocab.mjs';
+import { addValue, codesOf, LANGS, mergeVocab, readVocab, removeValue, renameValue, substatusText, substatusVocab, VALUE_TABLES, vocabOf, VOCAB_TABLES, SUBSTATUS_TABLES, writeVocab } from '../scripts/lib/vocab.mjs';
 
 const PRODUCTION = { code: 'production', meaning: 'A step that works on the production server', texts: { 'zh-CN': '生产', 'en-US': 'Production' } };
 
@@ -19,8 +19,12 @@ function settingsFile(t, settings) {
   return file;
 }
 
-test('取值表：there are two tables, and each starts with the defaults of the tool', () => {
-  assert.deepEqual(VOCAB_TABLES, ['step_category', 'found_in']);
+test('取值表：there are two tables of values, each starting with the defaults of the tool, and 25 tables of the sub-statuses that start empty', () => {
+  assert.deepEqual(VALUE_TABLES, ['step_category', 'found_in']);
+  assert.deepEqual(VOCAB_TABLES, [...VALUE_TABLES, ...SUBSTATUS_TABLES]);
+  assert.equal(SUBSTATUS_TABLES.length, 25);
+  assert.ok(SUBSTATUS_TABLES.includes('req.todo') && SUBSTATUS_TABLES.includes('hotfix.cancelled') && SUBSTATUS_TABLES.includes('step.blocked'));
+  assert.deepEqual(codesOf(mergeVocab(), 'req.todo'), []);
   assert.deepEqual(LANGS, ['zh-CN', 'en-US']);
   const merged = mergeVocab();
   assert.deepEqual(codesOf(merged, 'step_category'), STEP_CATEGORIES.map((entry) => entry.code));
@@ -139,4 +143,19 @@ test('取值表：the codes of each table are given to the check of a document b
   const added = vocabOf(addValue(undefined, 'found_in', { code: 'on_the_phone', texts: { 'zh-CN': '电话里', 'en-US': 'On the phone' } }));
   assert.deepEqual(validateFrontmatter('hotfix', entry, { vocab: added }), []);
   assert.deepEqual(validateFrontmatter('hotfix', entry, { vocab }).map((problem) => problem.field), ['found_in']);
+});
+
+test('子状态：the sub-statuses of a workspace are stated by the table of the kind and the status they are defined under, with the text each displays as', () => {
+  assert.equal(substatusVocab().size, 0);
+  let config = addValue(undefined, 'req.todo', { code: 'planning', texts: { 'zh-CN': '规划中', 'en-US': 'Planning' } });
+  config = addValue(config, 'req.todo', { code: 'reviewing', texts: { 'zh-CN': '评审中', 'en-US': 'In review' } });
+  assert.deepEqual([...substatusVocab(config)].map(([table, codes]) => [table, [...codes]]), [['req.todo', ['planning', 'reviewing']]]);
+  // The order is the order of adding.
+  assert.deepEqual(codesOf(mergeVocab(config), 'req.todo'), ['planning', 'reviewing']);
+  assert.equal(substatusText(mergeVocab(config), 'req', 'todo', 'planning', 'en-US'), 'Planning');
+  assert.equal(substatusText(mergeVocab(config), 'req', 'todo', 'planning', 'zh-CN'), '规划中');
+  // A sub-status states its text under the status it is defined for only; one that is not defined displays as its code.
+  assert.equal(substatusText(mergeVocab(config), 'req', 'doing', 'planning', 'en-US'), 'planning');
+  config = removeValue(config, 'req.todo', 'planning');
+  assert.deepEqual([...substatusVocab(config)].map(([table, codes]) => [table, [...codes]]), [['req.todo', ['reviewing']]]);
 });

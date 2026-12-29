@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // The tracking of an entry as the store holds it since its table structure reached version 6: the events of an entry, the times that depend on its status, the work sessions that open and close with its status, and the reading of the arguments of a command. Every record of the history names an entry by the code of its requirement and its own code.
+import { stepLineOf, stepMarkOf } from './docs.mjs';
 import { backlogOf } from './backlogs.mjs';
 import { compareCodes, kindOfCode } from './codes.mjs';
 import { CommandError } from './options.mjs';
@@ -58,11 +59,13 @@ export function keyOf(entry) {
   throw new TypeError(`an entry is named by the code of its requirement and its own code: ${JSON.stringify(entry)}`);
 }
 
-/** Appends an event of an entry: what happened, the status before and after when the event is a change of status, when, who brought it about, where the change came from, the identity a caller declared — which agent, which person — and — when a rule was overridden — why. Returns the event as it is stored. */
-export function recordEvent(db, { entry, kind, fromStatus = null, toStatus = null, at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null }) {
+/**
+ * Appends an event of an entry: what happened, the status before and after when the event is a change of status — with the sub-status before and after (Plan decision 92) —, when, who brought it about, where the change came from, the identity a caller declared — which agent, which person — and — when a rule was overridden — why. Returns the event as it is stored.
+ */
+export function recordEvent(db, { entry, kind, fromStatus = null, toStatus = null, fromSubstatus = null, toSubstatus = null, at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null }) {
   const key = keyOf(entry);
   // The identifier of the entry in the index is written while callers still read it; the codes are what names the entry for good.
-  return insertRow(db, 'event', { id: newGuid(), item_id: entry.id ?? null, req_code: key.reqCode, code: key.code, kind, from_status: fromStatus, to_status: toStatus, at, actor, source, session_id: sessionId, who, reason });
+  return insertRow(db, 'event', { id: newGuid(), item_id: entry.id ?? null, req_code: key.reqCode, code: key.code, kind, from_status: fromStatus, to_status: toStatus, at, actor, source, session_id: sessionId, who, reason, from_substatus: fromSubstatus, to_substatus: toSubstatus });
 }
 
 /** The events of an entry from the first to the last. */
@@ -114,7 +117,7 @@ export function workedMs(db, entry, { at = clock() } = {}) {
  * processes never claim the same entry, even when a caller does not hold the
  * lock of the workspace. Returns the entry as it is stored afterwards.
  */
-export function changeStatus(db, entry, status, { at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null } = {}) {
+export function changeStatus(db, entry, status, { at = clock(), actor = 'agent', source = 'cli', sessionId = null, who = null, reason = null, substatus } = {}) {
   return transaction(db, () => {
     // What the store holds now decides, not the row the caller read before.
     const current = getRow(db, 'item', entry.id) ?? entry;
@@ -122,6 +125,8 @@ export function changeStatus(db, entry, status, { at = clock(), actor = 'agent',
     if (status === 'doing' && current.status === 'doing' && openSessions(db, entry).length > 0) return null;
     const from = current.status;
     const changes = { status };
+    // A sub-status given with the status is written with it; the one the entry had is recorded as the sub-status it had.
+    if (substatus !== undefined) changes.substatus = substatus;
     if (status !== from) {
       if (status === 'doing') {
         if (current.started_at === null) changes.started_at = at;
@@ -133,7 +138,7 @@ export function changeStatus(db, entry, status, { at = clock(), actor = 'agent',
       else if (from === 'done') changes.done_at = null;
     }
     const row = changeRow(db, 'item', entry.id, changes);
-    recordEvent(db, { entry: row, kind: 'status', fromStatus: from, toStatus: status, at, actor, source, sessionId, who, reason });
+    recordEvent(db, { entry: row, kind: 'status', fromStatus: from, toStatus: status, fromSubstatus: current.substatus ?? null, toSubstatus: substatus !== undefined ? substatus : (current.substatus ?? null), at, actor, source, sessionId, who, reason });
     return row;
   });
 }
@@ -306,15 +311,14 @@ export function confirmPlanChange(workspace, entry) {
   return true;
 }
 
-/** The line of a step in the body of the document that holds it: a checkbox item that names the code. */
-const stepLineOf = (code) => new RegExp(String.raw`^([-*]\s+\[)( |x|X)(\]\s+\*\*${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\*\*)`);
-
 /**
- * Ticks the box of a step — or takes the tick away — in the document that
- * holds it; nothing else in the document changes. Returns whether the
- * document changed: a box that is as it should be already is left alone.
+ * Writes the status of a step into the brackets of its line in the document
+ * that holds it — the character between them states the status (Plan
+ * decisions 92 and 93) —; nothing else in the document changes. Returns
+ * whether the document changed: a box that states the status already is
+ * left alone.
  */
-export function setStepDone(workspace, entry, done) {
+export function setStepStatus(workspace, entry, status) {
   const file = documentPathOf(workspace, entry);
   if (!existsSync(file)) throw new CommandError(`the document at ${entry.path} is missing; run \`asdm-backlogs sync\` first`);
   const text = readFileSync(file, 'utf8');
@@ -324,15 +328,18 @@ export function setStepDone(workspace, entry, done) {
     const match = pattern.exec(line);
     if (!match) return line;
     found = true;
-    // Only the box changes: the character between the brackets.
+    // Only the character between the brackets changes.
     const box = match.index + match[1].length;
-    return `${line.slice(0, box)}${done ? 'x' : ' '}${line.slice(box + 1)}`;
+    return `${line.slice(0, box)}${stepMarkOf(status)}${line.slice(box + 1)}`;
   });
   if (!found) throw new CommandError(`${entry.code} is not in the document ${entry.path}; run \`asdm-backlogs sync\` first`);
   if (written === text) return false;
   writeFileSync(file, written);
   return true;
 }
+
+/** Ticks the box of a step, or takes the tick away: the two statuses a step took before Plan decision 92. */
+export const setStepDone = (workspace, entry, done) => setStepStatus(workspace, entry, done ? 'done' : 'todo');
 
 /**
  * Appends a recorded result to a step in the document that holds it: the
@@ -553,11 +560,11 @@ export function humanHoursOf(db, entry, { at = clock() } = {}) {
  */
 export function hoursOf(db, entry, { at = clock() } = {}) {
   const key = keyOf(entry);
-  // The agent hours are the time the model calls of the turns attributed to the entry took; an entry no turn was attributed to has none.
+  // The agent hours are the time the model calls of the turns attributed to the entry took; an entry no turn was attributed to has none. A turn is counted once however many segments it holds under the entry (Plan decision 96).
   // A turn that counted for a requirement alone — attributed to no entry of it — is an agent hour of the requirement.
   const turns = key.code === key.reqCode
-    ? db.prepare("SELECT COUNT(*) AS turns, SUM(model_ms) AS total FROM usage WHERE req_code = ? AND (code = ? OR code IS NULL)").get(key.reqCode, key.code)
-    : db.prepare('SELECT COUNT(*) AS turns, SUM(model_ms) AS total FROM usage WHERE req_code = ? AND code = ?').get(key.reqCode, key.code);
+    ? db.prepare("SELECT COUNT(DISTINCT COALESCE(agent_session_id, '') || '|' || COALESCE(request_id, id)) AS turns, SUM(model_ms) AS total FROM usage WHERE req_code = ? AND (code = ? OR code IS NULL)").get(key.reqCode, key.code)
+    : db.prepare("SELECT COUNT(DISTINCT COALESCE(agent_session_id, '') || '|' || COALESCE(request_id, id)) AS turns, SUM(model_ms) AS total FROM usage WHERE req_code = ? AND code = ?").get(key.reqCode, key.code);
   const human = humanHoursOf(db, entry, { at });
   return {
     agent: { estimate: entry.estimate_agent_hours ?? null, actual: turns.turns > 0 ? (turns.total ?? 0) / HOUR_MS : null },

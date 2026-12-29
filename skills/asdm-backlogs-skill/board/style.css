@@ -17,17 +17,23 @@
   --accent: #171717;
   --accent-soft: #e9eef0;
   --highlight: #3c6b77;
+  /* The colour of the menu button of a row under the pointer, the colours of a selected row, and the ground of the bar of the tasks — a grey apart from the white of the page and from the ground of a row under the pointer, so that the bar stays seen there (Plan decision 104) */
+  --progress-track: #d4d4d4;
+  --menu-hover: #dce6ef;
+  --selected-row: #e4eefb;
+  --selected-bar: #2f6fd6;
   --highlight-soft: #e9eef0;
-  --todo: #626366;
-  --todo-soft: #f0f0f0;
+  /* The five statuses apart by colour (Plan decisions 105 and 106): not started slate — apart from the light blue of a selected row (Plan decision 99) —, in progress amber, done green, blocked red, cancelled purple — each with the ground of its mark */
+  --todo: #4b5563;
+  --todo-soft: #eceef1;
   --doing: #946200;
   --doing-soft: #fdf1d3;
-  --done: #00796d;
-  --done-soft: #dcf3ef;
-  --blocked: #d4380d;
-  --blocked-soft: #fdeae2;
-  --cancelled: #626366;
-  --cancelled-soft: #f1f1f1;
+  --done: #1e8e3e;
+  --done-soft: #e0f3e5;
+  --blocked: #c62828;
+  --blocked-soft: #fbe3e3;
+  --cancelled: #7b4fa3;
+  --cancelled-soft: #f0e8f6;
   --failure: #e7000b;
   --shadow: 0 1px 2px rgb(16 24 40 / 5%), 0 1px 3px rgb(16 24 40 / 8%);
   --radius: 6px;
@@ -51,17 +57,21 @@
     --accent: #e5e5e5;
     --accent-soft: #1e2b2f;
     --highlight: #8fb8c2;
+    --progress-track: #3a3d42;
+    --menu-hover: #2b3540;
+    --selected-row: rgba(59, 130, 246, 0.22);
+    --selected-bar: #60a5fa;
     --highlight-soft: #1e2b2f;
-    --todo: #a1a1a1;
-    --todo-soft: #26272b;
+    --todo: #a3adba;
+    --todo-soft: #262a30;
     --doing: #f2c14e;
     --doing-soft: #3a2e12;
-    --done: #4fc9b8;
-    --done-soft: #10302c;
-    --blocked: #ff8a80;
-    --blocked-soft: #3d1a16;
-    --cancelled: #a1a1a1;
-    --cancelled-soft: #26272b;
+    --done: #5fd08a;
+    --done-soft: #15301e;
+    --blocked: #ff7a70;
+    --blocked-soft: #3d1816;
+    --cancelled: #c49ae0;
+    --cancelled-soft: #2e2238;
     --failure: #ff6b6b;
     --shadow: 0 1px 2px rgb(0 0 0 / 40%);
   }
@@ -202,6 +212,18 @@ select {
   background: var(--surface-2);
   color: var(--text-2);
   font-size: 12px;
+}
+
+/* The version in the foot: its picture and its words centred on one line */
+[data-testid='footer-version'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+[data-testid='footer-version'] > svg {
+  width: 14px;
+  height: 14px;
 }
 
 .brand {
@@ -450,15 +472,53 @@ select {
   font-size: 12px;
 }
 
-.workspace-head .icon-button {
-  flex: none;
-  width: 32px;
-  height: 32px;
+/* The way to edit the workspace stands right after the name, small and faint until the pointer is over it (Plan decision 108) */
+.workspace-title {
+  gap: 6px;
 }
 
-.workspace-head .icon-button svg {
-  width: 18px;
-  height: 18px;
+.workspace-head .workspace-edit {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  opacity: 0.55;
+}
+
+.workspace-head .workspace-edit:hover,
+.workspace-head .workspace-edit:focus-visible {
+  opacity: 1;
+}
+
+.workspace-head .workspace-edit svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* A statistic whose number changed with the last drawing of the page: it flashes and grows a little, then settles; nothing moves when the system asks for less motion (Plan decision 108) */
+@keyframes stat-changed {
+  0% {
+    transform: scale(1);
+    background: transparent;
+  }
+  30% {
+    transform: scale(1.14);
+    background: var(--done-soft);
+  }
+  100% {
+    transform: scale(1);
+    background: transparent;
+  }
+}
+
+.stat.is-changed {
+  animation: stat-changed 0.6s ease-out;
+  border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stat.is-changed {
+    animation: none;
+  }
 }
 
 /* The modal window the forms open in, over the page */
@@ -626,6 +686,18 @@ select {
   background: var(--highlight-soft);
 }
 
+/* A plan dragged over a group of another status: the group says that it takes the drop; the card that is being dragged steps back */
+.plan-group.is-plan-over {
+  border-radius: var(--radius);
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+  background: var(--highlight-soft);
+}
+
+.plan-card.is-dragging {
+  opacity: 0.5;
+}
+
 .plan-card-head {
   display: flex;
   align-items: baseline;
@@ -655,6 +727,11 @@ select {
   color: var(--text-2);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+/* In the head of the list the period stands beside the name and the status of the plan, on their line: there it takes no room of its own above it */
+.doc-title .plan-period {
+  margin-top: 0;
 }
 
 .plan-foot {
@@ -705,6 +782,64 @@ select {
   overflow: hidden;
 }
 
+/* The way to choose the statuses the list shows: a button like the other ways of the toolbar of the list — the same letters and a picture of the same size in the colour of the accent — and the list that hangs below it, aligned with the right end of the toolbar */
+.filter-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.filter-button {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.filter-button > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--highlight);
+}
+
+/* The button of the filter has no border in any state, and hovers like the way to make a requirement: the tint of the page, no border */
+.filter-button,
+.filter-button:hover {
+  border-color: transparent;
+}
+
+.filter-button:hover {
+  background: var(--highlight-soft);
+}
+
+/* The list leaves out other statuses than the ones done — the user chose so: the button is pressed, as a pressed way of the tree is */
+.filter-button[data-filter='custom'] {
+  background: var(--highlight-soft);
+}
+
+.filter-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.filter-item:hover {
+  background: var(--surface-2);
+}
+
+.filter-word {
+  flex: 1 1 auto;
+}
+
+.filter-count {
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 .list-head,
 .level-req > .row-main {
   display: flex;
@@ -715,7 +850,7 @@ select {
 }
 
 .list-head {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
   background: var(--bg);
   color: var(--text-2);
   font-size: 12px;
@@ -793,9 +928,32 @@ select {
   -webkit-appearance: none;
 }
 
+/* The bar and the numbers of the column of the tasks take one fixed width in every row, so that the bars line up whatever the numbers say and whatever the level of the entry (Plan decision 98) */
+.tree-grid > .cell-tasks .task-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 116px;
+  white-space: nowrap;
+}
+
+.tree-grid > .cell-tasks .progress-bar {
+  flex: 0 0 64px;
+  width: 64px;
+}
+
+.tree-grid > .cell-tasks .task-count {
+  flex: 1 1 auto;
+  text-align: left;
+}
+
+.progress-bar {
+  background: var(--progress-track);
+}
+
 .progress-bar::-webkit-progress-bar {
   border-radius: 3px;
-  background: var(--surface-2);
+  background: var(--progress-track);
 }
 
 .progress-bar::-webkit-progress-value {
@@ -814,6 +972,26 @@ select {
   width: 84px;
   white-space: nowrap;
   text-align: right;
+}
+
+/* The tokens a requirement used: after the hours, before the duration, as in the statistics of the workspace */
+.list-head .cell-tokens,
+.level-req > .row-main .req-tokens {
+  flex: 0 0 auto;
+  width: 96px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.list-head .cell-tokens {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.level-req > .row-main .req-tokens {
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .list-head .cell-duration,
@@ -839,36 +1017,8 @@ select {
 
 /* When the pane is too narrow for every column, the progress is left out, the status is stated by its picture alone and the hours and the duration take less room, so that the title keeps its place */
 .plan-requirements-body {
-  container: requirements / inline-size;
-}
-
-@container requirements (max-width: 680px) {
-  .list-head .cell-progress,
-  .level-req > .row-main .req-progress {
-    display: none;
-  }
-
-  .level-req > .row-main .status {
-    min-width: 34px;
-    padding-right: 8px;
-    padding-left: 8px;
-  }
-
-  .list-head .cell-status {
-    min-width: 34px;
-    font-size: 0;
-  }
-
-  .level-req > .row-main .status-word {
-    display: none;
-  }
-
-  .list-head .cell-hours,
-  .level-req > .row-main .req-hours,
-  .list-head .cell-duration,
-  .level-req > .row-main .req-duration {
-    width: 5rem;
-  }
+  /* The list is the container its columns are measured against: the style sheet takes columns away as it grows narrower (see the block of the tree lists). */
+  container: tree / inline-size;
 }
 
 /* A requirement dragged over a row of the list shows where it would land: a line above or below the row */
@@ -1076,11 +1226,6 @@ select {
   font-size: 12px;
 }
 
-/* The row the page was scrolled to: the first entry that waits for work */
-.item-row.is-next > .row-main {
-  box-shadow: inset 3px 0 0 var(--highlight);
-}
-
 /* The view of a requirement takes the whole width of the page; its regions are separated by lines, not by blank space */
 .detail {
   display: flex;
@@ -1178,6 +1323,19 @@ select {
   grid-template-columns: var(--plan-width, 300px) 6px minmax(0, 1fr);
 }
 
+/* The list of the plans folded away to the left: nothing of it remains — no strip, no divider — and the requirements take the whole width; the button that brings the list back stands on their toolbar (Plan decision 98) */
+.split.is-plans.is-plan-folded {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.split.is-plans.is-plan-folded > .pane-resizer {
+  display: none;
+}
+
+.plan-pane-toggle {
+  flex: none;
+}
+
 /* The outline of the document takes a column of its own at the right of the document */
 .split.is-reading {
   /* The tree takes the width the user gave it by dragging its divider; the divider is a column of its own. */
@@ -1263,6 +1421,11 @@ select {
 .tree-pane-head .btn {
   padding: 2px 8px;
   font-size: 13px;
+}
+
+/* The way to make a plan takes the room of the way to make a requirement — the padding of every button —, so that the two look the same */
+.tree-pane-head .btn-add {
+  padding: 6px 14px;
 }
 
 /* The three buttons that fold or show the nodes of the tree, and the way back to the list */
@@ -1838,6 +2001,11 @@ select {
   font-size: 13px;
 }
 
+/* The sentinel at the end of what is drawn of the list of the plan: a line of no height that brings the next batch into view (Plan decision 116) */
+.list-sentinel {
+  height: 0;
+  list-style: none;
+}
 
 .tree,
 .children,
@@ -1845,24 +2013,6 @@ select {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-/* In the view of a requirement the list of the entries is a region of the page: no card around it, a line between the rows */
-.detail-body > .tree,
-.detail-body .group > .tree {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.detail-body .row-main {
-  padding-right: 20px;
-  padding-left: 20px;
-}
-
-/* The line of an entry opens its document: the pointer says so over the line, away from its controls */
-.detail-body .item-row > .row-main {
-  cursor: pointer;
 }
 
 /* The way to the document of an entry is its line; the button that does the same is reached with the keyboard and takes no place until it has the focus — it shows whenever it is focused, as a pointer cannot reach it while it takes no place */
@@ -1886,10 +2036,6 @@ select {
   white-space: normal;
 }
 
-.detail-body .group-title {
-  margin-left: 20px;
-}
-
 /* The heading of the Hotfix entries is a node that folds, like the rows: a folded one points to the right and takes no room below it. */
 .group:not(.is-folded) .group-title .fold::before,
 .tree-group:not(.is-folded) .tree-group-head .fold::before {
@@ -1902,20 +2048,16 @@ select {
   margin-bottom: 0;
 }
 
+/* A list stands bare in the page: no frame around it, no line between its rows and none under its head (Plan decision 98) */
 .tree {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .item-row {
   position: relative;
-  border-bottom: 1px solid var(--border);
-}
-
-.item-row:last-child {
-  border-bottom: 0;
 }
 
 .children {
@@ -2263,6 +2405,15 @@ input[type='checkbox'] {
   box-shadow: var(--shadow);
 }
 
+/* The list of the statuses to show hangs below its button like the list of what can be started, but ends with the right end of the toolbar and is only as wide as its lines */
+.next-menu.filter-menu {
+  right: 0;
+  left: auto;
+  width: auto;
+  min-width: 220px;
+  padding: 6px;
+}
+
 .next-order {
   margin: 0 0 6px;
   color: var(--text-2);
@@ -2588,7 +2739,6 @@ input[type='checkbox'] {
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
-
 
 /* The number of the files linked to an entry, at the end of its node in the tree of the reading view; the files are listed under the node. */
 .node-files {
@@ -3253,8 +3403,6 @@ input[type='checkbox'] {
   }
 }
 
-
-
 /* ---- The actions on the line of a row and the list of what can be started ---- */
 
 /* The stage of the session that locks an entry, or the refusal of a session on it, on the line of its row: the words in the colour of work that goes on. */
@@ -3659,4 +3807,801 @@ input[type='checkbox'] {
     border-radius: 3px;
     background: var(--doing-soft);
   }
+}
+
+/* ---- The list of the entries of a requirement: sections by status, the place in the section, three statistics at the right end of a row and the menu of the row */
+
+/* The place of an entry in its section: it states the priority of the moment among the entries of that status */
+.item-row > .row-main > .order {
+  flex: none;
+  width: 32px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The statistics at the right end of the line — the tokens, the files and the tasks — each take the room of its column, so that the rows line up; the way to everything else about the row stands after them */
+.item-row > .row-main > .row-stats {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 0;
+  margin-left: auto;
+}
+
+.item-row > .row-main > .row-stats > .with-icon,
+.item-row > .row-main > .row-stats > .stat-button {
+  justify-content: flex-end;
+  width: 88px;
+}
+
+/* The way to everything else about a row: a button at the right end of the line, and the list that hangs below it */
+.row-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  margin-left: 4px;
+}
+
+.row-menu-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.next-menu.row-menu {
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  width: auto;
+  min-width: 260px;
+  max-width: 420px;
+  padding: 6px;
+}
+
+.row-menu-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The heading of the sub-statuses in the menu of a row. */
+.row-menu-head {
+  margin: 4px 8px 2px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  white-space: normal;
+}
+
+.row-menu-item:hover {
+  background: var(--surface-2);
+}
+
+/* What can be asked of the entry is a way of the menu — a line of the list, not a button with a border */
+.row-menu-item > .stat-button,
+.row-menu-item > .action-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-menu-item > .stat-button:hover,
+.row-menu-item > .action-button:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.row-menu-item > .stat-button:disabled,
+.row-menu-item > .action-button:disabled {
+  color: var(--text-2);
+  cursor: default;
+}
+
+/* The status of a requirement stands beside its title, in the head and in the bar of one line */
+.detail-title h1,
+.compact-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.detail-title h1 .title-text,
+.compact-head h2 .title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compact-head .req-status {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+/* The statistics in the bar of one line: each on one line, the name and then the number */
+.compact-head .compact-stats {
+  flex: none;
+  gap: 16px;
+  margin-left: auto;
+}
+
+.compact-head .compact-stats .stat {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.compact-head .compact-stats .stat-label {
+  font-size: 12px;
+}
+
+.compact-head .compact-stats .stat-value {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* The buttons of the toolbar of a requirement look like the buttons of the toolbar of the list of a plan: the same letters, the same room, a picture in the colour of the accent */
+.req-toolbar .btn {
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.req-toolbar .btn > svg {
+  color: var(--highlight);
+}
+
+/* The list of a plan as a tracking tree: a requirement that holds entries has the button that folds them instead of the grip, and the column of the head takes the width of that button; the entries under a requirement keep the line of the list of a requirement */
+.list-head .grip-space {
+  width: 22px;
+}
+
+.item-row.level-req > .children {
+  margin-left: 40px;
+}
+
+/* The head of a section of the entries under a requirement of a plan: smaller than the head of a section of the list itself, and set in as far as the rows it names */
+.tree-section-head {
+  padding: 6px 20px 4px 12px;
+}
+
+/* ---- The loading panel: what shows while the page reads its texts and its workspace */
+
+/* A ring that turns: it tells that the page is at work, in any language */
+.spinner {
+  display: inline-block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--surface-2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Before the script runs: the spinner alone, in the middle of the page */
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40vh;
+}
+
+/* The panel: a card in the middle of the page with the title, the spinner, the line that names the step that goes on, and the bar */
+.loading-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: min(420px, calc(100% - 32px));
+  box-sizing: border-box;
+  margin: 18vh auto 0;
+  padding: 32px 36px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.loading-panel .spinner {
+  width: 40px;
+  height: 40px;
+}
+
+.loading-title {
+  margin: 0;
+  font-size: 18px;
+}
+
+/* The line above the bar: the step that goes on */
+.loading-what {
+  align-self: stretch;
+  margin: 4px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* The bar fills as far as the steps done take */
+.loading-bar {
+  align-self: stretch;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--surface-2);
+}
+
+.loading-bar-fill {
+  width: 0;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+/* ---- The tree lists (Plan decisions 83 and 84): every level in the same columns, set in by depth inside the title */
+
+/* The columns, from the left: the place in the section, the code, the title — which takes the room that is left, and never less than a least width —, the status, the review, the tasks, the hours worked, the tokens, the duration, and the ways of the row. The widths are the least that hold the longest content without wrapping; the status takes more in English, whose words are longer. */
+.tree-list {
+  --w-status: 92px;
+  /* The title keeps the room of fifteen characters besides the indentation of the deepest level and the way to fold (Plan decision 98) */
+  --least-title: calc(15em + 84px);
+  --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px 136px 52px 60px 44px;
+}
+
+:lang(en) .tree-list {
+  --w-status: 124px;
+}
+
+/* When the room is narrower than the columns that stay, the list scrolls sideways rather than crush the title */
+.tree-list {
+  overflow-x: auto;
+}
+
+.row-main.tree-grid,
+.item-row.level-req > .row-main.tree-grid,
+.list-head.tree-grid {
+  display: grid;
+  grid-template-columns: var(--tree-columns);
+  column-gap: 10px;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 6px 12px;
+}
+
+.tree-grid > .cell {
+  display: block;
+  flex: none;
+  width: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What a cell holds stands centred under the centred words of its head in every column but the title (Plan decision 87). */
+
+/* The column of the boxes: a box shows while the pointer is over the column, and stays once it is ticked (Plan decision 90) */
+.tree-grid > .cell-select {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.tree-grid > .cell-select input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  visibility: hidden;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.tree-grid > .cell-select:hover input,
+.tree-grid > .cell-select input:checked,
+.tree-grid > .cell-select:focus-within input {
+  visibility: visible;
+}
+
+/* A row under the pointer is marked, and a picked row is marked more and stays marked (Plan decision 90) */
+.tree-list .item-row:hover > .row-main {
+  background: var(--surface-2);
+}
+
+/* A selected row takes a light blue, with a line of a deeper blue at its left (Plan decision 99) */
+.tree-list .item-row.is-selected > .row-main {
+  background: var(--selected-row);
+  box-shadow: inset 3px 0 0 var(--selected-bar);
+}
+
+/* The place in the section: */
+.tree-grid > .cell-order {
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The type of the entry: the name of its level with its picture */
+.tree-grid > .cell-type {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.tree-grid > .cell-type .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* The title is set in by the depth of the entry — one step for every level under the top, so that what stands under an open entry shows as its own —, and takes the room that is left; the depth is stated by an attribute, for the page carries no style of its own. The way to fold comes first, then the code, a dash, and the title (Plan decision 88) */
+.tree-grid > .cell-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* The ways of the row hang below this cell: it cuts nothing off — a title too long is cut off by the link that holds it (Plan decision 99) */
+  overflow: visible;
+}
+
+.tree-grid[data-depth='1'] > .cell-title {
+  padding-left: 20px;
+}
+
+.tree-grid[data-depth='2'] > .cell-title {
+  padding-left: 40px;
+}
+
+.tree-grid[data-depth='3'] > .cell-title {
+  padding-left: 60px;
+}
+
+/* The line that stands in the place of the entries a filter left out under an entry (Plan decision 114): grey words where the titles of the rows under the entry stand, with a quiet way to show them here */
+.hidden-note .row-main {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.hidden-note-text {
+  gap: 8px;
+}
+
+.hidden-note-show {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--highlight);
+}
+
+.tree-grid > .cell-title .fold,
+.tree-grid > .cell-title .fold-space {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.tree-grid > .cell-title .code {
+  flex: none;
+}
+
+/* The way to fold is a thin chevron: a small square with fine borders, turned to point down when the entry stands open (Plan decision 89) */
+.tree-list .item-row .fold::before {
+  width: 5px;
+  height: 5px;
+  border-width: 1px;
+  margin-left: 1px;
+}
+
+.tree-list .item-row:not(.is-folded) > .row-main .fold::before {
+  margin-top: -2px;
+}
+
+.tree-grid > .cell-title .entry-link,
+.tree-grid > .cell-title .entry-plain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+/* The link of a row — its code and its title — is told as a link while the pointer is over it (Plan decision 90) */
+.tree-grid > .cell-title .entry-link:hover,
+.tree-grid > .cell-title .entry-link:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tree-grid > .cell-title .entry-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+.tree-grid > .cell-title .title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The status: a compact mark with the picture of the status on the colour of the status; it takes no more room than its column, whatever kind of row it stands in */
+.tree-grid > .cell-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.tree-grid .status,
+.tree-grid .status.status-todo,
+.tree-grid .status.status-doing,
+.tree-grid .status.status-done,
+.tree-grid .status.status-blocked,
+.tree-grid .status.status-cancelled,
+.item-row.level-req > .row-main.tree-grid .status {
+  flex: none;
+  min-width: 0;
+  width: auto;
+  padding: 1px 7px;
+  border: 0;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.tree-grid .status .status-icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* The review of the document stands in a column of its own, between the status and the tasks, and stays whatever the width */
+.tree-grid > .cell-review {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+/* The tasks: how many are done out of how many, with a bar when the column has room for it — centred in the column like the words of its head, and written as the hours, the tokens and the duration are */
+.tree-grid > .cell-tasks {
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.tree-grid > .cell-tasks .task-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tree-grid .task-cell .progress-bar {
+  flex: none;
+  width: 64px;
+  margin: 0;
+}
+
+/* The numbers of the hours, the tokens and the duration — the head names what each one is */
+.tree-grid > .cell-hours,
+.tree-grid > .cell-tokens,
+.tree-grid > .cell-duration {
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The column of the codes: the code as a link, cut off with an ellipsis when the column has no room for it */
+.tree-grid > .cell-code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-grid > .cell-code .entry-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.tree-grid > .cell-code .entry-link:hover,
+.tree-grid > .cell-code .entry-link:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tree-grid > .cell-code .code {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The ways of a row stand at the right end of its title, and their button shows while the pointer is over the row, while the row is selected, while it has the focus and while its list is open — on a screen without a pointer it always shows (Plan decisions 98 and 99). The button is a small square with a border; under the pointer it takes a colour of its own, so that it is seen as a button */
+.tree-grid > .cell-title .row-menu-wrap {
+  margin-left: auto;
+}
+
+.tree-grid > .cell-title .row-menu-button {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  opacity: 0;
+  transition: opacity 0.12s, background-color 0.12s;
+}
+
+.tree-grid > .cell-title .row-menu-button:hover,
+.tree-grid > .cell-title .row-menu-button:focus-visible,
+.row-menu-wrap.is-open .row-menu-button {
+  background: var(--menu-hover);
+}
+
+.row-main:hover > .cell-title .row-menu-button,
+.item-row.is-selected > .row-main .row-menu-button,
+.row-menu-wrap:focus-within .row-menu-button,
+.row-menu-wrap.is-open .row-menu-button {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .tree-grid > .cell-title .row-menu-button {
+    opacity: 1;
+  }
+}
+
+/* The head names the columns over the place each one takes */
+.list-head.tree-grid {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+/* The words of the head: centred over every column but the title, whose words start at the left as the titles under them do (Plan decision 86) */
+.tree-head > .cell {
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: center;
+}
+
+.tree-head > .cell-title {
+  text-align: left;
+}
+
+.tree-head > .cell-type,
+.tree-head > .cell-code,
+.tree-head > .cell-status,
+.tree-head > .cell-review {
+  justify-content: center;
+}
+
+.tree-grid > .cell-code {
+  text-align: center;
+}
+
+/* No background tells rows apart: a folded row and an open row, a task and a feature, look alike */
+.tree-list .item-row > .row-main {
+  background: transparent;
+}
+
+/* The rows under an entry are set in by their depth inside the title, not by a margin of their own: the columns line up on every level */
+.tree-list .children,
+.tree-list .item-row.level-req > .children,
+.tree-list .item-row.level-req > .children .children {
+  margin-left: 0;
+  border-left: 0;
+}
+
+/* The lists of the tree as the room grows narrower: a column goes when the title would otherwise have less than its least width — the bar of the tasks first, then the duration, the hours, the tokens and the tasks; the place, the type, the title, the status, the review and the ways stay */
+@container tree (max-width: 912px) {
+  .tree-list {
+    --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 52px 60px 44px;
+  }
+
+  .tree-grid .task-cell .progress-bar {
+    display: none;
+  }
+}
+
+@container tree (max-width: 854px) {
+  .tree-list {
+    --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 52px 60px;
+  }
+
+  .tree-grid > .cell-duration {
+    display: none;
+  }
+}
+
+@container tree (max-width: 800px) {
+  .tree-list {
+    --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px 60px;
+  }
+
+  .tree-grid > .cell-hours {
+    display: none;
+  }
+}
+
+@container tree (max-width: 738px) {
+  .tree-list {
+    --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px 68px;
+  }
+
+  .tree-grid > .cell-tokens {
+    display: none;
+  }
+}
+
+@container tree (max-width: 668px) {
+  .tree-list {
+    --tree-columns: 28px 26px 64px 112px minmax(var(--least-title), 1fr) var(--w-status) 44px;
+  }
+
+  .tree-grid > .cell-tasks {
+    display: none;
+  }
+}
+
+/* The way to export or copy the entries picked (Plan decision 102): dimmed while nothing is picked, with the count of the entries picked otherwise; its list has a line per format — the name of the format, the way to save a file and the way to copy */
+.export-wrap .filter-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.export-wrap .filter-button .count {
+  margin-left: 4px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A line of a list that hangs from a button of the toolbar — the ways to export or copy, the ways to fold (Plan decision 103): a whole line with no border, the words of the page at 13px, a picture or the room of a tick before them, a faint ground under the pointer */
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.menu-item:hover {
+  background: var(--surface-2);
+}
+
+.menu-item > svg,
+.menu-item .menu-tick {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-2);
+}
+
+.menu-item .menu-tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.menu-item[aria-checked='true'] .menu-tick {
+  color: var(--accent);
+}
+
+.menu-item .menu-word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The heading of a group of lines of such a list: the name of a format, small and faint */
+.menu-head {
+  margin: 6px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+}
+
+.menu-head:first-child {
+  margin-top: 2px;
+}
+
+.export-menu {
+  min-width: 240px;
+}
+
+/* A plan dragged over a card of its own group lands above or below it: a line says where (Plan decision 111) */
+.plan-card.is-drop-before::before,
+.plan-card.is-drop-after::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.plan-card.is-drop-before::before {
+  top: -2px;
+}
+
+.plan-card.is-drop-after::after {
+  bottom: -2px;
+}
+
+.plan-card {
+  position: relative;
+}
+
+/* The hint of the picked entries stands at the bottom right while entries are picked; a message shown meanwhile stands above it (Plan decision 112) */
+.pick-hint {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 40px));
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+
+.pick-hint[hidden] {
+  display: none;
+}
+
+.pick-hint > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+}
+
+.toast.is-raised {
+  bottom: 68px;
 }

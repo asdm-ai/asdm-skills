@@ -21,8 +21,8 @@ const CODE_LEVEL = { requirement: ['req'], solution: ['req'], draft: ['req'], fe
 /** The work statuses of an entry. */
 export const STATUSES = ['todo', 'doing', 'done', 'blocked', 'cancelled'];
 
-/** The work statuses a step takes. */
-export const STEP_STATUSES = ['todo', 'done'];
+/** The work statuses a step takes: the five every entry takes (Plan decision 92). */
+export const STEP_STATUSES = STATUSES;
 
 /** The review statuses of a document; they are a dimension of their own, apart from the work status. */
 export const REVIEWS = ['draft', 'pending', 'confirmed'];
@@ -117,7 +117,7 @@ export const DECISION_FIELDS = ['ruled_by', 'quote', 'ruled_at', 'decides', 'pro
  */
 export const FIELD_SEGMENTS = Object.freeze({
   identity: ['schema', 'kind', 'code', 'title'],
-  review: ['status', 'review', 'reviewed_at', 'review_note', 'reviewed_by', 'decision', 'reviewed_commit', 'reviewed_revision', 'verified_at'],
+  review: ['status', 'substatus', 'review', 'reviewed_at', 'review_note', 'reviewed_by', 'decision', 'reviewed_commit', 'reviewed_revision', 'verified_at'],
   plan: ['feature', 'depends_on', 'relates_to', 'owner', 'assignee', 'summary', 'deliverables', 'estimate_agent_hours', 'estimate_human_hours', 'estimate_hours', 'planned_start', 'planned_end', 'files'],
   environment: ['baseline', 'branch', ...ENVIRONMENT_FIELDS, 'type', ...DECISION_FIELDS, 'date', 'found_in', 'reported_by'],
 });
@@ -133,6 +133,7 @@ const MATRIX = {
   code: 'rrrrrrr',
   title: 'rrrrrrr',
   status: 'r--rrr-',
+  substatus: 'o--ooo-',
   review: 'orrrrr-',
   reviewed_at: 'oooooo-',
   review_note: 'oooooo-',
@@ -219,7 +220,6 @@ export function fieldsOutOfOrder(keys) {
 export const TEXT_GROUPS = {
   kinds: DOCUMENT_KINDS,
   words: STATUSES,
-  hotfixWords: STATUSES,
   reviews: REVIEWS,
   reviewers: REVIEWERS,
   reporters: REPORTERS,
@@ -373,6 +373,7 @@ const CHECKS = {
   code: (value, { kind }) => (CODE_LEVEL[kind].includes(kindOfCode(value)) ? null : issue('code', 'value', `code is the code of a ${kind} — not ${shown(value)}`)),
   title: text('title'),
   status: oneOf('status', STATUSES),
+  substatus: matching('substatus', /^[a-z][a-z0-9_-]*$/, 'the code of a sub-status: lower-case letters, digits, underscores and hyphens, starting with a letter'),
   review: oneOf('review', REVIEWS),
   reviewed_at: dayOrTime('reviewed_at'),
   review_note: text('review_note'),

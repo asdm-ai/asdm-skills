@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, isAbsolute, join, sep } from 'node:path';
-import { assignRequirement, backlogOf, checkedName, createPlanOn, listBacklogs, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
+import { assignRequirement, backlogOf, checkedName, createPlanOn, entryOrder, listBacklogs, orderEntriesOn, orderPlansOn, orderRequirementsOn, removePlanOn, updatePlanOn } from '../backlogs.mjs';
 import { checkedSlug, checkedTitle, createRequirement, isReservation, requirementByCode, slugOfReservation } from '../cli-create.mjs';
 import { hasProblems, problemLines, syncWorkspace } from '../cli-sync.mjs';
 import { compareCodes, compareItems, kindOfCode, parentCode } from '../codes.mjs';
@@ -18,7 +18,9 @@ import { ensureDataIgnored } from '../manifest.mjs';
 import { CommandError, parseOptions, usage } from '../options.mjs';
 import { storePath } from '../paths.mjs';
 import { changeRow, getMeta, getRow, listRows, transaction } from '../schema.mjs';
-import { STEP_STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
+import { STATUSES, symbolOf, TODO_SYMBOL, wordsOf } from '../status.mjs';
+import { LANGS, readVocab, substatusOptions, substatusText } from '../vocab.mjs';
+import { statusNamed } from '../cli-status.mjs';
 import { citesDecision, HOUR_MS, openSessions, plannedOf, resolveEntry } from '../tracking.mjs';
 import { isReady, waitingFor, WORK_KINDS } from '../ready.mjs';
 import { filesOf, isLfsPointer, typeOfFile } from '../files.mjs';
@@ -325,8 +327,15 @@ function recordsStateOf(workspace) {
   return parts.join('\n');
 }
 
-/** `GET /api/tree`: the requirements with their features, tasks and steps, their Hotfix entries with the verification steps, the plan each requirement is in and its progress, after the workspace was kept in step; the problems the run found go along. */
-function tree(ctx) {
+/**
+ * What the tree of the entries and the entries under one of them are made
+ * from, after the workspace was kept in step: the entries of the index by
+ * the entry above them, every document of the workspace read once, and the
+ * way an entry is stated for the page — `view` —, with what it holds under
+ * it summed from the leaves up: the usage, the hours and the progress (Plan
+ * decision 116). `tree` and `children` share it.
+ */
+function treeSource(ctx) {
   const { db, root, paths, lang } = ctx.workspace;
   const report = keepInStep(ctx);
   const plans = new Map();
@@ -448,15 +457,45 @@ function tree(ctx) {
       fileCount: files.length,
     };
   };
+  // The sub-statuses of the workspace; the word of a status with a sub-status is followed by a middle dot and the text of the sub-status (Plan decisions 92 and 93).
+  const vocab = readVocab(paths.settings);
+  const statusWordOf = (item) => (item.substatus ? `${wordsOf(item.status, lang)} · ${substatusText(vocab, item.kind, item.status, item.substatus, lang)}` : wordsOf(item.status, lang));
+  // What an entry holds under it, summed from the leaves up as the hours are (Plan decision 116): the progress — the tasks under the features and the steps under the tasks, without the entries that were cancelled (Plan decision 122); the steps of a Hotfix entry are no part of it —, the entries directly under it by their status, and when the first task or Hotfix entry under it began. The page reads these where it holds no entry under the one it draws, for the entries under an entry come by a call of their own (`children`).
+  const summaries = new Map();
+  const summaryOf = (item) => {
+    if (summaries.has(item.id)) return summaries.get(item.id);
+    const under = kids(item.id);
+    const parts = under.map(summaryOf);
+    const add = (key) => parts.reduce((sum, part) => sum + part.progress[key], 0);
+    const steps = item.kind === 'task' ? under.filter((child) => child.kind === 'step') : [];
+    const summary = {
+      progress: {
+        // An entry that was cancelled is no part of the progress (Plan decision 122): the progress is what was done out of what was not cancelled.
+        tasks: (item.kind === 'task' && item.status !== 'cancelled' ? 1 : 0) + add('tasks'),
+        tasksDone: (item.kind === 'task' && item.status === 'done' ? 1 : 0) + add('tasksDone'),
+        steps: steps.filter((step) => step.status !== 'cancelled').length + add('steps'),
+        stepsDone: steps.filter((step) => step.status === 'done').length + add('stepsDone'),
+      },
+      byStatus: Object.fromEntries(STATUSES.map((status) => [status, under.filter((child) => child.status === status).length])),
+      // The duration of a requirement counts from the start of its first task, as the page states it: a feature or a step that began is not looked at.
+      firstStartedAt: [WORK_KINDS.includes(item.kind) ? item.started_at : null, ...parts.map((part) => part.firstStartedAt)].filter((at) => at !== null && at !== undefined).sort()[0] ?? null,
+    };
+    summaries.set(item.id, summary);
+    return summary;
+  };
   const view = (item) => {
     const data = propertiesOf(item);
     return {
       id: item.id,
       code: item.code,
       status: item.status,
-      symbol: symbolOf(item.status, { todoSymbol: item.kind === 'req' || item.kind === 'ft' ? TODO_SYMBOL : '⬜' }),
-      // A Hotfix entry states its status with its own words.
-      word: wordsOf(item.status, lang, { kind: item.kind }),
+      symbol: symbolOf(item.status),
+      word: statusWordOf(item),
+      substatus: item.substatus ?? null,
+      // The text of the sub-status in every language of the board: the page states the status in its own language.
+      substatusTexts: item.substatus ? Object.fromEntries(LANGS.map((code) => [code, substatusText(vocab, item.kind, item.status, item.substatus, code)])) : null,
+      // The sub-statuses defined under the status of an entry of this kind: what the page offers in the menu of the row.
+      substatuses: substatusOptions(vocab, item.kind, item.status, lang),
       title: titles.get(`${item.path}|${item.code}`) ?? null,
       path: item.path,
       // The document of an entry opens at the entry itself; a step has no document of its own and opens the document of the entry that holds it at its line.
@@ -472,9 +511,24 @@ function tree(ctx) {
       activity: activityOf(db, item, { running: executing.has(item.id) }),
       hours: totalsOf(item).hours,
       ...tracking(item),
+      ...summaryOf(item),
     };
   };
-  const count = (entries, status) => entries.filter((entry) => entry.status === status).length;
+  return { db, kids, view, recordsOf, usage, usageOf, plans, lang, report };
+}
+
+/**
+ * `GET /api/tree`: the requirements with their features and Hotfix entries,
+ * the plan each requirement is in and what it holds under it summed, after
+ * the workspace was kept in step; the problems the run found go along. The
+ * tasks and the steps are left out — the page takes them under an entry when
+ * it opens it (`children`) — unless the call asks for the whole tree with
+ * `?full=1` (Plan decision 116).
+ */
+function tree(ctx, full = false) {
+  const { db, kids, view, recordsOf, usage, usageOf, plans, lang, report } = treeSource(ctx);
+  const stepsOf = (holder) => kids(holder.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(holder, step) }));
+  const tasksOf = (feature) => kids(feature.id).filter((child) => child.kind === 'task').map((task) => ({ ...view(task), ...(full ? { steps: stepsOf(task) } : {}) }));
   const requirements = kids(null)
     .filter((item) => item.kind === 'req')
     .map((item) => {
@@ -482,32 +536,82 @@ function tree(ctx) {
       const reserved = isReservation(item);
       const features = kids(item.id)
         .filter((child) => child.kind === 'ft')
-        .map((feature) => {
-          const tasks = kids(feature.id)
-            .filter((child) => child.kind === 'task')
-            .map((task) => ({ ...view(task), steps: kids(task.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(task, step) })) }));
-          return { ...view(feature), tasks };
-        });
-      const tasks = features.flatMap((feature) => feature.tasks);
-      const steps = tasks.flatMap((task) => task.steps);
+        .map((feature) => ({ ...view(feature), ...(full ? { tasks: tasksOf(feature) } : {}) }));
+      // The order the user gave the entries at the top of the tree — its features and its Hotfix entries —, as the board states it; an entry it does not name follows them by its code.
+      const given = entryOrder(db, item.code) ?? [];
+      const rank = (entry) => (given.includes(entry.code) ? given.indexOf(entry.code) : given.length);
+      const byOrder = (a, b) => rank(a) - rank(b) || compareCodes(a.code, b.code);
+      features.sort(byOrder);
+      const hotfixes = kids(item.id)
+        .filter((child) => child.kind === 'hotfix')
+        .map((entry) => ({ ...view(entry), ...(full ? { steps: stepsOf(entry) } : {}) }))
+        .sort(byOrder);
+      const stated = view(item);
       return {
-        ...view(item),
-        title: reserved ? null : view(item).title,
+        ...stated,
+        title: reserved ? null : stated.title,
         reserved,
         slug: reserved ? slugOfReservation(item) : null,
         backlog: plan ? { id: plan.id, name: plan.name, status: plan.status } : null,
-        progress: { tasks: tasks.length, tasksDone: count(tasks, 'done'), steps: steps.length, stepsDone: count(steps, 'done') },
         // The Plan of the requirement, which states its status; `null` when there is none.
         plan: plans.get(item.code) ?? null,
+        // The entries at the top of the tree in the order the page lists them: the ones the user ordered first, in that order, then the others by their code.
+        entryOrder: [...given.filter((code) => features.some((feature) => feature.code === code) || hotfixes.some((entry) => entry.code === code)), ...[...features, ...hotfixes].map((entry) => entry.code).filter((code) => !given.includes(code))],
         features,
         // The Hotfix entries of the requirement with their verification steps.
-        hotfixes: kids(item.id)
-          .filter((child) => child.kind === 'hotfix')
-          .map((entry) => ({ ...view(entry), steps: kids(entry.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(entry, step) })) })),
+        hotfixes,
       };
     });
   // The usage of the whole workspace counts what was attributed to no requirement as well.
   return { lang, mode: getMeta(db, 'mode') ?? 'personal', requirements, usage: addTotals(usage.loose, ...requirements.filter((item) => !isReservation(item)).map(usageOf)), ...nextOf(ctx.workspace), problems: problemLines(report, lang), inConflict: hasProblems(report) };
+}
+
+/**
+ * `GET /api/tree/children?req=<code>&parents=<code>,…` and `…&path=<code or id>`:
+ * the entries under the entries of a requirement named by the call — the
+ * tasks under a feature, the steps under a task or a Hotfix entry with their
+ * records —, stated as the tree states them, for the page that reads the
+ * tree down to the features and the Hotfix entries alone and takes what
+ * stands under an entry when it opens it (Plan decision 116). `parents`
+ * names the entries whose entries are asked for; `path` names one entry and
+ * asks for the entries under every entry above it, down to the requirement —
+ * the page takes them to show an entry it does not hold yet. A path may be
+ * read with no requirement named: the entry is named by its identifier in
+ * the index then, and the answer names the requirement it belongs to. An
+ * entry that is not there is left out of the answer; a requirement that is
+ * not there is refused.
+ */
+function children(ctx, url) {
+  const req = url.searchParams.get('req');
+  const path = url.searchParams.get('path');
+  if ((req === null || req === '') && (path === null || path === '')) throw badRequest('req is required');
+  const { db, kids, view, recordsOf } = treeSource(ctx);
+  // The requirement is the one the call names; when the call names a path alone, it is the one the entry of the path belongs to — the entry is named by its identifier in the index then, for a code is unique inside its requirement alone.
+  let requirement = req === null || req === '' ? undefined : db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL").get(req);
+  if (requirement === undefined && path !== null && path !== '') {
+    let above = db.prepare('SELECT * FROM item WHERE id = ? AND deleted_at IS NULL').get(path);
+    while (above !== undefined && above.kind !== 'req') above = db.prepare('SELECT * FROM item WHERE id = ?').get(above.parent_id);
+    requirement = above;
+  }
+  if (requirement === undefined) throw notFound(`there is no requirement ${req}`);
+  const itemOf = (code) => db.prepare('SELECT * FROM item WHERE req_code = ? AND code = ? AND deleted_at IS NULL').get(requirement.code, code);
+  // The entries under an entry as the tree states them: a feature holds tasks — without the steps under them —, a task or a Hotfix entry holds steps with their records.
+  const under = (parent) => (parent === undefined ? undefined : parent.kind === 'ft' ? kids(parent.id).filter((child) => child.kind === 'task').map((task) => view(task)) : WORK_KINDS.includes(parent.kind) ? kids(parent.id).filter((child) => child.kind === 'step').map((step) => ({ ...view(step), records: recordsOf(parent, step) })) : []);
+  const answer = new Map();
+  for (const code of (url.searchParams.get('parents') ?? '').split(',').map((code) => code.trim()).filter((code) => code !== '')) {
+    const found = under(itemOf(code));
+    if (found !== undefined) answer.set(code, found);
+  }
+  if (path !== null && path !== '') {
+    let entry = db.prepare('SELECT * FROM item WHERE req_code = ? AND (code = ? OR id = ?) AND deleted_at IS NULL').get(requirement.code, path, path);
+    while (entry !== undefined && entry.parent_id !== null && entry.parent_id !== requirement.id) {
+      entry = db.prepare('SELECT * FROM item WHERE id = ?').get(entry.parent_id);
+      if (entry === undefined || entry.id === requirement.id) break;
+      const found = under(entry);
+      if (found !== undefined) answer.set(entry.code, found);
+    }
+  }
+  return { req: requirement.code, children: Object.fromEntries(answer) };
 }
 
 /** The entries that can be started now — as the `next` command lists them — and the work sessions that are open, for the page. */
@@ -704,11 +808,10 @@ function handover(ctx, url) {
     if (error.exitCode === 2) throw badRequest(error.message);
     throw notFound(error.message);
   }
-  if (item.kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
   const title = titlesOfDocuments(paths, root).get(`${item.path}|${item.code}`) ?? null;
   const { own, overview } = documentsOf(db, root, item);
-  // A step is claimed through the entry that holds it: a step itself is either todo or done. A task is handed over with the overview of its feature, which is read first.
-  const claim = kindOfCode(item.code) === 'step' ? parentCode(item.code) : item.code;
+  // A step is claimed itself: a step takes the five statuses as every entry does (Plan decision 92). A task is handed over with the overview of its feature, which is read first.
+  const claim = item.code;
   return { code: item.code, title, path: own, overview, text: handoverOf(lang, { code: item.code, title, path: own, overview, claim }) };
 }
 
@@ -723,7 +826,7 @@ function handover(ctx, url) {
  * under it are done out of how many.
  */
 function properties(ctx, url) {
-  const { db, root, lang } = ctx.workspace;
+  const { db, root, paths, lang } = ctx.workspace;
   const code = url.searchParams.get('code');
   if (typeof code !== 'string' || code === '') throw badRequest('code names the entry');
   keepInStep(ctx);
@@ -745,7 +848,8 @@ function properties(ctx, url) {
     frontmatter: data,
     status: item.status,
     // The status with its word in the working language — a Hotfix entry states its status with its own words.
-    statusText: `${symbolOf(item.status, { todoSymbol: item.kind === 'req' || item.kind === 'ft' ? TODO_SYMBOL : '⬜' })} ${wordsOf(item.status, lang, { kind: item.kind })}`,
+    statusText: `${symbolOf(item.status)} ${item.substatus ? `${wordsOf(item.status, lang)} · ${substatusText(readVocab(paths.settings), item.kind, item.status, item.substatus, lang)}` : wordsOf(item.status, lang)}`,
+    substatus: item.substatus ?? null,
     review: data.review ?? null,
     reviewText: reviewTexts[data.review] ?? data.review ?? null,
     reviewedAt: data.reviewed_at ?? null,
@@ -794,11 +898,12 @@ function setStatus(ctx, body) {
   keepInStep(ctx);
   const req = textOf(body, 'req', { required: false }) ?? undefined;
   const code = textOf(body, 'code');
-  const status = textOf(body, 'status');
+  // An empty status takes the sub-status of the entry away: the status of the entry is written again without a sub-status.
+  const asked = textOf(body, 'status', { required: false });
+  // A status is named — a status word, a sub-status, or an empty text that takes the sub-status away; a call without it is not well formed.
+  if (asked === undefined) throw badRequest('status is todo, doing, done, blocked or cancelled, or a sub-status of the entry');
   const kind = kindOfCode(code);
-  if (!kind || kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
-  const allowed = kind === 'step' ? STEP_STATUSES : ['todo', 'doing', 'done', 'blocked', 'cancelled'];
-  if (!allowed.includes(status)) throw badRequest(kind === 'step' ? 'a step is either todo or done' : 'status is todo, doing, done, blocked or cancelled');
+  if (!kind) throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
   if (req !== undefined) requirementOf(ctx, req);
   let item;
   try {
@@ -807,7 +912,12 @@ function setStatus(ctx, body) {
     if (error.exitCode === 2) throw badRequest(error.message);
     throw notFound(error.message);
   }
-  if (item.kind === 'req') throw badRequest('code must be the code of a feature, a task, a step or a Hotfix entry, for example TASK1.1 or HOTFIX1');
+  // An empty status takes the sub-status of the entry away: the status of the entry is written again without a sub-status.
+  // Nothing to take away: an entry without a sub-status is left as it is.
+  if (asked === '' && item.substatus === null) return { code, status: item.status, changed: false, line: null, path: item.path, verification: undefined };
+  const status = asked === '' ? item.status : asked;
+  // A status word, or a sub-status of the entries of the kind (Plan decisions 92 and 93); any other word is refused. A requirement takes a status like every entry.
+  if (statusNamed(status, lang, { vocab: readVocab(ctx.workspace.paths.settings), kind }) === undefined) throw badRequest('status is todo, doing, done, blocked or cancelled, or a sub-status of the entry');
   const reason = textOf(body, 'reason', { required: false }) ?? undefined;
   const force = body.force === true;
   if (force && (reason === undefined || reason.trim() === '')) throw badRequest('force takes a reason');
@@ -894,6 +1004,28 @@ function order(ctx, body) {
   const result = orderRequirementsOn(ctx.workspace, reqs);
   const report = keepInStep(ctx);
   return { order: result, problems: problemLines(report, lang) };
+}
+
+/** `POST /api/plan-order` `{ status, ids }`: sets the order of the plans of the status `status` — planning, active or closed — to the order the identifiers name, as the user dragged them on the board (Plan decision 111); the ledger is exported. */
+function planOrderWrite(ctx, body) {
+  const { lang } = ctx.workspace;
+  const status = textOf(body, 'status');
+  const ids = body.ids;
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) throw badRequest('ids must be the identifiers of the plans of the status, in their order');
+  keepInStep(ctx);
+  const order = orderPlansOn(ctx.workspace, status, ids);
+  const report = keepInStep(ctx);
+  return { order, problems: problemLines(report, lang) };
+}
+
+/** `POST /api/entry-order` `{ req, entries }`: sets the order of the entries at the top of the tree of the requirement `req` — its features and its Hotfix entries — to the order the codes name, as the priority of the moment on this workspace; the ledger is exported. */
+function entryOrderWrite(ctx, body) {
+  const { lang } = ctx.workspace;
+  const req = textOf(body, 'req');
+  keepInStep(ctx);
+  const order = orderEntriesOn(ctx.workspace, req, body.entries);
+  const report = keepInStep(ctx);
+  return { order, problems: problemLines(report, lang) };
 }
 
 /** `POST /api/requirements` `{ slug, title }`: creates a requirement with its documents as `req create` does; the ledger is exported. */
@@ -1059,7 +1191,9 @@ function sendImage(ctx, res, url) {
 /** Answers a call of the interface: the reads, then the writes with the body of the request. */
 async function route(ctx, req, url) {
   const key = `${req.method} ${url.pathname}`;
-  if (key === 'GET /api/tree') return tree(ctx);
+  if (key === 'GET /api/tree') return tree(ctx, url.searchParams.get('full') === '1');
+  // The entries under the entries of a requirement, taken by the page as it opens them (Plan decision 116).
+  if (key === 'GET /api/tree/children') return children(ctx, url);
   // The plans as the interface states them everywhere, each with the codes of the requirements it holds.
   if (key === 'GET /api/backlogs') return { backlogs: listBacklogs(ctx.workspace.db).map((plan) => ({ ...planOf(plan), items: plan.items })) };
   // The agent command line with its settings and whether it is there — the check made when the board started, or the failure of a handshake since.
@@ -1087,6 +1221,8 @@ async function route(ctx, req, url) {
     'POST /api/workspace': changeWorkspace,
     'POST /api/assign': assign,
     'POST /api/order': order,
+    'POST /api/entry-order': entryOrderWrite,
+    'POST /api/plan-order': planOrderWrite,
     'POST /api/requirements': createReq,
     'POST /api/open': openDocument,
   };

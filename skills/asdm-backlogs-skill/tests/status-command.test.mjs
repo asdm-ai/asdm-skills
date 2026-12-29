@@ -68,15 +68,16 @@ test('status：the status of a task is written into the frontmatter of its docum
   assert.equal(words.stdout.trim(), 'TASK1.1：⛔ 阻塞 → ⬜ 待开始');
   // A Hotfix entry states its status with its own words.
   const hotfix = await call(suite.root, ['status', 'HOTFIX1', 'todo']);
-  assert.equal(hotfix.stdout.trim(), 'HOTFIX1：🔶 修复中 → ⬜ 待排查');
+  assert.equal(hotfix.stdout.trim(), 'HOTFIX1：🔶 进行中 → ⬜ 待开始');
   assert.match(readFileSync(suite.hotfix, 'utf8').split('\n')[5], /^status: "todo"$/);
   // A Hotfix entry is landed only when every verification step of it is completed.
   const landed = await call(suite.root, ['status', 'HOTFIX1', 'done']);
   assert.equal(landed.code, 1);
-  assert.ok(landed.stderr.includes('HOTFIX1 不能设为 ✅ 已落位：它下面的条目还没有全部完成：HOTFIX1.1'), landed.stderr);
-  // A requirement takes the status of its Plan through its frontmatter, and is not changed by the command.
+  assert.ok(landed.stderr.includes('HOTFIX1 不能设为 ✅ 已完成：它下面的条目还没有全部完成：HOTFIX1.1'), landed.stderr);
+  // A requirement takes a status like every entry (Plan decision 92): it is written into the frontmatter of its Plan.
   const requirement = await call(suite.root, ['status', 'REQ001', 'doing']);
-  assert.equal(requirement.code, 1);
+  assert.equal(requirement.code, 0, requirement.stderr);
+  assert.match(readFileSync(suite.plan, 'utf8'), /^status: "doing"$/m);
 });
 
 test('status：a step is ticked in the document that holds it; ticking the first step of a task brings the task in progress, and ticking its last step does not complete it', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
@@ -234,7 +235,115 @@ test('status：what is not well formed is refused before anything changes, and a
 
 test('status：an English workspace takes the English words of a status and states the result in English', { skip: NEEDS_SQLITE }, async (t) => {
   const suite = await makeSuite(t, { lang: 'en-US' });
-  const result = await call(suite.root, ['status', 'TASK1.1', 'blocked']);
-  assert.equal(result.stdout.trim(), 'TASK1.1: ⬜ Not started → ⛔ Blocked');
-  assert.equal((await call(suite.root, ['status', 'TASK1.1', 'Not started'])).stdout.trim(), 'TASK1.1: ⛔ Blocked → ⬜ Not started');
+  // Blocking needs a reason (Plan decision 93).
+  const result = await call(suite.root, ['status', 'TASK1.1', 'blocked', '--reason', 'waiting for the design']);
+  assert.equal(result.stdout.trim(), 'TASK1.1: ⬜ NOT STARTED → ⛔ BLOCKED');
+  assert.equal((await call(suite.root, ['status', 'TASK1.1', 'Not started'])).stdout.trim(), 'TASK1.1: ⛔ BLOCKED → ⬜ NOT STARTED');
+});
+
+test('status：a step takes the five statuses — in progress, blocked and cancelled are written into the brackets of its line; a step that is started brings its task in progress, a step set back under a completed task brings the task back in progress, and a cancelled step counts as closed', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
+  const suite = await makeSuite(t);
+  await confirmByPerson(suite, ['FT01', 'TASK1.1']);
+  const boxOf = (code) => readFileSync(suite.task1, 'utf8').split('\n').find((line) => line.includes(`**${code}**`)).match(/^- \[.\] \*\*STEP1\.1\.1\*\*/)[0];
+  const run = async (...args) => (await call(suite.root, ['status', ...args])).stdout.trim();
+  // In progress: the task that is not started comes into progress with the step, and a work session opens for the step.
+  assert.equal(await run('STEP1.1.1', 'doing'), 'STEP1.1.1：⬜ 待开始 → 🔶 进行中');
+  assert.equal(boxOf('STEP1.1.1'), '- [>] **STEP1.1.1**');
+  assert.equal(suite.item('STEP1.1.1').status, 'doing');
+  assert.equal(suite.item('TASK1.1').status, 'doing');
+  assert.equal(suite.rows('work_log').filter((work) => work.code === 'STEP1.1.1' && work.ended_at === null).length, 1);
+  // Blocked with its reason; the task stays in progress.
+  assert.equal(await run('STEP1.1.1', 'blocked', '--reason', '等待接口'), 'STEP1.1.1：🔶 进行中 → ⛔ 阻塞');
+  assert.equal(boxOf('STEP1.1.1'), '- [!] **STEP1.1.1**');
+  assert.equal(suite.item('TASK1.1').status, 'doing');
+  assert.equal(suite.rows('event').filter((event) => event.code === 'STEP1.1.1' && event.kind === 'status').at(-1).reason, '等待接口');
+  // Cancelled, then not started again.
+  assert.equal(await run('STEP1.1.1', 'cancelled'), 'STEP1.1.1：⛔ 阻塞 → ⊘ 已取消');
+  assert.equal(boxOf('STEP1.1.1'), '- [-] **STEP1.1.1**');
+  assert.equal(await run('STEP1.1.1', 'todo'), 'STEP1.1.1：⊘ 已取消 → ⬜ 待开始');
+  assert.equal(boxOf('STEP1.1.1'), '- [ ] **STEP1.1.1**');
+  assert.deepEqual(eventsOf(suite, 'STEP1.1.1').map((event) => event.slice(0, 3)), [['status', 'todo', 'doing'], ['status', 'doing', 'blocked'], ['status', 'blocked', 'cancelled'], ['status', 'cancelled', 'todo']]);
+  // A cancelled step counts as closed: the task is completed once every other step is.
+  await run('STEP1.1.1', 'cancelled');
+  await run('STEP1.1.2', 'done');
+  assert.equal((await call(suite.root, ['status', 'TASK1.1', 'done'])).code, 0);
+  assert.equal(suite.item('TASK1.1').status, 'done');
+  // A step set back under a completed task brings the task back in progress and records it.
+  assert.equal(await run('STEP1.1.2', 'todo'), 'STEP1.1.2：✅ 已完成 → ⬜ 待开始');
+  assert.equal(suite.item('TASK1.1').status, 'doing');
+  assert.deepEqual(eventsOf(suite, 'TASK1.1').filter((event) => event[0] === 'status').at(-1).slice(0, 3), ['status', 'done', 'doing']);
+  // A step blocked under a completed task does the same; a step cancelled under a completed task leaves the task completed.
+  await run('STEP1.1.2', 'done');
+  await run('TASK1.1', 'done');
+  await run('STEP1.1.2', 'blocked', '--reason', '示例');
+  assert.equal(suite.item('TASK1.1').status, 'doing');
+  await run('STEP1.1.2', 'todo');
+  await run('STEP1.1.2', 'done');
+  await run('TASK1.1', 'done');
+  await run('STEP1.1.2', 'cancelled');
+  assert.equal(suite.item('TASK1.1').status, 'done');
+});
+
+test('执行的门槛：a step is not set in progress while the document of its task is not confirmed by a person — the gate of ticking it', { skip: NEEDS_SQLITE || NEEDS_GIT }, async (t) => {
+  const suite = await makeSuite(t);
+  // The task states a confirmation of a person without a fingerprint: that counts as changed after the review passed.
+  writeFileSync(suite.task1, readFileSync(suite.task1, 'utf8').replace(/^reviewed_revision: .*\n/m, ''));
+  const refused = await call(suite.root, ['status', 'STEP1.1.1', 'doing']);
+  assert.equal(refused.code, 1);
+  assert.ok(refused.stderr.includes('TASK1.1 的文档在评审通过后被改动'), refused.stderr);
+  assert.equal(suite.item('STEP1.1.1').status, 'todo');
+  assert.equal(suite.item('TASK1.1').status, 'todo');
+  assert.equal(readFileSync(suite.task1, 'utf8').split('\n').some((line) => line.startsWith('- [>] **STEP1.1.1**')), false);
+});
+
+test('status：a requirement takes the five statuses like every entry — completed only once the entries under it are —, and blocking without a reason is refused', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const started = await call(suite.root, ['status', 'REQ001', 'doing']);
+  assert.equal(started.code, 0, started.stderr);
+  assert.equal(started.stdout.trim(), 'REQ001：⬜ 待开始 → 🔶 进行中');
+  assert.match(readFileSync(suite.plan, 'utf8'), /^status: "doing"$/m);
+  const completed = await call(suite.root, ['status', 'REQ001', 'done']);
+  assert.equal(completed.code, 1);
+  assert.ok(completed.stderr.includes('REQ001 不能设为 ✅ 已完成：它下面的条目还没有全部完成'), completed.stderr);
+  // Blocking needs a reason (Plan decision 93).
+  const blocked = await call(suite.root, ['status', 'TASK1.2', 'blocked']);
+  assert.equal(blocked.code, 2);
+  assert.equal(suite.item('TASK1.2').status, 'doing');
+  const explained = await call(suite.root, ['status', 'TASK1.2', 'blocked', '--reason', '等待接口']);
+  assert.equal(explained.code, 0, explained.stderr);
+  assert.equal(suite.item('TASK1.2').status, 'blocked');
+});
+
+test('status：in an English workspace a status word is read whatever the case of its letters, and every word is written in capitals', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t, { lang: 'en-US' });
+  const result = await call(suite.root, ['status', 'TASK1.2', 'not started']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'TASK1.2: 🔶 IN PROGRESS → ⬜ NOT STARTED');
+});
+
+test('work start --at / work stop --at：a work session is recorded after the fact at the moment named — for a task implemented together with another —; a moment in the future or one that cannot be read is refused (Plan decision 115)', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await makeSuite(t);
+  const started = await call(suite.root, ['work', 'start', 'TASK1.1', '--at', '2026-12-28T21:28:13+08:00', '--note', '与 TASK1.2 合并实现，补记']);
+  assert.equal(started.code, 0, started.stderr);
+  // The time is stated in the timezone of the machine, whatever it is set to.
+  const local = (iso) => { const at = new Date(iso); const pad = (number) => String(number).padStart(2, '0'); return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`; };
+  assert.equal(started.stdout.trim(), `TASK1.1：开始计时（${local('2026-12-28T13:28:13Z')}）`);
+  // The session began at the moment named, with its note.
+  assert.deepEqual(suite.rows('work_log').map((row) => [row.code, row.started_at, row.ended_at, row.note]), [['TASK1.1', '2026-12-28T13:28:13.000Z', null, '与 TASK1.2 合并实现，补记']]);
+  const stopped = await call(suite.root, ['work', 'stop', 'TASK1.1', '--at', '2026-12-28T21:31:59+08:00']);
+  assert.equal(stopped.code, 0, stopped.stderr);
+  assert.deepEqual(suite.rows('work_log').map((row) => [row.code, row.started_at, row.ended_at]), [['TASK1.1', '2026-12-28T13:28:13.000Z', '2026-12-28T13:31:59.000Z']]);
+  // The list states the session with its note.
+  const listed = await call(suite.root, ['work', 'list']);
+  assert.ok(listed.stdout.includes(`TASK1.1  ${local('2026-12-28T13:28:13Z')} → ${local('2026-12-28T13:31:59Z')} `) && listed.stdout.includes('与 TASK1.2 合并实现，补记'), listed.stdout);
+  // The events of the work session state its moments and its reason.
+  assert.deepEqual(suite.rows('event').filter((event) => event.kind === 'work').map((event) => [event.code, event.at, event.reason]), [['TASK1.1', '2026-12-28T13:28:13.000Z', '与 TASK1.2 合并实现，补记'], ['TASK1.1', '2026-12-28T13:31:59.000Z', null]]);
+  // A moment in the future, or one that cannot be read, is refused and nothing is recorded.
+  const future = await call(suite.root, ['work', 'start', 'TASK1.2', '--at', '2999-01-01T00:00:00+08:00']);
+  assert.notEqual(future.code, 0);
+  assert.match(future.stderr, /--at 要写一个不晚于现在的时间/);
+  const unreadable = await call(suite.root, ['work', 'start', 'TASK1.2', '--at', 'yesterday']);
+  assert.notEqual(unreadable.code, 0);
+  assert.match(unreadable.stderr, /--at 要写一个不晚于现在的时间/);
+  assert.equal(suite.rows('work_log').length, 1);
 });

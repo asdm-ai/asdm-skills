@@ -13,7 +13,7 @@ import { importLedger } from './ledger.mjs';
 import { compileAgentsMd } from './manifest.mjs';
 import { parseOptions } from './options.mjs';
 import { MEMORY_FILES, storePath } from './paths.mjs';
-import { entryId, getRow, insertRow, listRows, newGuid, transaction } from './schema.mjs';
+import { changeRow, entryId, getRow, insertRow, listRows, newGuid, transaction } from './schema.mjs';
 import { changeStatus, recordEvent } from './tracking.mjs';
 import { collectUsage } from './usage.mjs';
 import { writeProgress } from './progress.mjs';
@@ -231,18 +231,23 @@ function indexSuite(ctx, suite) {
   let requirement = db.prepare("SELECT * FROM item WHERE kind = 'req' AND code = ? AND deleted_at IS NULL ORDER BY rowid").get(suite.code);
   const known = requirement !== undefined && !isReservation(requirement);
   if (requirement !== undefined && isReservation(requirement)) {
-    db.prepare('UPDATE item SET path = ?, seq = ?, req_code = ? WHERE id = ?').run(suitePath, parseCode(suite.code).numbers[0], suite.code, requirement.id);
+    db.prepare('UPDATE item SET path = ?, seq = ?, req_code = ?, substatus = ? WHERE id = ?').run(suitePath, parseCode(suite.code).numbers[0], suite.code, suite.data?.substatus ?? null, requirement.id);
     requirement = getRow(db, 'item', requirement.id);
     changeStatus(db, requirement, suite.status ?? 'todo', { actor: 'unknown', source: 'document' });
   } else if (requirement === undefined) {
     const id = entryId(suite.code, suite.code);
-    insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, req_code: suite.code, code: suite.code, path: suitePath, seq: parseCode(suite.code).numbers[0], status: suite.status ?? 'todo' });
+    insertRow(db, 'item', { id, kind: 'req', parent_id: null, root_id: id, req_code: suite.code, code: suite.code, path: suitePath, seq: parseCode(suite.code).numbers[0], status: suite.status ?? 'todo', substatus: suite.data?.substatus ?? null });
     requirement = getRow(db, 'item', id);
     report.registered.req += 1;
   } else if ((suite.status ?? 'todo') !== requirement.status) {
     changeStatus(db, requirement, suite.status ?? 'todo', { actor: 'unknown', source: 'document' });
     requirement = getRow(db, 'item', requirement.id);
     report.adopted += 1;
+  }
+  // The sub-status the Plan states now is written into the record of the requirement; the documents are the one source of it.
+  if ((suite.data?.substatus ?? null) !== (requirement.substatus ?? null)) {
+    changeRow(db, 'item', requirement.id, { substatus: suite.data?.substatus ?? null });
+    requirement = getRow(db, 'item', requirement.id);
   }
   const rootId = requirement.id;
   const before = new Map(db.prepare('SELECT * FROM item WHERE root_id = ? AND id <> ? AND deleted_at IS NULL').all(rootId, rootId).map((row) => [row.code, row]));
@@ -266,9 +271,9 @@ function indexSuite(ctx, suite) {
         changeStatus(db, previous, status, { actor: 'unknown', source: 'document' });
         report.adopted += 1;
       }
-      db.prepare('UPDATE item SET parent_id = ?, path = ?, seq = ?, estimate_agent_hours = ?, estimate_human_hours = ?, planned_start_at = ?, planned_end_at = ? WHERE id = ?').run(parentId, storePath(root, entry.path), order, entry.data?.estimate_agent_hours ?? null, entry.data?.estimate_human_hours ?? null, entry.data?.planned_start ?? null, entry.data?.planned_end ?? null, id);
+      db.prepare('UPDATE item SET parent_id = ?, path = ?, seq = ?, estimate_agent_hours = ?, estimate_human_hours = ?, planned_start_at = ?, planned_end_at = ?, substatus = ? WHERE id = ?').run(parentId, storePath(root, entry.path), order, entry.data?.estimate_agent_hours ?? null, entry.data?.estimate_human_hours ?? null, entry.data?.planned_start ?? null, entry.data?.planned_end ?? null, entry.data?.substatus ?? null, id);
     } else {
-      insertRow(db, 'item', { id, kind: entry.kind, parent_id: parentId, root_id: rootId, req_code: suite.code, code: entry.code, path: storePath(root, entry.path), seq: order, status, estimate_agent_hours: entry.data?.estimate_agent_hours ?? null, estimate_human_hours: entry.data?.estimate_human_hours ?? null, planned_start_at: entry.data?.planned_start ?? null, planned_end_at: entry.data?.planned_end ?? null });
+      insertRow(db, 'item', { id, kind: entry.kind, parent_id: parentId, root_id: rootId, req_code: suite.code, code: entry.code, path: storePath(root, entry.path), seq: order, status, estimate_agent_hours: entry.data?.estimate_agent_hours ?? null, estimate_human_hours: entry.data?.estimate_human_hours ?? null, planned_start_at: entry.data?.planned_start ?? null, planned_end_at: entry.data?.planned_end ?? null, substatus: entry.data?.substatus ?? null });
       report.registered[entry.kind] += 1;
       // What was created since the last run is recorded when the index knew the requirement already.
       // The command that made the document records its creation itself; the index does not record it a second time.
@@ -326,7 +331,7 @@ function writeSummary(ctx, suite) {
   const text = readFileSync(plan, 'utf8');
   let updated;
   try {
-    updated = writeProgress(text, suite, { lang });
+    updated = writeProgress(text, suite, { lang, vocab: ctx.merged });
   } catch (error) {
     report.issues.push({ type: 'progress-unwritable', path: storePath(root, plan), message: error.message });
     return;
@@ -385,7 +390,7 @@ function syncLocked(workspace) {
   // The two tables of the values the workspace configures, as codes for the check of the frontmatter.
   const merged = readVocab(paths.settings);
   // The language of the workspace states the words of the progress summary the sync writes into the Plans.
-  const ctx = { db, root, report, lang, vocab: { found_in: codesOf(merged, 'found_in'), step_category: codesOf(merged, 'step_category') } };
+  const ctx = { db, root, report, lang, merged, vocab: { found_in: codesOf(merged, 'found_in'), step_category: codesOf(merged, 'step_category') } };
   transaction(db, () => {
     // 1. The ledger.
     if (existsSync(paths.ledger)) {

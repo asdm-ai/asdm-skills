@@ -2,7 +2,7 @@
 // Copyright (c) 2026 asdm.ai
 // The plans of a workspace on the tracking store: creating one, changing it, removing it, putting a requirement into one and taking it out again, and the order of the requirements. What a plan is for is stated in its name and its description; a plan has no kind.
 import { CommandError } from './options.mjs';
-import { BACKLOG_STATUSES, changeRow, getRow, insertRow, listRows, newGuid, nowIso, transaction } from './schema.mjs';
+import { BACKLOG_STATUSES, changeRow, getMeta, getRow, insertRow, listRows, newGuid, nowIso, setMeta, transaction } from './schema.mjs';
 // The operations below export the ledger once they changed the store; the module of the workspace reads the description check of this one.
 import { writeLedger } from './workspace.mjs';
 
@@ -174,11 +174,17 @@ export function orderRequirements(db, codes) {
 }
 
 /**
- * The plans that are not deleted, in the order they were created, each with
- * the codes of the requirements it holds now in the order they entered it.
+ * The plans that are not deleted, each with the codes of the requirements it
+ * holds now in the order they entered it. Within a status the plans stand
+ * in the order the user gave them on the board (Plan decision 111); a plan
+ * the order does not name — one made since — follows in the order the plans
+ * were created.
  */
 export function listBacklogs(db) {
   const backlogs = db.prepare('SELECT * FROM backlog WHERE deleted_at IS NULL ORDER BY created_at, name').all();
+  // The place of a plan in the order of its status; a plan the order does not name stands last.
+  const place = (plan) => planOrder(db, plan.status)?.indexOf(plan.id) ?? -1;
+  backlogs.sort((one, other) => (place(one) === -1 || place(other) === -1 ? (place(one) === -1 ? 1 : 0) - (place(other) === -1 ? 1 : 0) : place(one) - place(other)));
   const members = new Map();
   const rows = db
     .prepare("SELECT backlog_item.backlog_id, item.code FROM backlog_item JOIN item ON item.id = backlog_item.item_id WHERE backlog_item.removed_at IS NULL AND item.kind = 'req' AND item.deleted_at IS NULL ORDER BY backlog_item.added_at, item.seq")
@@ -207,11 +213,22 @@ export function createPlanOn(workspace, fields) {
   return plan;
 }
 
-/** Changes a plan on an open workspace and exports the ledger. */
+/** Changes a plan on an open workspace and exports the ledger. A plan dragged into a group of another status stands at the end of that group's order (Plan decision 111). */
 export function updatePlanOn(workspace, id, changes = {}) {
-  const plan = updateBacklog(workspace.db, id, changes);
+  const before = getRow(workspace.db, 'backlog', id);
+  const plan = transaction(workspace.db, () => {
+    const changed = updateBacklog(workspace.db, id, changes);
+    if (changes.status !== undefined && before !== undefined && before.status !== changes.status) appendPlanToOrder(workspace.db, id, changes.status);
+    return changed;
+  });
   writeLedger(workspace.paths, workspace.db);
   return plan;
+}
+
+/** Puts the plan `id` last in the order of the plans of the status `status`. */
+function appendPlanToOrder(db, id, status) {
+  const ids = listBacklogs(db).filter((plan) => plan.status === status && plan.id !== id).map((plan) => plan.id);
+  setMeta(db, `${PLAN_ORDER}${status}`, JSON.stringify([...ids, id]));
 }
 
 /** Removes a plan on an open workspace and exports the ledger; returns how many requirements it held. */
@@ -228,9 +245,97 @@ export function assignRequirement(workspace, { itemId, backlogId = null }) {
   return plan;
 }
 
+// The order of the plans of a status — planning, active or closed — is kept in the table of settings, by the status: like the order of the entries of a requirement.
+const PLAN_ORDER = 'plan-order:';
+
+/**
+ * The order of the plans of the status `status` as the user gave it on the
+ * board: the identifiers of its plans, or `null` when none was given.
+ */
+export function planOrder(db, status) {
+  const value = getMeta(db, `${PLAN_ORDER}${status}`);
+  if (value === undefined) return null;
+  try {
+    const ids = JSON.parse(value);
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sets the order of the plans of the status `status` to the order `ids`
+ * names (Plan decision 111). Every plan of that status has to be named once
+ * and no plan of another status; a usage error otherwise.
+ */
+export function orderPlans(db, status, ids) {
+  if (!BACKLOG_STATUSES.includes(status)) throw new CommandError(`${status} is not a status of a plan`, 2);
+  if (new Set(ids).size !== ids.length) throw new CommandError('a plan is named twice in the order', 2);
+  const plans = db.prepare('SELECT id FROM backlog WHERE status = ? AND deleted_at IS NULL').all(status).map((plan) => plan.id);
+  const named = new Set(ids);
+  if (plans.some((id) => !named.has(id)) || ids.some((id) => !plans.includes(id))) throw new CommandError('every plan of the status has to be named in the order, and no other', 2);
+  setMeta(db, `${PLAN_ORDER}${status}`, JSON.stringify(ids));
+  return ids;
+}
+
+/** Sets the order of the plans of the status `status` of an open workspace and exports the ledger; returns their identifiers in that order. */
+export function orderPlansOn(workspace, status, ids) {
+  const order = transaction(workspace.db, () => orderPlans(workspace.db, status, ids));
+  writeLedger(workspace.paths, workspace.db);
+  return order;
+}
+
 /** Sets the order of the requirements of an open workspace and exports the ledger; returns their codes in that order. */
 export function orderRequirementsOn(workspace, codes) {
   const order = orderRequirements(workspace.db, codes);
+  writeLedger(workspace.paths, workspace.db);
+  return order;
+}
+
+// The order of the entries of a requirement — its features and its Hotfix entries, the entries at the top of its tree — is kept in the table of settings, by the code of the requirement: like the order of the requirements, it is the priority of the moment on this workspace, not a fact of the documents.
+const ENTRY_ORDER = 'entry-order:';
+
+/**
+ * The order of the entries of the requirement `reqCode` as the user gave it:
+ * the codes of its entries at the top of its tree, `null` when none was
+ * given. Codes of entries that are gone are left out.
+ */
+export function entryOrder(db, reqCode) {
+  const value = getMeta(db, `${ENTRY_ORDER}${reqCode}`);
+  if (value === undefined) return null;
+  try {
+    const codes = JSON.parse(value);
+    return Array.isArray(codes) ? codes.filter((code) => typeof code === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sets the order of the entries at the top of the tree of the requirement
+ * `reqCode` to the order `codes` names. Every entry of that requirement has
+ * to be named once and no code of another entry; a usage error otherwise.
+ */
+export function orderEntries(db, reqCode, codes) {
+  if (!Array.isArray(codes) || !codes.every((code) => typeof code === 'string')) throw new CommandError('the order of the entries is a list of their codes', 2);
+  if (new Set(codes).size !== codes.length) throw new CommandError('an entry is named twice in the order', 2);
+  return transaction(db, () => {
+    const entries = listRows(db, 'item').filter((item) => item.req_code === reqCode && item.deleted_at === null && (item.kind === 'ft' || item.kind === 'hotfix'));
+    const known = new Set(entries.map((item) => item.code));
+    for (const code of codes) {
+      if (!known.has(code)) throw new CommandError(`${code} is not an entry at the top of ${reqCode} in the tracking store; run \`asdm-backlogs sync\` first`);
+    }
+    for (const code of known) {
+      if (!codes.includes(code)) throw new CommandError(`${code} is missing from the order: every entry at the top of ${reqCode} is named`);
+    }
+    setMeta(db, `${ENTRY_ORDER}${reqCode}`, JSON.stringify(codes));
+    return codes;
+  });
+}
+
+/** Sets the order of the entries of a requirement on an open workspace and exports the ledger; returns their codes in that order. */
+export function orderEntriesOn(workspace, reqCode, codes) {
+  const order = orderEntries(workspace.db, reqCode, codes);
   writeLedger(workspace.paths, workspace.db);
   return order;
 }

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { updateDocument } from '../scripts/lib/frontmatter.mjs';
 import { call, makeSuite, NEEDS_SQLITE, reconfirm } from './helpers.mjs';
 
 /** The lines of a report of `check` that start with `- `. */
@@ -89,6 +90,21 @@ test('check：a document changed after its review passed is reported with the co
   assert.ok(listed.stdout.includes('TASK1.1：') && listed.stdout.includes('放行执行，理由「按 DECISION1 放行」'), listed.stdout);
 });
 
+test('check：a task completed but never in progress is pointed out — the usage of the work on it could not be counted for it —; a task that was in progress before it was completed is not', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await settled(t);
+  const carry = ['--force', '--reason', '按 DECISION1 放行'];
+  // TASK1.2 is completed without ever being in progress: its steps are ticked, then the task is completed.
+  for (const code of ['STEP1.2.1', 'STEP1.2.2', 'TASK1.2']) assert.equal((await call(suite.root, ['status', code, 'done', ...carry])).code, 0);
+  // TASK1.1 is set in progress first, then completed the same way.
+  assert.equal((await call(suite.root, ['status', 'TASK1.1', 'doing', ...carry])).code, 0);
+  for (const code of ['STEP1.1.1', 'STEP1.1.2', 'TASK1.1']) assert.equal((await call(suite.root, ['status', code, 'done', ...carry])).code, 0);
+  const report = await call(suite.root, ['check']);
+  assert.ok(report.stdout.includes('TASK1.2 已完成，但从未处于进行中'), report.stdout);
+  assert.equal(report.stdout.includes('TASK1.1 已完成，但从未处于进行中'), false, report.stdout);
+  // It is a notice: a workspace with notices alone has no problem.
+  assert.equal(report.code, 0, report.stdout);
+});
+
 test('check：the file the tool captured for a record of a step has to be in the directory of artifacts of its entry; the paths written in the parts of a step are not read as references to evidence — a command, an expected output and a record may name files under artifacts/ of another workspace, a temporary copy where the command creates them', { skip: NEEDS_SQLITE }, async (t) => {
   const suite = await settled(t);
   const edit = (path, change) => writeFileSync(path, change(readFileSync(path, 'utf8')));
@@ -142,4 +158,30 @@ test('check：a verification step of a Hotfix entry that states no part tells wh
   const linked = await call(suite.root, ['check']);
   assert.ok(linked.stdout.includes('TASK1.1-build-page.md：指向 ../REQ001-none.md 的链接没有可以打开的文件'), linked.stdout);
   assert.equal(linked.stdout.includes('TASK1.1-report.md：指向'), false);
+});
+
+test('check：the sub-status of an entry is reported when it is defined nowhere, and when it is defined under another status than the one of the entry', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await settled(t);
+  assert.equal((await call(suite.root, ['vocab', 'add', 'req.doing', 'fixing', '--zh', '修复中', '--en', 'Fixing'])).code, 0);
+  const edit = (substatus) => writeFileSync(suite.plan, updateDocument(readFileSync(suite.plan, 'utf8'), (data) => ({ ...data, substatus })));
+  edit('planning');
+  assert.ok(bullets((await call(suite.root, ['check'])).stdout).includes('.asdm/workspace/backlogs/REQ001：REQ001 的子状态 planning 不在取值表里'));
+  edit('fixing');
+  assert.ok(bullets((await call(suite.root, ['check'])).stdout).includes('.asdm/workspace/backlogs/REQ001：REQ001 的子状态 fixing 定义在「进行中」之下，而条目的状态是「待开始」'));
+  // A sub-status that fits the status of its entry raises no problem.
+  assert.equal((await call(suite.root, ['vocab', 'add', 'req.todo', 'planning', '--zh', '规划中', '--en', 'Planning'])).code, 0);
+  edit('planning');
+  assert.equal((await call(suite.root, ['check'])).code, 0);
+});
+
+test('check：a step that states assertions and has no record the tool captured is pointed out as long as it is open — a cancelled step is never run, and is not pointed out', { skip: NEEDS_SQLITE }, async (t) => {
+  const suite = await settled(t);
+  writeFileSync(suite.task1, `${readFileSync(suite.task1, 'utf8').trimEnd()}\n- [ ] **STEP1.1.9**（static · 带断言）：示例。\n  - verify: true\n  - expect: 无输出\n  - assert:\n      - test -f README.md\n`);
+  assert.equal(await reconfirm(suite, 'REQ001', 'TASK1.1'), 1);
+  assert.equal((await call(suite.root, ['sync'])).code, 0);
+  const open = await call(suite.root, ['check']);
+  assert.ok(bullets(open.stdout).includes('STEP1.1.9 带断言，还没有工具捕获的实测记录：运行 asdm-backlogs verify STEP1.1.9'), open.stdout);
+  assert.equal((await call(suite.root, ['status', 'STEP1.1.9', 'cancelled', '--reason', '不再需要'])).code, 0);
+  const cancelled = await call(suite.root, ['check']);
+  assert.equal(bullets(cancelled.stdout).some((line) => line.includes('STEP1.1.9')), false, cancelled.stdout);
 });

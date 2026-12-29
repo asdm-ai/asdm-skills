@@ -32,13 +32,13 @@ test('交接指令：the handover names the entry, the command that claims it be
   assert.match(handoverOf('zh-CN', bare), /^请完成条目 HOTFIX1。/);
   assert.equal(handoverOf('en-US', bare).includes('""'), false);
   assert.equal(handoverOf('fr-FR', ENTRY), handoverOf('zh-CN', ENTRY));
-  // A step is claimed through the entry that holds it — a step itself is either todo or done: the claim names that entry, the completion the step.
-  const step = handoverOf('zh-CN', { ...ENTRY, code: 'STEP1.1.1', path: '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md', claim: 'TASK1.1' });
-  assert.match(step, /开始之前，先认领它所在的条目 TASK1\.1（步骤本身只有待开始和已完成两种状态）：\n\n```sh\nasdm-backlogs status TASK1\.1 doing\n```/);
+  // A step is claimed itself — it takes the five statuses as every entry does (Plan decision 92): the claim names the step, the completion the step.
+  const step = handoverOf('zh-CN', { ...ENTRY, code: 'STEP1.1.1', path: '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md' });
+  assert.match(step, /开始之前，先认领这个条目：\n\n```sh\nasdm-backlogs status STEP1\.1\.1 doing\n```/);
+  assert.equal(step.includes('两种状态'), false);
   assert.match(step, /asdm-backlogs status STEP1\.1\.1 done/);
-  assert.equal(step.includes('status STEP1.1.1 doing'), false);
-  const verification = handoverOf('en-US', { code: 'HOTFIX1.1', path: '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', claim: 'HOTFIX1' });
-  assert.match(verification, /Before you begin, claim the entry HOTFIX1 that holds it \(a step itself is either todo or done\):\n\n```sh\nasdm-backlogs status HOTFIX1 doing\n```/);
+  const verification = handoverOf('en-US', { code: 'HOTFIX1.1', path: '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md' });
+  assert.match(verification, /Before you begin, claim the entry:\n\n```sh\nasdm-backlogs status HOTFIX1\.1 doing\n```/);
   assert.match(verification, /asdm-backlogs status HOTFIX1\.1 done/);
   // Without a claim of its own the entry is claimed itself, whatever its code.
   assert.match(handoverOf('zh-CN', { ...ENTRY, code: 'STEP1.1.1' }), /asdm-backlogs status STEP1\.1\.1 doing/);
@@ -68,6 +68,9 @@ test('交接指令：GET /api/handover gives the handover of an entry in the wor
   const hotfix = await read('?code=HOTFIX1');
   assert.deepEqual([hotfix.status, hotfix.json.title, hotfix.json.path], [200, '看板的列太窄', '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md']);
   assert.equal((await read('?code=TASK9.9')).status, 404);
-  assert.equal((await read('?code=REQ001')).status, 400);
+  // A requirement is handed over like every entry: it takes the five statuses since Plan decision 92.
+  const requirement = await read('?code=REQ001');
+  assert.equal(requirement.status, 200);
+  assert.match(requirement.json.text, /asdm-backlogs status REQ001 doing/);
   assert.equal((await read('')).status, 400);
 });

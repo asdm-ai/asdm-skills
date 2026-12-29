@@ -212,20 +212,23 @@ test('文案：the texts of the page are served as they lie, and nothing else un
   }
 });
 
-test('读取：GET /api/tree returns the requirements with their features, tasks and steps', { skip: NEEDS_SQLITE }, async (t) => {
+test('读取：GET /api/tree?full=1 returns the requirements with their features, tasks and steps', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, suite } = await setup(t);
-  const result = await callApi(board, '/api/tree');
+  const result = await callApi(board, '/api/tree?full=1');
   assert.equal(result.status, 200, result.text);
   const [requirement] = result.json.requirements;
   assert.equal(result.json.requirements.length, 1);
   assert.match(requirement.id, /^[0-9a-f-]{36}$/);
   const { id, features, estimate, worked, usage, startedAt, doneAt, reviewedAt, reviewedBy, decision, changed, owner, assignee, activity, hours, planned, waiting, ready, workStartedAt, work, files, fileCount, ...head } = requirement;
-  // What the entry is: its code, its status, its title, where its documents lie — the requirement is its directory, and its Plan is named apart —, its review as the frontmatter of its Plan states it, and nothing that is reserved or scheduled.
+  // What the entry is: its code, its status, its title, where its documents lie — the requirement is its directory, and its Plan is named apart —, its review as the frontmatter of its Plan states it, what it holds under it summed (Plan decision 116), and nothing that is reserved or scheduled.
   assert.deepEqual(head, {
     code: 'REQ001',
     status: 'todo',
-    symbol: '⏳',
+    symbol: '⬜',
     word: '待开始',
+    substatus: null,
+    substatusTexts: null,
+    substatuses: [],
     title: '演示',
     path: '.asdm/workspace/backlogs/REQ001',
     // The document is opened at the entry itself: no line is needed.
@@ -235,8 +238,13 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
     slug: null,
     backlog: null,
     progress: { tasks: 2, tasksDone: 0, steps: 3, stepsDone: 0 },
+    // The entries directly under the requirement by their status: one feature, and nothing begun yet.
+    byStatus: { todo: 1, doing: 0, blocked: 0, cancelled: 0, done: 0 },
+    firstStartedAt: null,
     hotfixes: [],
     plan: '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md',
+    // No order was given to the entries at the top of the tree: they come by their code.
+    entryOrder: ['FT01'],
   });
   // What the frontmatter and the tracking hold about the requirement: its Plan is a draft that nobody passed, the owner the template left, no estimate and no work yet, no times, no period of its own, nothing it waits for, no work session open, and no activity.
   assert.deepEqual([reviewedAt, reviewedBy, decision, changed, owner, assignee, estimate, worked, startedAt, doneAt, planned, waiting, ready, workStartedAt, work], [null, null, null, false, 'TODO', null, 0, 0, null, null, { start: null, end: null, from: null }, [], false, null, null]);
@@ -257,7 +265,7 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
   assert.match(features[0].id, /^[0-9a-f-]{36}$/);
   const { id: featureId, tasks } = features[0];
   const featureHead = withoutTracking(features[0], ['id', 'tasks']);
-  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⏳', word: '待开始', title: '登录', path: '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md', line: null, review: 'confirmed' });
+  assert.deepEqual(featureHead, { code: 'FT01', status: 'todo', symbol: '⬜', word: '待开始', substatus: null, substatusTexts: null, substatuses: [], title: '登录', path: '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md', line: null, review: 'confirmed', progress: { tasks: 2, tasksDone: 0, steps: 3, stepsDone: 0 }, byStatus: { todo: 2, doing: 0, blocked: 0, cancelled: 0, done: 0 }, firstStartedAt: null });
   // The review of the feature as its frontmatter states it — confirmed by a person on a decision, and not changed since —, and who owns it and who executes it (Plan decisions 69 and 70).
   const [feature] = features;
   assert.deepEqual([feature.review, feature.reviewedAt, feature.reviewedBy, feature.decision, feature.changed, feature.owner, feature.assignee], ['confirmed', '2026-12-19T10:00:00.000Z', 'user', 'DECISION1', false, 'Lei Xu', 'agent']);
@@ -292,6 +300,97 @@ test('读取：GET /api/tree returns the requirements with their features, tasks
   assert.equal(result.headers['cache-control'], 'no-store');
 });
 
+test('读取：GET /api/tree returns the requirements down to their features and Hotfix entries alone — the tasks and the steps come by GET /api/tree/children — with what each entry holds under it summed (Plan decision 116)', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  const whole = (await callApi(board, '/api/tree?full=1')).json;
+  const result = await callApi(board, '/api/tree');
+  assert.equal(result.status, 200, result.text);
+  const tree = result.json;
+  // The tree is the whole tree without the entries under a feature and under a Hotfix entry: everything else is stated alike — the requirements, their features and Hotfix entries, the usage, the entries that can be started and the problems.
+  const { requirements, ...rest } = whole;
+  assert.deepEqual({ ...tree, requirements: [] }, { ...rest, requirements: [] });
+  assert.deepEqual(tree.requirements.map((requirement) => requirement.code), requirements.map((requirement) => requirement.code));
+  const [requirement] = tree.requirements;
+  const [feature] = requirement.features;
+  assert.deepEqual([feature.tasks, requirement.hotfixes], [undefined, []]);
+  // What an entry holds under it is stated where the entries under it are not: the progress of the requirement and that of the feature are what the whole tree counts under them, and so are the entries directly under the feature by their status.
+  assert.deepEqual([requirement.progress, feature.progress, feature.byStatus, feature.firstStartedAt], [{ tasks: 2, tasksDone: 0, steps: 3, stepsDone: 0 }, { tasks: 2, tasksDone: 0, steps: 3, stepsDone: 0 }, { todo: 2, doing: 0, blocked: 0, cancelled: 0, done: 0 }, null]);
+  // The usage and the hours of a feature are its own and those of the entries under it, as before.
+  assert.deepEqual([feature.usage, feature.worked, requirement.usage.turns], [whole.requirements[0].features[0].usage, 0, 0]);
+});
+
+test('读取：GET /api/tree/children returns the tasks under a feature and the steps under a task or a Hotfix entry — by the parents named, or along the path of an entry; a requirement that is not there is refused', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  // The tasks under the feature, without the steps under them, each with what it holds under it.
+  const tasks = (await callApi(board, '/api/tree/children?req=REQ001&parents=FT01')).json;
+  assert.deepEqual([tasks.req, Object.keys(tasks.children)], ['REQ001', ['FT01']]);
+  assert.deepEqual(tasks.children.FT01.map((task) => [task.code, task.steps, task.progress, task.byStatus]), [
+    ['TASK1.1', undefined, { tasks: 1, tasksDone: 0, steps: 2, stepsDone: 0 }, { todo: 2, doing: 0, blocked: 0, cancelled: 0, done: 0 }],
+    ['TASK1.2', undefined, { tasks: 1, tasksDone: 0, steps: 1, stepsDone: 0 }, { todo: 1, doing: 0, blocked: 0, cancelled: 0, done: 0 }],
+  ]);
+  // Several parents at once, and a parent that is not there is left out: the steps under a task come with their records and the line they lie at, as the whole tree states them.
+  const whole = (await callApi(board, '/api/tree?full=1')).json.requirements[0].features[0];
+  const both = (await callApi(board, '/api/tree/children?req=REQ001&parents=FT01,TASK1.1,NO-SUCH')).json.children;
+  assert.deepEqual([Object.keys(both), both['TASK1.1']], [['FT01', 'TASK1.1'], whole.tasks[0].steps]);
+  assert.deepEqual(both.FT01.map((task) => task.code), whole.tasks.map((task) => task.code));
+  // The path of an entry: the entries under every entry above it, down to the requirement — the step under TASK1.2 takes the steps under TASK1.2 and the tasks under FT01.
+  const path = (await callApi(board, '/api/tree/children?req=REQ001&path=STEP1.2.1')).json.children;
+  assert.deepEqual([Object.keys(path), path.FT01.map((task) => task.code), path['TASK1.2'].map((step) => step.code)], [['TASK1.2', 'FT01'], ['TASK1.1', 'TASK1.2'], ['STEP1.2.1']]);
+  // An entry named by its identifier in the index is found the same way; an entry that stands right under the requirement has no entry above it but the requirement.
+  assert.deepEqual(Object.keys((await callApi(board, `/api/tree/children?req=REQ001&path=${whole.tasks[0].steps[0].id}`)).json.children), ['TASK1.1', 'FT01']);
+  // The same path with no requirement named: the requirement is the one the entry belongs to, and the answer names it.
+  const byId = (await callApi(board, `/api/tree/children?path=${whole.tasks[1].steps[0].id}`)).json;
+  assert.deepEqual([byId.req, Object.keys(byId.children)], ['REQ001', ['TASK1.2', 'FT01']]);
+  assert.deepEqual((await callApi(board, '/api/tree/children?req=REQ001&path=FT01')).json.children, {});
+  // A requirement that is not there is refused; the call has to name one.
+  assert.equal((await callApi(board, '/api/tree/children?req=REQ999&parents=FT01')).status, 404);
+  assert.equal((await callApi(board, '/api/tree/children?parents=FT01')).status, 400);
+});
+
+test('读取：the progress of an entry follows the entries under it — a step and a task set in progress or done are counted where they lie, in the tree and in the entries under an entry alike', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  for (const [code, status] of [['STEP1.1.1', 'done'], ['STEP1.1.2', 'done'], ['TASK1.1', 'done'], ['STEP1.2.1', 'doing']]) {
+    assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code, status } })).status, 200, code);
+  }
+  const [requirement] = (await callApi(board, '/api/tree')).json.requirements;
+  const [feature] = requirement.features;
+  const [task, other] = (await callApi(board, '/api/tree/children?req=REQ001&parents=FT01')).json.children.FT01;
+  // Two steps and a task are done; a step is in progress, and the task that holds it came into progress with it. The entries directly under the feature are one done and one in progress; the entries under TASK1.2 are one in progress.
+  assert.deepEqual([requirement.progress, feature.progress, feature.byStatus, task.progress, task.byStatus, other.byStatus, requirement.firstStartedAt !== null], [
+    { tasks: 2, tasksDone: 1, steps: 3, stepsDone: 2 },
+    { tasks: 2, tasksDone: 1, steps: 3, stepsDone: 2 },
+    { todo: 0, doing: 1, blocked: 0, cancelled: 0, done: 1 },
+    { tasks: 1, tasksDone: 1, steps: 2, stepsDone: 2 },
+    { todo: 0, doing: 0, blocked: 0, cancelled: 0, done: 2 },
+    { todo: 0, doing: 1, blocked: 0, cancelled: 0, done: 0 },
+    true,
+  ]);
+  // The whole tree states the same under the entries it holds.
+  const whole = (await callApi(board, '/api/tree?full=1')).json.requirements[0];
+  assert.deepEqual([whole.progress, whole.features[0].progress, whole.features[0].tasks[0].progress, whole.firstStartedAt], [requirement.progress, feature.progress, task.progress, requirement.firstStartedAt]);
+});
+
+test('读取：a task or a step that was cancelled is no part of the progress — the progress is what was done out of what was not cancelled, while the entries by status still name it (Plan decision 122)', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board } = await setup(t);
+  for (const [code, status] of [['STEP1.1.1', 'done'], ['STEP1.1.2', 'done'], ['TASK1.1', 'done'], ['STEP1.2.1', 'cancelled'], ['TASK1.2', 'cancelled']]) {
+    // A step that was not begun is cancelled only with a reason.
+    const set = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code, status, ...(status === 'cancelled' ? { force: 'cancelled for the test of the progress' } : {}) } });
+    assert.equal(set.status, 200, `${code}: ${set.text}`);
+  }
+  const [requirement] = (await callApi(board, '/api/tree')).json.requirements;
+  const [feature] = requirement.features;
+  const [task, other] = (await callApi(board, '/api/tree/children?req=REQ001&parents=FT01')).json.children.FT01;
+  // One task of two was cancelled: the feature and the requirement are done to the last task that was not cancelled; the step under the cancelled task counts no more; the cancelled task itself counts no task, and the entries by status still name both.
+  assert.deepEqual([requirement.progress, feature.progress, feature.byStatus, task.progress, other.progress, other.byStatus], [
+    { tasks: 1, tasksDone: 1, steps: 2, stepsDone: 2 },
+    { tasks: 1, tasksDone: 1, steps: 2, stepsDone: 2 },
+    { todo: 0, doing: 0, blocked: 0, cancelled: 1, done: 1 },
+    { tasks: 1, tasksDone: 1, steps: 2, stepsDone: 2 },
+    { tasks: 0, tasksDone: 0, steps: 0, stepsDone: 0 },
+    { todo: 0, doing: 0, blocked: 0, cancelled: 1, done: 0 },
+  ]);
+});
+
 test('属性：GET /api/properties states the frontmatter of an entry and what is read from it — the review with its decision and whether the document changed after it, the owner and the assignee, the four hours, the dependencies, the plan, the environment and the children; the tree carries the recorded results of every step', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, suite, read } = await setup(t);
   // A recorded result under the first step of TASK1.1: one the tool captured, and one written in any other form.
@@ -308,7 +407,7 @@ test('属性：GET /api/properties states the frontmatter of an entry and what i
   const feature = (await callApi(board, '/api/properties?code=FT01')).json;
   assert.deepEqual([feature.kind, feature.path, feature.environment, feature.hours, feature.children, feature.reviewText], ['ft', '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md', { baseline: { repo: 'asdm-skills', ref: 'main' }, branch: 'feat/login', env: null, env_min: null, env_checked_on: null, ports: null, test_data: null, external: null, production: null }, { agent: { estimate: 0, actual: null }, human: { estimate: 0, actual: null } }, { total: 2, done: 0 }, '已确认']);
   // The tree carries the recorded results of the step in the order they were written: the one the tool captured with its assertions, its evidence, its commit and the state of the working tree, the other as it was written.
-  const step = (await callApi(board, '/api/tree')).json.requirements[0].features[0].tasks[0].steps[0];
+  const step = (await callApi(board, '/api/tree?full=1')).json.requirements[0].features[0].tasks[0].steps[0];
   assert.deepEqual(step.records, [
     { raw: '2026-12-25 11:20+08:00 · tool · 通过 · 断言 2/2；证据 TASK1.1-verify.log；提交 0f825b2；工作区 干净', time: '2026-12-25 11:20+08:00', operator: 'tool', conclusion: '通过', text: '断言 2/2；证据 TASK1.1-verify.log；提交 0f825b2；工作区 干净', passed: 2, total: 2, evidence: 'TASK1.1-verify.log', commit: '0f825b2', clean: true },
     { raw: '随手记了一句' },
@@ -316,7 +415,7 @@ test('属性：GET /api/properties states the frontmatter of an entry and what i
   // A change to the plan content after the review passed is said of the entry: in its properties and in the tree.
   writeFileSync(task, read(task).replace('**STEP1.1.2** (static · 检查)：检查。', '**STEP1.1.2** (static · 检查)：再检查一遍。'));
   assert.equal((await callApi(board, '/api/properties?code=TASK1.1')).json.changed, true);
-  assert.equal((await callApi(board, '/api/tree')).json.requirements[0].features[0].tasks[0].changed, true);
+  assert.equal((await callApi(board, '/api/tree?full=1')).json.requirements[0].features[0].tasks[0].changed, true);
   // A call that names no entry, or an entry that is not there, is refused.
   assert.equal((await callApi(board, '/api/properties')).status, 400);
   assert.equal((await callApi(board, '/api/properties?code=TASK9.9')).status, 404);
@@ -330,7 +429,7 @@ test('读取：an inserted feature comes after the feature it follows in the tre
   writeFeatureDoc(join(suite, 'FT02', 'REQ001-FT02-other.md'), document(2, '', '另一个'));
   writeFeatureDoc(join(suite, 'FT01B', 'REQ001-FT01B-more.md'), document(1, 'B', '再插入'));
   writeFeatureDoc(join(suite, 'FT01A', 'REQ001-FT01A-extra.md'), document(1, 'A', '插入'));
-  const result = await callApi(board, '/api/tree');
+  const result = await callApi(board, '/api/tree?full=1');
   assert.equal(result.status, 200, result.text);
   const [requirement] = result.json.requirements;
   assert.deepEqual(requirement.features.map((feature) => feature.code), ['FT01', 'FT01A', 'FT01B', 'FT02']);
@@ -353,7 +452,7 @@ test('写入：POST /api/status changes the status line of the document through 
   assert.equal(read(task), updateDocument(before['TASK1.1'], { status: 'doing' }));
   assert.equal(read(feature), before.FT01);
   // The progress summary of the Plan follows at the next read: the board keeps the workspace in step before it reads.
-  assert.equal((await callApi(board, '/api/tree')).json.requirements[0].features[0].tasks[0].status, 'doing');
+  assert.equal((await callApi(board, '/api/tree?full=1')).json.requirements[0].features[0].tasks[0].status, 'doing');
   assert.match(read(plan), /\| TASK1\.1 \| \[建页\]\(FT01\/TASK1\.1-build-page\.md\) \| 🔶 进行中 \|/);
   // The ledger was exported again.
   assert.match(read(join(data, 'backlogs.jsonl')), /"code":"TASK1.1"[^\n]*"to_status":"doing"/);
@@ -380,11 +479,11 @@ test('免令牌：the interface answers a call that carries no access token — 
   assert.match(page.text, /<script type="module" src="\/app.js"><\/script>/);
   assert.equal((await callApi(board, '/favicon.ico')).status, 204);
   // A read is answered.
-  const tree = await callApi(board, '/api/tree');
+  const tree = await callApi(board, '/api/tree?full=1');
   assert.equal(tree.status, 200, tree.text);
   assert.equal(tree.json.requirements[0].code, 'REQ001');
   // A header of a token — as the page of an earlier version sent it — is neither needed nor looked at.
-  assert.equal((await callApi(board, '/api/tree', { headers: { 'x-board-token': 'a-token-of-an-earlier-start' } })).status, 200);
+  assert.equal((await callApi(board, '/api/tree?full=1', { headers: { 'x-board-token': 'a-token-of-an-earlier-start' } })).status, 200);
   // A write is carried out: the status line of the document states it.
   const written = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'doing' } });
   assert.equal(written.status, 200, written.text);
@@ -397,7 +496,7 @@ test('地址：a request under another host is refused with 403, and so is a wri
   const { board, suite, read } = await setup(t);
   const evil = `evil.example:${board.port}`;
   const before = pristine();
-  assert.equal((await callApi(board, '/api/tree', { headers: { host: evil } })).status, 403);
+  assert.equal((await callApi(board, '/api/tree?full=1', { headers: { host: evil } })).status, 403);
   assert.equal((await callApi(board, '/', { headers: { host: evil } })).status, 403);
   // The interface has no access token: these two checks are what keeps a page of another site out of it.
   // A write that a page of another site would send is refused, whatever origin it names — `null` among them, as a page that states no origin sends — and changes nothing.
@@ -416,7 +515,7 @@ test('手改：a status changed by hand in the document is taken over by the syn
   const hand = FEATURE.replace('### TASK1.1: 建页\n\n**状态：⬜ 待开始**', '### TASK1.1: 建页\n\n**状态：✅ 已完成**');
   writeFeatureDoc(join(suite, 'REQ001-FT01-login.md'), hand);
   // The board keeps the workspace in step before it reads: the tree states the hand-made status, and no conflict is left to the user.
-  const tree = await callApi(board, '/api/tree');
+  const tree = await callApi(board, '/api/tree?full=1');
   assert.equal(tree.json.requirements[0].features[0].tasks[0].status, 'done');
   assert.deepEqual(tree.json.problems, []);
   // The status interface writes from there through the command layer: the event goes from the hand-made status to the one asked for.
@@ -516,11 +615,11 @@ test('校验层：a document that lost the write of a status is written again th
 test('请求：a call that is not well formed ends with 400 and changes nothing', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, suite, read } = await setup(t);
   const before = pristine();
-  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'STEP1.1.1', status: 'doing' } })).status, 400);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'STEP1.1.1', status: 'finished' } })).status, 400);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'finished' } })).status, 400);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1' } })).status, 400);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', status: 'done' } })).status, 400);
-  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'done' } })).status, 400);
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'paused' } })).status, 400);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ009', code: 'TASK1.1', status: 'done' } })).status, 404);
   assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK9.9', status: 'done' } })).status, 404);
   const raw = await new Promise((resolve, reject) => {
@@ -695,7 +794,7 @@ test('通道：the channel tells the page of a change of the workspace', { skip:
   assert.equal(await changesTold(channel, changesOn(channel) + 1), true, 'the change is told');
   assert.ok(Date.now() - start < 2000);
   // The page reads the tree after the change was told, and the service keeps the workspace in step before it answers: the index took the status of the document and the ledger states it.
-  assert.equal((await callApi(board, '/api/tree')).json.requirements[0].features[0].tasks[0].status, 'done');
+  assert.equal((await callApi(board, '/api/tree?full=1')).json.requirements[0].features[0].tasks[0].status, 'done');
   assert.match(read(join(data, 'backlogs.jsonl')), /"code":"TASK1.1"[^\n]*"to_status":"done"/);
   // A change made on the board is told as well.
   assert.equal((await setStatus(board, 'TASK1.2', 'doing')).status, 200);
@@ -873,7 +972,7 @@ test('读取：GET /api/next lists the entries that can be started as the next c
   assert.deepEqual(work.map((session) => [session.code, session.overdue]), [['TASK1.1', false]]);
   assert.ok(work[0].startedAt !== null && work[0].hours >= 0);
   // The tree states the same of the entry, and carries the list as well.
-  const tree = (await callApi(board, '/api/tree')).json;
+  const tree = (await callApi(board, '/api/tree?full=1')).json;
   assert.deepEqual(tree.next.map((entry) => entry.code), ['TASK1.2']);
   const task = tree.requirements[0].features[0].tasks[0];
   assert.deepEqual([task.code, task.status, task.ready, task.workStartedAt !== null, task.startedAt !== null, task.worked > 0 || task.worked === 0], ['TASK1.1', 'doing', false, true, true, true]);
@@ -1030,7 +1129,7 @@ test('活动中心：GET /api/sessions states the sessions in three groups with 
   const today = dayOf(Date.now());
   assert.deepEqual([empty.groups, empty.counts, empty.attention, empty.concurrency, empty.date, empty.days, empty.limits], [{ queued: [], running: [], ended: [] }, { queued: 0, running: 0, ended: 0 }, 0, { evaluating: 0, confirming: 0, committing: 0, executing: 0 }, today, [], { evaluate: 3, run: 2, queue: 20 }]);
   // The board has not read the workspace yet: the tree registers the entries the sessions are to be about.
-  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  assert.equal((await callApi(board, '/api/tree?full=1')).status, 200);
   // Sessions put into the store as a script does it: two that ended today, one that waits for a person, one that is being assessed, and one that ended on an earlier day.
   const now = Date.now();
   const minute = 60 * 1000;
@@ -1085,7 +1184,7 @@ test('动作：a request that is not well formed ends with 400, one that names n
   const before = pristine();
   // A Hotfix entry gives an entry that lies neither above nor under the tasks.
   writeHotfixRecord(join(suite, 'REQ001-Hotfix-demo.md'), LEGACY_HOTFIX);
-  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  assert.equal((await callApi(board, '/api/tree?full=1')).status, 200);
   const first = (await trigger(board, { action: 'review', code: 'TASK1.1' })).json.session;
   await until(() => board.sessions.get(first.id).stage === 'evaluating', 'the assessment');
   const second = (await trigger(board, { action: 'review', code: 'TASK1.2' })).json.session;
@@ -1172,7 +1271,7 @@ test('看板之外：GET /api/work, the tree and GET /api/outside state of every
   const { board, root, suite } = await setup(t);
   // A Hotfix entry gives a third entry in progress.
   writeHotfixRecord(join(suite, 'REQ001-Hotfix-demo.md'), LEGACY_HOTFIX);
-  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  assert.equal((await callApi(board, '/api/tree?full=1')).status, 200);
   // From the board: the work session came from the board.
   assert.equal((await setStatus(board, 'TASK1.1', 'doing')).status, 200);
   // From the command line, by the agent of an IDE that names its session; and by hand at the terminal, naming none.
@@ -1196,7 +1295,7 @@ test('看板之外：GET /api/work, the tree and GET /api/outside state of every
     [['status', 'doing', 'human', 'board', null, 'string'], ['status', 'doing', 'agent', 'cli', 'ide-session-1', 'string'], ['work', null, 'agent', 'cli', null, 'string']],
   );
   // The tree states the same of an entry in progress, and no work session for the others.
-  const tasks = (await callApi(board, '/api/tree')).json.requirements[0].features[0].tasks;
+  const tasks = (await callApi(board, '/api/tree?full=1')).json.requirements[0].features[0].tasks;
   assert.deepEqual(
     tasks.map((task) => [task.work.actor, task.work.source, task.work.sessionId, task.work.lastEvent.kind, task.work.startedAt === task.workStartedAt]),
     [['human', 'board', null, 'status', true], ['agent', 'cli', 'ide-session-1', 'status', true]],
@@ -1273,7 +1372,7 @@ test('读取：GET /api/tree states the usage of every entry — its own and tha
   const { board, workspace } = await setup(t);
   const { db } = workspace;
   // The entries are registered once the board kept the workspace in step.
-  await callApi(board, '/api/tree');
+  await callApi(board, '/api/tree?full=1');
   const entry = (code) => db.prepare('SELECT * FROM item WHERE code = ? AND deleted_at IS NULL').get(code);
   const [requirement, task, step] = ['REQ001', 'TASK1.1', 'STEP1.1.1'].map(entry);
   // A turn of a session the board started about TASK1.1 — not every call of it was read —, a turn of a conversation nobody started from the page that is attributed to a step of it, one counted for the requirement alone, and one counted for the workspace alone.
@@ -1285,7 +1384,7 @@ test('读取：GET /api/tree states the usage of every entry — its own and tha
   writeTurn(db, { entry: step, agentSessionId: 'ide-1', requestId: 'turn-1', turn: 1, source: 'cli', ...usage(1000, 800, 100, 60000) });
   writeTurn(db, { entry: requirement, agentSessionId: 'ide-2', requestId: 'turn-1', turn: 1, source: 'cli', ...usage(500, 0, 50, 30000) });
   writeTurn(db, { agentSessionId: 'ide-3', requestId: 'turn-1', turn: 1, source: 'cli', ...usage(200, 200, 20, 10000) });
-  const tree = (await callApi(board, '/api/tree')).json;
+  const tree = (await callApi(board, '/api/tree?full=1')).json;
   const flat = new Map();
   for (const requirement of tree.requirements) {
     flat.set(requirement.code, requirement);
@@ -1313,10 +1412,10 @@ test('读取：GET /api/tree states the usage of every entry — its own and tha
 
 test('同步：the board syncs the workspace before a read only when something changed since the last sync — a document, a file of the evidence, the ledger or the settings —; a read that follows another with nothing changed in between does not sync again, and a change is read at once', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, root, feature } = await setup(t);
-  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  assert.equal((await callApi(board, '/api/tree?full=1')).status, 200);
   // Nothing changed since: the reads that follow do not sync again.
   const syncs = board.syncs();
-  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  assert.equal((await callApi(board, '/api/tree?full=1')).status, 200);
   assert.equal((await callApi(board, '/api/properties?code=TASK1.1')).status, 200);
   assert.equal(board.syncs(), syncs);
   // A document changed by hand: the next read syncs and states the change.
@@ -1330,9 +1429,96 @@ test('同步：the board syncs the workspace before a read only when something c
   const evidence = join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'FT01', 'artifacts', 'TASK1.1', 'TASK1.1-new.txt');
   mkdirSync(join(evidence, '..'), { recursive: true });
   writeFileSync(evidence, 'new\n');
-  const tree = await callApi(board, '/api/tree');
+  const tree = await callApi(board, '/api/tree?full=1');
   assert.equal(tree.status, 200, tree.text);
   const requirement = tree.json.requirements.find((entry) => entry.code === 'REQ001');
   const task = requirement.features.flatMap((entry) => entry.tasks).find((entry) => entry.code === 'TASK1.1');
   assert.equal(task.files.some((file) => file.path.endsWith('TASK1.1-new.txt')), true, JSON.stringify(task.files));
+});
+
+test('请求：a step is set in progress through the status interface — the character in the brackets of its line changes and the task that holds it comes into progress', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, suite } = await setup(t);
+  const answer = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'STEP1.1.1', status: 'doing' } });
+  assert.equal(answer.status, 200);
+  const document = readFileSync(taskDocument(suite, 'TASK1.1'), 'utf8');
+  assert.match(document, /^- \[>\] \*\*STEP1\.1\.1\*\*/m);
+  assert.match(document, /^status: "doing"$/m);
+});
+
+test('读取：an entry with a sub-status comes with the word of its status followed by the sub-status, and with the sub-statuses defined under its status', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, root } = await setup(t);
+  assert.equal((await call(root, ['vocab', 'add', 'task.todo', 'planning', '--zh', '规划中', '--en', 'Planning'])).code, 0);
+  const set = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'TASK1.1', status: 'planning' } });
+  assert.equal(set.status, 200, JSON.stringify(set.json));
+  const tree = await callApi(board, '/api/tree?full=1');
+  const task = tree.json.requirements[0].features[0].tasks.find((entry) => entry.code === 'TASK1.1');
+  assert.deepEqual([task.status, task.substatus, task.word], ['todo', 'planning', '待开始 · 规划中']);
+  assert.deepEqual(task.substatuses, [{ code: 'planning', text: '规划中' }]);
+  assert.deepEqual(task.substatusTexts, { 'zh-CN': '规划中', 'en-US': 'Planning' });
+  const properties = await callApi(board, '/api/properties?req=REQ001&code=TASK1.1');
+  assert.equal(properties.json.statusText, '⬜ 待开始 · 规划中');
+});
+
+test('写入：a requirement takes a status through the status interface — the frontmatter of its Plan —, and a sub-status with the word that names it', { skip: NEEDS_SQLITE }, async (t) => {
+  const { board, root } = await setup(t);
+  const started = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'doing' } });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  const plan = () => readFileSync(join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), 'utf8');
+  assert.match(plan(), /^status: "doing"$/m);
+  assert.equal((await call(root, ['vocab', 'add', 'req.doing', 'fixing', '--zh', '修复中', '--en', 'Fixing'])).code, 0);
+  const set = await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'fixing' } });
+  assert.equal(set.status, 200, JSON.stringify(set.json));
+  assert.match(plan(), /^status: "doing"\nsubstatus: "fixing"$/m);
+  const properties = await callApi(board, '/api/properties?req=REQ001&code=REQ001');
+  assert.equal(properties.json.statusText, '🔶 进行中 · 修复中');
+  assert.deepEqual(properties.json.substatus, 'fixing');
+  // A word that is no status and no sub-status is still refused.
+  assert.equal((await callApi(board, '/api/status', { method: 'POST', body: { req: 'REQ001', code: 'REQ001', status: 'paused' } })).status, 400);
+});
+
+test('写入：POST /api/plan-order keeps the order of the plans of a status as the board dragged them, and the plans are listed in that order — every plan of the status has to be named, and no other (Plan decision 111)', { skip: NEEDS_SQLITE }, async (t) => {
+  const { root, board } = await setup(t);
+  const made = [];
+  for (const name of ['迭代甲', '迭代乙', '迭代丙']) {
+    const result = await post(board, '/api/backlogs', { name, status: 'planning' });
+    assert.equal(result.status, 200, result.text);
+    made.push(result.json.plan?.id ?? result.json.id ?? result.json.backlog?.id);
+  }
+  assert.ok(made.every((id) => typeof id === 'string'), JSON.stringify(made));
+  const names = async () => (await callApi(board, '/api/backlogs')).json.backlogs.map((plan) => plan.name);
+  // Made in their turn, the plans stand in the order they were created.
+  assert.deepEqual(await names(), ['迭代甲', '迭代乙', '迭代丙']);
+  // A plan dragged below the last one of its group: the order is kept for the status, and the plans are listed in it.
+  const [first, second, third] = made;
+  const reordered = await post(board, '/api/plan-order', { status: 'planning', ids: [second, third, first] });
+  assert.equal(reordered.status, 200, reordered.text);
+  assert.deepEqual([reordered.json.order, await names()], [[second, third, first], ['迭代乙', '迭代丙', '迭代甲']]);
+  // The order is kept in the store: a board started again lists the plans the same way.
+  const { planOrder } = await import('../scripts/lib/backlogs.mjs');
+  const db = openDatabase(join(root, '.asdm', 'workspace', '.data', 'backlogs.db'), { readOnly: true });
+  t.after(() => db.close());
+  assert.deepEqual(planOrder(db, 'planning'), [second, third, first]);
+  assert.equal(planOrder(db, 'active'), null);
+  // Every plan of the status has to be named once, and no plan of another status.
+  const short = await post(board, '/api/plan-order', { status: 'planning', ids: [first, second] });
+  assert.equal(short.status, 400, short.text);
+  const twice = await post(board, '/api/plan-order', { status: 'planning', ids: [first, first, second] });
+  assert.equal(twice.status, 400, twice.text);
+  const other = await post(board, '/api/plan-order', { status: 'active', ids: [first, second, third] });
+  assert.equal(other.status, 400, other.text);
+  const badStatus = await post(board, '/api/plan-order', { status: 'done', ids: [] });
+  assert.equal(badStatus.status, 400, badStatus.text);
+  assert.deepEqual(await names(), ['迭代乙', '迭代丙', '迭代甲']);
+  // A plan made since the order was kept follows the named ones; a plan of another status is not moved.
+  const late = await post(board, '/api/backlogs', { name: '迭代丁', status: 'planning' });
+  const later = await post(board, '/api/backlogs', { name: '迭代戊', status: 'active' });
+  assert.equal(late.status, 200, late.text);
+  assert.equal(later.status, 200, later.text);
+  const listed = (await callApi(board, '/api/backlogs')).json.backlogs;
+  assert.deepEqual(listed.filter((plan) => plan.status === 'planning').map((plan) => plan.name), ['迭代乙', '迭代丙', '迭代甲', '迭代丁']);
+  // A plan dragged into another group stands at the end of that group's order.
+  const moved = await post(board, '/api/backlog', { id: made[1], status: 'active' });
+  assert.equal(moved.status, 200, moved.text);
+  const active = (await callApi(board, '/api/backlogs')).json.backlogs.filter((plan) => plan.status === 'active').map((plan) => plan.name);
+  assert.deepEqual(active.slice(-1), ['迭代乙']);
 });

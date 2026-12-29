@@ -34,7 +34,8 @@
   <div class="notice" data-testid="notice" role="alert" hidden></div>
 
   <main class="content" id="main" data-testid="main">
-    <p class="loading" data-testid="loading">…</p>
+    <!-- What shows while the page loads its texts and its workspace: a spinner alone, for the page has no language of its own before its texts are read; the script then replaces it with a panel that names what it is doing. -->
+    <div class="loading" data-testid="loading"><span class="spinner" aria-hidden="true"></span></div>
   </main>
 
   <footer class="footer" data-testid="footer">
@@ -43,6 +44,7 @@
   </footer>
 
   <div class="toast" data-testid="toast" role="status" aria-live="polite" hidden></div>
+  <div class="pick-hint" data-testid="pick-hint" role="status" hidden></div>
 
   <script type="module" src="/app.js"></script>
 </body>

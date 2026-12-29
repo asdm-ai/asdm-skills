@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { classifyFile, documentOf, documentsOf, findSuiteEntry, locate, parseSteps, readRecord, scanSuite } from '../scripts/lib/docs.mjs';
+import { classifyFile, documentOf, documentsOf, findSuiteEntry, locate, parseSteps, readRecord, scanSuite, stepLineOf, stepMarkOf, stepStatusIn, stepStatusOfMark } from '../scripts/lib/docs.mjs';
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/', import.meta.url));
 
@@ -587,4 +587,21 @@ test('步骤：the first step of the second task of the sample is written in the
   assert.deepEqual([block.records[2].passed, block.records[2].total, block.records[2].evidence, block.records[2].commit, block.records[2].clean], [2, 2, 'TASK1.2-verify-STEP1.2.1-20261225-1120.log', '0f825b2', true]);
   assert.deepEqual(line.parts.verify, [{ label: 'verify', note: null, text: 'playwright-cli screenshot --filename TASK1.2-shot.png', line: 34, items: null }]);
   assert.deepEqual([line.assertions, line.records], [[], []]);
+});
+
+test('步骤：the character in the brackets states the status of a step — not started, in progress, done, blocked or cancelled — for the steps of a task and the verification steps of a Hotfix entry alike', () => {
+  const line = (mark, code) => `- [${mark}] **${code}** (static · 检查)：检查。\n`;
+  const marks = [' ', '>', 'x', 'X', '!', '-'];
+  const statuses = ['todo', 'doing', 'done', 'done', 'blocked', 'cancelled'];
+  assert.deepEqual(parseSteps(marks.map((mark, index) => line(mark, `STEP1.1.${index + 1}`)).join(''), { owner: 'TASK1.1' }).steps.map((step) => step.status), statuses);
+  assert.deepEqual(parseSteps(marks.slice(0, 5).map((mark, index) => line(mark, `HOTFIX1.${index + 1}`)).join(''), { owner: 'HOTFIX1', hotfix: true }).steps.map((step) => step.status), ['todo', 'doing', 'done', 'done', 'blocked']);
+  assert.equal(stepStatusOfMark('*'), undefined);
+  assert.deepEqual(statuses.slice(0, 1).concat(statuses.slice(1, 2)).concat(statuses.slice(2, 3)).concat(statuses.slice(4)), ['todo', 'doing', 'done', 'blocked', 'cancelled'].map((status) => status));
+  assert.deepEqual(['todo', 'doing', 'done', 'blocked', 'cancelled'].map((status) => stepMarkOf(status)), [' ', '>', 'x', '!', '-']);
+  // The line of a step is found whatever its brackets state, and the status is read from them.
+  const body = '- [ ] **STEP1.1.2**：别的步骤。\n- [>] **STEP1.1.1**：进行中的步骤。\n';
+  assert.equal(stepStatusIn(body, 'STEP1.1.1'), 'doing');
+  assert.equal(stepStatusIn(body, 'STEP1.1.2'), 'todo');
+  assert.equal(stepStatusIn(body, 'STEP1.1.3'), null);
+  assert.deepEqual(stepLineOf('STEP1.1.1').exec(body).slice(1), ['- [', '>', '] **STEP1.1.1**']);
 });

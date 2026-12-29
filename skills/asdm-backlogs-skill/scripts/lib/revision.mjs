@@ -12,7 +12,7 @@ import { formatFrontmatter, parseDocument } from './frontmatter.mjs';
  * that setting a status, recording a review or registering a deliverable does
  * not change the fingerprint.
  */
-export const EXECUTION_FIELDS = Object.freeze(['status', 'review', 'reviewed_at', 'review_note', 'reviewed_by', 'decision', 'reviewed_commit', 'reviewed_revision', 'verified_at', 'estimate_hours', 'estimate_agent_hours', 'estimate_human_hours', 'planned_start', 'planned_end', 'files', 'summary', 'deliverables']);
+export const EXECUTION_FIELDS = Object.freeze(['status', 'substatus', 'review', 'reviewed_at', 'review_note', 'reviewed_by', 'decision', 'reviewed_commit', 'reviewed_revision', 'verified_at', 'estimate_hours', 'estimate_agent_hours', 'estimate_human_hours', 'planned_start', 'planned_end', 'files', 'summary', 'deliverables']);
 
 /** The opening fence of a block of code, with the marker that closes it. */
 const FENCE_MARK = /^(`{3,}|~{3,})/;
@@ -20,7 +20,8 @@ const FENCE_MARK = /^(`{3,}|~{3,})/;
 // The item that starts a part of a step labelled `record`, and one that starts any other part.
 const RECORD_ITEM = /^\s+[-*]\s+record\s*(?:[（(][^（）()]*[）)])?\s*(?:[:：]|$)/;
 const OTHER_PART_ITEM = /^\s+[-*]\s+(?:verify|expect|assert)\s*(?:[（(][^（）()]*[）)])?\s*(?:[:：]|$)/;
-const CHECKED_BOX = /^(\s*[-*+]\s+)\[[xX]]/;
+// The checkbox of an item, whatever it states — not started, in progress, done, blocked or cancelled: the status of a step is no plan content.
+const CHECKED_BOX = /^(\s*[-*+]\s+)\[[ xX>!-]]/;
 
 /**
  * The body of a document as plan content: every checkbox as one that is not

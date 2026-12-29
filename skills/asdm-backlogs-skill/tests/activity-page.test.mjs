@@ -489,7 +489,7 @@ test('活动页：the way to the activity center stands at the top of every page
   // The page keeps the way and the title of the tab in step with the service — also when the page itself is not drawn again —, reads the sessions with the workspace, and goes to the activity page by its route.
   assert.match(page, /^const ACTIVITY_ROUTE = '\/activity';$/m);
   assert.match(page, /if \(event === 'change' \|\| event === 'session'\) refresh\(\);/);
-  assert.match(page, /api\(`\/sessions\$\{day\}`\), api\('\/outside'\)/);
+  assert.match(page, /read\('sessions', \`\/sessions\$\{day\}\`\), read\('outside', '\/outside'\)/);
   assert.match(page, /function updateActivityMarks\(\) \{/);
   assert.match(page, /activity\.link\(\{ active: state\.view === 'activity', \.\.\.activityNumbers\(\) \}\)/);
   assert.match(page, /return `\$\{attention > 0 \? `\(\$\{attention\}\) ` : ''\}\$\{name === '' \? '' : `\$\{name\} · `\}\$\{t\('title'\)\}`;/);
@@ -668,7 +668,7 @@ test('活动页：the title of the tab leads with the number of what needs a per
   assert.match(page, /if \(busy\(\)\) \{\s*state\.stale = true;\s*updateActivityMarks\(\);\s*return;\s*\}/);
   assert.match(page, /function updateActivityMarks\(\) \{\s*document\.title = pageTitle\(\);\s*const link = find\('\[data-testid=activity-link\]'\);\s*if \(link\) link\.replaceChildren\(svgIcon\(ICONS\.activity\), h\('span', \{\}, t\('activityView'\)\), \.\.\.activity\.marks\(activityNumbers\(\)\)\);/);
   // The page opens on the activity page with the filters its address names, before the sessions of that day are read.
-  assert.match(page, /if \(isActivityRoute\(\)\) state\.activity = readFilters\(new URLSearchParams\(window\.location\.search\)\);\s*try \{\s*await load\(\);/);
+  assert.match(page, /if \(isActivityRoute\(\)\) state\.activity = readFilters\(new URLSearchParams\(window\.location\.search\)\);\s*(?:\/\/[^\n]*\n\s*)*await loadTexts\(\)\.catch\(\(\) => \{\}\);\s*(?:\/\/[^\n]*\n\s*)*loadingDone\.add\('texts'\);\s*drawLoading\(\);\s*try \{\s*await load\(\);/);
 });
 
 test('活动页：the way to the activity center stands at the top of every page — the plan page, the page of a requirement, the page of an entry and the activity page —, the entries from outside the board are a read-only group that is not counted, and a click that writes is answered with a message, never a dialog', () => {
@@ -717,7 +717,8 @@ test('活动页：the way to the activity center stands at the top of every page
   // A cancellation is answered with a message that says it was submitted — never with a dialog; the message comes from the files of both languages.
   assert.ok(page.includes(`const cancelSession = (session) => perform(() => api('/sessions/cancel', { method: 'POST', body: { id: session.id } }), () => t('cancelSubmitted', { code: session.code }));`));
   assert.ok(page.includes(`const cancelBatch = (batch) => perform(() => api('/sessions/cancel', { method: 'POST', body: { batch } }), () => t('cancelBatchSubmitted', { batch }));`));
-  assert.ok(page.includes('function toast(message, { failure = false } = {}) {'));
+  // A message carries the kind of its picture beside the old `failure` alone (Plan decision 112).
+  assert.ok(page.includes('function toast(message, { failure = false, kind } = {}) {'));
   assert.equal(text('zh-CN')('cancelSubmitted', { code: 'TASK1.1' }), '已提交：取消 TASK1.1 的会话');
   assert.equal(text('en-US')('cancelSubmitted', { code: 'TASK1.1' }), 'Submitted: cancel the session on TASK1.1');
   assert.equal(text('zh-CN')('cancelBatchSubmitted', { batch: 'b-1' }), '已提交：整批取消批次 b-1');

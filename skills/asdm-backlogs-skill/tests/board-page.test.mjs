@@ -156,6 +156,7 @@ const tokensTextIn = (lang) => {
   const words = readJson(`${lang}.json`);
   const given = { t: (key) => words[key] ?? key };
   given.tokenUnits = vm.runInNewContext(`(${partOf('function tokenUnits() {', '}')})`, given);
+  given.tokensParts = vm.runInNewContext(`(${partOf('function tokensParts(count) {', '}')})`, given);
   return vm.runInNewContext(`(${partOf('function tokensText(count) {', '}')})`, given);
 };
 
@@ -211,7 +212,7 @@ test('页面：a number of tokens is shortened in the units of the language of t
   assert.deepEqual([999940, 999960, 999949999, 999950000].map(tokensTextIn('en-US')), ['999.9k', '1M', '999.9M', '1B']);
   // The page itself takes the units of its own language — the same count is 13.2亿 on the Chinese page and 1.3B on the English one —, a language that states none shows the units of another, and where no language states any the count stays whole.
   const given = { state: { lang: 'zh-CN' }, texts: { tables: new Map([['zh-CN', readJson('zh-CN.json')], ['en-US', readJson('en-US.json')]]) } };
-  for (const declaration of [partOf('function lookup(table, key) {', '}'), partOf('function fill(text, args = {}) {', '}'), partOf('function message(tables, lang, key, args) {', '}'), source.match(/^const t = .*$/m)[0], partOf('function tokenUnits() {', '}'), partOf('function tokensText(count) {', '}')]) vm.runInNewContext(declaration, given);
+  for (const declaration of [partOf('function lookup(table, key) {', '}'), partOf('function fill(text, args = {}) {', '}'), partOf('function message(tables, lang, key, args) {', '}'), source.match(/^const t = .*$/m)[0], partOf('function tokenUnits() {', '}'), partOf('function tokensParts(count) {', '}'), partOf('function tokensText(count) {', '}')]) vm.runInNewContext(declaration, given);
   const pageTokens = (lang, count) => {
     given.state.lang = lang;
     return given.tokensText(count);
@@ -284,7 +285,7 @@ test('页面：the language of the page is the one the browser remembers, else t
   assert.match(source, /localStorage\.getItem\(CONFIG\.langKey\)/);
   // The page reads the list of the languages and the texts of its language before it draws the first time, and sets the language of the document.
   const start = partOf('async function start() {', '}');
-  assert.match(start, /await loadTexts\(\)\.catch\(\(\) => \{\}\);\n\s+\/\/ The page opens where its address stands/);
+  assert.match(start, /await loadTexts\(\)\.catch\(\(\) => \{\}\);\n\s+loadingStep\('texts', 'done'\);\n\s+loadingStep\('draw', 'active'\);\n\s+\/\/ The page opens where its address stands/);
   assert.match(partOf('async function loadTexts() {', '}'), /document\.documentElement\.lang = code/);
 });
 
@@ -392,7 +393,8 @@ test('页面：every text the page names is in the files of its languages, and n
   // The page as it lies before its script runs has no language of its own: a name, a mark or a blank, nothing else.
   const html = readFileSync(new URL('../board/index.html', import.meta.url), 'utf8');
   const shown = [...html.matchAll(/>([^<]*)</g)].map((match) => match[1].trim()).filter((text) => text !== '');
-  assert.deepEqual(shown, ['ASDM backlogs', 'ASDM backlogs', '…']);
+  // The placeholder before the script runs is a spinner alone: no word but the name of the board.
+  assert.deepEqual(shown, ['ASDM backlogs', 'ASDM backlogs']);
   assert.doesNotMatch(html, /\slang="|aria-label="[^"]+"|title="[^"]+"|placeholder="[^"]+"/);
 });
 
@@ -479,7 +481,9 @@ test('页面：the outline marks the heading the document stands at, and scrolls
 
 test('页面：the outline stands at the right of the document, is shown when a document opens and folds away to the right', () => {
   // The reading view: the tree of the entries, the document and the outline of the document, in this order.
-  assert.match(partOf('function readingView(requirement) {', '}'), /treePane\(requirement\), paneResizer\('tree'\), pane, outlinePane\(/);
+  // A requirement without a Plan has a note in place of the document and no outline beside it (Plan decision 125).
+  assert.match(partOf('function readingView(requirement) {', '}'), /treePane\(requirement\), paneResizer\('tree'\), pane, state\.doc === null \? null : outlinePane\(/);
+  assert.match(partOf('function readingView(requirement) {', '}'), /state\.doc === null \? missingPlanPane\(\) : documentPane\(\)/);
   assert.match(stated('const state = ', '};'), /outlineFolded: false/);
   for (const part of ['outline-pane', 'outline-view', 'outline-item', 'outline-fold', 'outline-show']) assert.ok(source.includes(`'${part}'`), `the page has no ${part}`);
   // The outline takes a column of its own; folded away, the column is as wide as its button. The page of the plans keeps its two columns.
@@ -681,8 +685,9 @@ test('页面：the line of a row offers the actions of an entry — to start it 
     ['action-button', 'execute', 'TASK1.2', null, null, 'actions.execute:'],
   ]);
   assert.deepEqual(of({ code: 'TASK1.1', status: 'done', ready: false }), []);
-  assert.deepEqual(of({ code: 'REQ001', status: 'todo' }, 'req'), []);
-  assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step'), []);
+  // A requirement offers the status actions of every entry (Plan decisions 92 and 93).
+  assert.deepEqual(of({ code: 'REQ001', status: 'todo' }, 'req').map((part) => part[1]), ['analyze', 'complete']);
+  assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step').map((part) => part[1]), ['analyze', 'complete']);
   // The proposal actions: the analysis of dependencies stands on a feature that is not completed; the alignment of progress on an entry in progress — a task or a feature —; a completed feature offers neither.
   assert.deepEqual(of({ code: 'FT02', status: 'todo', ready: false }, 'ft'), [
     ['action-button', 'analyze', 'FT02', null, null, 'analyze:'],
@@ -715,7 +720,8 @@ test('页面：the line of a row offers the actions of an entry — to start it 
     ['action-button', 'complete', 'TASK1.1', true, null, 'actions.complete:'],
     ['action-button', 'execute', 'TASK1.1', true, null, 'actions.execute:'],
   ]);
-  assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step'), [['session-stage', null, null, null, 'evaluating', 'stages.evaluating:']]);
+  // A step a session locks states the stage of that session and offers its actions disabled, as every entry does.
+  assert.deepEqual(of({ code: 'STEP1.1.1', status: 'todo' }, 'step'), [['session-stage', null, null, null, 'evaluating', 'stages.evaluating:'], ['action-button', 'analyze', 'STEP1.1.1', true, null, 'analyze:'], ['action-button', 'complete', 'STEP1.1.1', true, null, 'actions.complete:']]);
   assert.deepEqual(of({ code: 'FT01', status: 'todo' }, 'ft').map((part) => part.slice(0, 5)), [
     ['session-stage', null, null, null, 'evaluating'],
     ['action-button', 'analyze', 'FT01', true, null],
@@ -852,42 +858,118 @@ test('页面：an action is asked of the board with the action and the entry, an
   assert.equal(aligned({ session: { id: 's-4' }, existing: null }), 'actionSubmitted:actions.align-progress:,TASK1.1');
 });
 
-test('页面：a row is one line — what the tracking holds about the entry and the statistics of its tasks and steps stand after its title in one group, parted by dots; a long title is cut off and states its whole text as a tip', () => {
+test('页面：a row of an entry stands in the columns every level of the tree shares — the place in its section, the code with the way to fold, the title, the status, the tasks, the hours, the tokens, the duration and the ways —; a long title is cut off and states its whole text as a tip', () => {
+  const text = (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`;
+  const icon = (name) => ({ icon: name });
   const context = {
-    state: { filesOpen: new Set() },
     h: fakeH,
-    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
-    svgIcon: (icon) => ({ icon }),
+    t: text,
+    svgIcon: icon,
     ICONS: new Proxy({}, { get: (_, name) => name }),
     withIcon: (name, ...children) => ({ tag: 'span', attrs: { class: 'with-icon', icon: name }, children }),
+    statButton: (attributes, name, ...children) => ({ tag: 'button', attrs: { ...attributes, icon: name }, children }),
     doneOf: (entries) => entries.filter((entry) => entry.status === 'done').length,
+    liveOf: (entries) => (entries ?? []).filter((entry) => entry.status !== 'cancelled').length,
     isFolded: () => false,
     foldButton: () => null,
     stepState: () => null,
     statusLabel: () => ({ tag: 'span', attrs: { class: 'status' }, children: ['status'] }),
     // The mark of the review is the one of the page.
-    reviewMark: vm.runInNewContext(`(${partOf('function reviewMark(entry) {', '}')})`, { h: fakeH, t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`, wordOf: (key, code) => code, svgIcon: (icon) => ({ icon }), ICONS: new Proxy({}, { get: (_, name) => name }) }),
+    reviewMark: vm.runInNewContext(`(${partOf('function reviewMark(entry) {', '}')})`, { h: fakeH, t: text, wordOf: (key, code) => code, svgIcon: icon, ICONS: new Proxy({}, { get: (_, name) => name }) }),
+    // What the tracking holds about the entry: one item for an entry that is not a step, none for a step.
     trackingOf: (entry) => (entry.code.startsWith('STEP') ? [] : [{ tag: 'span', attrs: { 'data-testid': 'wait-for' }, children: ['waitFor:FT05'] }]),
+    tokensOf: (entry) => (entry.usage?.turns > 0 ? `${entry.usage.inputTokens + entry.usage.outputTokens} tokens` : '—'),
+    hoursText: (hours) => String(hours),
+    daysText: () => '0',
+    openFilesOf: () => {},
     showDocument: () => {},
+    // A row at the top of the tree can be dragged, and its ways stand behind a button; what those do is not at issue here.
+    dragSource: () => ({}),
+    refuseMenuAfterPick: () => {},
+    rowMenu: (entry, items) => ({ tag: 'div', attrs: { class: 'cell cell-actions' }, children: items }),
+    state: { rowMenu: null, picked: new Set() },
+    routeOfEntry: (requirement, code) => `/${requirement}/${code}`,
   };
-  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = []) {', '}')})`, context);
+  context.pickCell = vm.runInNewContext(`(${partOf('function pickCell(code, picked) {', '}')})`, context);
+  context.typeLabel = vm.runInNewContext(`(${partOf('function typeLabel(level) {', '}')})`, context);
+  context.codeCell = vm.runInNewContext(`(${partOf('function codeCell(entry, href, open) {', '}')})`, context);
+  context.taskCell = vm.runInNewContext(`(${partOf('function taskCell(entry, level) {', '}')})`, context);
+  context.statusMenuItems = vm.runInNewContext(`(${partOf('function statusMenuItems(entry) {', '}')})`, { ...context, STATUS_WAYS: {} });
+  context.entryMenu = vm.runInNewContext(`(${partOf('function entryMenu(entry, parts, openDocument, openFiles) {', '}')})`, context);
+  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}')})`, context);
+  const columns = (drawn) => drawn.children[0].children.map((cell) => cell.attrs.class.split(' ')[1]);
   // The row of a step states its line alone, whatever results were recorded under it in its document.
   const stepRow = row({ code: 'STEP6.1.1', title: '建页', path: '.asdm/REQ001/FT06/TASK6.1-build.md', status: 'todo', records: [{ raw: '2026-12-26 18:33+08:00 · agent · 通过 · 输出 0' }] }, 'step', []);
   assert.equal(allOf(stepRow).some((element) => element.attrs?.['data-testid'] === 'records'), false);
-  const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', []);
-  const [foldSpace, status, code, title, stats] = feature.children[0].children;
-  assert.equal(foldSpace.attrs.class, 'fold-space');
-  // The mark of the review stands beside the status when the document states a review; this entry states none, so its line goes on with its code.
-  assert.equal(feature.children[0].children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
-  assert.deepEqual([status.attrs.class, textOf(code), title.attrs.title, textOf(title)], ['status', 'FT06', '中心工作区的工具集、配置脱敏与命令', '中心工作区的工具集、配置脱敏与命令']);
-  assert.equal(stats.attrs['data-testid'], 'row-stats');
-  assert.equal(stats.attrs.class, 'progress-text row-stats');
-  assert.deepEqual(stats.children.map(textOf), ['waitFor:FT05', '·', 'tasks:1,3', '·', 'steps:2,3']);
-  assert.equal(feature.children.some((child) => child.attrs?.class === 'row-meta'), false);
-  // A step has no statistics of its own and states nothing of its own: its line ends with its title.
-  const step = row({ code: 'STEP1.1.1', title: '建分支' }, 'step', []);
-  assert.equal(step.children[0].children.at(-1).attrs.class, 'title');
+  // The columns, from the left: the place, the type, the code, the title — with the ways of the row at its right end —, the status, the review, the tasks, the hours, the tokens, the duration (Plan decision 98).
+  assert.deepEqual(columns(stepRow), ['cell-select', 'cell-order', 'cell-type', 'cell-code', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration']);
+  // A step has no place in a section — only the entries at the top of a tree are ordered by hand —, no tasks of its own, no hours and no duration; it states its tokens.
+  assert.deepEqual(stepRow.children[0].children.filter((cell) => textOf(cell) !== '').map((cell) => cell.attrs.class.split(' ')[1]), ['cell-type', 'cell-code', 'cell-title', 'cell-tokens']);
+  const feature = row({ code: 'FT06', title: '中心工作区的工具集、配置脱敏与命令', path: '.asdm/REQ001/FT06/REQ001-FT06-tools.md', worked: 12.5, startedAt: '2026-12-01T00:00:00.000Z', tasks: [{ status: 'todo', steps: [{ status: 'todo' }, { status: 'done' }] }, { status: 'done', steps: [{ status: 'done' }] }, { status: 'todo', steps: [] }] }, 'ft', [{}], { order: 2, list: [], depth: 0 });
+  assert.deepEqual(columns(feature), ['cell-select', 'cell-order', 'cell-type', 'cell-code', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration']);
+  const [, place, type, code, title, status, review, tasks, hours, tokens, duration] = feature.children[0].children;
+  // The ways of the row stand at the right end of its title (Plan decision 98); the stub of the menu keeps the class the test knows them by.
+  const ways = title.children.find((child) => child.attrs?.class === 'cell cell-actions');
+  // The review stands in a column of its own, between the status and the tasks; the status column holds the mark of the status alone.
+  assert.equal(review.children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
+  assert.equal(status.children.some((child) => child.attrs?.['data-testid'] === 'review-mark'), false);
+  // The column of the type names the level; the code stands in its own column and the title follows, after the way to fold (Plan decisions 88, 89 and 98).
+  assert.deepEqual([textOf(place), textOf(type), textOf(code), textOf(title.children.find((child) => child.attrs?.class === 'entry-link'))], ['2', 'types.ft:', 'FT06', '中心工作区的工具集、配置脱敏与命令']);
+  // The code and the title are two links to the same document; the whole text of the title is its tip.
+  const link = title.children.find((child) => child.attrs?.class === 'entry-link');
+  assert.equal(link.attrs['data-testid'], 'entry-link');
+  // Without a page to lead to — no requirement is shown — the code is plain words; with one it is a link, as the title is.
+  assert.equal(code.children[0].attrs.class, 'entry-plain');
+  // The address of the link is the page of the entry in the requirement the page shows; a list that names the requirement itself passes the address, and without one there is none to name.
+  assert.equal(link.attrs.href ?? undefined, undefined);
+  const withRoute = row({ code: 'FT06', title: 'T', path: 'x', tasks: [] }, 'ft', [], { href: '/requirements/REQ001/FT06' }).children[0].children;
+  assert.equal(withRoute[4].children.find((child) => child.attrs?.class === 'entry-link').attrs.href, '/requirements/REQ001/FT06');
+  assert.equal(withRoute[3].children[0].attrs.class, 'entry-link code-link');
+  assert.equal(withRoute[3].children[0].attrs['data-testid'], 'code-link');
+  assert.equal(withRoute[3].children[0].attrs.href, '/requirements/REQ001/FT06');
+  assert.equal(link.children[0].attrs.title, '中心工作区的工具集、配置脱敏与命令');
+  const rowSource = partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}');
+  assert.equal(rowSource.indexOf('foldButton(entry, folded)') < rowSource.indexOf("h('span', { class: 'title', title: entry.title ?? undefined }"), true);
+  // The ways of the row are drawn inside its title, last of all, so that they stand at its right end (Plan decision 98).
+  assert.equal(rowSource.lastIndexOf('entryMenu(entry, parts,') < rowSource.indexOf("h('span', { class: 'cell cell-status' },"), true);
+  // Only the link opens the document; a click on the row away from its links and its controls selects the entry, or unselects it (Plan decision 99), and a press with Ctrl or Command held that picked the entry is not picked twice by its click. The pick is made on the press (`pickOnPress`), for on macOS no click follows such a press; its menu is refused for that press alone (Plan decision 90).
+  assert.match(rowSource, /onclick: \(event\) => rowClick\(event, entry\.code\),/);
+  const click = partOf('function rowClick(event, code) {', '}');
+  assert.match(click, /if \(pickedOnPress\) \{\s*pickedOnPress = false;\s*return;\s*\}/);
+  // A click on a row under the entry — a task under its feature — bubbles to the row of the entry and selects nothing there (Plan decision 101).
+  assert.match(click, /if \(!event\.currentTarget\.querySelector\(':scope > \.row-main'\)\?\.contains\(event\.target\)\) return;/);
+  assert.match(click, /if \(event\.target\.closest\('a, button, input, select, textarea, label'\)\) return;\s*togglePick\(code\);/);
+  // The row of a requirement in the list of a plan selects the same way.
+  assert.match(partOf('function requirementRow(requirement, index, list) {', '}'), /onclick: \(event\) => rowClick\(event, requirement\.code\),/);
+  assert.match(partOf('function dragSource(entry, list, { allowed, refused, req = null } = {}) {', '}'), /onmousedown: \(event\) => \{\s*if \(pickOnPress\(event, entry\.code\)\) return;/);
+  assert.match(rowSource, /oncontextmenu: refuseMenuAfterPick,/);
+  assert.doesNotMatch(rowSource, /onclick: \(event\) => \{[^}]*togglePick/);
+  const press = partOf('function pickOnPress(event, code) {', '}');
+  assert.match(press, /if \(!\(event\.ctrlKey \|\| event\.metaKey\) \|\| event\.button !== 0\) return false;/);
+  assert.match(press, /event\.target\.closest\('button, input, select, textarea, a, label'\)\) return false;/);
+  assert.match(press, /event\.preventDefault\(\);\s*pickedOnPress = true;\s*togglePick\(code\);\s*return true;/);
+  assert.match(rowSource, /onclick: \(event\) => \{ event\.preventDefault\(\); event\.stopPropagation\(\); \(open \?\? \(\(\) => showDocument\(entry\)\)\)\(\); \} \}/);
+  // The box of the row picks it too, and does not reach the row.
+  assert.match(partOf('function pickCell(code, picked) {', '}'), /onclick: \(event\) => \{ event\.stopPropagation\(\); togglePick\(code\); \}/);
+  assert.equal(feature.attrs['data-picked'], 'false');
+  // The tasks of a feature: how many are done out of how many, with the bar; the hours worked, the tokens, the duration as numbers.
+  assert.deepEqual([tasks.children[0].attrs.title, textOf(tasks.children[0].children[1])], ['tasks:1,3', '1/3']);
+  assert.equal(tasks.children[0].children[0].attrs['data-testid'], 'progress-bar');
+  assert.deepEqual([textOf(hours), textOf(tokens), textOf(duration)], ['12.5', '—', '0']);
+  // What the tracking holds about the entry — here what it waits for — stands in the ways of the row, not on its line.
+  // The menu of a row offers the ways to block and to cancel an entry that is not completed (Plan decisions 92 and 93) after its other ways.
+  assert.deepEqual(JSON.parse(JSON.stringify(ways.children.map((item) => item.attrs?.['data-testid'] ?? item.attrs?.['data-action']))), ['wait-for', 'open-doc', 'row-menu-item', 'row-menu-item']);
+  // The ways lead to the files of the entry when it has any, to its document, and the drag of a row at the top of the tree begins only when every row there is folded.
+  const files = context.entryMenu({ code: 'TASK6.1', path: 'x.md', fileCount: 3 }, [], () => {}, () => {});
+  assert.equal(files.children[0].attrs['data-testid'], 'file-count');
+  const source = partOf('function dragSource(entry, list, { allowed, refused, req = null } = {}) {', '}');
+  assert.match(source, /if \(allowed !== undefined && !allowed\(\)\) \{\s*event\.preventDefault\(\);[\s\S]{0,120}toast\(refused, \{ failure: true \}\);/);
+  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}'), /dragSource\(entry, list, \{ allowed: \(\) => list\.every\(\(candidate\) => !hasChildren\(candidate\) \|\| isFolded\(candidate\)\), refused: t\('reorderFeaturesFolded'\), req \}\)/);
+  // No style is written into the page: the depth of a row is stated by an attribute.
+  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}'), /'data-depth': String\(depth\)/);
 });
+
+
 
 test('页面：the tree at the left of the document shows the entries or the files of the requirement, as its head chooses; the way "Browse the files" shows the files and opens the Plan when no document is shown', () => {
   const calls = [];
@@ -901,10 +983,10 @@ test('页面：the tree at the left of the document shows the entries or the fil
     treeNode: (entry) => ({ tag: 'li', attrs: { 'data-code': entry.code }, children: [] }),
     isFolded: () => false,
     hotfixGroupOf: () => ({ code: 'HOTFIX', status: 'todo', folded: false }),
+    currentPath: () => new Set(),
     foldButton: () => ({ tag: 'button', attrs: { 'data-testid': 'fold' }, children: [] }),
     browserTree: () => ({ tag: 'ul', attrs: { class: 'browser-list' }, children: [] }),
     isEcho: () => false,
-    backToList: () => calls.push('list'),
     render: () => calls.push('render'),
   };
   context.treeModeButton = vm.runInNewContext(`(${partOf('function treeModeButton(mode) {', '}')})`, context);
@@ -918,7 +1000,8 @@ test('页面：the tree at the left of the document shows the entries or the fil
   const [modes, tools] = head.children;
   assert.equal(modes.attrs['data-testid'], 'tree-mode');
   assert.deepEqual(modes.children.map((button) => [button.attrs['data-testid'], button.attrs['aria-pressed'], textOf(button)]), [['tree-mode-entries', 'true', 'entries:'], ['tree-mode-files', 'false', 'treeFiles:']]);
-  assert.equal(tools.children[0].attrs['data-testid'], 'back-to-list');
+  // The way back to the list is gone with the list (Plan decision 125): the head holds the two ways of the tree alone.
+  assert.equal(tools.children.length, 0);
   assert.equal(body.attrs.class, 'tree-view');
   // The way of the files shows the tree of the directory in the place of the entries; the pressed way changes with it.
   modes.children[1].attrs.onclick();
@@ -988,17 +1071,22 @@ test('页面：the dividers of the panes at the left — the tree of the reading
   const context = {
     state: { paneWidths: { tree: 300, plan: 300 } },
     main: { style: { setProperty: (name, value) => (properties[name] = value) } },
-    localStorage: { getItem: (key) => kept[key] ?? null, setItem: (key, value) => (stored[key] = value) },
-    CONFIG: { paneWidthKeys: { tree: 'asdm-backlogs.board.treeWidth', plan: 'asdm-backlogs.board.planWidth' } },
+    // What the page keeps is read back: a width written in this test is found before the one the test started with.
+    localStorage: { getItem: (key) => stored[key] ?? kept[key] ?? null, setItem: (key, value) => (stored[key] = value) },
+    CONFIG: { paneWidthKeys: { tree: 'asdm-backlogs.board.treeWidth', plan: 'asdm-backlogs.board.planWidth' }, planFoldKey: 'asdm-backlogs.board.planPaneFolded' },
     h: fakeH,
     t: (key) => key,
   };
+  let drawn = 0;
+  context.render = () => { drawn += 1; };
   context.PANE_WIDTH = vm.runInNewContext(`${source.match(/^const PANE_WIDTH = .*$/m)[0]}\nPANE_WIDTH`, context);
   context.PANE_LABELS = vm.runInNewContext(`${source.match(/^const PANE_LABELS = .*$/m)[0]}\nPANE_LABELS`, context);
   context.readPaneWidth = vm.runInNewContext(`(${partOf('function readPaneWidth(pane) {', '}')})`, context);
   context.storePaneWidth = vm.runInNewContext(`(${partOf('function storePaneWidth(pane, width) {', '}')})`, context);
   context.setPaneWidth = vm.runInNewContext(`(${partOf('function setPaneWidth(pane, width) {', '}')})`, context);
   context.paneResizer = vm.runInNewContext(`(${partOf('function paneResizer(pane) {', '}')})`, context);
+  context.storeFlag = vm.runInNewContext(`(${partOf('function storeFlag(key, value) {', '}')})`, context);
+  context.togglePlanPane = vm.runInNewContext(`(${partOf('function togglePlanPane() {', '}')})`, context);
   const { readPaneWidth: read, setPaneWidth: set, paneResizer: resizer } = context;
   // The width the browser keeps is taken when the pane can take it; otherwise the width it starts with — each pane on its own.
   assert.deepEqual([read('tree'), read('plan')], [420, 300]);
@@ -1036,6 +1124,25 @@ test('页面：the dividers of the panes at the left — the tree of the reading
   planDivider.attrs.onpointermove({ clientX: 250 });
   planDivider.attrs.onpointerup({ pointerId: 8, currentTarget: target });
   assert.deepEqual([context.state.paneWidths, properties['--plan-width'], stored['asdm-backlogs.board.planWidth'], stored['asdm-backlogs.board.treeWidth']], [{ tree: 232, plan: 250 }, '250px', '250', '232']);
+  // Dragged to its least width — or past it — the list of the plans folds away at once: the pointer is let go, the choice is kept, and the width it had stays (Plan decision 107).
+  const before = drawn;
+  planDivider.attrs.onpointerdown({ clientX: 250, pointerId: 9, currentTarget: target, preventDefault: () => {} });
+  planDivider.attrs.onpointermove({ clientX: 200, pointerId: 9, currentTarget: target });
+  assert.deepEqual([context.state.planPaneFolded, stored['asdm-backlogs.board.planPaneFolded'], context.state.paneWidths.plan, captured, drawn - before], [true, 'true', 250, null, 1]);
+  // The arrow that would make it narrower than its least width folds it the same way.
+  context.state.planPaneFolded = false;
+  set('plan', 200);
+  planDivider.attrs.onkeydown({ key: 'ArrowLeft', preventDefault: () => {} });
+  assert.deepEqual([context.state.planPaneFolded, context.state.paneWidths.plan], [true, 200]);
+  // Shown again, the list takes the width it had; a width no wider than its least gives way to the width it starts with.
+  set('plan', 250);
+  context.togglePlanPane();
+  assert.deepEqual([context.state.planPaneFolded, context.state.paneWidths.plan, stored['asdm-backlogs.board.planPaneFolded']], [false, 250, 'false']);
+  stored['asdm-backlogs.board.planWidth'] = '200';
+  set('plan', 200);
+  context.state.planPaneFolded = true;
+  context.togglePlanPane();
+  assert.deepEqual([context.state.paneWidths.plan, properties['--plan-width'], stored['asdm-backlogs.board.planWidth']], [300, '300px', '300']);
   // The page of the plans puts the divider between the list of the plans and the requirements, and gives the list the width the user chose.
   assert.match(partOf('function planView() {', '}'), /planPane\(\), paneResizer\('plan'\), requirementsPane\(selectedPlan\(\)\)/);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
@@ -1077,7 +1184,7 @@ test('页面：the file tree lists the folders first, each list in the order of 
   assert.match(style, /\.tree-view \{[^}]*padding: 6px 0 6px 10px;/);
 });
 
-test('页面：the Hotfix entries of a requirement are one node that folds like the others — by the choice of the user, by the mode of folding, and as done when every entry is done', () => {
+test('页面：the Hotfix entries of a requirement are one node that folds like the others in the tree at the left of a document — by the choice of the user, by the mode of folding, and as done when every entry is done — and stand in the sections by status in the list', () => {
   const state = { overrides: new Map(), foldMode: 'done' };
   const context = { state };
   context.isFolded = vm.runInNewContext(`(${partOf('function isFolded(entry) {', '}')})`, context);
@@ -1099,14 +1206,14 @@ test('页面：the Hotfix entries of a requirement are one node that folds like 
   assert.equal(hotfixGroupOf(requirement('todo')).folded, true);
   state.overrides.set('HOTFIX', true);
   assert.equal(hotfixGroupOf(requirement('done')).folded, false);
-  // The list and the tree give the group the button of a node, and hide its entries while it is folded.
-  const list = partOf('function detailView(requirement) {', '}');
-  assert.match(list, /'data-testid': 'hotfix' \}, h\('h2', \{ class: 'group-title' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), svgIcon\(ICONS\.hotfix\), t\('hotfix'\)\), h\('ol', \{ class: 'tree', hidden: hotfixGroup\.folded \}/);
+  // The page of a requirement is the reading view alone (Plan decision 125); the tree gives the Hotfix entries the button of a node, and hides them while the group is folded.
+  assert.match(partOf('function detailView(requirement) {', '}'), /requirementToolbar\(requirement\),\s*readingView\(requirement\),/);
+  assert.match(partOf('function topEntries(requirement) {', '}'), /requirement\.hotfixes\.map\(\(entry\) => \(\{ \.\.\.entry, level: 'hotfix' \}\)\)/);
   assert.match(partOf('function treePane(requirement) {', '}'), /'data-testid': 'tree-group' \}, h\('div', \{ class: 'tree-group-head' \}, foldButton\(hotfixGroup, hotfixGroup\.folded\), t\('hotfix'\)\), h\('ol', \{ class: 'children', hidden: hotfixGroup\.folded \}/);
   assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.group:not\(\.is-folded\) \.group-title \.fold::before/);
 });
 
-test('页面：the work on a requirement and on the workspace is stated as the hours the agents worked and the days since the first task was started; the list of the plan shows the progress by steps in a bar, with the hours and the duration beside it', () => {
+test('页面：the work on a requirement and on the workspace is stated as the hours the agents worked and the days since the first task was started; the list of the plan shows the progress by tasks, with the tokens of the requirement in a bar, with the hours and the duration beside it', () => {
   const context = {
     state: { backlogs: [], tree: { requirements: [] } },
     // The units of the tokens are the ones the page reads from the texts of a language.
@@ -1121,7 +1228,9 @@ test('页面：the work on a requirement and on the workspace is stated as the h
     ['hoursText', 'const hoursText = '],
     ['daysText', 'function daysText(since, { now = Date.now() } = {}) {'],
     ['tokenUnits', 'function tokenUnits() {'],
+    ['tokensParts', 'function tokensParts(count) {'],
     ['tokensText', 'function tokensText(count) {'],
+    ['tokensStat', 'function tokensStat(usage) {'],
     ['workOf', 'function workOf(requirement) {'],
     ['workOfWorkspace', 'function workOfWorkspace() {'],
     ['workspaceStats', 'function workspaceStats() {'],
@@ -1148,20 +1257,21 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   // The statistics of a requirement: tasks, steps, the hours of the agents, the tokens and the duration; without a start the duration is a dash, and without any usage the tokens are a dash.
   const plain = (value) => JSON.parse(JSON.stringify(value));
   const statsOf = plain(context.requirementStats(requirement));
-  assert.deepEqual(statsOf.slice(0, 3), [
+  // The steps are not counted among the statistics of a requirement: the page of an entry counts them.
+  assert.deepEqual(statsOf.slice(0, 2), [
     ['task', 'statTasks:', '1/2'],
-    ['list', 'statSteps:', '4/10'],
     ['clock', 'statHours:', '12.3'],
   ]);
   // The tokens are the usage of the requirement and of the entries under it — input and output together — in a statistic of their own; without any usage a dash.
-  assert.deepEqual(statsOf[3].slice(0, 3), ['coins', 'statTokens:', '—']);
-  assert.deepEqual(statsOf[3][3], { 'data-testid': 'usage-summary', title: 'statTokensTitle:' });
+  assert.deepEqual(statsOf[2].slice(0, 3), ['coins', 'statTokens:', '—']);
+  assert.deepEqual(statsOf[2][3], { 'data-testid': 'usage-summary', title: 'statTokensTitle:' });
   const used = { ...requirement, usage: { turns: 3, inputTokens: 1234567, outputTokens: 23456, modelMs: 3 * 60 * 60 * 1000 } };
-  assert.equal(plain(context.requirementStats(used))[3][2], '1.3M');
+  // The number of the tokens stands alone; its unit is named in the label (Plan decision 109).
+  assert.deepEqual(plain(context.requirementStats(used))[2].slice(0, 3), ['coins', 'statTokensUnit:M', '1.3']);
   // The duration is counted to the moment of the page, so it is a number of days and grows.
-  assert.equal(statsOf[4].slice(0, 2).join(' '), 'plan statDuration:');
-  assert.match(statsOf[4][2], /^\d+(\.\d)?$/);
-  assert.equal(plain(context.requirementStats({ ...requirement, features: [{ tasks: [task(null)] }], hotfixes: [] }))[4][2], '—');
+  assert.equal(statsOf[3].slice(0, 2).join(' '), 'plan statDuration:');
+  assert.match(statsOf[3][2], /^\d+(\.\d)?$/);
+  assert.equal(plain(context.requirementStats({ ...requirement, features: [{ tasks: [task(null)] }], hotfixes: [] }))[3][2], '—');
   // The statistics of the workspace: the counts, then the hours of every requirement and the duration from the first task started anywhere.
   context.state.tree.requirements = [requirement, { ...requirement, code: 'REQ002', worked: 1, features: [{ tasks: [task('2026-12-10T08:00:00.000Z')] }], hotfixes: [] }, { ...requirement, code: 'REQ003', reserved: true, worked: 100 }];
   // The usage of the workspace is what the service states for it — every requirement and what counted for no requirement.
@@ -1170,30 +1280,75 @@ test('页面：the work on a requirement and on the workspace is stated as the h
   // The requirement whose number is reserved is not counted.
   assert.deepEqual(stats.slice(0, 4), [['plan', 'statPlans:', 0], ['req', 'statRequirements:', 2], ['ft', 'statFeatures:', 3], ['task', 'statTasks:', 4]]);
   assert.deepEqual([stats[4][0], stats[4][1], stats[4][2]], ['clock', 'statHours:', '13.3']);
-  assert.deepEqual([stats[5][0], stats[5][1], stats[5][2], stats[5][3]['data-testid']], ['coins', 'statTokens:', '1k', 'usage-summary']);
+  // The number stands alone; its unit is named in the label, as the hours and the duration carry theirs (Plan decision 109).
+  assert.deepEqual([stats[5][0], stats[5][1], stats[5][2], stats[5][3]['data-testid']], ['coins', 'statTokensUnit:k', '1', 'usage-summary']);
   assert.equal(stats[6][1], 'statDuration:');
   assert.equal(context.daysText('2026-12-10T08:00:00.000Z', { now: Date.parse('2026-12-20T12:00:00.000Z') }), '10.2');
-  // In the list of the plan the progress is a bar by steps — the part that is done out of the whole —, then the hours and the duration; the menu of the plans is gone from the row.
+  // In the list of the plan the progress is a bar by tasks — the part that is done out of the whole —, then the hours, the tokens and the duration; the menu of the plans is gone from the row.
   const row = partOf('function requirementRow(requirement, index, list) {', '}');
-  assert.match(row, /progress\.steps > 0 \? h\('progress', \{ class: 'progress-bar', 'data-testid': 'progress-bar', max: String\(progress\.steps\), value: String\(progress\.stepsDone\)/);
-  assert.match(row, /'data-testid': 'req-hours'.*t\('unitHours', \{ hours: hoursText\(work\.hours\) \}\)/);
-  assert.match(row, /'data-testid': 'req-duration'.*work\.firstStartedAt === null \? '—' : t\('unitDays'/);
+  // The order of the rows changes within a section alone: a row of another status takes no drop, and the drop goes to `reorder` with the dragged requirement and the row it was dropped on.
+  assert.match(row, /reorder\(draggedRequirement\(event\), requirement, above\)/);
+  assert.match(row, /if \(dragged && dragged\.status !== requirement\.status\) \{[\s\S]{0,200}return;/);
+  // Reordering moves a requirement among the ones of its status alone: the places they take in the whole list stay, and only which of them takes each place changes.
+  const sent = [];
+  const list = [{ code: 'REQ001', status: 'doing' }, { code: 'REQ002', status: 'done' }, { code: 'REQ003', status: 'todo' }, { code: 'REQ004', status: 'todo' }];
+  const reorder = vm.runInNewContext(`(${partOf('function reorder(dragged, target, above) {', '}')})`, { inPlan: () => list, state: {}, perform: (write) => write(), api: (path, { body }) => sent.push(body.reqs), t: (key) => key });
+  reorder(list[3], list[2], true);
+  assert.deepEqual(sent, [['REQ001', 'REQ002', 'REQ004', 'REQ003']]);
+  // A drop on a row of another status, on the row itself, or that leaves the order as it is sends nothing.
+  sent.length = 0;
+  reorder(list[3], list[0], true);
+  reorder(list[3], list[3], true);
+  reorder(list[3], list[2], false);
+  assert.deepEqual(sent, []);
+  // The column of the tasks of a requirement or of a feature: a bar by tasks — the part that is done out of the whole — and the numbers done out of the whole beside it; the style sheet takes the bar away when the column has no room for it.
+  const taskCell = partOf('function taskCell(entry, level) {', '}');
+  assert.match(taskCell, /tasks > 0 \? h\('progress', \{ class: 'progress-bar', 'data-testid': 'progress-bar', max: String\(tasks\), value: String\(tasksDone\)/);
+  assert.match(taskCell, /h\('span', \{ class: 'task-count' \}, `\$\{tasksDone\}\/\$\{tasks\}`\)/);
+  // The hours, the tokens and the duration stand in their columns as numbers: the head names what each one is.
+  assert.match(row, /taskCell\(requirement, 'req'\)/);
+  assert.match(row, /'data-testid': 'req-hours'.*hoursText\(work\.hours\)/);
+  assert.match(row, /'data-testid': 'req-tokens'.*tokensOf\(requirement\)/);
+  assert.match(row, /'data-testid': 'req-duration'.*work\.firstStartedAt === null \? '' : daysText\(work\.firstStartedAt\)/);
+  // The order of the requirements changes only while every requirement of the plan is folded.
+  assert.match(row, /const mayReorder = \(\) => list\.every\(\(candidate\) => !hasChildren\(candidate\) \|\| isFolded\(candidate\)\)/);
+  assert.match(row, /if \(!mayReorder\(\)\) \{[\s\S]{0,200}toast\(t\('reorderRequirementsFolded'\), \{ failure: true \}\);/);
   assert.doesNotMatch(row, /moveMenu|class: 'move'/);
-  const head = partOf('function requirementsHead() {', '}');
-  assert.match(head, /class: 'cell-hours' \}, t\('columnHours'\)\),\s*h\('span', \{ class: 'cell-duration' \}, t\('columnDuration'\)\)/);
-  assert.doesNotMatch(head, /cell-actions/);
-  assert.doesNotMatch(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /cell-actions/);
+  // The tokens of a row are the usage of its requirement — input and output together —, a dash without any usage.
+  const tokensOf = vm.runInNewContext(`(${partOf('function tokensOf(requirement) {', '}')})`, { tokensText: (count) => `${count} tokens` });
+  assert.equal(tokensOf({ usage: { turns: 0, inputTokens: 0, outputTokens: 0 } }), '—');
+  assert.equal(tokensOf({ usage: { turns: 2, inputTokens: 1000, outputTokens: 234 } }), '1234 tokens');
+  assert.equal(tokensOf({}), '—');
+  // The head names the columns every level shares, in their order: the place, the code, the title, the status, the tasks, the hours, the tokens, the duration, and the ways — which stay in the narrowest layout, with the place, the code, the title and the status.
+  const head = partOf('function treeHead(testid) {', '}');
+  assert.deepEqual([...head.matchAll(/class: 'cell (cell-[a-z]+)'/g)].map((found) => found[1]), ['cell-order', 'cell-type', 'cell-code', 'cell-title', 'cell-status', 'cell-review', 'cell-tasks', 'cell-hours', 'cell-tokens', 'cell-duration']);
+  // The first column is the column of the boxes: its head holds the box that picks every row drawn or unpicks them all (Plan decision 91).
+  assert.equal(head.indexOf('pickAllCell(),') < head.indexOf("class: 'cell cell-order'"), true);
+  const pickAll = partOf('function pickAllCell() {', '}');
+  assert.match(pickAll, /class: 'cell cell-select' \}, box\)/);
+  assert.match(pickAll, /'data-testid': 'pick-all', checked: picked > 0 && picked === drawn.length/);
+  assert.match(pickAll, /box\.indeterminate = picked > 0 && picked < drawn.length;/);
+  const toggle = partOf('function togglePickAll() {', '}');
+  assert.match(toggle, /if \(state\.picked\.size > 0\) state\.picked\.clear\(\);\s*else for \(const code of drawnCodes\(\)\) state\.picked\.add\(code\);/);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  const narrowest = style.slice(style.lastIndexOf('@container tree'));
+  assert.match(narrowest, /--tree-columns: 28px 26px 64px 112px minmax\(var\(--least-title\), 1fr\) var\(--w-status\) 44px;/);
+  assert.doesNotMatch(style, /\.tree-grid > \.(cell-select|cell-order|cell-type|cell-title|cell-status|cell-review|cell-actions) \{\s*display: none/);
+  // The title never has less than its least width: a column goes before the title would be narrower.
+  assert.match(style, /--least-title: calc\(15em \+ 84px\);/);
 });
 
-test('页面：the first entry that can be started is the first row that is ready and not folded away', () => {
-  const row = (ready, hidden) => ({ dataset: { ready: String(ready) }, closest: (selector) => (hidden && selector === '[hidden]' ? {} : null) });
-  const nextRow = (rows) => vm.runInNewContext(`(${partOf('function nextRow() {', '}')})`, { main: { querySelectorAll: () => rows } })();
-  // The first row that is ready and not folded away is the one, whatever stands above it.
-  assert.equal(nextRow([row(false, false), row(false, true), row(true, true), row(true, false)]).dataset.ready, 'true');
-  // A row folded away is not the one the page marks, nor is one that cannot be started; when nothing can, nothing is marked.
-  assert.equal(nextRow([row(true, true), row(true, true)]), null);
-  assert.equal(nextRow([row(false, false)]), null);
+test('页面：the page of a requirement does not move to the next entry that can be started — it opens at its top with every entry folded, and stands where it is after a change', () => {
+  // The ways that found and marked the next entry are gone.
+  for (const name of ['function nextRow() {', 'function markNext() {', 'function scrollToNext() {', 'function autoScrollSwitch() {', 'function pageMovedByUser() {']) assert.equal(source.includes(name), false, name);
+  assert.doesNotMatch(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.item-row\.is-next/);
+  // The page of a requirement opens with every entry folded, and at its top.
+  assert.match(partOf('function showView(view, { route = \'push\' } = {}) {', '}'), /view === 'detail' && previous !== 'detail'\) \{\s*state\.foldMode = 'all';\s*state\.overrides\.clear\(\);\s*state\.scrollMode = 'top';/);
+  assert.match(source, /foldMode: 'all',/);
+  // After a drawing the page stands where it stood, unless the view opened anew.
+  assert.match(partOf('function draw() {', '}'), /if \(state\.scrollMode === 'top' \|\| !anchor\) \{\s*scrollProgrammatically\(\(\) => \{\s*main\.scrollTop = 0;/);
 });
+
 
 test('页面：the plan page does not show what can be started now — the way to it stands in the toolbar of a requirement alone', () => {
   // The list names the tasks and Hotfix entries of the whole workspace, whatever plan is selected: on the plan page it had no relation to what the page shows.
@@ -1337,7 +1492,7 @@ test('页面：the three tools of the head of a document — to open it with the
   };
   assert.deepEqual(drawn('close-doc', 'close', 'closeDoc'), ['button', { type: 'button', class: 'link', 'data-testid': 'close-doc', title: 'words of closeDoc', 'aria-label': 'words of closeDoc' }, [['svg', null, 'the icon of closing'], ['span', 'doc-tool-text', 'words of closeDoc']]]);
   // The head of the document holds the three of them, each doing what it names.
-  assert.match(partOf('function documentPane() {', '}'), /class: 'doc-tools' \},\s*docTool\('open-with-system', 'external', 'openWithSystem', \(\) => openPath\(doc\.path\)\),\s*docTool\('copy-path', 'copy', 'copyPath', \(\) => copyPath\(doc\.path\)\),\s*docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : backToList\(\)\)\),/);
+  assert.match(partOf('function documentPane() {', '}'), /class: 'doc-tools' \},\s*docTool\('open-with-system', 'external', 'openWithSystem', \(\) => openPath\(doc\.path\)\),\s*docTool\('copy-path', 'copy', 'copyPath', \(\) => copyPath\(doc\.path\)\),\s*docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : backToPlan\(\)\)\),/);
   // Whether the words are shown is decided by the width of the document, not by the width of the window alone — the tree at the left takes the width the user gave it. The document is a container; narrow, it leaves the words out. The pane of the requirements of a plan is a pane of the same class and is left out.
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   assert.ok(style.includes('.doc-pane:not(.plan-requirements) {\n  container: document / inline-size;\n}'), 'the document is not a container of its own width');
@@ -1359,12 +1514,15 @@ test('页面：the three tools of the head of a document — to open it with the
 
 test('页面：the list of what can be started closes on a click anywhere else and on Escape, and hangs below its button without a style written into the page', () => {
   assert.match(source, /main\.addEventListener\('click'[\s\S]{0,200}state\.nextOpen && !event\.target\.closest\?\.\('\.next-wrap'\)[\s\S]{0,200}state\.nextOpen = false;/);
-  assert.match(source, /document\.addEventListener\('keydown'[\s\S]{0,120}event\.key === 'Escape' && state\.nextOpen[\s\S]{0,200}state\.nextOpen = false;/);
+  assert.match(source, /document\.addEventListener\('keydown'[\s\S]{0,120}event\.key === 'Escape' && \(state\.nextOpen \|\| state\.filterOpen \|\| state\.rowMenu !== null \|\| state\.foldOpen \|\| state\.exportOpen\)[\s\S]{0,300}state\.nextOpen = false;[\s\S]{0,200}state\.rowMenu = null;/);
+  // The list of the statuses to show closes the same way: on a click anywhere but on it, and on Escape.
+  assert.match(source, /main\.addEventListener\('click'[\s\S]{0,600}\(state\.filterOpen \|\| state\.foldOpen \|\| state\.exportOpen\) && !event\.target\.closest\?\.\('\.filter-wrap'\)[\s\S]{0,200}state\.filterOpen = false;/);
   const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
   for (const [selector, property] of [
     ['.next-wrap', 'position: relative'],
     ['.next-menu', 'position: absolute'],
     ['.next-menu', 'top: calc(100% + 6px)'],
+    ['.filter-wrap', 'position: relative'],
   ]) {
     const rule = new RegExp(`${selector.replaceAll('.', '\\.')} \\{[^}]*${property.replaceAll(/[()+*]/g, '\\$&')};`).exec(style);
     assert.ok(rule, `${selector} does not state ${property}`);
@@ -1388,7 +1546,7 @@ test('页面：a node of the tree carries the mark of an entry that can be start
     toggleIn: () => {},
     render: () => {},
   };
-  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = []) {', '}')})`, context);
+  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = [], { expandable = children.length > 0, opened = false } = {}) {', '}')})`, context);
   const endOf = (entry) => treeNode(entry, 'task').children[0].children.at(-1);
   const holds = (entry) => JSON.parse(JSON.stringify(endOf(entry).children.map((child) => child.attrs['data-testid'])));
   // An entry that can be started and has files: the mark and the number of the files stand together in one group.
@@ -1420,7 +1578,7 @@ test('页面：the files linked to an entry are child nodes of its node in the t
   };
   context.linkedFiles = vm.runInNewContext(`${source.match(/^const linkedFiles = .*$/m)[0]}\nlinkedFiles`, context);
   context.fileNodes = vm.runInNewContext(`(${partOf('function fileNodes(files) {', '}')})`, context);
-  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = []) {', '}')})`, context);
+  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = [], { expandable = children.length > 0, opened = false } = {}) {', '}')})`, context);
   const own = '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md';
   const shot = '.asdm/workspace/backlogs/REQ001/artifacts/FT01/TASK1.1/TASK1.1-shot.png';
   const log = '.asdm/workspace/backlogs/REQ001/artifacts/FT01/TASK1.1/TASK1.1-tests.log';
@@ -1878,4 +2036,876 @@ test('页面：the recorded results of a step stand above the document of the en
   assert.equal(stepRecords('TASK1.1'), null);
   assert.equal(stepRecords('STEP9.9.9'), null);
   assert.equal(vm.runInNewContext(`(${partOf('function stepRecords(code) {', '}')})`, { ...context, selected: () => ({ ...requirement, features: [{ code: 'FT01', tasks: [{ code: 'TASK1.1', steps: [{ code: 'STEP1.1.1', records: [] }] }] }] }) })('STEP1.1.1'), null);
+});
+
+test('页面：the menu of a row offers the ways to pause, to block, to cancel and to choose a sub-status — to a step and to a requirement as to every entry; the status of a step is drawn like the status of every entry', () => {
+  assert.match(source, /function statusMenuItems\(entry\)/);
+  assert.match(source, /return rowMenu\(entry, \[\.\.\.items, \.\.\.statusMenuItems\(entry\)\]\);/);
+  assert.match(source, /rowMenu\(requirement, \[\.\.\.statusMenuItems\(requirement\), /);
+  assert.match(source, /'data-testid': 'substatus-option'/);
+  // No entry is left out of the status actions: neither a step nor a requirement.
+  const actions = partOf('function actionsOf(entry, level) {', '}');
+  assert.doesNotMatch(actions, /level === 'req'\) return \[\]/);
+  assert.doesNotMatch(actions, /level === 'step'\) return parts/);
+  // The status of a step is the status of every entry: its ring and its word, not a box.
+  const step = partOf('function stepState(step) {', '}');
+  assert.match(step, /statusIcon\(step\.status/);
+  assert.doesNotMatch(step, /ICONS\.box/);
+});
+
+test('页面：the open menu of a row is placed by its button in the window — below it, flush with its right end and kept inside the window; above it when the room below is short (Plan decision 100)', () => {
+  const place = vm.runInNewContext(`(${partOf('function rowMenuPlace(button, size, { margin = 8, gap = 6, least = 120 } = {}) {', '}')})`, { window: { innerWidth: 1080, innerHeight: 420 } });
+  // The values come from another context: they are compared as plain data.
+  const plain = (button, size) => JSON.parse(JSON.stringify(place(button, size)));
+  // Room below the button: the menu hangs under it, its right end at the right end of the button, as high as the room there is.
+  assert.deepEqual(plain({ top: 100, bottom: 126, right: 800 }, { width: 260, height: 300 }), { left: 540, maxHeight: 280, upwards: false, top: 132, bottom: null });
+  // A short room below and a larger one above: the menu hangs above the button.
+  assert.deepEqual(plain({ top: 300, bottom: 326, right: 800 }, { width: 260, height: 300 }), { left: 540, maxHeight: 286, upwards: true, top: null, bottom: 126 });
+  // A button near the left edge keeps the menu inside the window.
+  assert.equal(place({ top: 100, bottom: 126, right: 200 }, { width: 260, height: 100 }).left, 8);
+  // The place is taken after every drawing, while the page or a list in it scrolls, and when the window changes size.
+  assert.match(partOf("function render({ route = 'replace' } = {}) {", '}'), /draw\(\);\s*\/\/ The statistics[^\n]*\n\s*animateChangedStats\(statsBefore\);\s*\/\/ The menu of a row stands[^\n]*\n\s*placeRowMenu\(\);/);
+  assert.match(source, /main\.addEventListener\('scroll', placeRowMenu, \{ capture: true, passive: true \}\);\s*window\.addEventListener\('resize', placeRowMenu\);/);
+  assert.match(partOf('function placeRowMenu() {', '}'), /position: 'fixed'/);
+});
+
+test('页面：the entries picked are a table of nine columns — the words the rows show and plain numbers —, written with tabs and as HTML by the copy shortcut (Plan decision 102)', () => {
+  const context = vm.createContext({
+    state: { picked: new Set(['TASK1.1', 'FT01', 'STEP1.1.1']), tree: { requirements: [{ code: 'REQ001', features: [{ code: 'FT01', title: '登录页', status: 'doing', review: 'confirmed', changed: true, tasks: [{ code: 'TASK1.1', title: '建页', status: 'todo', review: 'draft', worked: 12.5, startedAt: '2026-12-01T00:00:00.000Z', usage: { turns: 2, inputTokens: 1000, outputTokens: 40 }, steps: [{ code: 'STEP1.1.1', title: '准备', status: 'done' }] }, { code: 'TASK1.2', title: '另一页', status: 'todo' }] }] }] } },
+    t: (key) => (key === 'words' ? { doing: '进行中', todo: '待开始', done: '已完成' } : ({ 'types.ft': '特性', 'types.task': '任务', 'types.step': '步骤', 'reviewStates.confirmed': '已确认', 'reviewStates.draft': '草稿', changedAfterReview: '评审通过后被改动' }[key] ?? key)),
+    drawnCodes: () => ['FT01', 'TASK1.1', 'STEP1.1.1'],
+  });
+  const load = (start) => vm.runInNewContext(`(${partOf(start, '}')})`, context);
+  for (const start of ['function entriesOfPage() {', 'function reviewWordOf(entry) {', 'function numbersOf(entry, level) {', 'function pickedTable() {', 'function statusWordOf(entry) {', 'function daysText(since, { now = Date.now() } = {}) {']) context[start.split(' ')[1].split('(')[0]] = load(start);
+  // The declarations on one line are cut out of the page as text.
+  const lineOf = (start) => source.slice(source.indexOf(start), source.indexOf('\n', source.indexOf(start)));
+  context.PICKED_COLUMNS = vm.runInNewContext(`(${lineOf('const PICKED_COLUMNS = ').replace(/^const PICKED_COLUMNS = /, '').replace(/;$/, '')})`, context);
+  context.FILLED_CELLS = vm.runInNewContext(`(${lineOf('const FILLED_CELLS = ').replace(/^const FILLED_CELLS = /, '').replace(/;$/, '')})`, context);
+  context.doneOf = (entries) => entries.filter((entry) => entry.status === 'done').length;
+  context.liveOf = (entries) => (entries ?? []).filter((entry) => entry.status !== 'cancelled').length;
+  context.hoursText = (hours) => String(Math.round(hours * 10) / 10);
+  context.DAY_MS = 24 * 60 * 60 * 1000;
+  const table = JSON.parse(JSON.stringify(context.pickedTable()));
+  // The rows in the order of the page; the status with its sub-status word, the review with its note, the tasks of a feature, the hours, the tokens and the duration as plain numbers.
+  assert.deepEqual(table.columns, ['pickedColumns.type', 'pickedColumns.code', 'pickedColumns.title', 'pickedColumns.status', 'pickedColumns.review', 'pickedColumns.tasks', 'pickedColumns.hours', 'pickedColumns.tokens', 'pickedColumns.duration']);
+  // A cell that states nothing is filled: the numbers as 0, the progress of tasks as 0/0, the review of a step as a dash — no cell is left empty (Plan decision 113).
+  assert.deepEqual(table.rows.map((row) => [row[1], row[3], row[4], row[5], row[6], row[7]]), [
+    ['FT01', '进行中', '已确认 (评审通过后被改动)', '0/2', '0', '0'],
+    ['TASK1.1', '待开始', '草稿', '0/0', '12.5', '1040'],
+    ['STEP1.1.1', '已完成', '—', '0/0', '0', '0'],
+  ]);
+  assert.equal(table.rows.every((row) => row.length === 9 && row.every((cell) => String(cell).trim() !== '')), true);
+  // The text with tabs: a line per row, the head first; a cell with a tab or a line break keeps to one line.
+  const cellText = vm.runInNewContext(`(${lineOf('const cellText = ').replace(/^const cellText = /, '').replace(/;$/, '')})`, {});
+  const tsv = vm.runInNewContext(`(${lineOf('const toTsv = ').replace(/^const toTsv = /, '').replace(/;$/, '')})`, { cellText });
+  assert.equal(tsv({ columns: ['a', 'b'], rows: [['x\ty', 'z\nw']] }), 'a\tb\nx y\tz w');
+  const escapeHtml = vm.runInNewContext(`(${lineOf('const escapeHtml = ').replace(/^const escapeHtml = /, '').replace(/;$/, '')})`, {});
+  const html = vm.runInNewContext(`(${lineOf('const toHtml = ').replace(/^const toHtml = /, '').replace(/;$/, '')})`, { cellText, escapeHtml });
+  assert.equal(html({ columns: ['a<b', 'c'], rows: [['&', '"']] }), '<table><tr><th>a&lt;b</th><th>c</th></tr><tr><td>&amp;</td><td>&quot;</td></tr></table>');
+  // The copy shortcut — Ctrl or Command with C — writes the table to the clipboard, as text with tabs and as HTML, when nothing is in a field and no text is selected; with nothing picked, or in a field, the shortcut does what it would (Plan decision 102).
+  const key = partOf('async function copyPickedOnKey(event) {', '}');
+  assert.match(key, /if \(String\(event\.key\)\.toLowerCase\(\) !== 'c' \|\| !\(event\.ctrlKey \|\| event\.metaKey\) \|\| event\.shiftKey \|\| event\.altKey\) return;/);
+  assert.match(key, /if \(state\.picked\.size === 0 \|\| isField\(event\.target\) \|\| isField\(document\.activeElement\)\) return;/);
+  assert.match(key, /if \(selection !== undefined && selection\.toString\(\) !== ''\) return;/);
+  assert.match(key, /event\.preventDefault\(\);\s*const written = await writeClipboard\(toTsv\(table\), toHtml\(table\)\);/);
+  assert.match(source, /document\.addEventListener\('keydown', copyPickedOnKey\);/);
+});
+
+test('页面：the entries picked are exported as a file of CSV with its byte order mark, or as a table of Markdown; the way to export or copy stands in the toolbars, dimmed while nothing is picked, and offers both ways for both formats (Plan decision 102)', () => {
+  const lineOf = (start) => source.slice(source.indexOf(start), source.indexOf('\n', source.indexOf(start))).replace(/^(const|async function|function) [A-Za-z]+ = /, '').replace(/;$/, '');
+  const cellText = vm.runInNewContext(`(${lineOf('const cellText = ')})`, {});
+  const csvCell = vm.runInNewContext(`(${lineOf('const csvCell = ')})`, { cellText });
+  const toCsv = vm.runInNewContext(`(${lineOf('const toCsv = ')})`, { csvCell });
+  const mdCell = vm.runInNewContext(`(${lineOf('const mdCell = ')})`, { cellText });
+  const toMarkdown = vm.runInNewContext(`(${lineOf('const toMarkdown = ')})`, { mdCell });
+  const table = { columns: ['类型', '编号', 'a,b'], rows: [['特性', 'FT01', 'x"y'], ['任务', 'TASK1.1', 'a|b\nc']] };
+  // CSV: a comma or a quote in a cell is quoted, the quotes doubled, a line break in a cell kept to one line, Windows line ends, the byte order mark first.
+  assert.equal(toCsv(table), '\uFEFF类型,编号,"a,b"\r\n特性,FT01,"x""y"\r\n任务,TASK1.1,a|b c\r\n');
+  // Markdown: a pipe in a cell is escaped, a line per row under the line that parts the names from the rows.
+  assert.equal(toMarkdown(table), '| 类型 | 编号 | a,b |\n| --- | --- | --- |\n| 特性 | FT01 | x"y |\n| 任务 | TASK1.1 | a\\|b c |\n');
+  // The file is named after the requirement or the plan the page shows, the day, and the extension of the format; the download is made by the page itself.
+  assert.match(partOf('function exportFileName(extension) {', '}'), /selected\(\)\?\.code \?\? planName\(state\.plan\)/);
+  const save = partOf('function exportPicked(format) {', '}');
+  assert.match(save, /URL\.createObjectURL\(new Blob\(\[text\], \{ type \}\)\)/);
+  assert.match(save, /const link = h\('a', \{ href: url, download: exportFileName\(extension\) \}\);\s*document\.body\.append\(link\);\s*link\.click\(\);/);
+  // The control: disabled while nothing is picked, counting otherwise; a line per format with the way to save a file and the way to copy.
+  const control = partOf('function exportControl() {', '}');
+  assert.match(control, /disabled: count === 0/);
+  assert.match(control, /'data-testid': 'export-count'/);
+  // A heading names each format; under it the two ways are whole lines of a menu, with a picture and no border (Plan decision 103).
+  assert.match(control, /h\('div', \{ class: 'menu-head', 'data-testid': 'export-format', 'data-format': format, role: 'presentation' \}, t\(`exportFormats\.\$\{format\}`\)\)/);
+  assert.match(control, /menuItem\(t\('exportFile'\), \(\) => exportPicked\(format\), \{ icon: svgIcon\(ICONS\.file\), testid: 'export-download', 'data-format': format \}\)/);
+  assert.match(control, /menuItem\(t\('copyButton'\), \(\) => copyPickedAs\(format\), \{ icon: svgIcon\(ICONS\.copy\), testid: 'export-copy', 'data-format': format \}\)/);
+  assert.equal((source.match(/\bexportControl\(\),/g) ?? []).length, 2);
+  // Escape and a click outside close it, and another list of the page gives it no room.
+  assert.match(source, /state\.foldOpen \|\| state\.exportOpen\)\) \{/);
+  assert.match(partOf('function render({ route = \'replace\' } = {}) {', '}'), /if \(state\.nextOpen \|\| state\.filterOpen \|\| state\.foldOpen \|\| state\.rowMenu !== null\) state\.exportOpen = false;/);
+});
+
+test('页面：the lists that hang from the buttons of the toolbar are made of whole lines — no border, a picture or the room of a tick before the words —; the ways to fold tick the way the page shows (Plan decision 103)', () => {
+  const context = vm.createContext({ ICONS: { check: 'check-icon', file: 'file-icon' }, svgIcon: (icon) => ({ icon }), h: (tag, attrs, ...children) => ({ tag, attrs, children }) });
+  const menuItem = vm.runInNewContext(`(${partOf('function menuItem(text, onclick, { icon = null, testid = null, ticked = null, ...data } = {}) {', '}')})`, context);
+  // A line with a picture; a line with a tick, or with the room of one so that the words line up.
+  const plain = JSON.parse(JSON.stringify(menuItem('导出文件', () => {}, { icon: { icon: 'file-icon' }, testid: 'export-download', 'data-format': 'csv' })));
+  assert.equal(plain.attrs.class, 'menu-item');
+  assert.equal(plain.attrs['data-testid'], 'export-download');
+  assert.equal(plain.attrs['data-format'], 'csv');
+  assert.deepEqual(plain.children.slice(0, 1), [{ icon: 'file-icon' }]);
+  assert.deepEqual(plain.children[1], { tag: 'span', attrs: { class: 'menu-word' }, children: ['导出文件'] });
+  const ticked = JSON.parse(JSON.stringify(menuItem('展开任务', () => {}, { testid: 'fold-view', ticked: true })));
+  assert.equal(ticked.attrs['aria-checked'], 'true');
+  assert.deepEqual(ticked.children[0], { tag: 'span', attrs: { class: 'menu-tick', 'aria-hidden': 'true' }, children: [{ icon: 'check-icon' }] });
+  const unticked = JSON.parse(JSON.stringify(menuItem('全部折叠', () => {}, { testid: 'fold-view', ticked: false })));
+  assert.deepEqual(unticked.children[0].children, [null]);
+  // The click on a line goes to its way alone.
+  let called = 0;
+  const event = { stopPropagation: () => { called += 1; } };
+  menuItem('x', () => { called += 10; }, {}).attrs.onclick(event);
+  assert.equal(called, 11);
+  // The way of folding is read from the rows: all open, all folded, features open under folded rows, tasks open under them — or a way of the page's own.
+  const FOLD_VIEWS = [['all', 'foldAll', 0], ['features', 'foldFeatures', 1], ['tasks', 'foldTasks', 2], ['none', 'foldNone', Infinity]];
+  // The entries as the page holds them: a feature holds tasks, a task holds steps.
+  const leaf = { code: 'STEP1.1.1' };
+  const task = { code: 'TASK1.1', steps: [leaf] };
+  const feature = { code: 'FT01', tasks: [task] };
+  const tree = [feature, { code: 'FT02', tasks: [] }];
+  const run = (overrides, foldMode) => {
+    const context = vm.createContext({ FOLD_VIEWS, state: { view: 'detail', plan: null }, inPlan: () => [], hasChildren: (entry) => ['tasks', 'steps', 'features', 'hotfixes'].some((key) => (entry[key]?.length ?? 0) > 0), selected: () => ({ features: tree }), isFolded: (entry) => (overrides.has(entry.code) ? !overrides.get(entry.code) : foldMode === 'all') });
+    return vm.runInNewContext(`(${partOf('function currentFoldView() {', '}')})`, context)();
+  };
+  assert.equal(run(new Map(), 'none'), 'none');
+  assert.equal(run(new Map(), 'all'), 'all');
+  // A feature open with its task folded: the way that shows the features.
+  assert.equal(run(new Map([['FT01', true]]), 'all'), 'features');
+  // Everything open is the way that shows everything, even where no row lies deeper than the tasks.
+  assert.equal(run(new Map([['FT01', true], ['TASK1.1', true]]), 'all'), 'none');
+  // Rows folded by hand — a feature open, a task under another feature folded by hand — are told by how deep the open rows reach.
+  assert.equal(run(new Map([['TASK1.1', false]]), 'none'), 'features');
+  // In the list of a plan the requirements lie above the features and the tasks: a requirement open with its features open and the tasks under them folded is the way that shows the tasks.
+  const plan = vm.createContext({ FOLD_VIEWS, state: { view: 'plan', plan: 'p1' }, inPlan: () => [{ code: 'REQ001', features: [{ code: 'FT01', tasks: [task] }] }], hasChildren: (entry) => ['tasks', 'steps', 'features', 'hotfixes'].some((key) => (entry[key]?.length ?? 0) > 0), selected: () => null, isFolded: (entry) => (entry.code === 'TASK1.1' ? true : entry.code === 'REQ001' || entry.code === 'FT01' ? false : false) });
+  assert.equal(vm.runInNewContext(`(${partOf('function currentFoldView() {', '}')})`, plan)(), 'tasks');
+  // The ways to fold are drawn as such lines, each ticked when it is the way the page shows.
+  assert.match(partOf('function foldControl() {', '}'), /FOLD_VIEWS\.map\(\(\[view, key\]\) => menuItem\(t\(key\), \(\) => \{ state\.foldOpen = false; setFoldView\(view\); \}, \{ testid: 'fold-view', 'data-view': view, ticked: currentFoldView\(\) === view \}\)\)/);
+  assert.doesNotMatch(partOf('function foldControl() {', '}'), /filter-item fold-view/);
+  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.menu-item \{\s*display: flex;[^}]*border: 0;/);
+});
+
+test('页面：the way to edit the workspace stands right after its name; a statistic whose number changed with a drawing of the page plays its change, the others keep still, and nothing moves under reduced motion (Plan decision 108)', () => {
+  const context = vm.createContext({ ICONS: { workspace: 'w', folder: 'f', edit: 'e' }, svgIcon: (icon) => ({ icon }), t: (key) => key, openFormFrom: () => {}, state: {}, withIcon: (icon, text) => ({ icon, text }), workspaceStats: () => [], h: (tag, attrs, ...children) => ({ tag, attrs, children }) });
+  const head = vm.runInNewContext(`(${partOf('function workspaceHead(workspace) {', '}')})`, context)({ name: 'ASDM 中心共享产品', root: '/w', description: '' });
+  // The button lies in the title, after the name; it is the last thing of the head no more.
+  const [title, stats, ...rest] = head.children;
+  assert.equal(title.children[0].tag, 'h1');
+  assert.deepEqual(title.children[0].children.map((child) => child.tag ?? child.text), ['ASDM 中心共享产品', 'button']);
+  assert.equal(title.children[0].children[1].attrs['data-testid'], 'edit-workspace');
+  assert.equal(title.children[0].children[1].attrs.class, 'icon-button workspace-edit');
+  assert.equal(rest.length, 0);
+  assert.match(readFileSync(new URL('../board/style.css', import.meta.url), 'utf8'), /\.workspace-head \.workspace-edit \{[^}]*opacity: 0\.55;/);
+  // The statistics are read before a drawing and compared after it: the ones whose number changed flash, the ones that did not — or that are new — keep still.
+  const item = (list, name, value) => ({ dataset: { testid: 'stat', stat: name }, parentElement: { closest: () => ({ dataset: { testid: list } }) }, querySelector: () => ({ textContent: value }), classes: [], classList: { add(name) { this.owner.classes.push(name); }, get owner() { return null; } }, listeners: [], addEventListener(name, listener) { this.listeners.push([name, listener]); } });
+  const make = (list) => { const node = { dataset: { testid: 'stat', stat: list.name }, parentElement: { closest: () => ({ dataset: { testid: list.list } }) }, value: list.value, classes: [], listeners: [] }; node.querySelector = () => ({ textContent: node.value }); node.classList = { add: (name) => node.classes.push(name), remove: (name) => { node.classes = node.classes.filter((kept) => kept !== name); } }; node.addEventListener = (type, listener) => node.listeners.push([type, listener]); return node; };
+  const changed = make({ list: 'workspace-stats', name: '任务', value: '187' });
+  const same = make({ list: 'workspace-stats', name: '需求', value: '4' });
+  const fresh = make({ list: 'requirement-stats', name: '任务', value: '1' });
+  const main = { querySelectorAll: () => [changed, same, fresh] };
+  const page = vm.createContext({ main, window: { matchMedia: () => ({ matches: false }) } });
+  const valuesOf = vm.runInNewContext(`(${partOf('function statValuesOf() {', '}')})`, page);
+  const before = new Map([['workspace-stats|任务', '186'], ['workspace-stats|需求', '4']]);
+  const values = valuesOf();
+  assert.deepEqual(JSON.parse(JSON.stringify([...values])), [['workspace-stats|任务', '187'], ['workspace-stats|需求', '4'], ['requirement-stats|任务', '1']]);
+  const animate = vm.runInNewContext(`(${partOf('function animateChangedStats(before) {', '}')})`, page);
+  animate(before);
+  assert.deepEqual([changed.classes, same.classes, fresh.classes], [['is-changed'], [], []]);
+  // The flash ends with its animation.
+  changed.listeners.find(([type]) => type === 'animationend')[1]();
+  assert.deepEqual(changed.classes, []);
+  // Under reduced motion nothing moves.
+  const still = make({ list: 'workspace-stats', name: '任务', value: '188' });
+  vm.runInNewContext(`(${partOf('function animateChangedStats(before) {', '}')})`, { main: { querySelectorAll: () => [still] }, window: { matchMedia: () => ({ matches: true }) } })(new Map([['workspace-stats|任务', '187']]));
+  assert.deepEqual(still.classes, []);
+  const style = readFileSync(new URL('../board/style.css', import.meta.url), 'utf8');
+  assert.match(style, /@keyframes stat-changed \{/);
+  assert.match(style, /\.stat\.is-changed \{\s*animation: stat-changed 0\.6s ease-out;/);
+  assert.match(style, /@media \(prefers-reduced-motion: reduce\) \{\s*\.stat\.is-changed \{\s*animation: none;/);
+});
+
+test('页面：the statistic of the tokens states the number alone and names its unit in the label — the unit the language of the page counts in, none below its least, a dash without usage (Plan decision 109)', () => {
+  const words = readJson('en-US.json');
+  const given = { t: (key, args) => (key === 'statTokensUnit' ? `${words[key].replace('{unit}', args.unit)}` : words[key] ?? key), state: { lang: 'en-US' }, texts: { tables: new Map([['en-US', words]]) } };
+  for (const declaration of [partOf('function lookup(table, key) {', '}'), partOf('function fill(text, args = {}) {', '}'), partOf('function message(tables, lang, key, args) {', '}'), source.match(/^const t = .*$/m)[0], partOf('function tokenUnits() {', '}'), partOf('function tokensParts(count) {', '}')]) vm.runInNewContext(declaration, given);
+  const stat = vm.runInNewContext(`(${partOf('function tokensStat(usage) {', '}')})`, given);
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  assert.deepEqual([plain(stat({ turns: 2, inputTokens: 797000000, outputTokens: 0 })), plain(stat({ turns: 2, inputTokens: 1234, outputTokens: 6 })), plain(stat({ turns: 0, inputTokens: 0, outputTokens: 0 }))], [
+    { label: 'Tokens (M)', value: '797' },
+    { label: 'Tokens (k)', value: '1.2' },
+    { label: 'Tokens', value: '—' },
+  ]);
+  // A line of a row keeps the number and its unit together.
+  given.tokensText = vm.runInNewContext(`(${partOf('function tokensText(count) {', '}')})`, given);
+  assert.equal(given.tokensText(797000000), '797M');
+});
+
+
+test('页面：the status filter of the list of a plan reaches the entries under every level — the tasks under a feature, the steps under a task or a Hotfix entry (Plan decisions 92 and 110); the list of a requirement and the filter of the review are no more (Plan decision 125)', () => {
+  const context = vm.createContext({ state: { planHidden: new Set(['blocked']) } });
+  vm.runInNewContext(source.match(/^const ALL_SHOWN = .*$/m)[0], context);
+  const shown = vm.runInNewContext(`${source.match(/^const shownEntries = .*$/m)[0]}\nshownEntries`, context);
+  const entries = [{ code: 'A', status: 'todo', review: 'confirmed' }, { code: 'B', status: 'done', review: 'draft' }, { code: 'C', status: 'blocked' }, { code: 'D', status: 'todo', review: 'pending' }];
+  // The filter takes the statuses to leave out as its argument alone: no list has a filter of its own any more, and no state of the review is left out.
+  assert.equal(shown.length, 2);
+  assert.deepEqual(plain(shown(entries, new Set(['done'])).map((entry) => entry.code)), ['A', 'C', 'D']);
+  assert.deepEqual(plain(shown(entries, context.state.planHidden).map((entry) => entry.code)), ['A', 'B', 'D']);
+  // What stands under an entry is shown all the same once the user asked to see what the filter left out there (Plan decision 114): no status is left out.
+  assert.deepEqual(plain(shown(entries, vm.runInNewContext('ALL_SHOWN', context)).map((entry) => entry.code)), ['A', 'B', 'C', 'D']);
+  // The list of the plan draws the entries under a requirement through its own filter: `visibleRowsOf` filters what stands under each entry as the list filters it — or not at all under an entry the user asked to see whole (Plan decision 114).
+  const planRows = partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}');
+  assert.match(planRows, /shownEntries\(own, hiddenUnder\(entry, hidden\)\)/);
+  // The list is drawn from that data by `drawPlanRows`, as the filter of the plan leaves it in.
+  assert.match(partOf('function requirementList(shown) {', '}'), /planRowsOf\(order, state\.planHidden\)/);
+  assert.match(partOf('function drawPlanRows(order, from, to) {', '}'), /planRowsOf\(order, state\.planHidden\)/);
+  // The row of a requirement is drawn alone; the rows under it follow batch by batch.
+  const requirementRow = partOf('function requirementRow(requirement, index, list) {', '}');
+  assert.match(requirementRow, /const foldable = !requirement\.reserved && top\.length > 0;\s*const folded = foldable && isFolded\(requirement\);\s*const children = \[\];/);
+  assert.match(requirementRow, /foldable && !folded \? h\('ol', \{ class: 'children', 'data-testid': 'req-entries' \}, children\) : null/);
+  // A change of the filter ends the showing of what the filter left out under an entry (Plan decision 114) and draws the list again from its first batch (Plan decision 116); the choice is kept for the list of the plan alone.
+  assert.match(partOf('function toggleStatusFilter(status, shown) {', '}'), /state\.revealed\.clear\(\);[\s\S]*resetBatches\(\);\s*storeList\(CONFIG\.planFilterKey, hidden\);/);
+  // The ways of folding and the way "show" change what the list draws the same way.
+  for (const name of ['setFoldView(view)', 'setFoldMode(mode)', 'revealUnder(entry)', 'selectPlan(id)']) assert.match(partOf(`function ${name} {`, '}'), /resetBatches\(\);/);
+  assert.match(partOf('function resetBatches() {', '}'), /state\.batches = 1;/);
+  // The list of a requirement, its filters and their keys on the browser are gone from the page.
+  for (const gone of ['entrySections', 'underOf', 'leftOutOf', 'reviewFilter', 'treeHidden', 'reviewHidden', 'treeFilterKey', 'reviewFilterKey', "'back-to-list'", "'tree-status-filter'"]) assert.equal(source.includes(gone), false, gone);
+});
+
+
+test('页面：an entry whose children the filter left out entirely keeps its way to fold in the list of a plan; opened, a line states how many were left out — by status — and its way shows them under the entry all the same, until the filter changes (Plan decision 114)', () => {
+  const text = (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`;
+  const words = { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' };
+  let renders = 0;
+  const context = {
+    h: fakeH,
+    t: (key, args) => (key === 'words' ? words : key === 'listSeparator' ? '、' : text(key, args)),
+    svgIcon: (name) => ({ icon: name }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    REQUIREMENT_STATUSES: ['todo', 'doing', 'done', 'blocked', 'cancelled'],
+    state: { planHidden: new Set(['done']), revealed: new Set(), rowMenu: null, picked: new Set(), overrides: new Map(), foldMode: 'none' },
+    render: () => { renders += 1; },
+    storeList: () => {},
+    resetBatches: () => {},
+    CONFIG: { planFilterKey: 'plan' },
+    // The columns and the ways of a row are the ones of the page; what those do is not at issue here.
+    pickCell: () => null, typeLabel: () => null, codeCell: () => null, taskCell: () => null, statusLabel: () => null, entryMenu: () => null, reviewMark: () => null,
+    trackingOf: () => [], tokensOf: () => '—', hoursText: String, daysText: () => '0',
+    dragSource: () => ({}), refuseMenuAfterPick: () => {}, rowClick: () => {},
+    routeOfEntry: () => null, showDocument: () => {}, openFilesOf: () => {},
+  };
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], partOf('function revealUnder(entry) {', '}'), partOf('function hiddenNote(leftOut, reveal, depth) {', '}'), partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null, req = null } = {}) {', '}'), partOf('function toggleStatusFilter(status, shown) {', '}'), partOf('function isFolded(entry) {', '}'), partOf('function foldButton(entry, folded) {', '}'), source.match(/^const ownOf = .*$/m)[0], source.match(/^const childrenLoaded = .*$/m)[0], source.match(/^const pendingCountOf = .*$/m)[0], source.match(/^const expandableOf = .*$/m)[0], source.match(/^const hasChildren = .*$/m)[0], 'let draggedCode = null;']) vm.runInNewContext(declaration, context);
+  const { row, hiddenNote, toggleStatusFilter } = context;
+  const ownOf = vm.runInNewContext('ownOf', context);
+  // What is declared with a const in the context is read back from it.
+  const [allShown, hiddenUnder, shownEntries] = vm.runInNewContext('[ALL_SHOWN, hiddenUnder, shownEntries]', context);
+  const leftOut = [{ code: 'TASK1', status: 'done' }, { code: 'TASK2', status: 'cancelled' }, { code: 'TASK3', status: 'done' }];
+  const feature = { code: 'FT04J', level: 'ft', title: '个人版看板的界面调整', status: 'doing', tasks: leftOut };
+  // The children are filtered as the list filters them, or not at all under an entry the user asked to see whole.
+  assert.equal(hiddenUnder(feature, context.state.planHidden), context.state.planHidden);
+  context.state.revealed.add('FT04J');
+  assert.equal(hiddenUnder(feature, context.state.planHidden), allShown);
+  assert.deepEqual(plain(shownEntries(leftOut, allShown)).length, 3);
+  context.state.revealed.clear();
+  // The line that states what was left out — three tasks, counted by status in the order of the statuses — with the way to show them; it is laid out like the rows it stands for: set in by their depth — one under the row —, and its words stand where their titles do.
+  const note = hiddenNote(leftOut, () => context.reveal(), 1);
+  assert.equal(note.attrs['data-testid'], 'hidden-children-note');
+  assert.equal(note.attrs['data-count'], '3');
+  assert.equal(note.children[0].attrs['data-depth'], '1');
+  const [space, wordsOfNote, show] = byTestid(note, 'hidden-children-text')[0].children;
+  assert.deepEqual([space.attrs.class, wordsOfNote, show.attrs['data-testid'], textOf(show)], ['fold-space', 'hiddenChildren:3,已完成 2、已取消 1', 'reveal-hidden', 'showHidden:']);
+  // The list of the plan gives the line under an open entry whose children were all left out, as data, and draws nothing of the kind under a folded entry (Plan decision 116).
+  const planRows = partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}');
+  assert.match(planRows, /own\.length > 0\) rows\.push\(\{ kind: 'note', code: entry\.code, level, depth: depth \+ 1, path: \[\.\.\.path, entry\.code\], foldable: false, open: false, leftOut: own, entry \}\);/);
+  // The row of the feature folds although the filter left every task under it out: it keeps its way to fold, and opens on the line that states what was left out.
+  const drawn = row(feature, 'ft', [], { depth: 0, expandable: ownOf(feature).length > 0 });
+  assert.equal(byTestid(drawn, 'fold').length, 1);
+  assert.equal(byTestid(drawn, 'fold')[0].attrs['aria-expanded'], 'true');
+  // A folded row keeps its way to fold and builds nothing under it — no rows and no line; the rows under an entry are drawn only while it stands open, batch by batch.
+  context.state.foldMode = 'all';
+  const folded = row(feature, 'ft', [], { depth: 0, expandable: ownOf(feature).length > 0 });
+  assert.equal(folded.attrs.class.includes('is-folded'), true);
+  // No list is made under it at all: the row is its line alone, and the way to fold is still there.
+  assert.deepEqual([folded.children.length, byTestid(folded, 'fold').length], [1, 1]);
+  context.state.foldMode = 'none';
+  // The way shows the entries under the feature all the same: the feature is among those revealed, and the page is drawn again.
+  context.reveal = () => { context.state.revealed.add('FT04J'); renders += 1; };
+  show.attrs.onclick({ stopPropagation() {} });
+  assert.deepEqual([context.state.revealed.has('FT04J'), renders], [true, 1]);
+  // A change of the filter of the statuses ends it.
+  toggleStatusFilter('done', true);
+  assert.equal(context.state.revealed.size, 0);
+  // With some of the children shown, the row states nothing about the rest: what is left in stands under it, and no line is drawn.
+  const partial = row(feature, 'ft', [{}], { depth: 0 });
+  assert.equal(byTestid(partial, 'hidden-children-note').length, 0);
+  // The line of a requirement stands at the depth of the entries at the top of its tree; the line under a task at the depth of its steps.
+  assert.equal(hiddenNote(leftOut, () => {}, 0).children[0].attrs['data-depth'], '0');
+  assert.equal(hiddenNote(leftOut, () => {}, 2).children[0].attrs['data-depth'], '2');
+});
+
+test('页面：the rows of the list of the plan are computed as data before anything is drawn — in the order of the list, as the filter and the folding leave them in — and cut into batches that run on from one to the next (Plan decision 116)', () => {
+  const state = { planHidden: new Set(['done']), revealed: new Set(), overrides: new Map(), foldMode: 'all' };
+  const context = vm.createContext({ state, compareText: (a, b) => (a < b ? -1 : 1) });
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0], source.match(/^const childrenLoaded = .*$/m)[0], source.match(/^const pendingCountOf = .*$/m)[0], source.match(/^const expandableOf = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0], source.match(/^const batchesFor = .*$/m)[0], partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'), partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function batchOf(rows, { from = 0, size = BATCH_SIZE } = {}) {', '}')]) vm.runInNewContext(declaration, context);
+  const [visibleRowsOf, planRowsOf, batchOf, batchesFor] = vm.runInNewContext('[visibleRowsOf, planRowsOf, batchOf, batchesFor]', context);
+  // One requirement: two features and one Hotfix entry; the second feature holds only tasks that are done.
+  const step = (code, status) => ({ code, status, steps: [] });
+  const task = (code, status, steps = []) => ({ code, status, steps });
+  const feature = (code, status, tasks) => ({ code, status, tasks });
+  const requirement = { code: 'REQ001', status: 'doing', features: [feature('FT01', 'doing', [task('TASK1.1', 'doing', [step('STEP1.1.1', 'done'), step('STEP1.1.2', 'todo')]), task('TASK1.2', 'done')]), feature('FT02', 'doing', [task('TASK2.1', 'done'), task('TASK2.2', 'done')])], hotfixes: [{ code: 'HOTFIX1', status: 'todo', steps: [step('STEPH1.1', 'todo')] }] };
+  // What comes out of another realm is compared as plain data.
+  const codes = (rows) => plain(rows.map((row) => row.code));
+  const shape = (row) => plain([row.kind, row.code, row.level, row.depth, row.path.join('>'), row.foldable, row.open]);
+  // Everything is folded: the requirement's row alone.
+  state.foldMode = 'all';
+  assert.deepEqual(codes(planRowsOf([requirement])), ['REQ001']);
+  // Everything is open: the rows follow the order of the list — the features, each with its tasks and their steps, then the Hotfix entries; the filter leaves the done out, and under the entry whose tasks were all left out a line stands in their place.
+  state.foldMode = 'none';
+  const rows = planRowsOf([requirement]);
+  assert.deepEqual(codes(rows), ['REQ001', 'FT01', 'TASK1.1', 'STEP1.1.2', 'FT02', 'FT02', 'HOTFIX1', 'STEPH1.1']);
+  // The depth counts from the top of the tree: the feature is at 0, its task at 1, the task's step at 2.
+  assert.deepEqual(shape(rows[2]), ['entry', 'TASK1.1', 'task', 1, 'REQ001>FT01', true, true]);
+  assert.deepEqual(shape(rows[3]), ['entry', 'STEP1.1.2', 'step', 2, 'REQ001>FT01>TASK1.1', false, true]);
+  assert.deepEqual(shape(rows[4]), ['entry', 'FT02', 'ft', 0, 'REQ001', true, true]);
+  assert.deepEqual(shape(rows[5]), ['note', 'FT02', 'ft', 1, 'REQ001>FT02', false, false]);
+  assert.deepEqual([rows[5].leftOut.length, rows[2].level, rows[7].level], [2, 'task', 'step']);
+  // What the user asked to see is left in all the same under that entry (Plan decision 114); with every status shown there is no line, and nothing is left out.
+  state.revealed.add('FT02');
+  assert.deepEqual(codes(planRowsOf([requirement])), ['REQ001', 'FT01', 'TASK1.1', 'STEP1.1.2', 'FT02', 'TASK2.1', 'TASK2.2', 'HOTFIX1', 'STEPH1.1']);
+  state.revealed.clear();
+  // One node folded by hand keeps its row and hides what is under it.
+  // The choice of the user is `true` to show what stands under a node, `false` to fold it away.
+  state.overrides.set('FT01', false);
+  assert.deepEqual(codes(planRowsOf([requirement])), ['REQ001', 'FT01', 'FT02', 'FT02', 'HOTFIX1', 'STEPH1.1']);
+  state.overrides.clear();
+  // The rows under the requirement alone, for the drawing of a requirement that stands open.
+  assert.deepEqual(codes(visibleRowsOf(requirement)), ['FT01', 'TASK1.1', 'STEP1.1.2', 'FT02', 'FT02', 'HOTFIX1', 'STEPH1.1']);
+  // A requirement whose every entry the filter left out has a line under its row while it is open.
+  const empty = { code: 'REQ002', status: 'todo', features: [feature('FT09', 'done', [])], hotfixes: [] };
+  const open = planRowsOf([empty]);
+  assert.deepEqual([codes(open), open[1].kind, open[1].leftOut.length], [['REQ002', 'REQ002'], 'note', 1]);
+  state.foldMode = 'all';
+  assert.deepEqual(codes(planRowsOf([empty, requirement])), ['REQ002', 'REQ001']);
+  // The batches run on from one to the next: each row once, in its order; the next batch begins where the last ended; a list shorter than a batch is drawn at once, and so is an empty one.
+  state.foldMode = 'none';
+  const all = planRowsOf([requirement]);
+  const first = batchOf(all, { size: 3 });
+  const second = batchOf(all, { from: first.next, size: 3 });
+  const third = batchOf(all, { from: second.next, size: 3 });
+  assert.deepEqual([[...codes(first.rows), ...codes(second.rows), ...codes(third.rows)], [first.next, second.next, third.next], [first.done, second.done, third.done]], [codes(all), [3, 6, 8], [false, false, true]]);
+  assert.deepEqual([plain(batchOf(all, { from: 6, size: 3 }).rows.map((row) => row.code)), batchOf(all, { from: 6, size: 3 }).next, batchOf(all, { from: 6, size: 3 }).done], [['HOTFIX1', 'STEPH1.1'], 8, true]);
+  assert.deepEqual(plain(batchOf(['a'], { size: 100 })), { rows: ['a'], next: 1, done: true });
+  assert.deepEqual(plain(batchOf([], { size: 100 })), { rows: [], next: 0, done: true });
+  assert.deepEqual(plain(batchOf(all, { from: 8, size: 3 })), { rows: [], next: 8, done: true });
+  // A row is drawn with the batch that holds it: the first row with the first batch, the row at the place of a batch's size with the next.
+  assert.deepEqual([0, 99, 100, 199, 250].map((position) => batchesFor(position)), [1, 1, 2, 2, 3]);
+});
+
+test('页面：the list of the plan is drawn batch by batch — the first batch when the page is drawn, the next when the sentinel at the end comes into view —, each row into the list under its parent, whatever batch it is drawn in (Plan decision 116)', () => {
+  const step = (code) => ({ code, status: 'todo', steps: [] });
+  const task = (code, steps) => ({ code, status: 'todo', steps });
+  const feature = (code, tasks) => ({ code, status: 'todo', tasks });
+  const first = { code: 'REQ001', status: 'doing', features: [feature('FT01', [task('TASK1.1', [step('STEP1.1.1'), step('STEP1.1.2')])]), feature('FT02', [])], hotfixes: [] };
+  const second = { code: 'REQ002', status: 'todo', features: [feature('FT09', [task('TASK9.1', [])])], hotfixes: [] };
+  const state = { plan: null, planHidden: new Set(), treeHidden: new Set(), reviewHidden: new Set(), revealed: new Set(), overrides: new Map(), foldMode: 'none', batches: 1 };
+  // The rows are kept as data: every row is an element with its code and, when it stands open, a list under it.
+  const rowOf = (item) => ({ tag: 'li', attrs: { 'data-code': item.code }, children: item.foldable && item.open ? [{ tag: 'ol', attrs: {}, children: [] }] : [] });
+  const observers = [];
+  const context = {
+    state, h: fakeH, inPlan: () => [first, second],
+    SECTION_ORDER: ['doing', 'todo'], REQUIREMENT_STATUSES: ['todo', 'doing', 'done', 'blocked', 'cancelled'],
+    requirementRow: (entry, order) => ({ ...rowOf({ code: entry.code, foldable: true, open: true }), attrs: { 'data-code': entry.code, 'data-testid': 'req-row', order } }),
+    entryRowOf: (item) => rowOf(item),
+    hiddenNote: (leftOut, reveal, depth) => ({ tag: 'li', attrs: { 'data-testid': 'hidden-children-note' }, children: [] }),
+    // As in the page, putting an element that stands somewhere else moves it.
+    parents: new WeakMap(),
+    appendTo: (parent, child) => { const before = context.parents.get(child); if (before !== undefined) before.children.splice(before.children.indexOf(child), 1); context.parents.set(child, parent); parent.children.push(child); },
+    childListOf: (row) => row.children.find((child) => child.tag === 'ol') ?? null,
+    sentinelOf: (list) => list.children.find((child) => child.attrs?.['data-testid'] === 'list-sentinel') ?? null,
+    sentinelInView: () => false,
+    removeElement: (element) => { const parent = [list, ...allLists()].find((node) => node.children.includes(element)); parent.children.splice(parent.children.indexOf(element), 1); },
+    main: { querySelector: () => list, getBoundingClientRect: () => ({ bottom: 0 }) },
+    IntersectionObserver: class { constructor(callback) { this.callback = callback; } observe(target) { this.target = target; observers.push(this); } disconnect() { this.disconnected = true; } },
+  };
+  // Every list of the page, to take elements out of them.
+  const allLists = () => { const found = []; const walk = (node) => { if (node === null || node === undefined || typeof node !== 'object') return; if (Array.isArray(node.children)) { found.push(node); node.children.forEach(walk); } }; walk(list); return found; };
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0], source.match(/^const childrenLoaded = .*$/m)[0], source.match(/^const pendingCountOf = .*$/m)[0], source.match(/^const expandableOf = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0].replace('100', '3'), partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'), partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function orderedRequirements() {', '}'), partOf('function placementOf(item) {', '}'), partOf('function drawPlanRows(order, from, to) {', '}'), partOf('function requirementList(shown) {', '}'), partOf('function placeListSentinel() {', '}'), partOf('function drawNextBatch() {', '}'), 'let planList = null;', 'let planLists = new Map();', 'let listObserver = null;', 'let draggedCode = null;', partOf('function resetBatches() {', '}'), partOf('function resumeListLoading() {', '}')]) vm.runInNewContext(declaration, context);
+  context.compareText = (a, b) => (a < b ? -1 : 1);
+  vm.runInNewContext(partOf('function topEntries(requirement) {', '}'), context);
+  const [requirementList, placeListSentinel, drawNextBatch, placementOf, planRowsOf, orderedRequirements, resetBatches, resumeListLoading] = vm.runInNewContext('[requirementList, placeListSentinel, drawNextBatch, placementOf, planRowsOf, orderedRequirements, resetBatches, resumeListLoading]', context);
+  // Where a row goes follows from its path alone: a requirement's row into the list of the plan, an entry into the list under its parent, and the rows under an open row into its own list; a folded row holds no list.
+  const data = planRowsOf(orderedRequirements(), state.planHidden);
+  assert.deepEqual(plain(data.map((item) => { const { into, under } = placementOf(item); return [into, under]; })), [['', 'REQ001'], ['REQ001', 'REQ001/FT01'], ['REQ001/FT01', 'REQ001/FT01/TASK1.1'], ['REQ001/FT01/TASK1.1', null], ['REQ001/FT01/TASK1.1', null], ['REQ001', null], ['', 'REQ002'], ['REQ002', 'REQ002/FT09'], ['REQ002/FT09', null]]);
+  // The page is drawn with the first batch alone: three rows, each under its parent; the sentinel stands after them and is watched.
+  const list = requirementList(orderedRequirements());
+  const codesOf = (node) => plain((node.children ?? []).filter((child) => child.attrs !== undefined).map((child) => child.attrs['data-code'] ?? child.attrs['data-testid']));
+  // `listOf` is the list under a row.
+  const listOf = (row) => row.children.find((child) => child.tag === 'ol');
+  assert.deepEqual([codesOf(list), codesOf(listOf(list.children[0])), codesOf(listOf(listOf(list.children[0]).children[0]))], [['REQ001'], ['FT01'], ['TASK1.1']]);
+  vm.runInNewContext('planList', context);
+  placeListSentinel();
+  const sentinel = list.children.at(-1);
+  assert.deepEqual([sentinel.attrs['data-testid'], observers.length, observers[0].target], ['list-sentinel', 1, sentinel]);
+  assert.notEqual(vm.runInNewContext('listObserver', context), null);
+  // The sentinel comes into view: the next batch is drawn into the lists that stand already — the steps under the task drawn in the first batch —, and the sentinel moves after them; nothing else is drawn again.
+  const [reqRow, ftRow] = list.children;
+  observers[0].callback([{ isIntersecting: true }]);
+  assert.deepEqual([codesOf(list), codesOf(listOf(list.children[0])), codesOf(listOf(listOf(list.children[0]).children[0])), codesOf(listOf(listOf(listOf(list.children[0]).children[0]).children[0])), list.children.at(-1).attrs['data-testid'], state.batches], [['REQ001', 'list-sentinel'], ['FT01', 'FT02'], ['TASK1.1'], ['STEP1.1.1', 'STEP1.1.2'], 'list-sentinel', 2]);
+  assert.equal(list.children[0] === reqRow, true);
+  assert.equal(list.children[1] === ftRow, true);
+  // Batch by batch to the end: the sentinel is taken away and nothing is watched any more; a further call draws nothing.
+  observers[0].callback([{ isIntersecting: true }]);
+  observers[0].callback([{ isIntersecting: true }]);
+  assert.deepEqual([codesOf(list), list.children.filter((child) => child.attrs?.['data-testid'] === 'req-row').map((row) => row.attrs['data-code']), allLists().some((node) => node.children.some((child) => child.attrs?.['data-testid'] === 'list-sentinel'))], [['REQ001', 'REQ002'], ['REQ001', 'REQ002'], false]);
+  assert.equal(vm.runInNewContext('listObserver', context), null);
+  const before = codesOf(list);
+  drawNextBatch();
+  assert.deepEqual(codesOf(list), before);
+  // While a row is dragged the sentinel coming into view draws nothing; when the drag is over and the sentinel is still in view, the next batch is drawn at once.
+  state.batches = 2;
+  requirementList(orderedRequirements());
+  placeListSentinel();
+  vm.runInNewContext('draggedCode = "TASK9.1"', context);
+  const held = codesOf(list);
+  observers[1].callback([{ isIntersecting: true }]);
+  assert.deepEqual(codesOf(list), held);
+  context.sentinelInView = () => false;
+  vm.runInNewContext('draggedCode = null', context);
+  resumeListLoading();
+  assert.deepEqual(codesOf(list), held);
+  context.sentinelInView = () => true;
+  resumeListLoading();
+  // The last batch was the one that was left: the list is drawn to its end and the sentinel is gone.
+  assert.deepEqual([codesOf(list), state.batches, allLists().some((node) => node.children.some((child) => child.attrs?.['data-testid'] === 'list-sentinel'))], [['REQ001', 'REQ002'], 3, false]);
+  // A change of the filters, of the way of folding, of the plan, or the way "show" draws the list again from its first batch.
+  resetBatches();
+  assert.equal(state.batches, 1);
+  // When everything is drawn already, no sentinel is placed.
+  state.batches = 12;
+  requirementList(orderedRequirements());
+  placeListSentinel();
+  assert.equal(allLists().some((node) => node.children.some((child) => child.attrs?.['data-testid'] === 'list-sentinel')), false);
+  // When the page is drawn again after two batches, the first two are drawn at once.
+  state.batches = 2;
+  const again = requirementList(orderedRequirements());
+  assert.deepEqual([codesOf(listOf(again.children[0])), codesOf(listOf(listOf(again.children[0]).children[0]))], [['FT01', 'FT02'], ['TASK1.1']]);
+});
+
+test('页面：the compact tree at the left of a document builds the nodes under a node only while it stands open, or while the node lies on the path of the entry whose document is shown (Plan decision 116)', () => {
+  const context = {
+    state: { browser: false, doc: null, scrollMode: 'auto', overrides: new Map(), foldMode: 'all', filesOpen: new Set(), rowMenu: null },
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (name) => ({ icon: name }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    statusIcon: () => null,
+    readyMark: () => null,
+    showDocument: () => {},
+    toggleIn: () => {},
+    fileNodes: () => [],
+    treeModeButton: () => null,
+    browserTree: () => null,
+    isEcho: () => false,
+    toggleBrowser: () => {},
+  };
+  context.state.overrides = new Map();
+  for (const declaration of [partOf('function foldButton(entry, folded) {', '}'), partOf('function treeNode(entry, level, children = [], { expandable = children.length > 0, opened = false } = {}) {', '}'), source.match(/^const linkedFiles = .*$/m)[0], partOf('function hotfixGroupOf(requirement) {', '}'), partOf('function currentPath(requirement) {', '}'), partOf('function treePane(requirement) {', '}')]) vm.runInNewContext(declaration, context);
+  context.isFolded = vm.runInNewContext(`(${partOf('function isFolded(entry) {', '}')})`, context);
+  // isFolded reads the state of the context it runs in.
+  const treePane = context.treePane;
+  const step = { code: 'STEP1.1.1', status: 'done', steps: [] };
+  const task = { code: 'TASK1.1', status: 'doing', steps: [step] };
+  const feature = { code: 'FT01', status: 'doing', tasks: [task, { code: 'TASK1.2', status: 'todo', steps: [] }] };
+  const other = { code: 'FT02', status: 'todo', tasks: [{ code: 'TASK2.1', status: 'todo', steps: [] }] };
+  const hotfixStep = { code: 'STEPH1.1', status: 'todo', steps: [] };
+  const requirement = { code: 'REQ001', features: [feature, other], hotfixes: [{ code: 'HOTFIX1', status: 'todo', steps: [hotfixStep] }] };
+  context.compareText = (a, b) => (a < b ? -1 : 1);
+  vm.runInNewContext(partOf('function topEntries(requirement) {', '}'), context);
+  const currentPath = (code) => { context.state.doc = { code }; return vm.runInNewContext('currentPath', context)(requirement); };
+  // The path runs from the top of the tree down to the entry shown; it is empty without a document, and an entry outside the tree is on no path.
+  assert.deepEqual([...currentPath(null)], []);
+  // The path is a set looked up by code, filled from the entry up; its order is not what matters.
+  assert.deepEqual([...currentPath('STEP1.1.1')].sort(), ['FT01', 'STEP1.1.1', 'TASK1.1']);
+  assert.deepEqual([...currentPath('HOTFIX1')], ['HOTFIX1']);
+  assert.deepEqual([...currentPath('STEPH1.1')].sort(), ['HOTFIX1', 'STEPH1.1']);
+  assert.deepEqual([...currentPath('FT09')], []);
+  // Every node is folded and no document is shown: no node has children, and every node that holds entries keeps its way to fold.
+  context.state.doc = null;
+  const nodesOf = (pane) => allOf(pane).filter((element) => element.tag === 'li' && element.attrs?.['data-testid'] === 'tree-node');
+  const foldedPane = treePane(requirement);
+  assert.deepEqual(nodesOf(foldedPane).map((node) => [node.attrs['data-code'], byTestid(node, 'fold').length, node.children.at(-1)?.tag ?? null]), [['FT01', 1, 'div'], ['FT02', 1, 'div'], ['HOTFIX1', 1, 'div']]);
+  // The document of the step under the first task of the first feature is shown: the nodes on its path stand open however the tree is folded, and only they; the other feature still holds its children back.
+  context.state.doc = { code: 'STEP1.1.1' };
+  const nodes = nodesOf(treePane(requirement));
+  // The nodes on the path stand open and show their children — the first feature shows both its tasks; the other feature holds its children back.
+  assert.deepEqual(nodes.map((node) => node.attrs['data-code']), ['FT01', 'TASK1.1', 'STEP1.1.1', 'TASK1.2', 'FT02', 'HOTFIX1']);
+  assert.deepEqual(nodes.filter((node) => node.children.at(-1)?.tag === 'ol').map((node) => node.attrs['data-code']), ['FT01', 'TASK1.1']);
+  assert.deepEqual(nodes.filter((node) => node.attrs.class.includes('is-current')).map((node) => node.attrs['data-code']), ['STEP1.1.1']);
+  // The nodes off the path stay folded.
+  assert.deepEqual(nodes.filter((node) => node.attrs.class.includes('is-folded')).map((node) => node.attrs['data-code']), ['FT02', 'HOTFIX1']);
+  // An entry under the Hotfix entries: the group of the Hotfix entries stands open too.
+  context.state.doc = { code: 'STEPH1.1' };
+  const hot = nodesOf(treePane(requirement));
+  assert.deepEqual(hot.map((node) => node.attrs['data-code']), ['FT01', 'FT02', 'HOTFIX1', 'STEPH1.1']);
+  assert.equal(allOf(treePane(requirement)).some((element) => element.attrs?.['data-testid'] === 'tree-group' && element.attrs.class.includes('is-folded')), false);
+});
+
+test('页面：a plan dropped on a card of its own group takes its place above or below the card, and the order of the group is kept; on a card of another group it changes its status; a card takes the drop so that the group does not take it twice (Plan decision 111)', () => {
+  const calls = [];
+  const context = vm.createContext({ state: { backlogs: [{ id: 'a', status: 'planning' }, { id: 'b', status: 'planning' }, { id: 'c', status: 'planning' }, { id: 'd', status: 'active' }] }, t: (key) => key, api: (path, options) => { calls.push([path, options.body]); if (path === '/plan-order') context.state.backlogs = [...context.state.backlogs.filter((plan) => plan.status !== options.body.status), ...options.body.ids.map((id) => context.state.backlogs.find((plan) => plan.id === id))]; return {}; }, perform: (write, message, options) => { calls.push(['perform', 'perform', options]); write(); }, movePlanTo: (id, status) => calls.push(['move', id, status]) });
+  // The three ways of the page work together through the context they share.
+  context.movePlanTo = (id, status) => calls.push(['move', id, status]);
+  const reorder = vm.runInNewContext(`(${partOf('function reorderPlan(plan, order) {', '}')})`, context);
+  context.reorderPlan = reorder;
+  const drop = vm.runInNewContext(`(${partOf('function planDroppedOnCard(id, targetId, above) {', '}')})`, context);
+  context.planDroppedOnCard = drop;
+  const group = vm.runInNewContext(`(${partOf('function planDroppedOnGroup(id, status) {', '}')})`, context);
+  // Above the second card: the dragged plan takes the second place.
+  drop('c', 'b', true);
+  drop('c', 'b', false);
+  // The first card dragged below itself does nothing; a drag that changes nothing asks nothing.
+  drop('a', 'a', true);
+  drop('a', 'b', true);
+  // Two orders were asked — above and below the second card —, each with the dragged card focused after it; the two drags that change nothing ask nothing.
+  assert.deepEqual(calls.filter((call) => call[0] === '/plan-order').map((call) => JSON.parse(JSON.stringify(call[1].ids))), [['a', 'c', 'b'], ['a', 'b', 'c']]);
+  assert.deepEqual(calls.filter((call) => call[0] === 'perform').map((call) => call[2].focus), ['[data-plan="c"]', '[data-plan="c"]']);
+  // A plan dropped on a card of another group takes the status of that group.
+  drop('a', 'd', true);
+  assert.deepEqual(calls.at(-1), ['move', 'a', 'active']);
+  // A plan dropped on the empty part of its own group goes to the end of the group.
+  calls.length = 0;
+  group('a', 'planning');
+  const asked = calls.find((call) => call[0] === '/plan-order')[1];
+  assert.deepEqual([asked.status, JSON.parse(JSON.stringify(asked.ids))], ['planning', ['b', 'c', 'a']]);
+  group('a', 'active');
+  assert.deepEqual(calls.at(-1), ['move', 'a', 'active']);
+  // A card takes a plan dropped on it, so the group around does not take it again; a requirement dropped on a card still moves to the plan.
+  const card = vm.runInNewContext(`(${partOf('function dropTarget(attributes, id) {', '}')})`, { ...context, PLAN_TYPE: 'application/x-asdm-plan', draggedRequirement: () => ({ code: 'REQ001', backlog: null }), moveTo: (code) => calls.push(['moveTo', code]) });
+  const classes = new Set();
+  const element = { classList: { add: (...names) => names.forEach((name) => classes.add(name)), remove: (...names) => names.forEach((name) => classes.delete(name)), toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) }, getBoundingClientRect: () => ({ top: 100, height: 40 }), contains: () => false };
+  let stopped = 0;
+  const event = { dataTransfer: { types: ['application/x-asdm-plan', 'text/plain'], getData: () => 'c', dropEffect: '' }, preventDefault() {}, stopPropagation() { stopped += 1; }, currentTarget: element, clientY: 110 };
+  const target = card({ class: 'plan-card' }, 'b');
+  target.ondragover(event);
+  // The pointer is in the upper half of the card: the card says the plan would land above it.
+  assert.deepEqual([...classes], ['is-drop-before']);
+  target.ondrop(event);
+  assert.equal(stopped, 1);
+  assert.deepEqual([...classes], []);
+  target.ondrop({ ...event, dataTransfer: { types: ['text/plain'], getData: () => 'REQ001', dropEffect: '' }, clientY: 140 });
+  assert.deepEqual(calls.at(-1), ['moveTo', 'REQ001']);
+});
+
+test('页面：a message carries the picture of its kind — success, failure, warning, tip and info —, a message that states failure alone is a failure and one that states nothing is a success; the hint of the picked entries names the count and the copy shortcut of the system, stands while entries are picked and raises a message above it (Plan decision 112)', () => {
+  const icons = vm.runInNewContext(`${source.match(/^const TOAST_ICONS = .*$/m)[0]}\nTOAST_ICONS`, {});
+  assert.deepEqual(JSON.parse(JSON.stringify(icons)), { success: 'check', failure: 'error', warning: 'warning', tip: 'tip', info: 'info' });
+  // Every picture the kinds name is drawn among the icons of the page.
+  const names = [...source.slice(source.indexOf('const ICONS = {'), source.indexOf('const FOLD_VIEWS')).matchAll(/^\s+'?([a-zA-Z]+)'?: \[/gm)].map((found) => found[1]);
+  for (const icon of Object.values(icons)) assert.ok(names.includes(icon), `the page has no icon ${icon}`);
+  // The shortcut of the system: ⌘C on a Mac, Ctrl+C elsewhere.
+  for (const [platform, data, expected] of [['MacIntel', undefined, '⌘C'], ['Win32', undefined, 'Ctrl+C'], ['', 'macOS', '⌘C'], ['Linux x86_64', 'Linux', 'Ctrl+C']]) {
+    const shortcut = vm.runInNewContext(`${source.match(/^const ON_MAC = .*$/m)[0]}\n${source.match(/^const copyShortcut = .*$/m)[0]}\ncopyShortcut`, { navigator: { platform, userAgentData: data === undefined ? undefined : { platform: data } } });
+    assert.equal(shortcut(), expected);
+  }
+  // The toast: a message of each kind with its picture, a failure twice as long, and raised above the hint while the hint stands.
+  const nodes = { toast: { hidden: true, classes: new Set(), children: [], replaceChildren(...children) { this.children = children; }, classList: { toggle: (name, on) => (on ? nodes.toast.classes.add(name) : nodes.toast.classes.delete(name)) } }, 'pick-hint': { hidden: true, classes: new Set(), children: [], replaceChildren(...children) { this.children = children; } } };
+  let timer = null;
+  const context = vm.createContext({ ICONS: new Proxy({}, { get: (_, name) => `icon:${name}` }), svgIcon: (shape) => shape, find: (selector) => nodes[selector.match(/testid=([\w-]+)/)[1]], modal: { open: false }, state: { picked: new Set() }, t: (key, args) => `${key}:${JSON.stringify(args)}`, clearTimeout: () => {}, setTimeout: (run, ms) => { timer = ms; } });
+  context.toastTimer = null;
+  context.TOAST_ICONS = icons;
+  const toast = vm.runInNewContext(`(${partOf('function toast(message, { failure = false, kind } = {}) {', '}')})`, context);
+  const hint = vm.runInNewContext(`(${partOf('function updatePickHint() {', '}')})`, context);
+  const copyShortcut = vm.runInNewContext(`${source.match(/^const ON_MAC = .*$/m)[0]}\n${source.match(/^const copyShortcut = .*$/m)[0]}\ncopyShortcut`, { navigator: { platform: 'MacIntel' } });
+  context.copyShortcut = copyShortcut;
+  context.pickHintShown = vm.runInNewContext(`${source.match(/^const pickHintShown = .*$/m)[0]}\npickHintShown`, context);
+  toast('done', {});
+  assert.deepEqual([nodes.toast.children, nodes.toast.classes.has('is-failure'), timer], [['icon:check', 'done'], false, 2500]);
+  toast('no', { failure: true });
+  assert.deepEqual([nodes.toast.children, nodes.toast.classes.has('is-failure'), timer], [['icon:error', 'no'], true, 6000]);
+  toast('careful', { kind: 'warning' });
+  assert.deepEqual([nodes.toast.children, nodes.toast.classes.has('is-failure')], [['icon:warning', 'careful'], false]);
+  toast('a tip', { kind: 'tip' });
+  assert.deepEqual(nodes.toast.children, ['icon:tip', 'a tip']);
+  toast('fyi', { kind: 'info' });
+  assert.deepEqual(nodes.toast.children, ['icon:info', 'fyi']);
+  // The hint stands while entries are picked, names the count and the shortcut, and hides when none is picked or the modal window is open.
+  hint();
+  assert.deepEqual([nodes['pick-hint'].hidden, nodes.toast.classes.has('is-raised')], [true, false]);
+  context.state.picked.add('TASK1.1');
+  context.state.picked.add('STEP1.1.1');
+  hint();
+  assert.deepEqual([nodes['pick-hint'].hidden, nodes['pick-hint'].children, nodes.toast.classes.has('is-raised')], [false, ['icon:copy', 'pickedHint:{"count":2,"key":"⌘C"}'], true]);
+  context.modal.open = true;
+  hint();
+  assert.equal(nodes['pick-hint'].hidden, true);
+  context.modal.open = false;
+  context.state.picked.clear();
+  hint();
+  assert.equal(nodes['pick-hint'].hidden, true);
+  // The words of the hint exist in both languages, with the count and the key in them.
+  for (const lang of ['zh-CN', 'en-US']) assert.match(readJson(`${lang}.json`).pickedHint, /\{count\}.*\{key\}/);
+  assert.match(readFileSync(new URL('../board/index.html', import.meta.url), 'utf8'), /data-testid="pick-hint"/);
+});
+
+/** What the page needs to read the entries under an entry (Plan decision 116): the declarations of the page and the state they read, around a tree the service stated down to its features. */
+function onDemandContext({ steps, fail = false } = {}) {
+  const byStatus = (todo) => ({ todo, doing: 0, blocked: 0, cancelled: 0, done: 0 });
+  const tasks = [
+    { id: 't1', code: 'TASK1.1', status: 'todo', byStatus: byStatus(1) },
+    { id: 't2', code: 'TASK1.2', status: 'done', byStatus: byStatus(0) },
+  ];
+  // The features as the service states them before the tasks under them were read: no `tasks`, but what stands under them by status and the progress summed.
+  const open = { id: 'ft1', code: 'FT01', status: 'doing', byStatus: byStatus(2), progress: { tasks: 2, tasksDone: 0, steps: 1, stepsDone: 0 } };
+  const folded = { id: 'ft2', code: 'FT02', status: 'doing', byStatus: byStatus(1), progress: { tasks: 1, tasksDone: 0, steps: 0, stepsDone: 0 } };
+  const bare = { id: 'ft3', code: 'FT03', status: 'todo', byStatus: byStatus(0), progress: { tasks: 0, tasksDone: 0, steps: 0, stepsDone: 0 } };
+  const first = { id: 'r1', code: 'REQ001', status: 'doing', features: [open, folded, bare], hotfixes: [] };
+  const second = { id: 'r2', code: 'REQ002', status: 'todo', features: [], hotfixes: [] };
+  // What the service answers: the tasks under the first feature and the steps under its first task.
+  const answer = { FT01: tasks, 'TASK1.1': steps, FT09: tasks };
+  const calls = [];
+  let renders = 0;
+  let failing = fail;
+  const state = { tree: { requirements: [first, second] }, planHidden: new Set(), treeHidden: new Set(), reviewHidden: new Set(), revealed: new Set(), overrides: new Map([['FT02', false]]), foldMode: 'none', batches: 1, scrollMode: 'auto', browser: false, doc: null, filesOpen: new Set(), rowMenu: null, children: { wanted: new Map(), loading: new Set(), failed: new Map(), asked: new Set(), pendingRender: false } };
+  const context = {
+    state, h: fakeH, inPlan: () => [first, second],
+    SECTION_ORDER: ['doing', 'todo'], REQUIREMENT_STATUSES: ['todo', 'doing', 'done', 'blocked', 'cancelled'],
+    t: (key, args) => `${key}:${JSON.stringify(args ?? {})}`,
+    api: async (path) => {
+      calls.push(path);
+      if (failing) throw new Error('the service is away');
+      const parents = new URL(path, 'http://board').searchParams.get('parents');
+      return { children: Object.fromEntries((parents === null ? [] : parents.split(',')).filter((code) => answer[code] !== undefined).map((code) => [code, answer[code]])) };
+    },
+    render: () => { renders += 1; },
+    compareText: (a, b) => (a < b ? -1 : 1),
+    svgIcon: (name) => ({ icon: name }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    statusIcon: () => null,
+    readyMark: () => null,
+    showDocument: () => {},
+    toggleIn: () => {},
+    fileNodes: () => [],
+    treeModeButton: () => null,
+    browserTree: () => null,
+    isEcho: () => false,
+    toggleBrowser: () => {},
+    // The rows of the list of the plan as plain elements; a row that can be folded and stands open has the list under it, as the page draws it.
+    requirementRow: (entry) => ({ tag: 'li', attrs: { 'data-code': entry.code, 'data-testid': 'req-row' }, children: [{ tag: 'ol', attrs: {}, children: [] }] }),
+    entryRowOf: (item) => ({ tag: 'li', attrs: { 'data-code': item.code, 'data-testid': 'item-row' }, children: item.foldable && item.open ? [{ tag: 'ol', attrs: {}, children: [] }] : [] }),
+    appendTo: (parent, child) => { parent.children.push(child); },
+    childListOf: (row) => row.children.find((child) => child.tag === 'ol') ?? null,
+  };
+  for (const declaration of [
+    source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], source.match(/^const ownOf = .*$/m)[0],
+    source.match(/^const childrenLoaded = .*$/m)[0], source.match(/^const pendingCountOf = .*$/m)[0], source.match(/^const expandableOf = .*$/m)[0], source.match(/^const hasChildren = .*$/m)[0], source.match(/^const BATCH_SIZE = .*$/m)[0],
+    partOf('function isFolded(entry) {', '}'), partOf('function topEntries(requirement) {', '}'),
+    partOf('function visibleRowsOf(requirement, hidden = state.planHidden) {', '}'), partOf('function planRowsOf(requirements, hidden = state.planHidden) {', '}'), partOf('function orderedRequirements() {', '}'), partOf('function placementOf(item) {', '}'), partOf('function drawPlanRows(order, from, to) {', '}'), partOf('function requirementList(shown) {', '}'),
+    'let planList = null;', 'let planLists = new Map();', 'let draggedCode = null;', 'let indexedTree = null;', 'let indexed = new Map();',
+    partOf('function entryOf(itemId) {', '}'), partOf('function requirementCodeOf(entry) {', '}'), partOf('function entryUnder(code, requirement, tree = state.tree) {', '}'), partOf('function underKeyOf(parent, requirement) {', '}'), partOf('function attachChildren(requirement, children) {', '}'), partOf('function ensureChildren(entry) {', '}'), partOf('async function flushChildren() {', '}'), partOf('function retryChildren(entry) {', '}'), partOf('function pendingRowOf(entry, depth) {', '}'), partOf('function pendingNodeOf(entry) {', '}'),
+    partOf('async function keepChildren(before, after) {', '}'),
+    partOf('function foldButton(entry, folded) {', '}'), partOf('function treeNode(entry, level, children = [], { expandable = children.length > 0, opened = false } = {}) {', '}'), source.match(/^const linkedFiles = .*$/m)[0], partOf('function hotfixGroupOf(requirement) {', '}'), partOf('function currentPath(requirement) {', '}'), partOf('function treePane(requirement) {', '}'),
+  ]) vm.runInNewContext(declaration, context);
+  context.isFolded = vm.runInNewContext(`(${partOf('function isFolded(entry) {', '}')})`, context);
+  context.functions = vm.runInNewContext('[requirementList, planRowsOf, orderedRequirements, flushChildren, retryChildren, hasChildren, expandableOf, treePane, keepChildren]', context);
+  return { context, state, calls, first, second, open, folded, bare, tasks, answer, renders: () => renders, fail: (value) => { failing = value; } };
+}
+
+test('页面：the entries under an entry are read as the entry opens (Plan decision 116) — an entry that holds entries the page does not have yet keeps its way to fold, a line stands under it while they are read, they are asked for once, the rows follow when they came, and a failure is stated with the way to ask again', async () => {
+  const { context, state, calls, first, open, folded, bare, tasks, renders, fail } = onDemandContext({ steps: [{ id: 's1', code: 'STEP1.1.1', status: 'todo' }] });
+  const [requirementList, planRowsOf, orderedRequirements, flushChildren, retryChildren, hasChildren, expandableOf] = context.functions;
+  // `listOf` is the list under a row; `rowsOf` names the rows a list holds.
+  const listOf = (row) => row.children.find((child) => child.tag === 'ol');
+  const rowsOf = (node) => node.children.filter((child) => child.attrs !== undefined).map((child) => child.attrs['data-testid'] ?? child.attrs['data-code']);
+  // The rows as data: the open feature keeps a way to fold although the page holds no task under it yet, and a line to load stands under it; the folded feature has no line; a feature that holds nothing has neither.
+  const data = planRowsOf(orderedRequirements(), state.planHidden);
+  assert.deepEqual(plain(data.filter((item) => item.depth <= 1 && (item.kind === 'req' ? item.code === 'REQ001' : item.path[0] === 'REQ001')).map((item) => [item.kind, item.code, item.foldable])), [['req', 'REQ001', true], ['entry', 'FT01', true], ['loading', 'FT01', false], ['entry', 'FT02', true], ['entry', 'FT03', false]]);
+  assert.deepEqual([hasChildren(open), expandableOf(folded), hasChildren(bare)], [true, true, false]);
+  // The list is drawn with its first batch: under the open feature, in the list where the rows of its tasks will stand, a line says the entries are being read; the ask was gathered while the list was drawn, by requirement.
+  const list = requirementList(orderedRequirements());
+  const entries = listOf(list.children[0]);
+  assert.deepEqual([rowsOf(entries), rowsOf(listOf(entries.children[0])), textOf(listOf(entries.children[0]).children[0])], [['item-row', 'item-row', 'item-row'], ['children-loading'], 'childrenLoading:{}']);
+  assert.deepEqual([...state.children.wanted.entries()].map(([requirement, codes]) => [requirement, [...codes]]), [['REQ001', ['FT01']]]);
+  // The ask is sent when the drawing is done — once — and the entries that came are put under the feature; the page is drawn again then, and nothing more is asked for.
+  await flushChildren();
+  assert.deepEqual([calls, open.tasks === tasks, renders()], [['/tree/children?req=REQ001&parents=FT01'], true, 1]);
+  await flushChildren();
+  assert.deepEqual([calls.length, renders()], [1, 1]);
+  // Drawn again, the tasks stand under the feature; the task that stands open asks for its own entries — the steps —, and they come in a second call; the row of the task then holds the step.
+  const again = requirementList(orderedRequirements());
+  const tasksList = listOf(listOf(again.children[0]).children[0]);
+  assert.deepEqual([rowsOf(tasksList), rowsOf(listOf(tasksList.children[0]))], [['item-row', 'item-row'], ['children-loading']]);
+  await flushChildren();
+  assert.deepEqual(calls, ['/tree/children?req=REQ001&parents=FT01', '/tree/children?req=REQ001&parents=TASK1.1']);
+  const last = listOf(listOf(listOf(requirementList(orderedRequirements()).children[0]).children[0]).children[0]);
+  assert.deepEqual(rowsOf(last), ['item-row']);
+  // The service does not answer: the line under the entry states why and offers to ask again; asking again reads the entries.
+  const later = { id: 'ft9', code: 'FT09', status: 'todo', byStatus: { todo: 1, doing: 0, blocked: 0, cancelled: 0, done: 0 }, progress: { tasks: 1, tasksDone: 0, steps: 0, stepsDone: 0 } };
+  first.features.push(later);
+  fail(true);
+  requirementList(orderedRequirements());
+  const rendersBefore = renders();
+  await flushChildren();
+  assert.deepEqual([renders(), state.children.failed.has('REQ001|FT09'), calls.length], [rendersBefore + 1, true, 3]);
+  const failedRow = byTestid(requirementList(orderedRequirements()), 'children-failed')[0];
+  assert.deepEqual([failedRow.attrs['data-code'], textOf(failedRow)], ['FT09', 'childrenFailed:{"message":"the service is away"}retry:{}']);
+  fail(false);
+  byTestid(failedRow, 'retry-children')[0].attrs.onclick({ stopPropagation() {} });
+  await flushChildren();
+  assert.deepEqual([later.tasks === tasks, state.children.failed.size, calls.at(-1)], [true, 0, '/tree/children?req=REQ001&parents=FT09']);
+  // An entry the answer says nothing of holds nothing from then on: it is not asked for again.
+  const gone = { id: 'ft8', code: 'FT08', status: 'todo', byStatus: { todo: 1, doing: 0, blocked: 0, cancelled: 0, done: 0 } };
+  first.features.push(gone);
+  requirementList(orderedRequirements());
+  await flushChildren();
+  const asked = calls.length;
+  requirementList(orderedRequirements());
+  await flushChildren();
+  assert.deepEqual([plain(gone.tasks), calls.length], [[], asked]);
+  // The words of the line exist in both languages, with the message in the failure.
+  for (const lang of ['zh-CN', 'en-US']) assert.deepEqual([/\{message\}/.test(readJson(`${lang}.json`).childrenFailed), readJson(`${lang}.json`).retry.length > 0], [true, true]);
+});
+
+test('页面：the compact tree asks for the entries under an entry as it opens; after the workspace is read anew the entries read under an entry are read again for the new tree, or stay as they were when that fails (Plan decision 116)', async () => {
+  const steps = [{ id: 's1', code: 'STEP1.1.1', status: 'todo' }];
+  const { context, state, calls, first, open, tasks, fail } = onDemandContext({ steps });
+  const [, , , flushChildren, , , , treePane, keepChildren] = context.functions;
+  // The compact tree asks for the entries under a node as it opens (the list page of a requirement, which asked the same way, is no more — Plan decision 125): with every node folded nothing is asked.
+  state.overrides = new Map();
+  state.foldMode = 'all';
+  const pane = () => treePane(first);
+  const nodesOf = (node) => allOf(node).filter((element) => element.tag === 'li' && element.attrs?.['data-testid'] === 'tree-node');
+  assert.deepEqual([byTestid(pane(), 'children-loading').length, state.children.wanted.size], [0, 0]);
+  // A node that stands open and holds entries the page does not have shows a node that waits and asks, keeping its way to fold; the entries that came are drawn under it.
+  state.overrides.set('FT01', true);
+  const waitingForTasks = pane();
+  const featureNode = nodesOf(waitingForTasks).find((element) => element.attrs['data-code'] === 'FT01');
+  assert.deepEqual([byTestid(waitingForTasks, 'children-loading').map(textOf), featureNode.attrs.class.includes('is-folded'), byTestid(featureNode, 'fold').length, [...state.children.wanted.get('REQ001')]], [['childrenLoading:{}'], false, 1, ['FT01']]);
+  await flushChildren();
+  assert.deepEqual([calls, byTestid(pane(), 'children-loading').length, nodesOf(pane()).filter((element) => element.attrs['data-code'] === 'TASK1.1').length], [['/tree/children?req=REQ001&parents=FT01'], 0, 1]);
+  state.overrides.set('FT02', true);
+  const waiting = pane();
+  const node = nodesOf(waiting).find((element) => element.attrs['data-code'] === 'FT02');
+  assert.deepEqual([byTestid(waiting, 'children-loading').map(textOf), node.attrs.class.includes('is-folded'), byTestid(node, 'fold').length, [...state.children.wanted.get('REQ001')]], [['childrenLoading:{}'], false, 1, ['FT02']]);
+  // The document of an entry under a folded node is shown: the node stands open for the path, and the entry shown asks for its own entries all the same.
+  state.overrides.clear();
+  state.children.wanted = new Map();
+  state.doc = { code: 'TASK1.1' };
+  pane();
+  assert.deepEqual([...state.children.wanted.entries()].map(([requirement, codes]) => [requirement, [...codes]]), [['REQ001', ['TASK1.1']]]);
+  state.children.wanted = new Map();
+  // The workspace is read anew: the new tree holds the features without the tasks; the entries read before are asked for again — the tasks under the feature and the steps under a task in one call — and put under the entries of the new tree.
+  const loaded = { ...open, tasks: tasks.map((task) => ({ ...task, steps })) };
+  const before = { requirements: [{ ...first, features: [loaded] }] };
+  const after = { requirements: [{ ...first, features: [{ ...open }] }] };
+  await keepChildren(before, after);
+  assert.deepEqual([calls.at(-1), after.requirements[0].features[0].tasks === tasks, after.requirements[0].features[0].tasks[0].steps === steps, after.requirements[0].features[0].tasks[1].steps === steps], ['/tree/children?req=REQ001&parents=FT01,TASK1.1,TASK1.2', true, true, true]);
+  // When the call fails, what was read before stands under the entries of the new tree as it was.
+  fail(true);
+  const again = { requirements: [{ ...first, features: [{ ...open }] }] };
+  await keepChildren(before, again);
+  assert.deepEqual([again.requirements[0].features[0].tasks === loaded.tasks, again.requirements[0].features[0].tasks[0].steps === steps], [true, true]);
+});
+
+test('页面：the numbers of a feature the page holds no entries under come from what the service summed — the column of its tasks, the tasks of the workspace and the duration of a requirement (Plan decision 116)', () => {
+  const context = { h: fakeH, state: { tree: { requirements: [{ code: 'REQ001', reserved: false, features: [{ code: 'FT01', progress: { tasks: 3, tasksDone: 1 }, byStatus: { todo: 2, doing: 0, blocked: 0, cancelled: 0, done: 1 } }], hotfixes: [] }, { code: 'REQ002', reserved: false, features: [{ code: 'FT01', tasks: [{ code: 'TASK2.1', status: 'done' }, { code: 'TASK2.2', status: 'cancelled' }] }] }], usage: { turns: 0 } }, backlogs: [] }, t: (key) => key, tokensStat: () => ({ label: 'tokens', value: '0' }), hoursText: String, daysText: String, workOfWorkspace: () => ({ hours: 0, firstStartedAt: null }) };
+  for (const declaration of [partOf('function taskCell(entry, level) {', '}'), partOf('function numbersOf(entry, level) {', '}'), partOf('function workOf(requirement) {', '}'), partOf('function workspaceStats() {', '}'), source.match(/^const doneOf = .*$/m)[0], source.match(/^const liveOf = .*$/m)[0]]) vm.runInNewContext(declaration, context);
+  const [taskCell, numbersOf, workOf, workspaceStats] = vm.runInNewContext('[taskCell, numbersOf, workOf, workspaceStats]', context);
+  // A feature the page holds no tasks under: its column states what the service summed; a requirement counts its tasks from the features alike.
+  const feature = context.state.tree.requirements[0].features[0];
+  assert.deepEqual([taskCell(feature, 'ft').attrs.title, numbersOf(feature, 'ft').tasks], ['tasks', '1/3']);
+  assert.equal(workspaceStats().find(([name]) => name === 'task')[2], 5);
+  // A feature the service summed nothing for is counted on the page the same way: a task that was cancelled is no part of the progress (Plan decision 122), while the count of the tasks of the workspace still holds it.
+  const counted = context.state.tree.requirements[1].features[0];
+  assert.deepEqual([taskCell(counted, 'ft').attrs.title, numbersOf(counted, 'ft').tasks], ['tasks', '1/1']);
+  // The duration of a requirement counts from the start the service summed; without that, from the tasks the page holds.
+  assert.deepEqual([workOf({ code: 'REQ001', worked: 1, firstStartedAt: '2026-01-02T03:04:05.000Z', features: [] }).firstStartedAt, workOf({ code: 'REQ002', worked: 1, features: [], hotfixes: [{ code: 'HOTFIX1', startedAt: '2026-02-03T04:05:06.000Z' }] }).firstStartedAt], ['2026-01-02T03:04:05.000Z', '2026-02-03T04:05:06.000Z']);
+});
+
+test('页面：the page of a requirement is the reading view alone — the route of a requirement opens its Plan, a requirement without a Plan has a note in place of the document, the toolbar has no filters and no way back to a list, and closing the document goes to the plan page (Plan decision 125)', async () => {
+  const plan = '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md';
+  const withPlan = { code: 'REQ001', path: '.asdm/workspace/backlogs/REQ001', reserved: false, plan };
+  const bare = { code: 'REQ002', path: '.asdm/workspace/backlogs/REQ002', reserved: false, plan: null };
+  const calls = [];
+  const state = { tree: { requirements: [withPlan, bare] }, selected: null, doc: null, page: 'TASK1.1', properties: new Map(), children: { asked: new Set() }, browser: false, docRoom: 0, outlineFolded: false };
+  const context = {
+    state, h: fakeH, t: (key) => key,
+    // The ways of the page and of reading a document are replaced by notes of their calls.
+    putDocument: (entry) => { calls.push(['put', entry.path]); state.doc = { path: entry.path, code: entry.code, text: undefined }; return false; },
+    loadDocument: (doc) => calls.push(['load', doc.path]),
+    revokeImages: () => calls.push(['revoke']),
+    showView: (view, options) => calls.push(['view', view, options.route]),
+    readRoute: () => ({ code: 'REQ001', entry: null }),
+    isActivityRoute: () => false,
+    docParam: () => null,
+    findEntry: () => null,
+    showPath: async () => {},
+    toast: (message, options) => calls.push(['toast', message, options.failure]),
+    rememberedPlan: () => null, planParam: () => null, resetBatches: () => {}, load: async () => {},
+    // The controls of the toolbar are drawn as plain elements; what they do is not asked here.
+    foldButtonIcon: (icon, key, mode) => ({ tag: 'button', attrs: { 'data-fold': key } }),
+    nextControl: () => ({ tag: 'div', attrs: { 'data-testid': 'next-wrap' } }),
+    triggerAction: () => {},
+    svgIcon: () => null,
+    ICONS: {},
+    exportControl: () => ({ tag: 'div', attrs: { 'data-testid': 'export-wrap' } }),
+    copyPath: () => {},
+    toggleBrowser: () => {},
+    isEcho: () => false,
+    openPlanOf: () => {},
+    emptyNote: (text) => ({ tag: 'p', attrs: { class: 'empty-note' }, children: [text] }),
+    treePane: () => ({ tag: 'aside', attrs: { 'data-testid': 'tree-pane' }, children: [] }),
+    paneResizer: () => ({ tag: 'div', attrs: { class: 'resizer' }, children: [] }),
+    window: { location: { pathname: '/requirements/REQ001', search: '' } },
+    URLSearchParams,
+  };
+  for (const declaration of [partOf('function openPlanInReadingView(requirement) {', '}'), partOf('function missingPlanPane() {', '}'), partOf('function detailView(requirement) {', '}'), partOf('function readingView(requirement) {', '}'), partOf('function requirementToolbar(requirement) {', '}'), ].slice(0, 5)) vm.runInNewContext(declaration, context);
+  vm.runInNewContext(partOf('function showRoute(line = undefined, route = readRoute(window.location.pathname)) {', '}'), context);
+  // The page of a requirement: the head, the toolbar and the reading view — whatever document is shown; the list of the entries in sections is gone.
+  assert.match(partOf('function detailView(requirement) {', '}'), /requirementToolbar\(requirement\),\s*readingView\(requirement\),/);
+  assert.doesNotMatch(partOf('function detailView(requirement) {', '}'), /entrySections|state\.doc === null/);
+  const toolbar = context.requirementToolbar(withPlan).children;
+  const testids = toolbar.filter((part) => part?.attrs !== undefined).map((part) => part.attrs['data-testid'] ?? part.attrs.class);
+  assert.deepEqual([toolbar.length, testids], [8, ['icon-group', 'next-wrap', 'action-button', 'spacer', 'open-plan', 'copy-plan-path', 'export-wrap', 'file-browser']]);
+  assert.equal(source.includes("'back-to-list'"), false);
+  assert.equal(source.includes('backToList('), false);
+  // A requirement without a Plan: the tree at the left and a note in place of the document, and no outline.
+  const note = context.missingPlanPane();
+  assert.deepEqual([note.attrs['data-testid'], textOf(note)], ['doc-pane', 'noPlanDocument']);
+  state.doc = null;
+  const view = context.readingView(bare);
+  assert.deepEqual([view.children.length, view.children[2].attrs['data-testid'], textOf(view.children[2])], [3, 'doc-pane', 'noPlanDocument']);
+  // Opening a requirement puts its Plan in the reading view and reads it; shown already, nothing is read again.
+  calls.length = 0;
+  context.openPlanInReadingView(withPlan);
+  assert.deepEqual(calls, [['put', plan], ['load', plan]]);
+  calls.length = 0;
+  context.openPlanInReadingView(withPlan);
+  assert.deepEqual(calls, []);
+  // A requirement without a Plan keeps no document.
+  calls.length = 0;
+  context.openPlanInReadingView(bare);
+  assert.deepEqual([calls, state.doc], [[['revoke']], null]);
+  // The route of a requirement opens its Plan before the view is drawn, and writes the address of the requirement.
+  calls.length = 0;
+  state.selected = null;
+  state.doc = null;
+  state.page = 'TASK9.9';
+  context.showRoute();
+  assert.deepEqual([calls, state.selected, state.page], [[['put', plan], ['load', plan], ['view', 'detail', 'replace']], 'REQ001', null]);
+  // A requirement without a Plan opens its page without a document; a document read before is let go of.
+  calls.length = 0;
+  state.doc = { path: 'other.md' };
+  context.readRoute = () => ({ code: 'REQ002', entry: null });
+  context.showRoute();
+  // The document read before is let go of, and so are its images, twice over: by the route and by the opening without a Plan.
+  assert.deepEqual([calls, state.doc], [[['revoke'], ['revoke'], ['view', 'detail', 'replace']], null]);
+  // Closing the document goes to the plan page, as the back button of the head does.
+  assert.match(partOf('function documentPane() {', '}'), /docTool\('close-doc', 'close', 'closeDoc', \(event\) => \(isEcho\(event\) \? undefined : backToPlan\(\)\)\)/);
+  // The way back to the plan page restores the plan this browser opened last when none is selected.
+  assert.match(partOf('function backToPlan() {', '}'), /state\.plan = rememberedPlan\(\);\s*resetBatches\(\);\s*\}\s*showView\('plan'\);/);
+  for (const lang of ['zh-CN', 'en-US']) assert.equal(typeof readJson(`${lang}.json`).noPlanDocument, 'string');
 });

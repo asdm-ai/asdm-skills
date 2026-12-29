@@ -43,8 +43,6 @@ const TEXT = {
     quoted: (title) => `「${title}」`,
     paren: (text) => `（${text}）`,
     pointStep: (code, title, state) => `- 接续点的步骤：${code}${title ? `「${title}」` : ''}（${state}）；从这一步继续。`,
-    unchecked: '未勾选',
-    checked: '已勾选',
     allDone: '这个条目的步骤都已完成',
     noSteps: '这个条目在文档里没有步骤',
     noTask: '这个特性下的任务都已完成或已取消，没有可以接续的步骤',
@@ -55,7 +53,7 @@ const TEXT = {
     version: (version) => `- 已安装的 asdm-backlogs skill 版本：${version}`,
     schema: (version) => `- 跟踪库的表结构版本：${version}`,
     gateLines: ['- 合并、发布、安装、推送之前先停下，等用户确认之后再继续。', '- 不用会升级跟踪库表结构的代码打开真实工作区。'],
-    firstLines: (code) => ['- 运行 `asdm-backlogs sync` 与 `asdm-backlogs next`。', `- 用 \`asdm-backlogs status ${code} doing\` 认领接续点所在的条目。`],
+    firstLines: (code) => ['- 运行 `asdm-backlogs sync` 与 `asdm-backlogs next`。', `- 用 \`asdm-backlogs status ${code} doing\` 认领接续点的条目。`],
     nothingToResume: (req) => `需求 ${req} 的特性都已完成或已取消，没有可以接续的条目`,
     noCopier: '没有找到可以写剪贴板的命令（macOS 用 pbcopy，Linux 用 xclip 或 xsel，Windows 用 clip）；提示词照常输出。',
     copierFailed: (reason) => `写入剪贴板没有成功（${reason}）；提示词照常输出。`,
@@ -84,8 +82,6 @@ const TEXT = {
     quoted: (title) => ` "${title}"`,
     paren: (text) => ` (${text})`,
     pointStep: (code, title, state) => `- Step to resume from: ${code}${title ? ` "${title}"` : ''} (${state}); go on from this step.`,
-    unchecked: 'unchecked',
-    checked: 'checked',
     allDone: 'the steps of this entry are all completed',
     noSteps: 'this entry has no steps in its document',
     noTask: 'every task of this feature is completed or cancelled; there is no step to resume from',
@@ -137,6 +133,16 @@ const childrenSorted = (db, item) => childrenOf(db, item).sort((a, b) => compare
 const firstOpenChild = (db, item) => childrenSorted(db, item).find((child) => isOpen(child));
 
 /**
+ * The step a task or a Hotfix entry is resumed from: the step that is in
+ * progress when there is one — the one that comes first when there are
+ * several —, else the first step that is neither completed nor cancelled.
+ */
+const stepToResume = (db, holder) => {
+  const open = holder === undefined ? [] : childrenSorted(db, holder).filter((child) => child.kind === 'step' && child.status !== 'done' && child.status !== 'cancelled');
+  return open.find((child) => child.status === 'doing') ?? open[0];
+};
+
+/**
  * The row of the "环境汇总表" of a feature document that states the working
  * branch — `工作分支` in Chinese, `Working branch` in English — read for what
  * `$WORK_BRANCH` and `$WT` are stated as; what the row does not state is `null`.
@@ -164,7 +170,7 @@ export function resumePrompt(lang, facts) {
   const branchLines = [branch.workBranch ? text.stated(text.workBranch, branch.workBranch) : '', branch.worktree ? text.stated(text.worktree, branch.worktree) : ''].filter((entry) => entry !== '');
   section(text.goal, [text.goalText(req.code, req.title)]);
   section(text.read, [plan ? text.planLine(plan) : text.noPlan, document ? (feature === undefined ? text.recordLine(document) : text.featureLine(document)) : '', text.conventionsLine(conventions), text.skillLine(skill)]);
-  sections.push(`## ${text.point}\n${[line(feature), line(task), step ? text.pointStep(step.code, step.title, stepState === 'done' ? text.checked : text.unchecked) : `- ${stepState}`].filter((entry) => entry !== null).join('\n')}`);
+  sections.push(`## ${text.point}\n${[line(feature), line(task), step ? text.pointStep(step.code, step.title, statusLabel(step.status, lang, 'step')) : `- ${stepState}`].filter((entry) => entry !== null).join('\n')}`);
   section(text.branch, branchLines.length > 0 ? branchLines : [text.unstated]);
   section(text.baseline, [text.version(baseline.version), text.schema(baseline.schema)]);
   section(text.gates, text.gateLines);
@@ -205,10 +211,10 @@ export function resume({ args = [], cwd, stdout, stderr = process.stderr, copy =
       feature = childrenSorted(db, requirement).find((item) => item.kind === 'ft' && isOpen(item));
       if (feature === undefined) throw new CommandError(TEXT[lang].nothingToResume(requirement.code));
       task = firstOpenChild(db, feature);
-      // The step is the first step of the task that is not done, as the index states it from the boxes of the document of the task.
-      const unchecked = task === undefined ? undefined : childrenSorted(db, task).find((candidate) => candidate.kind === 'step' && candidate.status !== 'done' && candidate.status !== 'cancelled');
-      step = unchecked ? { kind: 'step', code: unchecked.code, title: titles.get(`${task.path}|${unchecked.code}`) ?? null, status: 'todo', path: task.path } : null;
-      stepState = task === undefined ? TEXT[lang].noTask : step ? 'todo' : TEXT[lang].allDone;
+      // The step is the one the task is resumed from, as the index states the status of every step from the brackets of the document of the task.
+      const next = task === undefined ? undefined : stepToResume(db, task);
+      step = next ? { kind: 'step', code: next.code, title: titles.get(`${task.path}|${next.code}`) ?? null, status: next.status, path: task.path } : null;
+      stepState = task === undefined ? TEXT[lang].noTask : step ? step.status : TEXT[lang].allDone;
     } else {
       const entry = resolveEntry(db, options.code);
       if (entry.kind === 'req') throw usage('asdm-backlogs resume: --code takes the code of a feature, a task, a step or a Hotfix entry; a requirement is named with --req');
@@ -217,16 +223,16 @@ export function resume({ args = [], cwd, stdout, stderr = process.stderr, copy =
       feature = code ? db.prepare("SELECT * FROM item WHERE kind = 'ft' AND code = ? AND root_id = ? AND deleted_at IS NULL").get(code, entry.root_id) : undefined;
       if (entry.kind === 'step') {
         step = entry;
-        stepState = 'todo';
+        stepState = step.status;
         task = db.prepare('SELECT * FROM item WHERE id = ?').get(entry.parent_id);
       } else if (entry.kind === 'task' || entry.kind === 'hotfix') {
         task = entry;
-        step = firstOpenChild(db, entry);
-        stepState = step ? 'todo' : childrenSorted(db, entry).length === 0 ? TEXT[lang].noSteps : TEXT[lang].allDone;
+        step = stepToResume(db, entry);
+        stepState = step ? step.status : childrenSorted(db, entry).length === 0 ? TEXT[lang].noSteps : TEXT[lang].allDone;
       } else {
         task = firstOpenChild(db, entry);
-        step = task === undefined ? undefined : firstOpenChild(db, task);
-        stepState = task === undefined ? TEXT[lang].noTask : step ? 'todo' : TEXT[lang].allDone;
+        step = task === undefined ? undefined : stepToResume(db, task);
+        stepState = task === undefined ? TEXT[lang].noTask : step ? step.status : TEXT[lang].allDone;
       }
     }
     const point = step ?? task ?? feature;
@@ -244,12 +250,12 @@ export function resume({ args = [], cwd, stdout, stderr = process.stderr, copy =
       stepState,
       branch,
       baseline: { version: skillVersion(), schema: getMeta(db, 'schema_version') },
-      // A step is claimed through the entry that holds it: a step itself is either todo or done.
+      // The point is claimed itself — a step as well: it takes the five statuses as every entry does (Plan decision 92).
       // A task or a step is handed over with the overview of its feature, which is read first.
-      handover: handoverOf(lang, { code: point.code, title: titles.get(`${point.path}|${point.code}`) ?? null, path: point.path, claim: kindOfCode(point.code) === 'step' ? parentCode(point.code) : point.code, overview: feature === undefined ? null : feature.path }),
+      handover: handoverOf(lang, { code: point.code, title: titles.get(`${point.path}|${point.code}`) ?? null, path: point.path, claim: point.code, overview: feature === undefined ? null : feature.path }),
       conventions: storePath(root, join(paths.memory, 'conventions.md')),
       skill: storePath(root, join(skillDir, 'SKILL.md')),
-      claim: (task ?? feature ?? point).code,
+      claim: point.code,
     });
     stdout.write(prompt);
     if (options.copy === true) {

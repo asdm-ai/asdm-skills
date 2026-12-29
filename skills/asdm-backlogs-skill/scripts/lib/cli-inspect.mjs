@@ -16,7 +16,8 @@ import { kindOfCode } from './codes.mjs';
 import { storePath } from './paths.mjs';
 import { listRows } from './schema.mjs';
 import { OPEN_SESSION_LIMIT_MS, clock, parseArguments as parse } from './tracking.mjs';
-import { codesOf, readVocab } from './vocab.mjs';
+import { codesOf, readVocab, substatusTable, substatusTablesOf } from './vocab.mjs';
+import { wordsOf } from './status.mjs';
 import { parseLedger } from './ledger.mjs';
 import { openWorkspace } from './workspace.mjs';
 
@@ -31,6 +32,8 @@ const TEXT = {
     stepPart: (path, line, code, part) => `${path} 第 ${line} 行：${code} 没有${part === 'expect' ? '期望输出（expect）' : '验证动作（verify）'}`,
     evidence: (path, line, code, file) => `${path} 第 ${line} 行：${code} 引用的证据文件 ${file} 不存在`,
     category: (path, line, code, category) => `${path} 第 ${line} 行：${code} 的类别 ${category} 不在取值表 step_category 里`,
+    substatusUnknown: (path, code, substatus) => `${path}：${code} 的子状态 ${substatus} 不在取值表里`,
+    substatusMismatch: (path, code, substatus, status, meta) => `${path}：${code} 的子状态 ${substatus} 定义在「${meta}」之下，而条目的状态是「${status}」`,
     gate: (code, why) => `${code} 已开始执行，但${why}`,
     notConfirmed: '评审状态不是「已确认」或评审通过者不是人',
     notVerified: '没有实现前验证的日期（verified_at）',
@@ -49,6 +52,7 @@ const TEXT = {
     lfs: (path) => `${path}：Git LFS 对象还没有下载，文件是指针文本`,
     openSession: (code, since) => `${code} 有一个未关闭的工作时段，开始于 ${since}`,
     usageFailed: (file, message) => `${file}：会话记录读取失败，下次运行 sync 会重试：${message}`,
+    neverInProgress: (code) => `${code} 已完成，但从未处于进行中：它的工作期间的用量没有记到它上面（先建出任务并置为进行中，再动手——Plan 决策 77）`,
     ledgerUnreadable: (message) => `账本无法读取：${message}`,
     planWithoutMarkers: (path) => `${path}：没有进度概要的两个标记，进度概要没有生成`,
   },
@@ -61,6 +65,8 @@ const TEXT = {
     stepPart: (path, line, code, part) => `${path}, line ${line}: ${code} states no ${part === 'expect' ? 'expected output (expect)' : 'verification (verify)'}`,
     evidence: (path, line, code, file) => `${path}, line ${line}: the evidence ${file} that ${code} names does not exist`,
     category: (path, line, code, category) => `${path}, line ${line}: the category ${category} of ${code} is not in the table step_category`,
+    substatusUnknown: (path, code, substatus) => `${path}: the sub-status ${substatus} of ${code} is not in the vocabulary`,
+    substatusMismatch: (path, code, substatus, status, meta) => `${path}: the sub-status ${substatus} of ${code} is defined under "${meta}", while the entry is "${status}"`,
     gate: (code, why) => `${code} is being executed, but ${why}`,
     notConfirmed: 'its review is not confirmed by a person',
     notVerified: 'the date of the verification before the implementation is missing (verified_at)',
@@ -79,6 +85,7 @@ const TEXT = {
     lfs: (path) => `${path}: its Git LFS object was not downloaded; the file is the pointer`,
     openSession: (code, since) => `${code} has a work session open since ${since}`,
     usageFailed: (file, message) => `${file}: the record of the conversation could not be read; the next sync reads it again: ${message}`,
+    neverInProgress: (code) => `${code} is completed but was never in progress: the usage of the work on it could not be counted for it (make the task and set it in progress before the work starts — Plan decision 77)`,
     ledgerUnreadable: (message) => `the ledger cannot be read: ${message}`,
     planWithoutMarkers: (path) => `${path}: it has no markers of the progress summary, so none was written`,
   },
@@ -136,6 +143,8 @@ export function inspect(workspace) {
   const vocab = readVocab(paths.settings);
   const categories = new Set(codesOf(vocab, 'step_category'));
   const tables = { found_in: codesOf(vocab, 'found_in'), step_category: codesOf(vocab, 'step_category') };
+  // The sub-statuses the workspace defines, by the table of the kind and the status they are defined under.
+  const substatusTables = substatusTablesOf(vocab);
   const shown = (path) => storePath(root, path);
   for (const suite of suitesOf(paths, root).values()) {
     // What the parser could not read.
@@ -152,6 +161,14 @@ export function inspect(workspace) {
       const kind = { req: 'requirement', ft: 'feature', task: 'task', hotfix: 'hotfix' }[entry.kind];
       // The frontmatter follows the data dictionary, field by field.
       if (kind !== undefined) for (const found of validateFrontmatter(kind, data, { vocab: tables })) problem('frontmatter', text.frontmatter(path, entry.code, found.field, found.message));
+      // The sub-status is defined for the kind of the entry under the status of the entry — the table `req.todo` holds the sub-statuses of a requirement that is not started; one that is defined under another status of the same kind does not fit the status of the entry, and one that is defined nowhere is not in the vocabulary.
+      if (kind !== undefined && typeof data.substatus === 'string') {
+        const defined = substatusTables.get(substatusTable(entry.kind, data.status))?.has(data.substatus) === true;
+        if (!defined) {
+          const elsewhere = STATUSES.filter((status) => substatusTables.get(substatusTable(entry.kind, status))?.has(data.substatus)).map((status) => wordsOf(status, lang));
+          problem(elsewhere.length > 0 ? 'substatus-mismatch' : 'substatus-unknown', elsewhere.length > 0 ? text.substatusMismatch(path, entry.code, data.substatus, wordsOf(data.status, lang), elsewhere.join(lang === 'zh-CN' ? '、' : ', ')) : text.substatusUnknown(path, entry.code, data.substatus));
+        }
+      }
       // The fields stand in the order of the four segments.
       for (const found of fieldsOutOfOrder(Object.keys(data))) problem('field-order', text.fieldOrder(path, entry.code, found.field, found.after));
       // Every code the frontmatter names is an entry of the documents.
@@ -201,7 +218,8 @@ export function inspect(workspace) {
         if (!existsSync(join(suite.path, artifacts, record.evidence))) problem('evidence', text.evidence(path, step.line, step.code, record.evidence));
       }
       for (const record of step.records) if (record.operator === undefined) notice('record', text.record(path, step.code, record.raw));
-      if (step.assertions.length > 0 && !step.records.some((record) => record.operator === 'tool')) notice('unverified', text.unverified(step.code));
+      // A step that states assertions is run by the tool before it is ticked (Plan decision 69); a cancelled step is never run, and is not pointed out (Plan decision 92).
+      if (step.status !== 'cancelled' && step.assertions.length > 0 && !step.records.some((record) => record.operator === 'tool')) notice('unverified', text.unverified(step.code));
     }
     // A feature that is being executed needs the confirmation of a person and the verification before the implementation.
     for (const feature of suite.features) {
@@ -226,6 +244,12 @@ export function inspect(workspace) {
     if (Date.parse(clock()) - Date.parse(session.started_at) > OPEN_SESSION_LIMIT_MS) notice('open-session', text.openSession(session.code, session.started_at));
   }
   for (const note of listRows(db, 'usage_progress')) if (note.failed !== null) notice('usage-failed', text.usageFailed(note.file ?? note.agent_session_id, note.failed));
+  // A task that is completed but was never in progress: no work session was open while it was worked on, so the usage of that work could not be counted for it (Plan decision 77). What states human hours is no span of work.
+  const worked = new Set(listRows(db, 'work_log').filter((session) => session.source !== 'estimate' && session.source !== 'confirm').map((session) => session.item_id));
+  for (const item of listRows(db, 'item')) {
+    if (item.kind !== 'task' || item.status !== 'done' || item.deleted_at !== null || worked.has(item.id)) continue;
+    notice('never-in-progress', text.neverInProgress(item.code));
+  }
   // The ledger.
   if (existsSync(paths.ledger)) {
     try {
@@ -265,7 +289,7 @@ export function list({ args = [], cwd, stdout }) {
     const wanted = options.status === undefined ? undefined : statusFromWords(options.status) ?? (STATUSES.includes(options.status) ? options.status : undefined);
     if (options.status !== undefined && wanted === undefined) throw new CommandError(`${{ 'zh-CN': '状态可以是 todo、doing、done、blocked、cancelled，或工作语言里的说法', 'en-US': 'a status is todo, doing, done, blocked or cancelled, or the word of a status in the working language' }[lang] ?? ''}: ${options.status}`, 2);
     const words = { 'zh-CN': { req: '需求', ft: '特性', task: '任务', step: '步骤', hotfix: 'Hotfix' }, 'en-US': { req: 'requirements', ft: 'features', task: 'tasks', step: 'steps', hotfix: 'Hotfix entries' } }[lang] ?? {};
-    const statuses = { 'zh-CN': { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞', cancelled: '已取消' }, 'en-US': { todo: 'Not started', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' } }[lang] ?? {};
+    const statuses = Object.fromEntries(STATUSES.map((status) => [status, wordsOf(status, lang)]));
     const symbols = { todo: '⬜', doing: '🔶', done: '✅', blocked: '⛔', cancelled: '⊘' };
     // The verification steps of a Hotfix entry stand directly below it; the steps of a task below the task.
     const depth = { req: 0, ft: 1, hotfix: 1, task: 2, step: 3 };
@@ -284,14 +308,14 @@ export function list({ args = [], cwd, stdout }) {
     const entry = (item) => {
       const title = titles.get(`${item.path}|${item.code}`) ?? (lang === 'en-US' ? '(no document)' : '（文档缺失）');
       // A requirement or a feature that has not started shows the second symbol for todo, and a requirement the plan it is in.
-      const symbol = (item.kind === 'req' || item.kind === 'ft') && item.status === 'todo' ? '⏳' : symbols[item.status] ?? '';
+      const symbol = symbols[item.status] ?? '';
       const plan = item.kind === 'req' && planOf.has(item.code) ? (lang === 'en-US' ? `  (${planOf.get(item.code)})` : `  （${planOf.get(item.code)}）`) : '';
       stdout.write(`${'  '.repeat(depthOf(item))}${item.code}  ${title}  ${symbol} ${statuses[item.status] ?? item.status}${plan}\n`);
       counts[item.kind] = (counts[item.kind] ?? 0) + 1;
     };
     // Every requirement whose entries are in scope stands at the top whether or not the filter by status keeps it, so that its entries stay below it; the requirements and the numbers kept for ones to come are listed by their code, each followed by the entries below it.
     const kept = (row) => () => {
-      stdout.write(`${row.req_code}  ${lang === 'en-US' ? `(reserved for ${row.slug})` : `（预留给 ${row.slug}）`}  ⏳ ${statuses.todo}\n`);
+      stdout.write(`${row.req_code}  ${lang === 'en-US' ? `(reserved for ${row.slug})` : `（预留给 ${row.slug}）`}  ⬜ ${statuses.todo}\n`);
       counts.req = (counts.req ?? 0) + 1;
     };
     const byCode = (one, other) => (one.code < other.code ? -1 : one.code > other.code ? 1 : 0);

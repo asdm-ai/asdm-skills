@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
 // The sessions the board starts for an agent. A session is one request a person made on the page — an action on an entry —, from the click to its end: it waits in the queue, an agent assesses it or carries it out, a person confirms what needs confirming, the server commits the change through the command layer, verifies it and ends the session. The sessions are recorded in the table `session` of the tracking store; they lock their entry and the entries above and under it while they wait or run, and the assessments, the executions and the commits each have a limit of how many may run at once. A status action the board can carry out at once takes the fast lane and is no session. The work of the status actions is here too: what an agent is asked with the facts of the entry, how the server writes through the command layer and verifies it — the validation layer —, and the three ways out of a session that ended as refused.
+import { stepStatusIn } from './docs.mjs';
+import { readVocab } from './vocab.mjs';
 import { parseDocument } from './frontmatter.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
@@ -234,7 +236,7 @@ function verifiedEntry(db, root, itemId) {
   try {
     const file = item.kind === 'req' ? planPathOf(root, item.path) : join(root, item.path);
     const { data, body } = parseDocument(readFileSync(file, 'utf8'));
-    document = item.kind === 'step' ? (new RegExp(`^[-*]\\s+\\[[xX]\\]\\s+\\*\\*${item.code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\*\\*`, 'm').test(body) ? 'done' : 'todo') : data?.status ?? null;
+    document = item.kind === 'step' ? stepStatusIn(body, item.code) : data?.status ?? null;
   } catch {
     return { consistent: null, how: 'document-unreadable' };
   }
@@ -855,7 +857,8 @@ export function createSessions(workspace, { evaluate, run, commit, verify, neede
         throw new SessionError(error.message, { exitCode: error.exitCode ?? 1, code: 'E_NO_ENTRY' });
       }
       // An action is about an entry; the drafting of documents alone takes a requirement as well — the Hotfix record is the requirement's.
-      if (item.kind === 'req' && action !== 'draft') throw new SessionError(text.notAnEntry, { exitCode: 2, code: 'E_INPUT' });
+      // The status actions go by the command layer, which takes a requirement like every entry (Plan decision 92); every other action — but drafting — is for an entry, not for a requirement.
+      if (item.kind === 'req' && action !== 'draft' && !['start', 'complete', 'pause', 'block', 'cancel'].includes(action)) throw new SessionError(text.notAnEntry, { exitCode: 2, code: 'E_INPUT' });
       const lockers = lockersOf(db, item.id);
       if (lockers.length > 0) {
         const same = lockers.find(({ session }) => session.item_id === item.id && session.action === action);
@@ -1258,11 +1261,9 @@ export function statusWork(workspace, { env = process.env, start = startAgent, c
         if (other === undefined) return text.unknownCode(part.dependsOn);
         if (item.id === other.id || wouldCircle(db, item, other)) return text.circle(item.code, other.code);
       } else {
-        try {
-          statusNamed(part.status, lang, item.kind);
-        } catch {
-          return text.unknownStatus(part.code, part.status);
-        }
+        // A status word, or a sub-status of the entries of the kind (Plan decision 93); any other word is reported.
+        const named = statusNamed(part.status, lang, { vocab: readVocab(workspace.paths.settings), kind: item.kind });
+        if (named === undefined) return text.unknownStatus(part.code, part.status);
       }
     }
     return null;

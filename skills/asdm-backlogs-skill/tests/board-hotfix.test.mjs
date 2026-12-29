@@ -79,13 +79,14 @@ const setStatus = (board, code, status) => callApi(board, '/api/status', { req: 
 
 test('看板 Hotfix：the tree states the Hotfix entries of a requirement with their verification steps', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, read } = await setup(t);
-  const tree = await callApi(board, '/api/tree');
+  const tree = await callApi(board, '/api/tree?full=1');
   assert.equal(tree.status, 200);
   const [entry] = tree.json.requirements[0].hotfixes;
   assert.match(entry.id, /^[0-9a-f-]{36}$/);
   // What the frontmatter and the tracking hold about the entry is stated apart from what the entry is.
   const { id, steps, estimate, worked, usage, startedAt, doneAt, reviewedAt, reviewedBy, decision, changed, owner, assignee, activity, hours, planned, waiting, ready, workStartedAt, work, files, fileCount, ...head } = entry;
-  assert.deepEqual(head, { code: 'HOTFIX1', status: 'doing', symbol: '🔶', word: '修复中', title: '看板的列太窄', path: '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', line: null, review: 'confirmed' });
+  // What the entry is, with what it holds under it summed (Plan decision 116): the steps of a Hotfix entry are no part of the progress, so they are stated by status alone; the entry began when its own work began.
+  assert.deepEqual(head, { code: 'HOTFIX1', status: 'doing', symbol: '🔶', word: '进行中', substatus: null, substatusTexts: null, substatuses: [], title: '看板的列太窄', path: '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', line: null, review: 'confirmed', progress: { tasks: 0, tasksDone: 0, steps: 0, stepsDone: 0 }, byStatus: { todo: 1, doing: 0, blocked: 0, cancelled: 0, done: 1 }, firstStartedAt: startedAt });
   // The entry relates to the feature FT01 its document names — which no document states here — and nothing more is known of who owns it.
   assert.deepEqual([reviewedAt, reviewedBy, decision, changed, owner, assignee, activity, files.map((file) => file.path), fileCount], ['2026-12-19T10:00:00.000Z', 'user', 'DECISION1', false, 'Lei Xu', null, { activity: 'idle', lastActivityAt: null, startedAt: null, actor: null, running: false }, ['.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md'], 1]);
   // A verification step is named by its description; it is opened in the document of its entry, at the line it lies at.
@@ -97,6 +98,10 @@ test('看板 Hotfix：the tree states the Hotfix entries of a requirement with t
       ['HOTFIX1.2', 'todo', '⬜', '待开始', '打开看板 → 每一列不窄于 260 像素。', '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md', lineOf('HOTFIX1.2')],
     ],
   );
+  // The tree read without `?full=1` holds the entry without its steps; they come by GET /api/tree/children, stated as the whole tree states them (Plan decision 116).
+  const [bare] = (await callApi(board, '/api/tree')).json.requirements[0].hotfixes;
+  assert.deepEqual([bare.steps, bare.byStatus], [undefined, { todo: 1, doing: 0, blocked: 0, cancelled: 0, done: 1 }]);
+  assert.deepEqual((await callApi(board, '/api/tree/children?req=REQ001&parents=HOTFIX1')).json.children, { HOTFIX1: steps });
   // The entries are registered by the run of sync that precedes the read.
   assert.equal((await callApi(board, '/api/backlogs')).status, 200);
 });
@@ -114,23 +119,27 @@ test('看板 Hotfix：the status of an entry is written into the frontmatter of 
   assert.equal(landed.json.changed, true);
   assert.equal(read(), updateDocument(before, { status: 'done' }).replace('- [ ] **HOTFIX1.2**', '- [x] **HOTFIX1.2**'));
   assert.equal(status(), 'done');
-  assert.equal((await callApi(board, '/api/tree')).json.requirements[0].hotfixes[0].word, '已落位');
+  assert.equal((await callApi(board, '/api/tree?full=1')).json.requirements[0].hotfixes[0].word, '已完成');
   // The Plan states the entry as landed.
-  assert.match(readFileSync(join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), 'utf8'), /\| Hotfix \| HOTFIX1 \| \[看板的列太窄\]\(hotfix\/HOTFIX1-narrow-columns\.md\) \| ✅ 已落位 \|/);
-  // A verification step takes todo or done only; an entry that is not there is reported.
-  assert.equal((await setStatus(board, 'HOTFIX1.2', 'doing')).status, 400);
+  assert.match(readFileSync(join(root, '.asdm', 'workspace', 'backlogs', 'REQ001', 'REQ001-Plan-demo.md'), 'utf8'), /\| Hotfix \| HOTFIX1 \| \[看板的列太窄\]\(hotfix\/HOTFIX1-narrow-columns\.md\) \| ✅ 已完成 \|/);
+  // A verification step takes the five statuses as every entry does (Plan decision 92): in progress is written into the brackets of its line. A word that states no status is refused; an entry that is not there is reported.
+  const progressing = await setStatus(board, 'HOTFIX1.2', 'doing');
+  assert.equal(progressing.status, 200, JSON.stringify(progressing.json));
+  assert.match(read(), /^- \[>\] \*\*HOTFIX1\.2\*\*/m);
+  assert.equal((await setStatus(board, 'HOTFIX1.2', 'paused')).status, 400);
   assert.equal((await setStatus(board, 'HOTFIX9', 'done')).status, 404);
-  assert.equal((await setStatus(board, 'HOTFIX1', 'landed')).status, 400);
+  // A word a Hotfix entry used before Plan decision 92 is still read as a status: here as done, which the entry's open step refuses.
+  assert.equal((await setStatus(board, 'HOTFIX1', 'landed')).status, 409);
 });
 
 test('看板 Hotfix：a status changed by hand in the document is taken over by the read that keeps the workspace in step, and a status asked of the board is written into the document and the index through the command layer', { skip: NEEDS_SQLITE }, async (t) => {
   const { board, entry, read, status, workspace } = await setup(t);
   // A read registers the entry; then the document is changed by hand.
-  assert.equal((await callApi(board, '/api/tree')).status, 200);
+  assert.equal((await callApi(board, '/api/tree?full=1')).status, 200);
   writeFileSync(entry, updateDocument(read(), { status: 'todo' }));
   // The read that precedes every write of the board takes the status of the document: there is one source, and no problem is reported.
-  const tree = await callApi(board, '/api/tree');
-  assert.deepEqual([tree.json.requirements[0].hotfixes[0].status, tree.json.requirements[0].hotfixes[0].word, tree.json.problems], ['todo', '待排查', []]);
+  const tree = await callApi(board, '/api/tree?full=1');
+  assert.deepEqual([tree.json.requirements[0].hotfixes[0].status, tree.json.requirements[0].hotfixes[0].word, tree.json.problems], ['todo', '待开始', []]);
   // A status the person asks the board for is their decision: the command layer writes it into the document and the index, and the event records it.
   const result = await setStatus(board, 'HOTFIX1', 'doing');
   assert.equal(result.status, 200, result.text);

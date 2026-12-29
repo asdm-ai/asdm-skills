@@ -1,20 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 asdm.ai
-// The two tables of values a workspace configures — the categories of a step and the places a Hotfix entry is found in. The tool ships a default for each; a workspace adds values, takes defaults away or changes the text a value displays as. What the workspace changed is kept in the `vocab` section of the settings of its data directory, which travels with the documents; a table is the defaults and these changes merged.
+// The values a workspace configures: the two tables of the values a step or a Hotfix entry takes — the categories of a step and the places a Hotfix entry is found in —, each with a default the tool ships, and the tables of the sub-statuses of the entries of every kind under every status (Plan decisions 92 and 93), which start empty. A workspace adds values, takes defaults away or changes the text a value displays as. What the workspace changed is kept in the `vocab` section of the settings of its data directory, which travels with the documents; a table is the defaults and these changes merged.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FOUND_IN, STEP_CATEGORIES } from './dictionary.mjs';
+import { STATUSES } from './docs.mjs';
 import { CommandError } from './options.mjs';
 import { readSettings, writeSettings } from './workspace.mjs';
 
-/** The names of the two tables, as the commands and the settings write them. */
-export const VOCAB_TABLES = Object.freeze(['step_category', 'found_in']);
+/** The two tables of the values a step or a Hotfix entry takes: the categories of a step and the places a Hotfix entry is found in. */
+export const VALUE_TABLES = Object.freeze(['step_category', 'found_in']);
 
-// What each table holds by default, and the key of the texts of its values in every file of the locales of the board.
+/** The kinds of an entry a sub-status can be defined for (Plan decisions 92 and 93). */
+export const SUBSTATUS_KINDS = Object.freeze(['req', 'ft', 'task', 'step', 'hotfix']);
+
+/** The name of the table of the sub-statuses of the entries of `kind` under the status `status`: `req.todo` and so on. */
+export function substatusTable(kind, status) {
+  return `${kind}.${status}`;
+}
+
+/** The tables of the sub-statuses, each the sub-statuses of one kind of entry under one status; all of them start empty. */
+export const SUBSTATUS_TABLES = Object.freeze(SUBSTATUS_KINDS.flatMap((kind) => STATUSES.map((status) => substatusTable(kind, status))));
+
+/** Whether a table is one of the sub-statuses. */
+export const isSubstatusTable = (name) => SUBSTATUS_TABLES.includes(name);
+
+/** The names of all the tables, as the commands and the settings write them. */
+export const VOCAB_TABLES = Object.freeze([...VALUE_TABLES, ...SUBSTATUS_TABLES]);
+
+// What each table holds by default, and the key of the texts of its values in every file of the locales of the board. A table of the sub-statuses holds no default and has no texts of its own: the workspace adds a sub-status with its texts.
 const TABLES = {
   step_category: { defaults: STEP_CATEGORIES, group: 'stepCategories' },
   found_in: { defaults: FOUND_IN, group: 'foundIn' },
+  ...Object.fromEntries(SUBSTATUS_TABLES.map((name) => [name, { defaults: [], group: null }])),
 };
 
 const LOCALES = fileURLToPath(new URL('../../board/locales/', import.meta.url));
@@ -47,7 +66,7 @@ function missingLanguages(texts) {
 }
 
 function unknownTable(name) {
-  if (!VOCAB_TABLES.includes(name)) throw new CommandError(`unknown table: ${name}; choose ${VOCAB_TABLES.join(' or ')}`, 2);
+  if (!VOCAB_TABLES.includes(name)) throw new CommandError(`unknown table: ${name}; choose step_category or found_in, or <kind>.<status> for the sub-statuses of an entry`, 2);
 }
 
 /**
@@ -165,5 +184,48 @@ export function renameValue(config, name, code, texts) {
  */
 export function vocabOf(vocab) {
   const merged = mergeVocab(vocab);
-  return Object.fromEntries(VOCAB_TABLES.map((name) => [name, codesOf(merged, name)]));
+  return Object.fromEntries(VALUE_TABLES.map((name) => [name, codesOf(merged, name)]));
+}
+
+/**
+ * The sub-statuses the merged tables hold, by the table they are defined in:
+ * a `Map` of the name of the table — `req.todo` — to the codes of its
+ * sub-statuses; a table that holds none is left out. `merged` is what
+ * `mergeVocab` returns.
+ */
+export function substatusTablesOf(merged) {
+  return new Map(SUBSTATUS_TABLES.filter((name) => merged[name].length > 0).map((name) => [name, new Set(codesOf(merged, name))]));
+}
+
+/** The same for the `vocab` section of the settings as it is (`config`), or for the defaults alone. */
+export function substatusVocab(config = {}) {
+  return substatusTablesOf(mergeVocab(config));
+}
+
+/** The sub-statuses defined under the status of the entries of a kind, as `{ code, text }` in a working language; empty when none is. `merged` is what `mergeVocab` returns. */
+export function substatusOptions(merged, kind, status, lang) {
+  return (merged[substatusTable(kind, status)] ?? []).map((value) => ({ code: value.code, text: value.texts?.[lang] ?? value.code }));
+}
+
+/** The text a sub-status displays as in a working language, or its code when the workspace states none. `merged` is what `mergeVocab` returns. */
+export function substatusText(merged, kind, status, code, lang) {
+  const value = merged[substatusTable(kind, status)]?.find((entry) => entry.code === code);
+  return value?.texts?.[lang] ?? code;
+}
+
+/**
+ * The sub-status a word names for the entries of a kind: `{ status,
+ * substatus }` with the status the sub-status is defined under. A word is
+ * the code of a sub-status or its text in a working language, whatever the
+ * case of its letters; `undefined` when no sub-status of the kind is named.
+ * `merged` is what `mergeVocab` returns.
+ */
+export function substatusNamed(merged, kind, word) {
+  const wanted = String(word).trim().toLowerCase();
+  for (const name of SUBSTATUS_TABLES.filter((table) => table.startsWith(`${kind}.`))) {
+    for (const value of merged[name]) {
+      if ([value.code, ...Object.values(value.texts ?? {})].some((text) => String(text).trim().toLowerCase() === wanted)) return { status: name.slice(kind.length + 1), substatus: value.code };
+    }
+  }
+  return undefined;
 }

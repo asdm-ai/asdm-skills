@@ -6,6 +6,46 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Added / 新增
+
+- Rows of the board are picked with Ctrl or Command held on the press and copied as a table by Ctrl or Command with C — pasted into a spreadsheet they become a table; the toolbar offers to export or copy the entries picked as CSV, Markdown or HTML (REQ000 FT04J).
+  看板的条目行可以勾选（按住 Ctrl 或 Command 按下），按 Ctrl 或 Command 加 C 复制成表格，粘贴到电子表格里就是一张表；工具栏可以把勾选的条目导出或复制为 CSV、Markdown 或 HTML（REQ000 的 FT04J）。
+- `usage reattribute` reads every record of the conversations again and attributes the usage of the workspace anew; `work start` and `work stop` take `--at <time>` to record a work session that was not recorded when it happened (REQ000 FT04J).
+  新增 `usage reattribute`：重新读取每一次对话的记录，重新归属工作区的用量；`work start` 与 `work stop` 接受 `--at <时间>`，按指定时间补记当时没有记下的工作时段（REQ000 的 FT04J）。
+
+### Changed / 变更
+
+- The board draws the list of a plan in batches of 100 rows and goes on while the user scrolls; a folded entry builds no rows under it. The page reads the tree down to the features and the Hotfix entries — on this workspace about a twelfth of what it read before — and takes the entries under an entry when the entry is opened, with a line that says so and a way to try again when they could not be read (REQ000 FT04K).
+  看板的计划列表按每段 100 行分段画出，滚动时接着画；折叠的条目不预先构建它下面的行。页面只取需求、特性和 Hotfix 条目——在这个工作区约为原来的十二分之一——展开一个条目时再取回它下面的条目；读取中有一行提示，取不到时写明原因并可以重试（REQ000 的 FT04K）。
+- The progress of a requirement and of a feature — its column of tasks, the progress bar and the statistics — no longer counts a task or a step that was cancelled (REQ000 FT04K).
+  需求与特性的进度——任务列、进度条与统计——不再把已取消的任务或步骤算进总数（REQ000 的 FT04K）。
+- The board of the plan page: the cards of the plans are dragged into order within their section; the status filter of the list reaches the entries under every level; an entry whose children the filter left out entirely keeps its way to fold, and the line under it can show them all the same; the edit button of the workspace stands beside its name; the units of the statistics stand in the labels below; the status colours tell the five statuses apart (REQ000 FT04J).
+  计划页面的看板：计划卡片在各自的分类内拖动排序；列表的状态筛选对每一层的条目都生效；子条目被筛选全部隐藏的条目保留折叠标识，展开后的说明行可以把它们全部显示出来；编辑工作区的按钮在工作区名称旁；统计数字的单位写在下方标签里；五种状态用不同的颜色区分（REQ000 的 FT04J）。
+- Every entry — a requirement, a feature, a task, a step and a Hotfix entry alike — is tracked on the same five statuses: not started, in progress, done, blocked and cancelled. A step states its status with the character in the brackets of its line (`[ ]`, `[>]`, `[x]`, `[!]`, `[-]`) and takes all five; starting a step brings the task that holds it in progress, and a step in progress has a work session of its own. A Hotfix entry no longer has words of its own, and in English every status word is written in capitals (REQ000 FT04J TASK4J.36 and TASK4J.37; Plan decisions 92 and 93).
+  所有条目——需求、特性、任务、步骤和 Hotfix 条目——都在同一组五个元状态上跟踪：待开始、进行中、已完成、阻塞、已取消。步骤用步骤行方括号里的字符表示状态（`[ ]`、`[>]`、`[x]`、`[!]`、`[-]`），五种状态都能设；开始一个步骤时所在的任务随之进入进行中，进行中的步骤有自己的工作时段。Hotfix 条目不再有专用的状态用词；英文的状态词全部大写。
+- Sub-statuses: a workspace defines a sub-status for the entries of a kind under one of their statuses with `vocab add <kind>.<status> <code> --zh <text> --en <text>`, sets it with `status <code> <sub-status>` and takes it away by writing the status again; the command line, the progress summary of a Plan and the board show `status · sub-status`. A sub-status a document still uses cannot be removed (REQ000 FT04J TASK4J.35, TASK4J.37, TASK4J.38).
+  子状态：用 `vocab add <条目类型.元状态> <代码> --zh <文字> --en <文字>` 为某一类条目在某个元状态下定义子状态，用 `status <编号> <子状态>` 设置，重新写入元状态即清掉；命令行、Plan 的进度表和看板显示为「元状态 · 子状态」。还有文档在使用的子状态不能移除。
+- `status` takes a requirement like every entry — its status is written into the frontmatter of its Plan —, and blocking an entry needs a reason: `status <code> blocked --reason "<why>"` (REQ000 FT04J TASK4J.37).
+  `status` 对需求可用——状态写进它 Plan 文档的 frontmatter；设为阻塞必须写原因：`status <编号> blocked --reason "<原因>"`。
+- The board: the status of a step is drawn like the status of every entry, the status words follow the language of the page, and the menu of a row offers to pause, to block, to cancel and to choose a sub-status — to a step and to a requirement as to every entry (REQ000 FT04J TASK4J.38).
+  看板：步骤的状态列与其它条目相同，状态文字随页面语言显示；行菜单提供暂停、阻塞、取消和子状态的选择，步骤行与需求行同样可用。
+- The tracking store is of structure version 8. A store of version 6 or 7 is migrated the first time it is opened for writing — back up `backlogs.db` before —; stores of earlier versions are refused (REQ000 FT04J TASK4J.35, TASK4J.40).
+  跟踪库的表结构是版本 8。版本 6 或 7 的库在第一次以可写方式打开时迁移到版本 8（迁移之前先备份 `backlogs.db`）；更早版本的库被拒绝运行。
+- The usage of a conversation the board did not start is attributed by the call: each model call counts for the entry whose work session was open when the call ended, and the calls that follow one another with the same entry form one row. A turn that ran across several tasks in turn no longer goes to the requirement alone. When a store of version 7 is migrated, the usage of the conversations whose record file is still there is read again and attributed anew (REQ000 FT04J TASK4J.40; Plan decision 96).
+  不经看板发起的对话，用量按每次模型调用归属：每次调用记到它结束时开着工作时段的条目上，连续落在同一条目上的调用记成一行。一轮里先后做了几个任务时，用量不再只记到需求上。版本 7 的库迁移时，记录文件仍在的对话重新读取并按新规则重新归属。
+
+### Fixed / 修复
+
+- `check` no longer points out a cancelled step that states assertions and has no record the tool captured: a cancelled step is never run (REQ000 FT04J TASK4J.39).
+  `check` 不再对已取消的步骤提示「带断言，还没有工具捕获的实测记录」：已取消的步骤不会再运行验证。
+
+### Removed / 移除
+
+- The list of the entries of a requirement, which stood on the page of a requirement while no document was open, with its filters by status and by the state of the review and the way back to it. A requirement opens in the reading view at its Plan — the tree of its entries at the left and the document at the right —; a requirement without a Plan says so in place of the document; closing the document goes back to the plan page. The entries are filtered in the plan view (REQ000 FT04L).
+  需求页面上的条目列表（没有打开文档时按状态分区列出条目的那个列表）连同它的状态筛选、评审状态筛选和「回到列表」一起去掉。打开一个需求直接进入阅读视图并打开它的 Plan 文档——左侧是条目树，右侧是文档；没有 Plan 文档的需求在文档的位置写明；关闭文档回到计划页面。按状态筛选条目在计划视图里进行（REQ000 的 FT04L）。
+
 ## [0.1.20261227-2] - 2026-12-27
 
 ### Fixed / 修复
