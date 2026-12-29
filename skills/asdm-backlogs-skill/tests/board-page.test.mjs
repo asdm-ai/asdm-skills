@@ -893,7 +893,7 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   context.taskCell = vm.runInNewContext(`(${partOf('function taskCell(entry, level) {', '}')})`, context);
   context.statusMenuItems = vm.runInNewContext(`(${partOf('function statusMenuItems(entry) {', '}')})`, { ...context, STATUS_WAYS: {} });
   context.entryMenu = vm.runInNewContext(`(${partOf('function entryMenu(entry, parts, openDocument, openFiles) {', '}')})`, context);
-  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null } = {}) {', '}')})`, context);
+  const row = vm.runInNewContext(`(${partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {', '}')})`, context);
   const columns = (drawn) => drawn.children[0].children.map((cell) => cell.attrs.class.split(' ')[1]);
   // The row of a step states its line alone, whatever results were recorded under it in its document.
   const stepRow = row({ code: 'STEP6.1.1', title: '建页', path: '.asdm/REQ001/FT06/TASK6.1-build.md', status: 'todo', records: [{ raw: '2026-12-26 18:33+08:00 · agent · 通过 · 输出 0' }] }, 'step', []);
@@ -925,7 +925,7 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   assert.equal(withRoute[3].children[0].attrs['data-testid'], 'code-link');
   assert.equal(withRoute[3].children[0].attrs.href, '/requirements/REQ001/FT06');
   assert.equal(link.children[0].attrs.title, '中心工作区的工具集、配置脱敏与命令');
-  const rowSource = partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null } = {}) {', '}');
+  const rowSource = partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {', '}');
   assert.equal(rowSource.indexOf('foldButton(entry, folded)') < rowSource.indexOf("h('span', { class: 'title', title: entry.title ?? undefined }"), true);
   // The ways of the row are drawn inside its title, last of all, so that they stand at its right end (Plan decision 98).
   assert.equal(rowSource.lastIndexOf('entryMenu(entry, parts,') < rowSource.indexOf("h('span', { class: 'cell cell-status' },"), true);
@@ -961,9 +961,9 @@ test('页面：a row of an entry stands in the columns every level of the tree s
   assert.equal(files.children[0].attrs['data-testid'], 'file-count');
   const source = partOf('function dragSource(entry, list, { allowed, refused } = {}) {', '}');
   assert.match(source, /if \(allowed !== undefined && !allowed\(\)\) \{\s*event\.preventDefault\(\);[\s\S]{0,120}toast\(refused, \{ failure: true \}\);/);
-  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null } = {}) {', '}'), /dragSource\(entry, list, \{ allowed: \(\) => list\.every\(\(candidate\) => !hasChildren\(candidate\) \|\| isFolded\(candidate\)\), refused: t\('reorderFeaturesFolded'\) \}\)/);
+  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {', '}'), /dragSource\(entry, list, \{ allowed: \(\) => list\.every\(\(candidate\) => !hasChildren\(candidate\) \|\| isFolded\(candidate\)\), refused: t\('reorderFeaturesFolded'\) \}\)/);
   // No style is written into the page: the depth of a row is stated by an attribute.
-  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null } = {}) {', '}'), /'data-depth': String\(depth\)/);
+  assert.match(partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {', '}'), /'data-depth': String\(depth\)/);
 });
 
 
@@ -980,6 +980,7 @@ test('页面：the tree at the left of the document shows the entries or the fil
     treeNode: (entry) => ({ tag: 'li', attrs: { 'data-code': entry.code }, children: [] }),
     isFolded: () => false,
     hotfixGroupOf: () => ({ code: 'HOTFIX', status: 'todo', folded: false }),
+    currentPath: () => new Set(),
     foldButton: () => ({ tag: 'button', attrs: { 'data-testid': 'fold' }, children: [] }),
     browserTree: () => ({ tag: 'ul', attrs: { class: 'browser-list' }, children: [] }),
     isEcho: () => false,
@@ -1542,7 +1543,7 @@ test('页面：a node of the tree carries the mark of an entry that can be start
     toggleIn: () => {},
     render: () => {},
   };
-  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = []) {', '}')})`, context);
+  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = [], { expandable = children.length > 0, opened = false } = {}) {', '}')})`, context);
   const endOf = (entry) => treeNode(entry, 'task').children[0].children.at(-1);
   const holds = (entry) => JSON.parse(JSON.stringify(endOf(entry).children.map((child) => child.attrs['data-testid'])));
   // An entry that can be started and has files: the mark and the number of the files stand together in one group.
@@ -1574,7 +1575,7 @@ test('页面：the files linked to an entry are child nodes of its node in the t
   };
   context.linkedFiles = vm.runInNewContext(`${source.match(/^const linkedFiles = .*$/m)[0]}\nlinkedFiles`, context);
   context.fileNodes = vm.runInNewContext(`(${partOf('function fileNodes(files) {', '}')})`, context);
-  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = []) {', '}')})`, context);
+  const treeNode = vm.runInNewContext(`(${partOf('function treeNode(entry, level, children = [], { expandable = children.length > 0, opened = false } = {}) {', '}')})`, context);
   const own = '.asdm/workspace/backlogs/REQ001/REQ001-FT01-login.md';
   const shot = '.asdm/workspace/backlogs/REQ001/artifacts/FT01/TASK1.1/TASK1.1-shot.png';
   const log = '.asdm/workspace/backlogs/REQ001/artifacts/FT01/TASK1.1/TASK1.1-tests.log';
@@ -2255,14 +2256,16 @@ test('页面：the status filter of a list reaches the entries under every level
   assert.match(planRows, /const shown = shownEntries\(top, hidden\);/);
   // What stands under each entry is filtered as the list filters it — or not at all under an entry the user asked to see whole (Plan decision 114).
   assert.match(planRows, /const under = hiddenUnder\(entry, hidden\);/);
-  assert.match(planRows, /shownEntries\(entry\.tasks, under\)/);
-  assert.match(planRows, /shownEntries\(holder\.steps, under\)/);
+  assert.match(planRows, /shownEntries\(entry\.tasks, under\)\.map\(taskRow\)/);
+  assert.match(planRows, /shownEntries\(task\.steps, under\)\.map\(\(step\) => stepRow\(step, 2\)\)/);
+  assert.match(planRows, /shownEntries\(entry\.steps, under\)\.map\(\(step\) => stepRow\(step, 1\)\)/);
   const requirementRow = partOf('function requirementRow(requirement, index, list) {', '}');
   assert.match(requirementRow, /const hidden = hiddenUnder\(requirement, state\.planHidden\);\s*const foldable = !requirement\.reserved && top\.length > 0;\s*const folded = foldable && isFolded\(requirement\);\s*const children = foldable && !folded \? \(shownEntries\(top, hidden\)\.length > 0 \? entryRowsOf\(requirement, hidden\) : \[hiddenNote\(top, \(\) => revealUnder\(requirement\), 0\)\]\) : \[\];/);
   const treeRows = partOf('function entrySections(all, shown) {', '}');
   assert.match(treeRows, /const under = hiddenUnder\(entry, state\.treeHidden\);/);
-  assert.match(treeRows, /shownEntries\(entry\.tasks, under\)\.map\(\(task\) => \{ const steps = stepRows\(task, 2\); return row\(task, 'task', steps,/);
-  assert.match(treeRows, /: stepRows\(entry, 1\);/);
+  assert.match(treeRows, /shownEntries\(entry\.tasks, under\)\.map\(taskRow\)/);
+  assert.match(treeRows, /shownEntries\(task\.steps, under\)\.map\(\(step\) => stepRow\(step, 2\)\)/);
+  assert.match(treeRows, /shownEntries\(entry\.steps, under\)\.map\(\(step\) => stepRow\(step, 1\)\)/);
   // A change of either filter ends the showing of what the filters left out under an entry (Plan decision 114).
   for (const name of ['toggleStatusFilter(status, shown, hidden = state.planHidden)', 'toggleReviewFilter(review, shown)']) assert.match(partOf(`function ${name} {`, '}'), /state\.revealed\.clear\(\);\s*storeList\(/);
 });
@@ -2287,8 +2290,9 @@ test('页面：an entry whose children the filters left out entirely keeps its w
     dragSource: () => ({}), refuseMenuAfterPick: () => {}, rowClick: () => {},
     routeOfEntry: () => null, showDocument: () => {}, openFilesOf: () => {},
   };
-  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], partOf('function revealUnder(entry) {', '}'), partOf('function leftOutOf(entry, children) {', '}'), partOf('function hiddenNote(leftOut, reveal, depth) {', '}'), partOf('function isFolded(entry) {', '}'), partOf('function foldButton(entry, folded) {', '}'), partOf('function toggleStatusFilter(status, shown, hidden = state.planHidden) {', '}'), partOf('function toggleReviewFilter(review, shown) {', '}'), partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null } = {}) {', '}')]) vm.runInNewContext(declaration, context);
-  const { row, leftOutOf, hiddenNote, toggleStatusFilter, toggleReviewFilter } = context;
+  for (const declaration of [source.match(/^const ALL_SHOWN = .*$/m)[0], source.match(/^const hiddenUnder = .*$/m)[0], source.match(/^const shownEntries = .*$/m)[0], partOf('function revealUnder(entry) {', '}'), partOf('function leftOutOf(entry, children) {', '}'), partOf('function hiddenNote(leftOut, reveal, depth) {', '}'), partOf('function isFolded(entry) {', '}'), partOf('function foldButton(entry, folded) {', '}'), partOf('function toggleStatusFilter(status, shown, hidden = state.planHidden) {', '}'), partOf('function toggleReviewFilter(review, shown) {', '}'), partOf('function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {', '}'), source.match(/^const ownOf = .*$/m)[0], partOf('function underOf(entry, build, rest = {}) {', '}')]) vm.runInNewContext(declaration, context);
+  const { row, leftOutOf, hiddenNote, toggleStatusFilter, toggleReviewFilter, underOf } = context;
+  const ownOf = vm.runInNewContext('ownOf', context);
   // What is declared with a const in the context is read back from it.
   const [allShown, hiddenUnder, shownEntries] = vm.runInNewContext('[ALL_SHOWN, hiddenUnder, shownEntries]', context);
   const leftOut = [{ code: 'TASK1', status: 'done' }, { code: 'TASK2', status: 'cancelled' }, { code: 'TASK3', status: 'done' }];
@@ -2318,12 +2322,20 @@ test('页面：an entry whose children the filters left out entirely keeps its w
   assert.equal(wordsOfNote, 'hiddenChildren:3,已完成 2、已取消 1');
   assert.equal(show.attrs['data-testid'], 'reveal-hidden');
   assert.equal(textOf(show), 'showHidden:');
-  // A folded row keeps the line under it, hidden with the rest.
+  // A folded row keeps its way to fold and builds nothing under it — no rows and no line; the rows under an entry are built only while it stands open (`underOf`, Plan decision 116), and the line of what was left out stands under an open row alone.
   context.state.foldMode = 'all';
-  const folded = row(feature, 'ft', [], { depth: 0, ...leftOutOf(feature, []) });
+  const folded = row(feature, 'ft', [], { depth: 0, expandable: ownOf(feature).length > 0 });
   assert.equal(folded.attrs.class.includes('is-folded'), true);
-  assert.deepEqual([folded.children[1].attrs.hidden, byTestid(folded, 'hidden-children-note').length], [true, 1]);
+  // No list is made under it at all: the row is its line alone, and the way to fold is still there.
+  assert.deepEqual([folded.children.length, byTestid(folded, 'fold').length], [1, 1]);
+  const closed = underOf(feature, () => ['a-row'], { depth: 0 });
+  assert.deepEqual([closed.children.length, closed.options.expandable, closed.options.depth, closed.options.leftOut], [0, true, 0, undefined]);
+  assert.deepEqual(plain(underOf({ code: 'TASK9', level: 'task', steps: [] }, () => ['a-row'])), { children: [], options: { expandable: false } });
   context.state.foldMode = 'none';
+  const opened = underOf(feature, () => ['a-row'], { depth: 0 });
+  assert.deepEqual([opened.children, opened.options.expandable, opened.options.depth, opened.options.leftOut], [['a-row'], true, 0, undefined]);
+  // An open row whose entries were all left out by the filter states so by the line under it.
+  assert.deepEqual([underOf(feature, () => [], { depth: 0 }).options.leftOut.length, typeof underOf(feature, () => [], { depth: 0 }).options.reveal], [3, 'function']);
   // The way shows the entries under the feature all the same: the feature is among those revealed, and the page is drawn again.
   show.attrs.onclick({ stopPropagation() {} });
   assert.equal(context.state.revealed.has('FT04J'), true);
@@ -2344,6 +2356,66 @@ test('页面：an entry whose children the filters left out entirely keeps its w
   assert.equal(byTestid(underTask, 'hidden-children-note')[0].children[0].attrs['data-depth'], '2');
   // The line of a requirement stands at the depth of the entries at the top of its tree.
   assert.equal(hiddenNote(leftOut, () => {}, 0).children[0].attrs['data-depth'], '0');
+});
+
+test('页面：the compact tree at the left of a document builds the nodes under a node only while it stands open, or while the node lies on the path of the entry whose document is shown (Plan decision 116)', () => {
+  const context = {
+    state: { browser: false, doc: null, scrollMode: 'auto', overrides: new Map(), foldMode: 'all', filesOpen: new Set(), rowMenu: null },
+    h: fakeH,
+    t: (key, args) => `${key}:${Object.values(args ?? {}).join(',')}`,
+    svgIcon: (name) => ({ icon: name }),
+    ICONS: new Proxy({}, { get: (_, name) => name }),
+    statusIcon: () => null,
+    readyMark: () => null,
+    showDocument: () => {},
+    toggleIn: () => {},
+    fileNodes: () => [],
+    treeModeButton: () => null,
+    browserTree: () => null,
+    backToList: () => {},
+    isEcho: () => false,
+    toggleBrowser: () => {},
+  };
+  context.state.overrides = new Map();
+  for (const declaration of [partOf('function foldButton(entry, folded) {', '}'), partOf('function treeNode(entry, level, children = [], { expandable = children.length > 0, opened = false } = {}) {', '}'), source.match(/^const linkedFiles = .*$/m)[0], partOf('function hotfixGroupOf(requirement) {', '}'), partOf('function currentPath(requirement) {', '}'), partOf('function treePane(requirement) {', '}')]) vm.runInNewContext(declaration, context);
+  context.isFolded = vm.runInNewContext(`(${partOf('function isFolded(entry) {', '}')})`, context);
+  // isFolded reads the state of the context it runs in.
+  const treePane = context.treePane;
+  const step = { code: 'STEP1.1.1', status: 'done', steps: [] };
+  const task = { code: 'TASK1.1', status: 'doing', steps: [step] };
+  const feature = { code: 'FT01', status: 'doing', tasks: [task, { code: 'TASK1.2', status: 'todo', steps: [] }] };
+  const other = { code: 'FT02', status: 'todo', tasks: [{ code: 'TASK2.1', status: 'todo', steps: [] }] };
+  const hotfixStep = { code: 'STEPH1.1', status: 'todo', steps: [] };
+  const requirement = { code: 'REQ001', features: [feature, other], hotfixes: [{ code: 'HOTFIX1', status: 'todo', steps: [hotfixStep] }] };
+  context.compareText = (a, b) => (a < b ? -1 : 1);
+  vm.runInNewContext(partOf('function topEntries(requirement) {', '}'), context);
+  const currentPath = (code) => { context.state.doc = { code }; return vm.runInNewContext('currentPath', context)(requirement); };
+  // The path runs from the top of the tree down to the entry shown; it is empty without a document, and an entry outside the tree is on no path.
+  assert.deepEqual([...currentPath(null)], []);
+  // The path is a set looked up by code, filled from the entry up; its order is not what matters.
+  assert.deepEqual([...currentPath('STEP1.1.1')].sort(), ['FT01', 'STEP1.1.1', 'TASK1.1']);
+  assert.deepEqual([...currentPath('HOTFIX1')], ['HOTFIX1']);
+  assert.deepEqual([...currentPath('STEPH1.1')].sort(), ['HOTFIX1', 'STEPH1.1']);
+  assert.deepEqual([...currentPath('FT09')], []);
+  // Every node is folded and no document is shown: no node has children, and every node that holds entries keeps its way to fold.
+  context.state.doc = null;
+  const nodesOf = (pane) => allOf(pane).filter((element) => element.tag === 'li' && element.attrs?.['data-testid'] === 'tree-node');
+  const foldedPane = treePane(requirement);
+  assert.deepEqual(nodesOf(foldedPane).map((node) => [node.attrs['data-code'], byTestid(node, 'fold').length, node.children.at(-1)?.tag ?? null]), [['FT01', 1, 'div'], ['FT02', 1, 'div'], ['HOTFIX1', 1, 'div']]);
+  // The document of the step under the first task of the first feature is shown: the nodes on its path stand open however the tree is folded, and only they; the other feature still holds its children back.
+  context.state.doc = { code: 'STEP1.1.1' };
+  const nodes = nodesOf(treePane(requirement));
+  // The nodes on the path stand open and show their children — the first feature shows both its tasks; the other feature holds its children back.
+  assert.deepEqual(nodes.map((node) => node.attrs['data-code']), ['FT01', 'TASK1.1', 'STEP1.1.1', 'TASK1.2', 'FT02', 'HOTFIX1']);
+  assert.deepEqual(nodes.filter((node) => node.children.at(-1)?.tag === 'ol').map((node) => node.attrs['data-code']), ['FT01', 'TASK1.1']);
+  assert.deepEqual(nodes.filter((node) => node.attrs.class.includes('is-current')).map((node) => node.attrs['data-code']), ['STEP1.1.1']);
+  // The nodes off the path stay folded.
+  assert.deepEqual(nodes.filter((node) => node.attrs.class.includes('is-folded')).map((node) => node.attrs['data-code']), ['FT02', 'HOTFIX1']);
+  // An entry under the Hotfix entries: the group of the Hotfix entries stands open too.
+  context.state.doc = { code: 'STEPH1.1' };
+  const hot = nodesOf(treePane(requirement));
+  assert.deepEqual(hot.map((node) => node.attrs['data-code']), ['FT01', 'FT02', 'HOTFIX1', 'STEPH1.1']);
+  assert.equal(allOf(treePane(requirement)).some((element) => element.attrs?.['data-testid'] === 'tree-group' && element.attrs.class.includes('is-folded')), false);
 });
 
 test('页面：a plan dropped on a card of its own group takes its place above or below the card, and the order of the group is kept; on a card of another group it changes its status; a card takes the drop so that the group does not take it twice (Plan decision 111)', () => {

@@ -1423,13 +1423,15 @@ function entryRowsOf(requirement, hidden = state.treeHidden) {
       state.browser = false;
       openEntryOf(requirement, entry, level);
     };
-    // The tasks under a feature, and the steps under a task or a Hotfix entry, are drawn as the filter leaves them in (Plan decision 110) — all the same once the user asked to see what it left out under this entry (Plan decision 114).
+    // The tasks under a feature, and the steps under a task or a Hotfix entry, are drawn as the filter leaves them in (Plan decision 110) — all the same once the user asked to see what it left out under this entry (Plan decision 114) —, and only while the entry above them stands open (Plan decision 116).
     const under = hiddenUnder(entry, hidden);
-    const stepsOf = (holder) => shownEntries(holder.steps, under).map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 2, href: entryAddress(requirement, step, 'step') }));
-    const children = entry.level === 'ft'
-      ? shownEntries(entry.tasks, under).map((task) => { const steps = stepsOf(task); return row(task, 'task', steps, { open: () => openEntryOf(requirement, task, 'task'), depth: 1, href: entryAddress(requirement, task, 'task'), ...leftOutOf(task, steps) }); })
-      : shownEntries(entry.steps, under).map((step) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth: 1, href: entryAddress(requirement, step, 'step') }));
-    return row(entry, entry.level, children, { order: at + 1, open: open(entry.level), openFiles: openFiles(entry.level), list: top, depth: 0, href: entryAddress(requirement, entry, entry.level), ...leftOutOf(entry, children) });
+    const stepRow = (step, depth) => row(step, 'step', [], { open: () => openEntryOf(requirement, step, 'step'), depth, href: entryAddress(requirement, step, 'step') });
+    const taskRow = (task) => {
+      const built = underOf(task, () => shownEntries(task.steps, under).map((step) => stepRow(step, 2)), { open: () => openEntryOf(requirement, task, 'task'), depth: 1, href: entryAddress(requirement, task, 'task') });
+      return row(task, 'task', built.children, built.options);
+    };
+    const built = underOf(entry, () => (entry.level === 'ft' ? shownEntries(entry.tasks, under).map(taskRow) : shownEntries(entry.steps, under).map((step) => stepRow(step, 1))), { order: at + 1, open: open(entry.level), openFiles: openFiles(entry.level), list: top, depth: 0, href: entryAddress(requirement, entry, entry.level) });
+    return row(entry, entry.level, built.children, built.options);
   });
 }
 
@@ -1801,10 +1803,28 @@ function revealUnder(entry) {
  * some are shown, for the row then shows those and states nothing about the
  * rest. `children` are the rows drawn under the entry.
  */
+/** The entries standing under an entry of a list in the data: the tasks under a feature, the steps under a task or a Hotfix entry. */
+const ownOf = (entry) => (entry.level === 'ft' ? entry.tasks : entry.steps) ?? [];
+
 function leftOutOf(entry, children) {
-  const own = entry.level === 'ft' ? entry.tasks ?? [] : entry.steps ?? [];
+  const own = ownOf(entry);
   if (children.length > 0 || own.length === 0) return {};
   return { leftOut: own, reveal: () => revealUnder(entry) };
+}
+
+/**
+ * What the row of an entry that holds entries is told about them (Plan
+ * decision 116): the rows under it are built only while it stands open — a
+ * folded row builds none and keeps its way to fold by `expandable`, which
+ * states that the entry holds entries whatever the filter leaves in (Plan
+ * decision 114) —, and the line that states what the filter left out stands
+ * under an open row alone. `build` makes the rows of the entries the filter
+ * leaves in; `rest` is passed on to the row as it is.
+ */
+function underOf(entry, build, rest = {}) {
+  if (isFolded(entry)) return { children: [], options: { expandable: ownOf(entry).length > 0, ...rest } };
+  const children = build();
+  return { children, options: { expandable: ownOf(entry).length > 0, ...leftOutOf(entry, children), ...rest } };
 }
 
 /**
@@ -1853,9 +1873,9 @@ function hiddenNote(leftOut, reveal, depth) {
  * the order, once every entry at the top of its tree is folded; it is opened
  * with a click: its document.
  */
-function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null } = {}) {
-  // The row folds when entries stand under it in the data, whether the filters of its list leave them in or leave every one out: what they left out is stated by a line in their place while the row stands open (Plan decision 114).
-  const foldable = children.length > 0 || leftOut.length > 0;
+function row(entry, level, children = [], { order = null, list = null, open = null, openFiles = null, depth = 0, href = null, leftOut = [], reveal = null, expandable = null } = {}) {
+  // The row folds when entries stand under it in the data, whether the filters of its list leave them in or leave every one out: what they left out is stated by a line in their place while the row stands open (Plan decision 114). `expandable` states it for a row whose entries are not built while it is folded (Plan decision 116).
+  const foldable = expandable ?? (children.length > 0 || leftOut.length > 0);
   const folded = foldable && isFolded(entry);
   const picked = state.picked.has(entry.code);
   const parts = trackingOf(entry, level);
@@ -1912,8 +1932,9 @@ function row(entry, level, children = [], { order = null, list = null, open = nu
       h('span', { class: 'cell cell-tokens', 'data-testid': 'cell-tokens', title: t('statTokensTitle') }, tokensOf(entry)),
       h('span', { class: 'cell cell-duration', 'data-testid': 'cell-duration', title: t('statDuration') }, level === 'step' || !entry.startedAt ? '' : daysText(entry.startedAt)),
     ),
-    // The rows under the entry stand below its line, set in by one depth, while it is not folded; when the filters of the list left every one of them out, the line that states so stands in their place.
-    foldable ? h('ol', { class: 'children', hidden: folded }, children.length > 0 ? children : [hiddenNote(leftOut, reveal, depth + 1)]) : null,
+    // The rows under the entry stand below its line, set in by one depth, while it is not folded; when the filters of the list left every one of them out, the line that states so stands in their place — under an open row alone (Plan decision 116).
+    // The list under the row is made only when it holds something: a folded row builds no list at all (Plan decision 116).
+    children.length > 0 || (!folded && leftOut.length > 0) ? h('ol', { class: 'children', hidden: folded }, children.length > 0 ? children : [hiddenNote(leftOut, reveal, depth + 1)]) : null,
   );
 }
 
@@ -2488,14 +2509,16 @@ function entrySections(all, shown) {
       'ol',
       { class: 'list-section', 'data-testid': 'entry-section', 'data-status': status, 'aria-label': word },
       h('li', { class: 'list-section-head', 'data-testid': 'entry-section-head', 'data-status': status }, statusIcon(status, word), h('span', { class: 'list-section-title' }, word), h('span', { class: 'list-section-count' }, String(rows.length))),
-      // The tasks under a feature, and the steps under a task or a Hotfix entry, follow the filter of the list as the entries at the top do (Plan decision 110); what the filter left out is stated under the entry when it left out every one (Plan decision 114).
+      // The tasks under a feature, and the steps under a task or a Hotfix entry, follow the filter of the list as the entries at the top do (Plan decision 110); what the filter left out is stated under the entry when it left out every one (Plan decision 114); the rows under an entry are built only while it stands open (Plan decision 116).
       rows.map((entry, at) => {
         const under = hiddenUnder(entry, state.treeHidden);
-        const stepRows = (holder, depth) => shownEntries(holder.steps, under).map((step) => row(step, 'step', [], { depth, href: entryAddress(requirement, step, 'step') }));
-        const children = entry.level === 'ft'
-          ? shownEntries(entry.tasks, under).map((task) => { const steps = stepRows(task, 2); return row(task, 'task', steps, { depth: 1, ...leftOutOf(task, steps) }); })
-          : stepRows(entry, 1);
-        return row(entry, entry.level, children, { order: at + 1, list: all, depth: 0, href: entryAddress(requirement, entry, entry.level), ...leftOutOf(entry, children) });
+        const stepRow = (step, depth) => row(step, 'step', [], { depth, href: entryAddress(requirement, step, 'step') });
+        const taskRow = (task) => {
+          const built = underOf(task, () => shownEntries(task.steps, under).map((step) => stepRow(step, 2)), { depth: 1 });
+          return row(task, 'task', built.children, built.options);
+        };
+        const built = underOf(entry, () => (entry.level === 'ft' ? shownEntries(entry.tasks, under).map(taskRow) : shownEntries(entry.steps, under).map((step) => stepRow(step, 1))), { order: at + 1, list: all, depth: 0, href: entryAddress(requirement, entry, entry.level) });
+        return row(entry, entry.level, built.children, built.options);
       }),
     );
   });
@@ -3366,9 +3389,18 @@ function toggleFilterMenu(name) {
  * change how wide it is.
  */
 function treePane(requirement) {
-  const nodes = requirement.features.map((feature) => treeNode(feature, 'ft', feature.tasks.map((task) => treeNode(task, 'task', task.steps.map((step) => treeNode(step, 'step'))))));
-  const hotfixes = requirement.hotfixes.map((entry) => treeNode(entry, 'hotfix', entry.steps.map((step) => treeNode(step, 'step'))));
-  const hotfixGroup = hotfixGroupOf(requirement);
+  // The nodes under a node are built only while it stands open, or while it lies on the path of the entry whose document is shown — that entry has to be in the tree to be marked as the current one (Plan decision 116).
+  const path = currentPath(requirement);
+  const nodeOf = (entry, level) => {
+    const own = (level === 'ft' ? entry.tasks : entry.steps) ?? [];
+    const opened = path.has(entry.code);
+    const children = own.length > 0 && (!isFolded(entry) || opened) ? own.map((child) => nodeOf(child, level === 'ft' ? 'task' : 'step')) : [];
+    return treeNode(entry, level, children, { expandable: own.length > 0, opened });
+  };
+  const nodes = requirement.features.map((feature) => nodeOf(feature, 'ft'));
+  const hotfixes = requirement.hotfixes.map((entry) => nodeOf(entry, 'hotfix'));
+  // The group of the Hotfix entries stands open when the entry shown lies under it, however it was folded.
+  const hotfixGroup = { ...hotfixGroupOf(requirement), folded: hotfixGroupOf(requirement).folded && !requirement.hotfixes.some((entry) => path.has(entry.code)) };
   return h(
     'aside',
     { class: `tree-pane${state.browser ? ' is-files' : ''}`, 'data-testid': 'tree-pane', 'data-mode': state.browser ? 'files' : 'entries' },
@@ -3524,11 +3556,14 @@ function statusIcon(status, word) {
  * its status, its code, its title, the mark of an entry that can be started
  * now and — when files are linked to it — their number, which shows the
  * files as child nodes on a click. Below a node that is not folded, its
- * children.
+ * children — which are built only while the node stands open (Plan decision
+ * 116): `expandable` then states that it holds children, and `opened` that it
+ * stands open however it was folded, as one on the path of the entry whose
+ * document is shown does.
  */
-function treeNode(entry, level, children = []) {
-  const foldable = children.length > 0;
-  const folded = foldable && isFolded(entry);
+function treeNode(entry, level, children = [], { expandable = children.length > 0, opened = false } = {}) {
+  const foldable = expandable;
+  const folded = foldable && isFolded(entry) && !opened;
   // The document of the entry itself is not one of the files beside it: the node opens it.
   const files = linkedFiles(entry);
   const filesShown = state.filesOpen.has(entry.code) && files.length > 0;
@@ -3569,12 +3604,38 @@ function treeNode(entry, level, children = []) {
         : null,
     ),
     filesShown ? fileNodes(files) : null,
-    foldable ? h('ol', { class: 'children', hidden: folded }, children) : null,
+    // The list under the node is made only while the node stands open and holds children: a folded node builds no list at all (Plan decision 116).
+    children.length > 0 ? h('ol', { class: 'children', hidden: folded }, children) : null,
   );
 }
 
 /** The files linked to an entry, leaving out the document of the entry itself — the node opens it, so it is not one of the files beside it. */
 const linkedFiles = (entry) => (entry.files ?? []).filter((file) => file.path !== entry.path);
+
+/**
+ * The codes of the entries on the path from the top of the tree of the
+ * requirement down to the entry whose document is shown, that entry included;
+ * an empty set when no document is shown. The nodes on the path stand open
+ * in the compact tree however they were folded (Plan decision 116).
+ */
+function currentPath(requirement) {
+  const path = new Set();
+  const code = state.doc?.code;
+  if (code === undefined || code === null) return path;
+  const walk = (entries) => entries.some((entry) => {
+    if (entry.code === code) {
+      path.add(entry.code);
+      return true;
+    }
+    if (walk(entry.tasks ?? entry.steps ?? [])) {
+      path.add(entry.code);
+      return true;
+    }
+    return false;
+  });
+  walk(topEntries(requirement));
+  return path;
+}
 
 /**
  * The files linked to an entry as child nodes of its node in the tree: one
