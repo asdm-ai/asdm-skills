@@ -4700,7 +4700,26 @@ function revokeImages() {
   state.objectUrls = [];
 }
 
-/** A link inside a document: one to a file of the requirement suites opens in the reading view — a Markdown document as rendered text, a text, an image or a PDF —, one to a directory of the suites opens the browser of the files there, one to a place in the document scrolls there, and one to another site opens in a new tab. */
+/**
+ * The entry whose document lies at `path` in the tree the page holds — a
+ * feature, a task, a Hotfix entry, or the requirement at its Plan —; `null`
+ * for any other document of the suites, which is no entry's (Plan decision
+ * 127). A step has no document of its own: its path is the one of the task
+ * that holds it, which is found for it.
+ */
+function entryByDocument(path) {
+  for (const requirement of state.tree?.requirements ?? []) {
+    if (requirement.plan === path) return requirement;
+    for (const feature of requirement.features ?? []) {
+      if (feature.path === path) return { ...feature, level: 'ft' };
+      for (const task of feature.tasks ?? []) if (task.path === path) return { ...task, level: 'task' };
+    }
+    for (const hotfix of requirement.hotfixes ?? []) if (hotfix.path === path) return { ...hotfix, level: 'hotfix' };
+  }
+  return null;
+}
+
+/** A link inside a document: one to a file of the requirement suites opens in the reading view — a Markdown document as rendered text, a text, an image or a PDF —, one to a directory of the suites opens the browser of the files there, one to a place in the document scrolls there, and one to another site opens in a new tab. A Markdown document that is the document of an entry opens the page of that entry, with its properties above the document; any other Markdown document — a design, a decision — is opened by its path alone (Plan decision 127). */
 async function followDocumentLink(link) {
   const href = link.getAttribute('href') ?? '';
   const body = main.querySelector('[data-testid=doc-body]');
@@ -4715,8 +4734,12 @@ async function followDocumentLink(link) {
     window.open(href, '_blank', 'noopener,noreferrer');
     return;
   }
-  if (/\.md$/i.test(path)) showDocument({ path, line: 1, code: path.split('/').pop() });
-  else {
+  if (/\.md$/i.test(path)) {
+    // The document of an entry opens the page of the entry; another document of the suites is opened by its path, and nothing asks for the properties of an entry that does not exist (Plan decision 127).
+    const entry = entryByDocument(path);
+    if (entry) showDocument(entry);
+    else openFile(path);
+  } else {
     try {
       await api(`/doc?path=${encodeURIComponent(path)}`);
       openFile(path);

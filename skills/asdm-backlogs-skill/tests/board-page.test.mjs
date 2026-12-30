@@ -2909,3 +2909,35 @@ test('页面：the page of a requirement is the reading view alone — the route
   assert.match(partOf('function backToPlan() {', '}'), /state\.plan = rememberedPlan\(\);\s*resetBatches\(\);\s*\}\s*showView\('plan'\);/);
   for (const lang of ['zh-CN', 'en-US']) assert.equal(typeof readJson(`${lang}.json`).noPlanDocument, 'string');
 });
+
+test('页面：a link inside a document to a Markdown file that is the document of an entry opens the page of that entry; a link to any other Markdown document of the suites — a design, a decision — is opened by its path alone, and nothing asks for the properties of an entry that does not exist (Plan decision 127)', async () => {
+  const plan = '.asdm/workspace/backlogs/REQ001/REQ001-Plan-demo.md';
+  const design = '.asdm/workspace/backlogs/REQ001/REQ001-Design-overall-plan.md';
+  const taskPath = '.asdm/workspace/backlogs/REQ001/FT01/TASK1.1-build-page.md';
+  const requirement = { code: 'REQ001', path: '.asdm/workspace/backlogs/REQ001', plan, features: [{ code: 'FT01', path: '.asdm/workspace/backlogs/REQ001/FT01/REQ001-FT01-login.md', tasks: [{ code: 'TASK1.1', path: taskPath, steps: [{ code: 'STEP1.1.1', path: taskPath }] }] }], hotfixes: [{ code: 'HOTFIX1', path: '.asdm/workspace/backlogs/REQ001/hotfix/HOTFIX1-narrow-columns.md' }] };
+  const calls = [];
+  const context = {
+    state: { tree: { requirements: [requirement] }, doc: { path: plan } },
+    main: { querySelector: () => null },
+    CSS: { escape: (value) => value },
+    window: { open: () => calls.push(['window.open']) },
+    resolveDocumentPath: (href) => (href.startsWith('./') ? `.asdm/workspace/backlogs/REQ001/${href.slice(2)}` : `.asdm/workspace/backlogs/REQ001/${href}`),
+    showDocument: (entry) => calls.push(['showDocument', entry.code]),
+    openFile: (path) => calls.push(['openFile', path]),
+    api: async () => ({}),
+  };
+  for (const declaration of [partOf('function entryByDocument(path) {', '}'), partOf('async function followDocumentLink(link) {', '}')]) vm.runInNewContext(declaration, context);
+  // The entry whose document lies at a path: the requirement at its Plan, a feature, a task — a step stands in the document of its task —, a Hotfix entry; nothing for a document that is no entry's.
+  const byDocument = context.entryByDocument;
+  assert.deepEqual([byDocument(plan)?.code, byDocument(taskPath)?.code, byDocument(requirement.hotfixes[0].path)?.code, byDocument(design)], ['REQ001', 'TASK1.1', 'HOTFIX1', null]);
+  // A link to a design document: opened by its path — the properties of no entry are asked for, so no request goes out for a code that is a file name.
+  calls.length = 0;
+  await context.followDocumentLink({ getAttribute: () => './REQ001-Design-overall-plan.md' });
+  assert.deepEqual(calls, [['openFile', design]]);
+  // A link to the document of an entry: the page of that entry opens, as before.
+  calls.length = 0;
+  await context.followDocumentLink({ getAttribute: () => 'FT01/TASK1.1-build-page.md' });
+  assert.deepEqual(calls, [['showDocument', 'TASK1.1']]);
+  // The link no longer passes a file name as the code of an entry.
+  assert.doesNotMatch(partOf('async function followDocumentLink(link) {', '}'), /code: path\.split/);
+});
