@@ -6,6 +6,13 @@
 Notable changes of `asdm-backlogs-skill`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 `asdm-backlogs-skill` 的主要变更。格式依据 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Fixed / 修复
+
+- A link inside a document to a Markdown file that is the document of no entry — a design or a decision — is opened by its path, as the file browser opens it. Before, the page asked for the properties of an entry named by the file name, and showed a red note that it could not, with the file name twice in the title of the document (REQ000 HOTFIX42).
+  文档里指向非条目 Markdown 文件（设计文档、决策文档）的链接改为按路径打开，与从文件浏览器打开一致。此前页面按文件名去请求条目属性，显示红色的「没有完成」提示，文档标题上文件名出现两次（REQ000 的 HOTFIX42）。
+
 ## [0.1.20261230-1] - 2026-12-30
 
 ### Added / 新增
